@@ -14,7 +14,8 @@ that overlaps another active lane's paths is refused (exit 3).  Mutations hold a
   lanes.py get N                       shell-quotable key=value lines
   lanes.py cloud-claim --slug S --item ID --brief FILE --paths P [P ...]   hand a slice to an external agent (expires after 3h unlaunched)
   lanes.py cloud-list | cloud-release SLUG
-  lanes.py start N PID | finish N --status S [--pr N] [--note T] | claimed
+  lanes.py start N PID | finish N --status S [--pr N] [--note T] [--hold-sendback REASON] | claimed
+  lanes.py release-sendback SLUG       lift an owner-held sendback (sendback/<slug>.held)
 
 Exit codes: 2 a whitespace-joined --paths argument splits into a non-path token,
 3 overlap/busy, 4 no such lane or lane busy, 5 bad paths, 6 missing brief,
@@ -409,6 +410,30 @@ def refuse_joined_non_paths(args):
         if bad:
             print(f"REFUSED: --paths argument contains whitespace and splits into a non-path token: '{bad[0]}' (from '{arg}')"); sys.exit(2)
 
+def held_path(slug):
+    return os.path.join(STATE, "sendback", slug + ".held")
+
+def held_sendbacks():
+    """Slugs whose sendback is owner-held (`sendback/<slug>.held`), sorted; None when unreadable.
+
+    `finish --status cancelled --hold-sendback "<reason>"` writes the marker in the same lock as
+    the lane record: the CEO is applying that fix directly, so the sendback is neither claimable
+    nor "pending" until `release-sendback` removes the marker. The sendback file itself stays in
+    the queue — a hold is visible and releasable, never a deletion. A marker that exists but is not
+    a readable file is a failed read: `facts` must print `unknown`, never `none`.
+    """
+    out = []
+    for f in glob.glob(os.path.join(STATE, "sendback", "*.held")):
+        try:
+            if not os.path.isfile(f):
+                return None
+            with open(f, errors="replace") as fh:
+                fh.readline()
+        except OSError:
+            return None
+        out.append(os.path.basename(f)[:-5])
+    return sorted(out)
+
 def unclaimed_sendbacks():
     """Sendbacks no lane has taken yet, oldest first (by mtime).
 
@@ -417,7 +442,10 @@ def unclaimed_sendbacks():
     slug an active lane already runs is filtered out, mirroring the skip at lane.sh:93.
     A size-only sendback whose cap the CEO waived (`source: hold-size` plus
     `merge/<slug>.size-ok`) is filtered too, because autofill never picks it up and the
-    reservation would persist with no rework coming. A sendback whose PR is already
+    reservation would persist with no rework coming. An owner-held sendback
+    (`sendback/<slug>.held`, written by `finish --hold-sendback`) is filtered the same way: the
+    owner is applying the fix, so claiming it would redo work and burn a lane slot (2026-11-28
+    19:46, release-visible). A sendback whose PR is already
     terminal is not filtered here; autofill archives it on its next pass (lane.sh:101-104),
     which is what clears it. A sendback autofill skips without archiving (no diff vs main,
     lane.sh:112; no paths, lane.sh:117) still counts: only an archive or a claim clears a
@@ -431,6 +459,7 @@ def unclaimed_sendbacks():
     for f in glob.glob(os.path.join(STATE, "sendback", "*.md")):
         slug = os.path.basename(f)[:-3]
         if slug in active: continue
+        if os.path.isfile(held_path(slug)): continue
         try:
             src = ""
             with open(f, errors="replace") as fh:
@@ -570,9 +599,38 @@ def cmd_start(a):
 def cmd_finish(a):
     with Lock():
         d = load(a.lane) or {}
+        slug = d.get("slug") or ""
+        if a.hold_sendback:
+            # One lock, marker before record: a lockless reader must never see the lane free
+            # while its sendback is still claimable. Only a lane whose slug has a sendback gets
+            # a marker; a hold on nothing would be a stale file no release would look for.
+            if slug and os.path.isfile(os.path.join(STATE, "sendback", slug + ".md")):
+                who = os.environ.get("RSI_WHO") or os.environ.get("USER") or "unknown"
+                with open(held_path(slug), "w") as fh:
+                    fh.write("held: %s at %s by %s\n" % (
+                        a.hold_sendback,
+                        sg_time(time.time()).strftime("%Y-%m-%d %H:%M:%S +08:00"), who))
+            else:
+                print(f"note: lane {a.lane} has no sendback ({slug or 'no slug'}); no hold written",
+                      file=sys.stderr)
         d.update(status=a.status, finished_at=time.time(), note=a.note or "")
         if a.pr: d["pr"] = a.pr
         save(a.lane, d)
+
+def cmd_release_sendback(a):
+    """Remove an owner-held marker and print the hold it lifted; a missing marker is a no-op."""
+    marker = held_path(a.slug)
+    with Lock():
+        try:
+            with open(marker, errors="replace") as fh:
+                first = fh.readline().strip()
+            os.remove(marker)
+        except FileNotFoundError:
+            print(f"sendback {a.slug}: no hold to release")
+            return
+        except OSError as e:
+            print(f"REFUSED: cannot release {marker}: {e}"); sys.exit(2)
+    print(f"sendback {a.slug}: hold released ({first or 'empty marker'})")
 
 def cmd_claimed(a):
     with Lock():
@@ -649,13 +707,15 @@ def cmd_facts(a):
     try:
         os.listdir(STATE)
     except OSError:
-        for k in ("state", "sendback_pending", "sendback", "lanes_active", "lanes",
+        for k in ("state", "sendback_pending", "sendback", "sendback_held", "lanes_active", "lanes",
                   "cloud_claims", "cloud", "merged_today", "merged_last"):
             print(k + "=unknown")
         sys.exit(2)
     print("state=ok")
 
-    if dir_state(os.path.join(STATE, "sendback")) == "unreadable":
+    sb_dir = dir_state(os.path.join(STATE, "sendback"))
+    held = None if sb_dir == "unreadable" else held_sendbacks()
+    if sb_dir == "unreadable":
         print("sendback_pending=unknown"); print("sendback=unknown")
     else:
         try:
@@ -669,6 +729,12 @@ def cmd_facts(a):
             print("sendback_pending=%d" % len(ages))
             shown = ages[:6] + (["+%d more" % (len(ages) - 6)] if len(ages) > 6 else [])
             print("sendback=" + (",".join(shown) if shown else "none"))
+    if held is None:
+        print("sendback_held=unknown")
+    elif held:
+        print("sendback_held=%d:%s" % (len(held), ",".join(held)))
+    else:
+        print("sendback_held=none")
 
     if dir_state(LDIR) == "unreadable":
         print("lanes_active=unknown"); print("lanes=unknown")
@@ -723,7 +789,8 @@ cr = sub.add_parser("cloud-release"); cr.add_argument("slug"); cr.set_defaults(f
 sub.add_parser("cloud-list").set_defaults(f=cmd_cloud_list)
 g = sub.add_parser("get"); g.add_argument("lane", type=int); g.set_defaults(f=cmd_get)
 s = sub.add_parser("start"); s.add_argument("lane", type=int); s.add_argument("pid", type=int); s.set_defaults(f=cmd_start)
-f = sub.add_parser("finish"); f.add_argument("lane", type=int); f.add_argument("--status", required=True); f.add_argument("--pr", default=""); f.add_argument("--note", default=""); f.set_defaults(f=cmd_finish)
+f = sub.add_parser("finish"); f.add_argument("lane", type=int); f.add_argument("--status", required=True); f.add_argument("--pr", default=""); f.add_argument("--note", default=""); f.add_argument("--hold-sendback", default="", metavar="REASON"); f.set_defaults(f=cmd_finish)
+rs = sub.add_parser("release-sendback"); rs.add_argument("slug"); rs.set_defaults(f=cmd_release_sendback)
 # A claim is withdrawn by finishing the lane with a status other than claimed/running, and the
 # line below spells that command out. Ledgers written since 2026-11-27 17:19 record
 # `release <lane>` — a subcommand that never existed — so argparse's choice list, which does

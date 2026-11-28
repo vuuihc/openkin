@@ -1,0 +1,16 @@
+[
+  {
+    "label": "a held sendback counts as waiting again, so a fill re-claims the owner's item",
+    "file": "rsi/runtime/lanes.py",
+    "test": "RSI_TEST_ONLY=finish-hold-marker bash rsi/runtime/tests/test-lanes-facts.sh",
+    "old": "        if os.path.isfile(held_path(slug)): continue",
+    "new": "        if False: continue"
+  },
+  {
+    "label": "autofill ignores the hold marker, so the next pass re-claims an owner-held sendback",
+    "file": "rsi/runtime/lane.sh",
+    "test": "bash rsi/runtime/tests/test-lane-autofill.sh",
+    "old": "    if [ -f \"$STATE/sendback/$slug.held\" ]; then",
+    "new": "    if false; then"
+  }
+]
