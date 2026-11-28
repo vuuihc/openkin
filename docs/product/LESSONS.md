@@ -1889,3 +1889,25 @@ seen: 1
 规则：任何按 git 路径分类的判据都使用机器格式（如 `--no-renames`、NUL 分隔或显式 decode），并把 rename、Unicode/空格/引号、删除与“shipped → docs”移动写进夹具；解析不了或身份不明时 fail closed/按可见处理，不能让编码形式改变发布或放行结论。
 
 证据：`3304278b`（#865）
+
+## 2026-11-29 · 发送时被禁用的输入框，重新可用后要把焦点还给读者
+seen: 1
+
+发生了什么：820×1180 触屏（iPad 竖屏）上，在回答末尾用 composer 发出一条追问后消息入流、composer 清空，但焦点落在 `BODY`：一次真实键盘 Meta+Enter 的轨迹是 t=1379 textarea → t=1387 `disabled` → t=1449 `blur` 到 `BODY` → t=1466 重新可用，此后到 t=2666 每 100 ms 采样都是 `BODY`；在 44×44 发送按钮中心做真实 CDP 触摸发送，1.5 s 后同样停在 `BODY`。原因是发送期间 textarea 被 `disabled={disabled || busy || stopping}` 禁用（`ui/src/components/chat/Composer.tsx:1212`），浏览器在禁用时把焦点移走，发送结束重新启用后没有任何代码放回（`submit()` 只清空草稿）；而 P16 的 done-means 3 要求「composer 清空并保持焦点」（`rsi/GOAL.md:47`）。
+
+为什么没拦住：DOM 测试断言的是消息入流与草稿清空，没有一条读 `document.activeElement`；这条路径只有走查能看见。
+
+规则：发送期间会被禁用的输入控件，必须在重新启用的下一帧把焦点还给读者——且只在这次发送由 composer 自己发起、读者没有在发送期间移开焦点时；触摸按钮与键盘两条发送路径各一条断言，另加一条「读者已移开则不抢回」。
+
+证据：`rsi/state/shots/dogfood-20261129-01/probe-820-focus.json`（不入库）；修复 #870 `8138bd4c`，测试 `ui/src/components/chat/Composer.focus.dom.test.tsx`。
+
+## 2026-11-29 · daemon 拼好的句子经投影层直接渲染，就会绕开本地化
+seen: 1
+
+发生了什么：390×844 中文界面里，运行中排队一条追问后按「停止」，任务确实在 363 ms 离开 running，排队消息被有意丢弃（`/api/tasks/:id/prompts` 从 1 条变 `[]`），但转录用红色错误块显示英文原句 `1 queued prompt(s) discarded with the canceled task`；这句由 daemon 拼好（`internal/store/pending_prompts.go:460-463`），投影层只保留整句（`ui/src/components/chat/transcriptProjection.ts:1278`），中文界面没有副本，还把对话叫 task（TASTE 2）。
+
+为什么没拦住：已有测试钉住的是「排队消息不能静默消失」（`ui/src/components/chat/transcriptProjection.test.ts:3921`），只断言错误事件存在，不断言读者看到的语言与样式；错误通道的本地化映射 `friendlyErrorLabel` 只认取消噪声与超时（`ui/src/lib/friendlyError.ts:17-27`）。
+
+规则：daemon 发来的句子要在投影层被当作数据（计数/类型），用带计数的 i18n 键渲染成普通说明行；测试必须钉住中文与英文两种读者可见文案，并断言英文原句不出现——只断言「有报告」不算。
+
+证据：`rsi/state/shots/dogfood-20261129-01/probe-f2.json`（不入库）；修复 #871 `95d1625a`，新键 `chat.discardedPrompt` / `chat.discardedPrompts`。

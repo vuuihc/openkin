@@ -24,7 +24,9 @@ the five flows below closer to "passes without a human noticing".
 
 ## Rules of the game
 
-- One item per pulse, one reviewable PR (≤ ~800 changed lines), merged only when gates are green (MANDATE).
+- **完成的单位是一块冻结的用户故事/界面**：设计与验收先冻结再落地，同一故事一次做完、一次独立验收；PR 数是辅助指标，不是目标。
+- 技术拆分仍是一 item per pulse、一个可评审 PR（≤ ~800 changed lines），这是拆分上限而不是「完成」的定义；每个 PR 仍只在 gates 全绿时合并（MANDATE）。
+- 产品故事优先占车道；循环自维护除非真故障否则让路，新增护栏要写明它降低的指标并在落地后复查。
 - A UI change is not done without 390px and 1100px before/after screenshots (TASTE 9) and a one-line "what the user sees now".
 - Prefer deleting/merging UI over adding it (TASTE 7). Prompt before product machinery (PRINCIPLE 5.5).
 - Escaped defects → `docs/product/LESSONS.md` (see `LESSONS-HOOK.md`).
