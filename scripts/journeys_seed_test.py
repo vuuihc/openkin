@@ -538,7 +538,11 @@ class SeedTest(unittest.TestCase):
         self.enable_fake_agent()
         result = self.run_seed()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.skip_states(result), ["routine-failed"], result.stdout)
+        # `imported` belongs here: this harness carries no KIN_SEED_CLAUDE_HOME,
+        # and a walk on the real HOME must say so rather than write a transcript
+        # into the account's own catalog. The fixture's own suite covers the
+        # configured path (scripts/journeys-seed-imported.test.py).
+        self.assertEqual(self.skip_states(result), ["imported", "routine-failed"], result.stdout)
 
     def test_seed_holds_three_conversations_in_waiting_approval(self) -> None:
         # One card is approved today, one is denied, and one is the J7 landing

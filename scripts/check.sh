@@ -428,6 +428,9 @@ job_shell_test() {
   bash rsi/runtime/tests/test-lane-mutants.sh || return 1
   bash rsi/runtime/tests/test-lane-claim-check.sh || return 1
   bash rsi/runtime/tests/test-removed-literal-check.sh || return 1
+  # The walk's imported-session fixture: the temp-HOME transcript, the import
+  # POST, and the refusals that keep a walk on the real HOME out of ~/.claude.
+  python3 -B scripts/journeys-seed-imported.test.py || return 1
   bash rsi/runtime/tests/test-wiring.sh
 }
 
