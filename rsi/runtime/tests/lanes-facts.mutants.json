@@ -10,7 +10,7 @@
     "label": "a sendback path that cannot be read as a directory falls back to 0/none",
     "file": "rsi/runtime/lanes.py",
     "test": "bash rsi/runtime/tests/test-lanes-facts.sh",
-    "old": "    if dir_state(os.path.join(STATE, \"sendback\")) == \"unreadable\":",
+    "old": "    if sb_dir == \"unreadable\":",
     "new": "    if False:"
   },
   {

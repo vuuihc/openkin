@@ -8,10 +8,17 @@
 # claims and the merged tail, read once, each value stamped with the read time.
 #
 # The block is a stable key=value contract, one key per line:
-#   now= state= sendback_pending= sendback= lanes_active= lanes= cloud_claims= cloud=
-#   merged_today= merged_last=
+#   now= state= sendback_pending= sendback= sendback_held= lanes_active= lanes=
+#   cloud_claims= cloud= merged_today= merged_last=
 # `unknown` is not `0` and not `none`: a queue path that exists but cannot be read as a
 # directory prints unknown, so a broken read can never masquerade as an empty queue.
+#
+# A sendback can be owner-held: `lanes.py finish <lane> --status cancelled --hold-sendback
+# "<reason>"` writes sendback/<slug>.held (the CEO is applying the fix directly), and the queue
+# then reports it as held instead of pending, so the same item is not counted as waiting and
+# re-claimed on the next fill (2026-11-28 19:46, release-visible). The sendback file itself stays
+# on disk; `lanes.py release-sendback <slug>` removes the marker. A marker that exists but cannot
+# be read is `unknown`, like every other broken read.
 #
 # Hermetic: temp RSI_STATE, pinned --now seam, no network, no gh, no model calls.
 # Prints "PASS <case>" per case and exits non-zero on the first failure.
@@ -85,6 +92,7 @@ if run_case empty; then
 state=ok
 sendback_pending=0
 sendback=none
+sendback_held=none
 lanes_active=0
 lanes=none
 cloud_claims=0
@@ -143,6 +151,41 @@ if run_case size-ok; then
   ok size-ok
 fi
 
+# --- finish-hold-marker ----------------------------------------------------------------------
+# `finish --status cancelled --hold-sendback "<reason>"` writes sendback/<slug>.held in the same
+# lock as the lane record. The queue then says 0 pending (the item is the owner's, not waiting),
+# facts names the held set, and the sendback file itself stays on disk so the hold is visible and
+# releasable rather than a deletion.
+if run_case finish-hold-marker; then
+  CASE=finish-hold-marker; ST="$T/hold"; mkdir -p "$ST"
+  sendback "$ST" release-visible 5
+  hold_lane "$ST" 1 R-release-visible release-visible
+  run_lanes "$ST" finish 1 --status cancelled --hold-sendback "owner applying the fix directly"
+  [ "$rc" -eq 0 ] || bad "$CASE: finish exited $rc ($O / $E)"
+  [ -f "$ST/sendback/release-visible.held" ] \
+    || bad "$CASE: finish wrote no sendback/release-visible.held marker"
+  head -1 "$ST/sendback/release-visible.held" | grep -q 'owner applying the fix directly' \
+    || bad "$CASE: the marker's first line lacks the reason: $(head -1 "$ST/sendback/release-visible.held")"
+  [ -f "$ST/sendback/release-visible.md" ] \
+    || bad "$CASE: the hold removed the sendback file instead of marking it"
+  run_facts "$ST"
+  [ "$rc" -eq 0 ] || bad "$CASE: facts exited $rc ($E)"
+  want sendback_pending 0
+  want sendback_held "1:release-visible"
+  ok "$CASE"
+fi
+
+# --- held-unreadable-is-unknown --------------------------------------------------------------
+# A .held path that exists but is not a readable file is a failed read: facts says unknown,
+# never none/0, exactly like a sendback directory that cannot be listed.
+if run_case held-unreadable-is-unknown; then
+  CASE=held-unreadable-is-unknown; ST="$T/held-bad"; mkdir -p "$ST/sendback/owner-held.held"
+  run_facts "$ST"
+  [ "$rc" -eq 0 ] || bad "$CASE: facts exited $rc ($E)"
+  want sendback_held unknown
+  ok "$CASE"
+fi
+
 # --- not-a-dir -------------------------------------------------------------------------------
 # sendback exists but is a regular file: the read failed, so the block says unknown and
 # still exits 0. Printing 0/none here is the defect this seam exists to prevent.
@@ -182,7 +225,7 @@ if run_case unknown-state; then
   CASE=unknown-state; ST="$T/notastate"; printf 'not a state dir\n' > "$ST"
   run_facts "$ST"
   [ "$rc" -eq 2 ] || bad "unknown-state: expected exit 2, got $rc ($O / $E)"
-  for k in state sendback_pending sendback lanes_active lanes cloud_claims cloud \
+  for k in state sendback_pending sendback sendback_held lanes_active lanes cloud_claims cloud \
            merged_today merged_last; do
     want "$k" unknown
   done
@@ -237,6 +280,7 @@ if run_case known-subcommands-unchanged; then
 state=ok
 sendback_pending=0
 sendback=none
+sendback_held=none
 lanes_active=0
 lanes=none
 cloud_claims=0

@@ -34,6 +34,15 @@
 #    it, and `continue` so the pass still reaches the next one. Every unreadable input fails open
 #    (a git outage must not stall a real rework) and a tie is not stale (%ct is whole seconds).
 #
+# 5. An owner-held sendback must not open a rework lane. When the CEO cancels a claimed rework to
+#    apply a small fix directly, `lanes.py finish <lane> --status cancelled --hold-sendback
+#    "<reason>"` writes state/sendback/<slug>.held. Before this guard the next fill re-claimed the
+#    same item, committed the already-present working-tree fix as its own and reran the same mutant
+#    evidence (2026-11-28 19:46, release-visible). autofill prints the reason and `continue`s, so
+#    the pass still reaches the next sendback; `lanes.py release-sendback <slug>` removes the
+#    marker and the same pass claims it again. Without the flag `finish` behaves exactly as
+#    before, so a plain cancellation leaves the sendback claimable.
+#
 # Hermetic: temp RSI_CTRL (common.sh derives STATE from it), stubbed lanes.py/volc-budget.py and
 # PR state, no network, no model calls, no real gh. npm/go/node/curl are booby traps: autofill must
 # not need them. The claim cases use a local bare origin so the real fetch/diff finds a diff.
@@ -163,6 +172,34 @@ write_sb_for() { # slug source
     echo "source: $2"; echo "spec: -"; echo "cmd: -"
     echo "# Sent back by the merge lane: diff is 1201 changed lines (>1000): split it"
   } > "$(st)/sendback/$1.md"
+}
+
+# The real lanes.py, for the half of the hold that must execute the production path: `finish
+# --hold-sendback` writes the marker and `release-sendback` removes it. autofill itself still runs
+# against the per-case stub (no lane is ever claimed), exactly as the other cases do.
+REAL_LANES="$(cd "$HERE/.." && pwd)/lanes.py"
+run_real_lanes() { # <args...>
+  RSI_STATE="$(st)" RSI_RUNS="$T/runs" python3 "$REAL_LANES" "$@" \
+    >"$T/$CASE.real.out" 2>"$T/$CASE.real.err"
+  RC=$?
+}
+
+# claim_record <lane> <slug> — a fresh claim record, so `finish` has a lane to withdraw.
+claim_record() {
+  mkdir -p "$(st)/lanes"
+  python3 - "$(st)" "$1" "$2" <<'PY'
+import json, sys, time
+st, lane, slug = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+json.dump({"lane": lane, "slug": slug, "item": "R-" + slug, "brief": "/dev/null",
+           "mode": "rework", "paths": ["rsi/runtime/a.py"], "status": "claimed",
+           "claimed_at": time.time()}, open(f"{st}/lanes/{lane}.json", "w"))
+PY
+}
+
+# hold_marker <slug> <reason> — the marker `finish --hold-sendback` writes: first line carries the
+# reason, the timestamp and who set it.
+hold_marker() {
+  printf 'held: %s at 2026-11-29 10:00:00 +08:00 by CEO\n' "$2" > "$(st)/sendback/$1.held"
 }
 
 run_autofill() {
@@ -494,6 +531,76 @@ test_missing_sendback_does_not_hide_the_queue() {
     || fail "missing_sendback: expected only older.md, got: $(out)"
 }
 
+# --- owner-held cases --------------------------------------------------------------------------
+# `finish --status cancelled --hold-sendback "<reason>"` writes sendback/<slug>.held in the same
+# lock as the lane record: the CEO owns that sendback and is applying the fix directly, so autofill
+# must not re-claim it (2026-11-28 19:46, release-visible: the next fill committed the already
+# present working-tree fix as its own). The hold is a gate, not a deletion: the sendback file stays
+# in the queue, `release-sendback` lifts the hold, and the same pass claims it again.
+
+# The motivating case: held sendback skipped with its reason, and the pass still claims the next.
+test_owner_held_sendback_is_skipped() {
+  new_case owner_held repo
+  write_sb_for "$SLUG" 'gate+review'        # older: seen first
+  hold_marker "$SLUG" "CEO applying the fix directly"
+  write_sb_for "$SLUG2" 'gate+review'       # newer, not held
+  run_autofill
+  [ "$RC" -eq 0 ] || fail "owner_held: autofill exited $RC ($(out))"
+  grep -q "owner-held" "$T/$CASE.out" || fail "owner_held: no owner-held line ($(out))"
+  grep -q "$SLUG" "$T/$CASE.out" || fail "owner_held: the line does not name the slug ($(out))"
+  grep -q "CEO applying the fix directly" "$T/$CASE.out" \
+    || fail "owner_held: the line does not carry the marker's reason ($(out))"
+  ! grep -q -- "--slug $SLUG " "$(claim_log)" \
+    || fail "owner_held: claimed the held slug: $(cat "$(claim_log)")"
+  [ "$(grep -c . "$(claim_log)" 2>/dev/null || true)" = 1 ] \
+    || fail "owner_held: expected one claim, got: $(cat "$(claim_log)" 2>/dev/null)"
+  grep -q -- "--slug $SLUG2 " "$(claim_log)" \
+    || fail "owner_held: the hold stopped the pass before $SLUG2 ($(out))"
+  [ -s "$(st)/sendback/$SLUG.md" ] || fail "owner_held: the hold removed the sendback file"
+  [ -s "$(st)/sendback/$SLUG.held" ] || fail "owner_held: autofill removed the hold marker"
+}
+
+# Releasing the hold reopens the queue: the same pass claims the sendback, proving the marker is a
+# gate rather than a deletion. A second release is a no-op with a line, not an error.
+test_owner_held_release_reopens_the_queue() {
+  new_case owner_held_released repo
+  write_sb_for "$SLUG" 'gate+review'
+  hold_marker "$SLUG" "CEO applying the fix directly"
+  run_real_lanes release-sendback "$SLUG"
+  [ "$RC" -eq 0 ] || fail "owner_held_released: release-sendback exited $RC ($(cat "$T/$CASE.real.err"))"
+  [ ! -e "$(st)/sendback/$SLUG.held" ] || fail "owner_held_released: the marker is still there"
+  grep -q "CEO applying the fix directly" "$T/$CASE.real.out" \
+    || fail "owner_held_released: release did not print the reason it removed ($(cat "$T/$CASE.real.out"))"
+  run_autofill
+  [ "$RC" -eq 0 ] || fail "owner_held_released: autofill exited $RC ($(out))"
+  [ -s "$(claim_log)" ] || fail "owner_held_released: the released sendback was not claimed ($(out))"
+  grep -q -- "--slug $SLUG" "$(claim_log)" || fail "owner_held_released: claim lacks --slug $SLUG"
+  ! grep -q "owner-held" "$T/$CASE.out" \
+    || fail "owner_held_released: a released sendback still reports owner-held ($(out))"
+
+  run_real_lanes release-sendback "$SLUG"
+  [ "$RC" -eq 0 ] || fail "owner_held_released: releasing a missing marker is an error ($(cat "$T/$CASE.real.err"))"
+  grep -q "no hold to release" "$T/$CASE.real.out" \
+    || fail "owner_held_released: a missing marker did not print the no-op line ($(cat "$T/$CASE.real.out"))"
+}
+
+# The control: cancelling a lane without --hold-sendback is unchanged — the sendback is claimable.
+test_cancel_without_hold_unchanged() {
+  new_case cancel_no_hold repo
+  write_sb_for "$SLUG" 'gate+review'
+  claim_record 1 "$SLUG"
+  run_real_lanes finish 1 --status cancelled
+  [ "$RC" -eq 0 ] || fail "cancel_no_hold: finish exited $RC ($(cat "$T/$CASE.real.err"))"
+  [ ! -e "$(st)/sendback/$SLUG.held" ] \
+    || fail "cancel_no_hold: finish wrote a hold without --hold-sendback"
+  run_autofill
+  [ "$RC" -eq 0 ] || fail "cancel_no_hold: autofill exited $RC ($(out))"
+  [ -s "$(claim_log)" ] || fail "cancel_no_hold: the cancelled sendback is no longer claimable ($(out))"
+  grep -q -- "--slug $SLUG" "$(claim_log)" || fail "cancel_no_hold: claim lacks --slug $SLUG"
+  ! grep -q "owner-held" "$T/$CASE.out" \
+    || fail "cancel_no_hold: an unheld sendback was reported owner-held ($(out))"
+}
+
 # --- fill_plan: the debounce must not hold back the model-free rework dispatch ------------------
 #
 # R-rework-dispatch (2026-11-20): a rejected PR starts a rework through `lane.sh autofill`, which
@@ -623,6 +730,9 @@ run test_unreadable_head_claims_as_before
 run test_stale_head_continue_reaches_next_sendback
 run test_oldest_sendback_is_claimed_first
 run test_missing_sendback_does_not_hide_the_queue
+run test_owner_held_sendback_is_skipped
+run test_owner_held_release_reopens_the_queue
+run test_cancel_without_hold_unchanged
 run test_rework_dispatch_survives_the_fill_debounce
 run test_director_still_debounced_within_eight_minutes
 run test_autofill_runs_before_the_director
