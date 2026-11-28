@@ -766,6 +766,17 @@ if [ "$CMD" = autofill ]; then
     [ "$SCOPE" = rest ] && [ "$is_astryx" = 1 ] && continue
     # skip if some lane already works on it
     python3 "$LANES_PY" slugs | grep -qx "$slug" && continue
+    # An owner-held sendback belongs to the CEO, not the queue: `lanes.py finish --status
+    # cancelled --hold-sendback "<reason>"` wrote sendback/<slug>.held so the next fill would not
+    # re-claim the item and commit a working-tree fix that is already there (2026-11-28 19:46,
+    # release-visible). Skip it like the size waiver — continue, never break, so the pass still
+    # reaches the next sendback — and name the reason. The sendback file stays in place; the hold
+    # is released with `lanes.py release-sendback <slug>`.
+    if [ -f "$STATE/sendback/$slug.held" ]; then
+      held_reason="$(sed -n 's/^held: *//p' "$STATE/sendback/$slug.held" | head -1)"
+      echo "autofill: $slug: owner-held (${held_reason:-unreadable marker}), not opening a rework lane"
+      continue
+    fi
     # Terminal PR, no rework: after a squash merge the branch commits stay out of main, so the
     # fetch/diff below still finds a diff and would claim a lane for a PR that is already done
     # (2026-11-19, lane 3: "cancelled: stale sendback"). MERGED/CLOSED archive the file; OPEN
