@@ -1,0 +1,30 @@
+[
+  {
+    "label": "the imported transcript lands where the claude-code catalog never scans, so the phone group stays empty",
+    "file": "scripts/journeys_seed.py",
+    "test": "python3 -B scripts/journeys-seed-imported.test.py ImportedSessionFixtureTest.test_imported_fixture_writes_a_catalog_readable_record",
+    "old": "    directory = os.path.join(home, \".claude\", \"projects\", slug)",
+    "new": "    directory = os.path.join(home, \".claude\", \"sessions\", slug)"
+  },
+  {
+    "label": "the imported-session suite exists but no gate job ever runs it",
+    "file": "scripts/check.sh",
+    "test": "bash rsi/runtime/tests/test-wiring.sh",
+    "old": "  python3 -B scripts/journeys-seed-imported.test.py || return 1\n",
+    "new": ""
+  },
+  {
+    "label": "the fixture suite stops pinning the catalog's projects directory",
+    "file": "scripts/journeys-seed-imported.test.py",
+    "test": "python3 -B scripts/journeys-seed-imported.test.py ImportedSessionFixtureTest.test_imported_fixture_writes_a_catalog_readable_record",
+    "old": "            self.assertEqual(parts[:2], [\".claude\", \"projects\"])",
+    "new": "            self.assertEqual(parts[:2], [\".claude\", \"sessions\"])"
+  },
+  {
+    "label": "the seed suite goes back to calling the imported group unproducible",
+    "file": "scripts/journeys_seed_test.py",
+    "test": "python3 -B scripts/journeys_seed_test.py SeedTest.test_reports_only_the_unproduced_states",
+    "old": "        self.assertEqual(self.skip_states(result), [\"imported\", \"routine-failed\"], result.stdout)",
+    "new": "        self.assertEqual(self.skip_states(result), [\"routine-failed\"], result.stdout)"
+  }
+]

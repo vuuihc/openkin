@@ -59,6 +59,20 @@ With no J7 card that line is absent and J7 stays a skip; with no deny card the
 `j1 targets` line is absent, because a half pair would point 拒絕 at nothing.
 States the fake cannot produce — a failed routine run — still print `skip`.
 
+The phone list's 「导入的会话（N）」 group is one more fixture, and it lives on
+disk rather than in the API because that is how the daemon finds it: the
+claude-code catalog scans `<process HOME>/.claude/projects`. A walk therefore
+boots the daemon with a temp `HOME` and passes that same directory here as
+`KIN_SEED_CLAUDE_HOME`; the seed writes one two-turn transcript, asks
+`POST /api/agent-sessions/import`, reads the list back, and prints the row:
+
+    imported target session=<id> title=<title>
+
+Without the variable the seed skips and writes nothing, because a walk that
+keeps the real HOME must never leave a fabricated session in the operator's
+catalog. A value that resolves to the account's real home, or outside the temp
+directory, is refused the same way.
+
 Usage:
     KIN_BASE=http://127.0.0.1:<port> KIN_TOKEN=<token> \
         python3 scripts/journeys_seed.py [--dry-run]
@@ -76,6 +90,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 PREFIX = "[seed] "
 # The literal the fake agent looks for; a prompt carrying it asks for one
@@ -387,6 +402,22 @@ CONVERSATIONS = (
         "project": "Project Alpha",
     },
 )
+
+# The one imported session: a claude-code transcript the daemon's own catalog
+# reads out of <home>/.claude/projects. The walk passes the daemon's temp HOME
+# here, so the fixture is visible to the same process that serves the list.
+IMPORTED_HOME_ENV = "KIN_SEED_CLAUDE_HOME"
+IMPORTED_TITLE = PREFIX + "Imported session"
+# Deterministic, so seeding the same temp HOME twice rewrites one path instead
+# of adding a row per run. A uuid5 is shaped like the refs claude-code writes.
+IMPORTED_SESSION_ID = str(uuid.uuid5(uuid.NAMESPACE_URL, "kin:journeys-seed:imported-session"))
+IMPORTED_CWD_NAME = "seed-imported-workspace"
+# The first user text is the catalog's title fallback and the assistant reply
+# is the one visible turn the imported-session sheet can draw, so the fixture
+# is a transcript rather than an empty file with a sessionId.
+IMPORTED_PROMPT = PREFIX + "summarise the imported transcript before the walk opens it."
+IMPORTED_REPLY = "The imported transcript has two turns, so the walk can open it."
+IMPORTED_AGENT = "claude-code"
 
 # A daemon answer that means "this daemon cannot produce that state", as
 # opposed to "the caller is broken".
@@ -708,6 +739,206 @@ def seed_routines(api: Api, report: Report) -> None:
             if status not in SKIPPABLE:
                 raise SeedError(f"POST /api/routines: {reason}")
             report.skip(spec["slug"], reason)
+
+
+def _operator_home() -> str:
+    """The account's real home, not `$HOME`.
+
+    The walk this fixture serves boots its daemon with HOME=$(mktemp -d) and
+    passes that same directory as KIN_SEED_CLAUDE_HOME, so expanduser("~")
+    IS the throwaway home there; comparing against it would refuse the one
+    configuration that is safe. The password database answers for the account
+    itself, whatever the environment says.
+    """
+    try:
+        import pwd
+    except ImportError:  # Windows has no password database
+        return os.path.expanduser("~")
+    try:
+        return pwd.getpwuid(os.getuid()).pw_dir
+    except KeyError:
+        return os.path.expanduser("~")
+
+
+def _imported_home(report: Report) -> str | None:
+    """The temp home to write into, or None with a skip recorded.
+
+    The daemon's claude-code catalog is rooted at <process HOME>/.claude/projects,
+    so the walk boots it with a temp HOME and hands the same directory here.
+    Anything else is refused: this fixture exists so the walk can see an
+    imported row, not so a mistaken environment writes a fabricated session
+    into the operator's own catalog.
+    """
+    raw = os.environ.get(IMPORTED_HOME_ENV, "").strip()
+    if not raw:
+        report.skip(
+            "imported",
+            f"{IMPORTED_HOME_ENV} is not set; boot the daemon with a temp HOME and pass the same directory here",
+        )
+        return None
+    home = os.path.realpath(os.path.expanduser(raw))
+    operator = os.path.realpath(os.path.expanduser(_operator_home()))
+    if home == operator:
+        report.skip(
+            "imported",
+            f"{IMPORTED_HOME_ENV} is the operator home; refusing to write a fabricated session into its .claude",
+        )
+        return None
+    temp_root = os.path.realpath(tempfile.gettempdir())
+    try:
+        inside = os.path.commonpath([home, temp_root]) == temp_root
+    except ValueError:
+        inside = False
+    if not inside:
+        report.skip(
+            "imported",
+            f"{IMPORTED_HOME_ENV} is not under the temp directory {temp_root}; refusing to write outside it",
+        )
+        return None
+    return home
+
+
+def _write_imported_transcript(home: str) -> tuple[str, bool]:
+    """Write the one claude-code transcript under home; return (path, changed).
+
+    The shape is the catalog's, not a plausible-looking transcript: every
+    record carries the `sessionId` and `cwd` the scan reads, the first user
+    text is the title fallback, and the assistant block is the turn the
+    imported-session sheet draws. A second run writes the same bytes to the
+    same path, so the phone list keeps one imported row per walk.
+    """
+    cwd = os.path.join(home, IMPORTED_CWD_NAME)
+    slug = cwd.replace(os.sep, "-")
+    directory = os.path.join(home, ".claude", "projects", slug)
+    path = os.path.join(directory, IMPORTED_SESSION_ID + ".jsonl")
+    base = {
+        "sessionId": IMPORTED_SESSION_ID,
+        "cwd": cwd,
+        "timestamp": "2026-11-29T00:00:00.000Z",
+    }
+    records = [
+        {
+            **base,
+            "type": "user",
+            "uuid": IMPORTED_SESSION_ID + "-user",
+            "customTitle": IMPORTED_TITLE,
+            "message": {"role": "user", "content": IMPORTED_PROMPT},
+        },
+        {
+            **base,
+            "type": "assistant",
+            "uuid": IMPORTED_SESSION_ID + "-assistant",
+            "message": {
+                "role": "assistant",
+                "content": [{"type": "text", "text": IMPORTED_REPLY}],
+            },
+        },
+    ]
+    payload = "".join(
+        json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n" for record in records
+    )
+    try:
+        with open(path, encoding="utf-8") as fh:
+            changed = fh.read() != payload
+    except OSError:
+        changed = True
+    if changed:
+        os.makedirs(directory, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+    os.makedirs(cwd, exist_ok=True)
+    return path, changed
+
+
+def _imported_rows(api: Api) -> list[dict] | None:
+    """Rows for this fixture's ref, or None when the list cannot be read."""
+    try:
+        rows = _list(api, f"/api/agent-sessions?agent={IMPORTED_AGENT}&limit=500", "")
+    except AuthError:
+        raise
+    except SeedError:
+        return None
+    return [row for row in rows if str(row.get("external_ref") or "") == IMPORTED_SESSION_ID]
+
+
+def seed_imported(api: Api, report: Report) -> tuple[str, str] | None:
+    """Make the phone list's 「导入的会话（N）」 group walkable.
+
+    The daemon finds imported sessions by scanning its own
+    <process HOME>/.claude/projects, so this writes one transcript there and
+    asks POST /api/agent-sessions/import to land it. The row is then read back
+    from /api/agent-sessions: the import's own count is not evidence that a
+    row exists, and only a row really in the list puts the group on screen.
+
+    Returns (session id, title) once that row is confirmed, else None after a
+    skip. A walk without KIN_SEED_CLAUDE_HOME keeps the real home and is
+    skipped before anything is written.
+    """
+    home = _imported_home(report)
+    if home is None:
+        return None
+    if report.dry_run:
+        report.plan("imported", IMPORTED_TITLE)
+        return None
+    try:
+        path, changed = _write_imported_transcript(home)
+    except OSError as exc:
+        report.skip("imported", f"cannot write the transcript under {IMPORTED_HOME_ENV}: {exc}")
+        return None
+    if changed:
+        report.create("transcript", IMPORTED_TITLE, path)
+    else:
+        report.existing("transcript", IMPORTED_TITLE, path)
+    # Whether the row was already there only decides create vs existing in the
+    # report; the import below is an upsert either way.
+    before = _imported_rows(api)
+    if before is None:
+        report.skip("imported", "cannot read /api/agent-sessions before the import")
+        return None
+    status, body = api.call(
+        "POST",
+        "/api/agent-sessions/import",
+        {"device_id": "self", "agents": [IMPORTED_AGENT]},
+    )
+    if status in (401, 403):
+        raise AuthError(
+            f"POST /api/agent-sessions/import refused: {_reason(status, body)}; check KIN_TOKEN"
+        )
+    if status != 200:
+        reason = _reason(status, body)
+        if status not in SKIPPABLE:
+            raise SeedError(f"POST /api/agent-sessions/import: {reason}")
+        report.skip("imported", reason)
+        return None
+    if isinstance(body, dict):
+        errors = body.get("errors")
+        if isinstance(errors, dict) and errors.get(IMPORTED_AGENT):
+            report.skip(
+                "imported",
+                f"the daemon could not read {IMPORTED_AGENT} sessions: {errors[IMPORTED_AGENT]}",
+            )
+            return None
+    after = _imported_rows(api)
+    if after is None:
+        report.skip("imported", "cannot read /api/agent-sessions after the import")
+        return None
+    row = after[0] if after else None
+    if row is None:
+        report.skip("imported", f"the import landed no row with ref {IMPORTED_SESSION_ID}")
+        return None
+    ident = str(row.get("id") or "")
+    title = str(row.get("title") or "")
+    if not ident:
+        report.skip("imported", f"the row with ref {IMPORTED_SESSION_ID} has no id")
+        return None
+    if not title.startswith(PREFIX):
+        report.skip("imported", f"the imported row {ident} is titled {title!r}, not {PREFIX!r}")
+        return None
+    (report.existing if any(str(r.get("id") or "") == ident for r in before) else report.create)(
+        "imported", title, ident
+    )
+    print(f"imported target session={ident} title={title}")
+    return ident, title
 
 
 def _task_timeout() -> float:
@@ -1163,6 +1394,7 @@ def main(argv: list[str] | None = None) -> int:
         one_pagers = seed_focus(api, report, projects)
         seed_routines(api, report)
         targets = seed_conversations(api, report, projects)
+        seed_imported(api, report)
     except SeedError as exc:
         print(f"journeys seed: {exc}", file=sys.stderr)
         return 1
