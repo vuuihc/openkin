@@ -21,6 +21,20 @@
     "new": "            self.assertEqual(parts[:2], [\".claude\", \"sessions\"])"
   },
   {
+    "label": "the missing KIN_SEED_CLAUDE_HOME guard falls through to the temp-dir check and writes a transcript",
+    "file": "scripts/journeys_seed.py",
+    "test": "python3 -B scripts/journeys-seed-imported.test.py ImportedSessionFixtureTest.test_imported_fixture_skips_without_the_home_env",
+    "old": "    if not raw:\n",
+    "new": "    if False:  # mutant: the missing-env guard is gone\n"
+  },
+  {
+    "label": "a new gate-run script is missing from the carry deny-list, so main moving it carries a stale gate",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_regates_every_script_the_gate_runs bash rsi/runtime/tests/test-gate-carry.sh",
+    "old": "    \"scripts/journeys-seed-imported.test.py\",\n",
+    "new": ""
+  },
+  {
     "label": "the seed suite goes back to calling the imported group unproducible",
     "file": "scripts/journeys_seed_test.py",
     "test": "python3 -B scripts/journeys_seed_test.py SeedTest.test_reports_only_the_unproduced_states",

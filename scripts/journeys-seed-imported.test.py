@@ -194,18 +194,25 @@ class ImportedSessionFixtureTest(unittest.TestCase):
     def test_imported_fixture_skips_without_the_home_env(self):
         with tempfile.TemporaryDirectory() as home:
             previous = os.environ.get("HOME")
+            # Run from inside the fixture's own temp dir: with the missing-env
+            # guard deleted, expanduser("") resolves to the cwd, and only a cwd
+            # under the temp root gets past the separate temp-directory guard to
+            # write a transcript (and report a target) where this test can see it.
+            cwd = os.getcwd()
             os.environ["HOME"] = home
+            os.chdir(home)
             try:
                 with imported_home(unset=True):
                     api = FakeApi(imported=imported_row())
                     out, target = run_seed(api)
             finally:
+                os.chdir(cwd)
                 if previous is None:
                     os.environ.pop("HOME", None)
                 else:
                     os.environ["HOME"] = previous
             self.assertIsNone(target)
-            self.assertIn(f"skip imported: {ENV}", out)
+            self.assertIn(f"{ENV} is not set", out)
             self.assertEqual(api.calls, [])
             # Nothing may be written even under the HOME the daemon would use.
             self.assertEqual(os.listdir(home), [])
