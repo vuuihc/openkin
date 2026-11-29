@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="760" viewBox="0 0 1100 760">
+<rect width="1100" height="760" fill="#111315"/>
+<style>text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;fill:#e7e9eb}.muted{fill:#969da4}.small{font-size:12px}.label{font-size:14px}.title{font-size:16px;font-weight:600}.button{fill:#20252a;stroke:#3b4249}</style>
+<text x="18" y="25" class="small muted">KIN-RESULT-004 · 03 / Mac 双栏</text>
+<rect y="40" width="1100" height="56" fill="#181b1e"/><text x="22" y="74" class="title">工作区文件</text><text x="160" y="73" class="small muted">对话 / 当前 source</text><rect x="970" y="46" width="110" height="44" rx="9" class="button"/><text x="1025" y="72" text-anchor="middle" class="label">关闭 ×</text>
+<rect y="96" width="282" height="640" fill="#141719"/><text x="18" y="126" class="small muted">FILES · 当前 source</text>
+<rect x="12" y="142" width="258" height="34" rx="7" class="button"/><text x="24" y="164" class="small muted">搜索文件…</text>
+<text x="25" y="207" class="label">▾ 生成</text><rect x="16" y="220" width="250" height="44" rx="7" fill="#293543"/><text x="30" y="240" class="label" fill="#b4d0ff">▶ demo-clip.mp4</text><text x="30" y="257" class="small muted">2.8 MB · 视频</text><text x="30" y="292" class="label muted">♪ voice-note.m4a</text><text x="30" y="317" class="small muted">480 KB · 音频</text><text x="30" y="352" class="label muted">transcript.md</text><text x="30" y="377" class="label muted">notes.txt</text><text x="25" y="417" class="label">▾ 设计</text><text x="43" y="449" class="label muted">preview.html</text><text x="43" y="481" class="label muted">layout.csv</text>
+<rect x="18" y="663" width="246" height="48" rx="9" fill="#20252a"/><text x="30" y="683" class="small muted">播放不写 URL、不加历史</text><text x="30" y="703" class="small">选中文件仍进 source 深链</text>
+<rect x="282" y="96" width="818" height="640" fill="#191c1f"/><text x="304" y="127" class="title">demo-clip.mp4</text><text x="1076" y="126" text-anchor="end" class="small muted">2.8 MB · 视频</text><text x="304" y="149" class="small muted">原生播放器 · 打开时不自动播放</text>
+<rect x="304" y="166" width="774" height="400" rx="12" fill="#0a0c0e" stroke="#30353a"/>
+<circle cx="691" cy="346" r="34" fill="#20252a" stroke="#3b4249"/><path d="M684 332l20 14-20 14z" fill="#e7e9eb"/><text x="691" y="408" text-anchor="middle" class="small muted">已暂停 · 0:00 / 0:12</text>
+<rect x="304" y="576" width="774" height="48" rx="9" fill="#181b1e" stroke="#30353a"/><path d="M326 594l14 6-14 6z" fill="#e7e9eb"/><rect x="352" y="597" width="560" height="4" rx="2" fill="#3b4249"/><rect x="352" y="597" width="8" height="4" rx="2" fill="#9fc2ff"/><text x="922" y="604" class="small muted">0:00</text><rect x="1036" y="592" width="24" height="16" rx="3" fill="none" stroke="#c8cdd2" stroke-width="1.4"/>
+<rect x="304" y="640" width="118" height="44" rx="9" class="button"/><text x="363" y="667" text-anchor="middle" class="label">下载 ↓</text><rect x="434" y="640" width="166" height="44" rx="9" class="button"/><text x="517" y="667" text-anchor="middle" class="label">在系统中打开…</text>
+<text x="304" y="712" class="small muted">预览上限 4 MB：超过时只给下载，live 下载仍可流式成功</text>
+<text x="304" y="730" class="small muted">关闭面板、切对话、切文件都会暂停并释放 object URL</text>
+<rect y="736" width="1100" height="24" fill="#181b1e"/><text x="18" y="752" class="small muted">双栏不变 · 只新增媒体播放面与回退 · 不新增后端路由</text>
+</svg>

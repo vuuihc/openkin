@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="kin-review-format" content="figma-flow-v1">
+<meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231f6feb'/%3E%3Cpath d='M16 7a5 5 0 0 0-5 5v3l-2 3h14l-2-3v-3a5 5 0 0 0-5-5zm0 18a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 16 25z' fill='white'/%3E%3C/svg%3E">
+<title>KIN-RESULT-004 · Figma 审阅</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --ink: #1a1a1a;
+    --muted: #666a73;
+    --line: #dedee3;
+    --bg: #f1f1f4;
+    --page: #fbfbfd;
+    --card: #ffffff;
+    --accent: #1f6feb;
+    --accent-soft: #eef3ff;
+    --warn: #b42318;
+    --warn-soft: #fff1f0;
+    --ok: #137a3f;
+    --ok-soft: #eef8f1;
+    --gutter: clamp(16px, 5vw, 24px);
+    --radius: 16px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ink: #f5f5f7;
+      --muted: #a1a1aa;
+      --line: #35353a;
+      --bg: #0b0b0d;
+      --page: #141416;
+      --card: #1d1d20;
+      --accent: #6ea8fe;
+      --accent-soft: #17243a;
+      --warn: #ff8a80;
+      --warn-soft: #2a1717;
+      --ok: #6dd58c;
+      --ok-soft: #13251b;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.65 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); }
+  code { padding: 1px 5px; border-radius: 5px; background: var(--bg); font-size: .9em; overflow-wrap: anywhere; }
+  .page { max-width: 860px; min-height: 100vh; margin: 0 auto; padding: 0 var(--gutter) calc(48px + env(safe-area-inset-bottom)); background: var(--page); }
+  header { padding: 30px 0 12px; }
+  .eyebrow { color: var(--muted); font-size: 12.5px; letter-spacing: .02em; }
+  h1 { margin: 6px 0 8px; font-size: 26px; line-height: 1.28; letter-spacing: -.02em; }
+  h1 small { display: block; margin-top: 2px; font-size: 18px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+  .meta { margin: 2px 0; color: var(--muted); font-size: 13px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
+  .pill { display: inline-flex; align-items: center; height: 25px; padding: 0 10px; border-radius: 999px; font-size: 12px; white-space: nowrap; }
+  .pill.here { color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent); }
+  .pill.plain { color: var(--muted); background: var(--card); border: 1px solid var(--line); }
+  .pill.ok { color: var(--ok); background: var(--ok-soft); }
+  .pill.draft { color: var(--muted); background: var(--bg); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
+  .summary { margin-top: 12px; border-left: 4px solid var(--accent); }
+  .summary p { margin: 0; font-size: 15.5px; }
+  .howto { margin-top: 12px; background: var(--accent-soft); border-color: transparent; }
+  .howto h2 { margin: 0 0 6px; font-size: 17px; }
+  .howto ol { margin: 6px 0 8px; padding-left: 20px; font-size: 14.5px; }
+  .howto li { margin: 5px 0; }
+  .note { color: var(--muted); font-size: 13.5px; }
+  .howto .note { margin: 4px 0 0; }
+  .toc {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; gap: 8px;
+    margin: 0 calc(-1 * var(--gutter));
+    padding: 8px var(--gutter);
+    overflow-x: auto;
+    background: var(--page);
+    border-bottom: 1px solid var(--line);
+    scrollbar-width: none;
+  }
+  .toc::-webkit-scrollbar { display: none; }
+  .toc a {
+    flex: none; display: inline-flex; align-items: center;
+    min-height: 44px; padding: 0 14px;
+    border: 1px solid var(--line); border-radius: 999px;
+    background: var(--card); color: var(--ink);
+    font-size: 13px; text-decoration: none; white-space: nowrap;
+  }
+  .toc a.primary { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  section { padding-top: 30px; scroll-margin-top: 72px; }
+  h2 { margin: 0 0 10px; font-size: 20px; line-height: 1.35; letter-spacing: -.01em; }
+  h3 { margin: 0 0 6px; font-size: 16px; line-height: 1.4; }
+  h4 { margin: 16px 0 8px; font-size: 15px; line-height: 1.4; }
+  p { margin: 8px 0; }
+  ul, ol { margin: 8px 0; padding-left: 20px; }
+  li { margin: 6px 0; }
+  .lead { font-size: 15px; }
+  .bullets { font-size: 14.5px; }
+  .mece { margin-top: 10px; padding: 2px 14px; }
+  .mece-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); font-size: 14.5px; }
+  .mece-row:last-child { border-bottom: 0; }
+  .mece-row .name { min-width: 0; }
+  .mece-row .who { margin-top: 2px; color: var(--muted); font-size: 12.5px; }
+  .mece-row.here { margin: 2px -8px; padding: 11px 8px; border-bottom: 0; border-radius: 10px; background: var(--accent-soft); }
+  .mece-row.here strong { color: var(--accent); }
+  .two { display: grid; gap: 10px; }
+  .two .card { border-left-width: 4px; }
+  .two .card h3 { font-size: 15px; }
+  .two .card ul { margin: 6px 0 0; padding-left: 18px; font-size: 14px; }
+  .now { border-left-color: var(--warn) !important; background: var(--warn-soft); }
+  .after { border-left-color: var(--ok) !important; background: var(--ok-soft); }
+  .screen-index { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 16px; }
+  .screen-index a {
+    display: inline-flex; align-items: center; min-height: 44px;
+    padding: 0 12px; border: 1px solid var(--line); border-radius: 999px;
+    background: var(--card); color: var(--ink); font-size: 13px; text-decoration: none;
+  }
+  .screen { margin: 16px 0; padding: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 18px; }
+  .screen-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+  .screen-head h3 { margin: 2px 0 0; }
+  .frame { margin: 0; }
+  .frame-scroll {
+    overflow-x: auto; overflow-y: hidden;
+    border: 1px solid var(--line); border-radius: 12px;
+    background: #fff;
+    scrollbar-width: thin;
+    -webkit-overflow-scrolling: touch;
+  }
+  .frame-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .frame img { display: block; height: auto; max-width: none; }
+  .fig-phone .frame-scroll { max-width: 390px; margin: 0 auto; }
+  .fig-phone img { width: 100%; }
+  .fig-wide img { width: 1100px; }
+  .fig-board img { width: 1600px; }
+  .frame figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+  .frame figcaption a { display: inline-flex; align-items: center; min-height: 44px; }
+  .flow { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .flow li {
+    display: grid; grid-template-columns: 6.5em minmax(0, 1fr); gap: 10px;
+    padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px;
+    background: var(--bg); font-size: 14.5px;
+  }
+  .flow b { color: var(--accent); font-weight: 600; }
+  .flow span { min-width: 0; overflow-wrap: anywhere; }
+  .state-list { display: grid; gap: 8px; margin-top: 10px; }
+  .state { padding: 11px 13px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; font-size: 14px; }
+  .state b { display: block; margin-bottom: 2px; font-size: 14.5px; }
+  .state span { color: var(--muted); }
+  .decision { margin: 12px 0; padding: 14px; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 14px; }
+  .decision h3 { font-size: 16px; }
+  .decision p { font-size: 14.5px; }
+  .decision .rec { margin: 6px 0; }
+  .decision .rec strong { color: var(--accent); }
+  .decision .tradeoff { color: var(--muted); font-size: 13.5px; }
+  .decision.settled { border-left-color: var(--ok); }
+  .decision.settled .rec strong { color: var(--ok); }
+  .reply { margin-top: 10px; }
+  .reply pre { margin: 8px 0 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); font: 13.5px/1.9 -apple-system, BlinkMacSystemFont, "SF Mono", Menlo, monospace; white-space: pre-wrap; }
+  .sign { border-left: 4px solid var(--ok); }
+  .sign p { margin: 6px 0; }
+  footer { margin-top: 34px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+  footer p { margin: 4px 0; }
+  a:focus-visible, .screen-index a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+  @media (min-width: 600px) {
+    body { padding: 26px 0; }
+    .page { min-height: auto; border-radius: 28px; box-shadow: 0 20px 60px rgba(0,0,0,.12); }
+    .toc { border-radius: 0; }
+    .two { grid-template-columns: 1fr 1fr; }
+  }
+  @media (max-width: 380px) {
+    .flow li { grid-template-columns: 1fr; gap: 4px; }
+  }
+</style>
+</head>
+<body>
+<main class="page">
+
+  <header>
+    <div class="eyebrow">Figma 审阅版 · 约 6 分钟 · 3 个决定</div>
+    <h1>KIN-RESULT-004 · 在工作区里播放生成的音频与视频</h1>
+    <p class="meta">draft · 面：Mac / 手机 · 对照 <code>KIN-RESULT-004.md</code></p>
+    <p class="meta">2026-11-29 · 4 张帧 · 9 类状态 · 只写合同，不动产品代码</p>
+    <div class="tags">
+      <span class="pill here">待签字</span>
+      <span class="pill plain">旅程 J4 · 资料</span>
+      <span class="pill plain">Mac + 手机</span>
+      <span class="pill draft">draft</span>
+    </div>
+  </header>
+
+  <section class="card summary" aria-label="一句话">
+    <p><strong>一句话：</strong>当 agent 在工作区里生成了录音、配乐或短片，我想在文件面板里直接播放确认，以便不用先下载再换播放器；放不了时也要立刻知道原因和还能做什么。</p>
+  </section>
+
+  <section class="card howto" aria-labelledby="how-title">
+    <h2 id="how-title">怎么审</h2>
+    <ol>
+      <li><strong>先看切法</strong>：这是「看结果」里文件预览的一种新分流，不是新页面；PDF 和长视频的能力边界在 D1、D3。</li>
+      <li><strong>再看每一屏</strong>：先看帧，再读帧下面六段用户流程；重点看放不了时给的是不是真出路。</li>
+      <li><strong>最后回决定</strong>：D2–D4 要你拍板；D1 已定，不用回。都同意就回「全部同意」。</li>
+    </ol>
+    <p class="note">帧只用线框和示例文件名，没有真实截图、主机名或工作区路径。宽帧在卡片内左右滑动，页面本身不横滚。</p>
+  </section>
+
+  <nav class="toc" aria-label="页内导航">
+    <a href="#mece" class="primary">切法</a>
+    <a href="#before-after">现在→之后</a>
+    <a href="#screens" class="primary">界面</a>
+    <a href="#states">状态</a>
+    <a href="#decisions" class="primary">决定</a>
+    <a href="#reply">回复模板</a>
+  </nav>
+
+  <section id="mece">
+    <h2>MECE：这条故事切在哪</h2>
+    <p class="note">六条意图里它属于「看结果」。同一格里，RESULT-001 看改动，RESULT-002 读文件并返回，RESULT-003 评论改动；这条只增加「媒体能播就播、不能播就说清楚」的一小块，不新开面。</p>
+    <div class="card mece">
+      <div class="mece-row">
+        <div class="name">接着问一段对话<div class="who">KIN-CONTINUE-001 · J1/J2</div></div>
+        <span class="pill draft">不是这条</span>
+      </div>
+      <div class="mece-row">
+        <div class="name">新建一段对话<div class="who">KIN-START-001 · J3</div></div>
+        <span class="pill draft">不是这条</span>
+      </div>
+      <div class="mece-row here">
+        <div class="name"><strong>看结果 · 在文件面板里播放媒体</strong><div class="who">KIN-RESULT-004 · 这条</div></div>
+        <span class="pill here">本页</span>
+      </div>
+      <div class="mece-row">
+        <div class="name">管理对话<div class="who">KIN-MANAGE-001 · J5</div></div>
+        <span class="pill draft">不是这条</span>
+      </div>
+      <div class="mece-row">
+        <div class="name">设置与环境<div class="who">KIN-SETTINGS-001/002 · J6</div></div>
+        <span class="pill draft">不是这条</span>
+      </div>
+      <div class="mece-row">
+        <div class="name">离开时被叫回来<div class="who">KIN-NOTIFY-001 · J7</div></div>
+        <span class="pill draft">不是这条</span>
+      </div>
+    </div>
+    <ul class="bullets">
+      <li><strong>和 RESULT-002 的边界：</strong>RESULT-002 已交付文件导航、返回、深链、HTML/文本/图片/表格预览和安全模型；它的「不做」里没有媒体播放，sign 后的范围也不含字节解码。这里只加一种 <code>previewKind</code> 与它的失败合同，导航与安全继承，不重写。</li>
+      <li><strong>和 RESULT-001 / 003 的边界：</strong>001 是 diff 与分享，003 是行级评论；它们都不读媒体字节，也不新增播放器。</li>
+      <li><strong>设备只是差异：</strong>这条覆盖 Mac、手机与 820×1180 粗指针平板；白名单、4 MB 上限、15 秒读取期限、状态句与「不自动播放」在各面相同，差异只写在布局、粗指针命中区与「在系统中打开」上。</li>
+      <li><strong>不在这一条：</strong>PDF → D3 建议留给后续故事；Office/压缩包/可执行 → 继续走 RESULT-001 的二进制下载；图片、HTML、文本、表格 → RESULT-002；转码、剪辑、字幕、倍速、播放列表 → 没有故事，明确不做；Range/流式后端 → D1 已定不做。</li>
+      <li><strong>大小：</strong>3 个界面 + 1 张状态板；一次交付；Mac 双栏、手机三态与 820 粗指针平板都成立，装得下测试与三档截图（390 / 820 / 1100）。</li>
+    </ul>
+  </section>
+
+  <section id="before-after">
+    <h2>现在 → 之后</h2>
+    <div class="two">
+      <div class="card now">
+        <h3>现在</h3>
+        <ul>
+          <li>mp3、m4a、mp4、mov、webm、wav、ogg、flac 都判成「二进制」。</li>
+          <li>面板只有「下载」和「在系统中打开」，想确认内容必须先离开页面。</li>
+          <li>文案只说「二进制文件，无法预览」，不区分「太大」「浏览器放不了」「读不到」。</li>
+        </ul>
+      </div>
+      <div class="card after">
+        <h3>之后</h3>
+        <ul>
+          <li>打开媒体文件，字节读完就在面板里出现原生播放器，停在 0:00 不自动播。</li>
+          <li>超过 4 MB、空文件、解码失败、本机读取失败、远程工作区各有自己的句子和真出路。</li>
+          <li>返回、URL 恢复、焦点与「不后台出声」沿用文件面板已有合同。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="screens">
+    <h2>界面与用户流程</h2>
+    <p class="note">每一屏先看 Figma 帧，再读下面六段用户流程。宽帧在卡片内左右滑动，点「打开原图」可以全尺寸看。</p>
+    <p class="note">平板 820×1180 粗指针：文件面板是全宽覆盖层，容器 ≥640px 时左右双栏；本面板自己的返回、下载、在系统中打开按粗指针量 ≥44×44，宽于 768px 也不用 <code>max-width</code> 兜底。</p>
+
+    <div class="screen-index" aria-label="界面索引">
+      <a href="#screen-1">01 · 手机 · 视频</a>
+      <a href="#screen-2">02 · 手机 · 音频</a>
+      <a href="#screen-3">03 · Mac · 双栏</a>
+      <a href="#states">04 · 状态板</a>
+    </div>
+
+    <article class="screen" id="screen-1">
+      <div class="screen-head">
+        <div>
+          <div class="eyebrow">01 · 手机 · 390×844</div>
+          <h3>文件详情里的视频</h3>
+        </div>
+        <span class="pill plain">Figma 帧</span>
+      </div>
+      <figure class="frame fig-phone">
+        <div class="frame-scroll" role="region" aria-label="手机视频播放面的 Figma 帧" tabindex="0">
+          <img src="KIN-RESULT-004.figma/frames/01-phone-video.svg" width="390" height="844" alt="手机文件详情：顶部返回文件与对话，文件头显示文件名、大小、下载，中间是暂停在 0:00 的原生视频控件，下方说明不自动播放与超限回退" loading="lazy">
+        </div>
+        <figcaption>
+          <span>390×844 · 手机帧</span>
+          <a href="KIN-RESULT-004.figma/frames/01-phone-video.svg">打开原图</a>
+        </figcaption>
+      </figure>
+      <h4>用户流程</h4>
+      <ol class="flow">
+        <li><b>起点</b><span>手机对话 → 文件面板的文件列表，当前 source；列表里有一个 agent 生成的视频文件（示例名 demo-clip.mp4）。</span></li>
+        <li><b>动作</b><span>点这一行。不点播放，也不先下载。</span></li>
+        <li><b>立刻看到</b><span>详情打开：头部是文件名、2.8 MB、「文件」「对话」两个返回；正文先「正在读取…」，读完后原生播放器停在 0:00 / 0:12，暂停。</span></li>
+        <li><b>慢 / 空 / 失败 / 断线</b><span>慢：保留「正在读取…」，返回和下载都可点，不等读取；读取有 15 秒期限，超时说「读取超时，工作区没有响应」并给重试和下载。0 字节：说「这个文件是空的（0 字节），没有可播放的内容」并给下载。超过 4 MB：说超过预览上限，给下载。解码失败：说「这个浏览器无法播放 .webm（或这种编码）」，给下载，不给重试。本机读取失败：给原因、「重试」和下载。工作区在另一台机器：预览和下载都被守护进程拒绝（501），只说「文件在另一台机器的工作区，本版不能在页面里预览或下载」并给返回，不给重试或下载。断线时已读入的字节仍可继续播放。</span></li>
+        <li><b>键盘与焦点</b><span>到达后焦点在「文件」返回上（延续 RESULT-002）；Tab 依次到播放器原生控件、下载；Esc（外接键盘）回列表并停在原行。</span></li>
+        <li><b>离开再回来</b><span>切文件、关面板、切对话都会暂停并释放；刷新按 URL 回到同一文件，仍暂停在 0:00；播放位置不恢复。</span></li>
+      </ol>
+    </article>
+
+    <article class="screen" id="screen-2">
+      <div class="screen-head">
+        <div>
+          <div class="eyebrow">02 · 手机 · 390×844</div>
+          <h3>文件详情里的音频</h3>
+        </div>
+        <span class="pill plain">Figma 帧</span>
+      </div>
+      <figure class="frame fig-phone">
+        <div class="frame-scroll" role="region" aria-label="手机音频播放面的 Figma 帧" tabindex="0">
+          <img src="KIN-RESULT-004.figma/frames/02-phone-audio.svg" width="390" height="844" alt="手机文件详情：音频文件头、音符占位、一条原生音频控件暂停在 0:00、下载，以及本版不承诺封面波形倍速的说明" loading="lazy">
+        </div>
+        <figcaption>
+          <span>390×844 · 手机帧</span>
+          <a href="KIN-RESULT-004.figma/frames/02-phone-audio.svg">打开原图</a>
+        </figcaption>
+      </figure>
+      <h4>用户流程</h4>
+      <ol class="flow">
+        <li><b>起点</b><span>同一文件列表，选一个音频文件（示例名 voice-note.m4a）；还可能是 mp3、m4a、wav、ogg、flac。</span></li>
+        <li><b>动作</b><span>点开，或用键盘在列表里 Enter。</span></li>
+        <li><b>立刻看到</b><span>头部文件名与大小；正文是文件名、能读到才显示的时长，以及一条原生音频控件，暂停在 0:00。</span></li>
+        <li><b>慢 / 空 / 失败 / 断线</b><span>与视频同一组状态句；读不到时长就只显示名称和大小，不猜；0 字节时不画一个 0:00 的空控件；下载失败在按钮下说明，不假装已保存。</span></li>
+        <li><b>键盘与焦点</b><span>焦点先到「文件」返回，再到播放器控件与下载；播放器聚焦时 Space / 方向键归播放器，输入框聚焦时 Kin 全局快捷键不抢。</span></li>
+        <li><b>离开再回来</b><span>切走立即暂停并释放，不后台出声；回来从 0:00 开始，不恢复播放位置或音量。</span></li>
+      </ol>
+    </article>
+
+    <article class="screen" id="screen-3">
+      <div class="screen-head">
+        <div>
+          <div class="eyebrow">03 · Mac · 1100×760</div>
+          <h3>Mac 双栏里的媒体</h3>
+        </div>
+        <span class="pill plain">Figma 帧</span>
+      </div>
+      <figure class="frame fig-wide">
+        <div class="frame-scroll" role="region" aria-label="Mac 文件面板双栏播放媒体的 Figma 帧" tabindex="0" data-start="330">
+          <img src="KIN-RESULT-004.figma/frames/03-mac-media.svg" width="1100" height="760" alt="Mac 文件面板：左栏文件树选中视频文件，右栏是文件名、大小、暂停在 0:00 的原生视频控件，以及下载和在系统中打开" loading="lazy">
+        </div>
+        <figcaption>
+          <span>1100×760 · Mac 帧 · 主区优先，左右滑动看完整</span>
+          <a href="KIN-RESULT-004.figma/frames/03-mac-media.svg">打开原图</a>
+        </figcaption>
+      </figure>
+      <h4>用户流程</h4>
+      <ol class="flow">
+        <li><b>起点</b><span>Mac 对话右侧的「文件」面板，左栏是当前 source 的目录树，选中一个媒体文件。</span></li>
+        <li><b>动作</b><span>点文件，或 Tab / ↑↓ 到行后 Enter。</span></li>
+        <li><b>立刻看到</b><span>右栏头部显示文件名、大小与类型，播放器在栏内按比例显示；原生控件含全屏；下载与「在系统中打开」并排。</span></li>
+        <li><b>慢 / 空 / 失败 / 断线</b><span>同一组状态句；本机读取失败给原因与重试；远程工作区的媒体预览和下载都被 501 拒绝，只说明并保留返回，不给假重试或假下载。base/final 快照超过 4 MB 时下载仍受上限，失败在按钮下说明。live 文件的下载可流式绕过预览上限。</span></li>
+        <li><b>键盘与焦点</b><span>焦点从文件行进右栏的播放器控件、下载、在系统中打开；Esc 回列表并回到原行；关闭面板回打开它的按钮。</span></li>
+        <li><b>离开再回来</b><span>切文件会暂停并释放；关面板回对话；刷新按 source 地址恢复同一文件，仍暂停在 0:00。</span></li>
+      </ol>
+    </article>
+  </section>
+
+  <section id="states">
+    <h2>状态</h2>
+    <p class="note">状态板与下面的清单覆盖媒体打开后不能正常播放的八种回答。宽板在卡片内左右滑动；每张卡的句子就是交付时要写的用户可见文案。</p>
+    <article class="screen" id="state-board">
+      <div class="screen-head">
+        <div>
+          <div class="eyebrow">04 · 状态板 · 1600×820</div>
+          <h3>打不开时说什么，下一步是什么</h3>
+        </div>
+        <span class="pill plain">Figma 板</span>
+      </div>
+      <figure class="frame fig-board">
+        <div class="frame-scroll" role="region" aria-label="媒体预览状态板的 Figma 板" tabindex="0">
+          <img src="KIN-RESULT-004.figma/frames/04-states.svg" width="1600" height="820" alt="状态板：加载、空文件、超过 4 MB、浏览器放不了、本机读取失败、远程工作区不支持、断线与文件已删，每格有文件名、原因句和与该状态相符的动作（远程工作区只给返回）" loading="lazy" decoding="async">
+        </div>
+        <figcaption>
+          <span>1600×820 · 状态板 · 左右滑动或打开原图</span>
+          <a href="KIN-RESULT-004.figma/frames/04-states.svg">打开原图</a>
+        </figcaption>
+      </figure>
+      <h4>用户流程</h4>
+      <ol class="flow">
+        <li><b>起点</b><span>任意一面，打开一个不能正常播的媒体文件；文件名与大小已经在头部。</span></li>
+        <li><b>动作</b><span>不额外操作，或点该状态给出的动作：本机失败给「重试」「下载」，超限与解码失败给「下载」，远程工作区只给返回。</span></li>
+        <li><b>立刻看到</b><span>正文换成一句原因，加最多两个动作；返回「文件」「对话」仍在原位，不被浮层遮住。</span></li>
+        <li><b>慢 / 空 / 失败 / 断线</b><span>加载：4 MB 字节上限 + 15 秒读取期限，超时转「读取超时」，不是无限转圈。空：说 0 字节，不画空控件，不置灰假按钮。超 4 MB：说上限，给下载，不给重试。放不了：说格式/编码，给下载，不给重试。本机读取失败：原因 + 重试 + 下载。远程工作区：本版不支持预览和下载，只给返回，不给重试或下载。断线/已删：已读入的可继续播；回来重读失败时说文件不在工作区。</span></li>
+        <li><b>键盘与焦点</b><span>状态切换不把焦点丢回页首；该状态出现的重试、下载、在系统中打开都能 Tab 到（远程工作区只有返回）；错误用 alert，加载用 status，读屏不会连续打断。</span></li>
+        <li><b>离开再回来</b><span>失败不写成成功；回来重读同一文件；不可请求的路径不给假重试。</span></li>
+      </ol>
+    </article>
+    <div class="state-list">
+      <div class="state"><b>加载</b><span>「正在读取…」加文件大小；返回与关闭不等它；读完才出现播放器。</span></div>
+      <div class="state"><b>空</b><span>「这个文件是空的（0 字节），没有可播放的内容」；只给下载，不画 0:00 控件。</span></div>
+      <div class="state"><b>超过上限</b><span>「超过 4 MB 预览上限，没有在页面里播放」；下载（live 可流式）；没有重试。</span></div>
+      <div class="state"><b>格式不支持</b><span>「这个浏览器无法播放 .webm（或这种编码）」；下载 / 在系统中打开；没有重试。</span></div>
+      <div class="state"><b>本机读取失败</b><span>显示工作区给出的原因；重试重读同一文件；不可请求的路径不给重试。</span></div>
+      <div class="state"><b>远程工作区</b><span>本版不支持：预览和下载都被守护进程拒绝（501）；只给返回「文件」「对话」，不给重试或下载。</span></div>
+      <div class="state"><b>读取超时</b><span>「读取超时，工作区没有响应」；给重试和下载；期限是 15 秒，不是 4 MB 字节上限。</span></div>
+      <div class="state"><b>断线 / 文件已删</b><span>已读入的字节继续播；回来重读失败时说文件已不在工作区，下载失败在按钮下说明。</span></div>
+      <div class="state"><b>锁定 / 等待批准</b><span>不适用：这一面没有可提交的动作，播放不涉及批准或写入。</span></div>
+    </div>
+  </section>
+
+  <section id="decisions">
+    <h2>要你拍板的</h2>
+    <p class="note">D1 已经拍过板，写出来是为了让后来的人知道为什么。只回 D2–D4。</p>
+    <div class="decision settled">
+      <h3>D1 预览走现有字节读取，接受 4 MB 上限</h3>
+      <p class="rec"><strong>已定：</strong>不新增媒体/Range/流式接口，不扩大 4 MiB 预览上限；读得完就在页面里播，读不完就下载。</p>
+      <p class="tradeoff"><strong>代价：</strong>多数真实录屏超过 4 MB，首版仍只能下载；想边下边播必须另开故事审后端边界。换来一条故事能一次交付完，也没有把不可信媒体塞进守护进程的新路由。</p>
+    </div>
+    <div class="decision">
+      <h3>D2 八个扩展名都「尝试播放」，不承诺都能播</h3>
+      <p class="rec"><strong>推荐：</strong>mp4、mov、webm、mp3、m4a、wav、ogg、flac 进入播放分流，能不能解码由浏览器裁决；失败就说原因并给下载。</p>
+      <p class="tradeoff"><strong>代价：</strong>webm/ogg 在部分 iPhone 上会落到下载，同一文件在 Mac 能播、手机不能；换来不在前端写一张会过期的设备支持表。若选「只放 mp4/m4a/mp3/wav」，回退更少，但 Mac 上本来能播的 webm 也会被拒。</p>
+    </div>
+    <div class="decision">
+      <h3>D3 PDF 不在这条，保持下载</h3>
+      <p class="rec"><strong>推荐：</strong>PDF 继续走「二进制」下载；要内嵌阅读另写一条故事，先定安全渲染方案（系统查看器 or 自带渲染依赖）。</p>
+      <p class="tradeoff"><strong>代价：</strong>报告类 PDF 仍要先下载；换来不在这一条里同时处理 PDF 脚本/启动动作与 iOS/Chromium 不一致的内嵌行为。若坚持现在做，请指出接受哪种渲染依赖。</p>
+    </div>
+    <div class="decision">
+      <h3>D4 原生控件，不自动播放，不记播放位置</h3>
+      <p class="rec"><strong>推荐：</strong>播放/暂停/进度/音量/全屏都用浏览器原生控件；打开即暂停；切走即停；不持久化播放位置与音量。</p>
+      <p class="tradeoff"><strong>代价：</strong>外观随平台不同，没有倍速、字幕与波形；换来键盘、无障碍与播放器控件本身由平台负责。但本面板自己的返回、下载、在系统中打开仍要按粗指针在 820×1180 实测 ≥44×44，并由一条 mutant 钉住粗指针分支，不能指望原生控件顺带满足。</p>
+    </div>
+  </section>
+
+  <section id="reply">
+    <h2>回复模板</h2>
+    <div class="card reply">
+      <p class="note">长按下面这段复制，改掉不同意的；都同意就回「全部同意」。D1 已定，不用回。</p>
+      <pre>D2 同意
+D3 同意
+D4 同意</pre>
+    </div>
+  </section>
+
+  <section id="sign">
+    <h2>签字</h2>
+    <div class="card sign">
+      <p>你回「全部同意」或逐条同意后，我才把 <code>KIN-RESULT-004.md</code> 从 <code>draft</code> 改成 <code>approved</code>，再开始写测试和代码。</p>
+      <p class="note">这一轮只写合同和这张页：没有产品代码、没有 UI 改动、没有测试，控制台现在看起来和之前一样。帧或流程有实质变化会重新请你确认；设计源是 <code>KIN-RESULT-004.figma/</code> 里的 SVG 帧。</p>
+    </div>
+  </section>
+
+  <footer>
+    <p>设计源：<code>KIN-RESULT-004.figma/frames/</code>（4 张 SVG 帧）</p>
+    <p>审阅编排：<code>KIN-RESULT-004.review.html</code>（本页）</p>
+    <p>合同：<code>KIN-RESULT-004.md</code> · 状态 draft · 没有产品代码</p>
+    <p>Figma 审阅版 · figma-flow-v1</p>
+  </footer>
+
+</main>
+<script>
+  // 宽帧默认露出主区；仍可左右滑回侧栏。无脚本时从左侧开始，不影响阅读。
+  for (const el of document.querySelectorAll('.frame-scroll[data-start]')) {
+    el.scrollLeft = Number(el.dataset.start) || 0;
+  }
+</script>
+</body>
+</html>
