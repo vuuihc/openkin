@@ -19,5 +19,12 @@
     "test": "bash rsi/runtime/tests/test-fill-claim-check.sh",
     "old": "Codex Full reset and other external scarce assets are never automatic: renewable 5h/window pressure means wait, reschedule, downgrade, or switch models; expiry does not create demand; one use requires Ethan's explicit single-use approval plus fresh verification of balance, expiry, weekly/5h usage, and the unfinished benefit; record the approval and readings before use; the last remaining one is never automatic.",
     "new": ""
+  },
+  {
+    "label": "drop the mobile-parity no-idle rule, so formal slice completion can again masquerade as no dispatchable work",
+    "file": "rsi/runtime/prompts/fill.md",
+    "test": "bash rsi/runtime/tests/test-fill-claim-check.sh",
+    "old": "`Astryx 62/62`, `all acceptance files exist`, and `no ready slice` are never evidence enough.",
+    "new": ""
   }
 ]

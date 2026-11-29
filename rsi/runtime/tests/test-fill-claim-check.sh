@@ -189,4 +189,21 @@ if missing "$T/fill-no-reset-freeze.md" "reset-freeze-negative-fixture-is-refuse
 fi
 pass "reset-freeze-negative-fixture-is-refused"
 
+# --- 15. the mobile parity inventory is a standing work source -----------------------------
+# 2026-11-29: Ethan corrected the CEO for reporting no dispatchable work while the RN phone
+# main path was visibly below the old web/T3 bar. Formal slice completion and existing test
+# files must not be accepted as evidence that no work exists.
+PARITY_MARKERS=('## 2e. Mobile parity inventory outranks a formally empty queue' 'docs/plans/2026-11-29-mobile-parity-inventory.md' 'at most three parity rows' 'CEO does not self-certify' 'never evidence enough')
+if ! missing "$FILL" "fill-prompt-carries-mobile-parity-inventory" "${PARITY_MARKERS[@]}"; then
+  fail "fill-prompt-carries-mobile-parity-inventory"
+fi
+pass "fill-prompt-carries-mobile-parity-inventory"
+
+# --- 16. the check can go red: a fill.md copy without §2e is refused -------------------------
+awk '/^## 2e\./ {skip=1} /^## / && !/^## 2e\./ {skip=0} !skip' "$FILL" > "$T/fill-no-2e.md"
+if missing "$T/fill-no-2e.md" "mobile-parity-negative-fixture-is-refused" "${PARITY_MARKERS[@]}"; then
+  fail "mobile-parity-negative-fixture-is-refused: the copy without §2e still passed"
+fi
+pass "mobile-parity-negative-fixture-is-refused"
+
 echo "test-fill-claim-check: ALL-PASS"
