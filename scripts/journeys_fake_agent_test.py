@@ -535,5 +535,108 @@ class FakeAgentWorkspaceWriteTest(FakeAgentCase):
             self.assertIs(events[kinds.index("result")].get("is_error"), False, f"the turn did not succeed: {events!r}")
 
 
+class FakeAgentToolNoiseTest(FakeAgentCase):
+    """The committed fixture can re-shoot a turn with completed tool calls."""
+
+    def events(self, prompt: str = "Show the checks [seed] tools", cwd: str | None = None) -> list[dict]:
+        proc = self.start(prompt, cwd=cwd)
+        lines = self.collect(proc, 1.5)
+        self.assertEqual(proc.wait(timeout=0.5), 0)
+        return [json.loads(line) for line in lines]
+
+    @staticmethod
+    def blocks(events: list[dict], role: str, kind: str) -> list[dict]:
+        return [
+            block
+            for event in events
+            if event["type"] == role
+            for block in event.get("message", {}).get("content", [])
+            if block["type"] == kind
+        ]
+
+    def test_tool_prompt_streams_six_completed_bash_calls(self) -> None:
+        events = self.events()
+        calls = self.blocks(events, "assistant", "tool_use")
+        self.assertEqual(len(calls), 6)
+        self.assertEqual([call["name"] for call in calls], ["Bash"] * 6)
+        self.assertTrue(all(call["input"]["command"].strip() for call in calls))
+        results = self.blocks(events, "user", "tool_result")
+        self.assertEqual(len(results), 6)
+        for result in results:
+            self.assertIs(result["is_error"], False)
+            self.assertTrue(result["content"].strip())
+        self.assertEqual(
+            [event["type"] for event in events],
+            ["system", "assistant"] + ["user"] * 6 + ["assistant", "result"],
+        )
+        self.assertEqual(events[0]["subtype"], "init")
+        self.assertEqual(len(events[1]["message"]["content"]), 6)
+        texts = self.blocks(events, "assistant", "text")
+        self.assertEqual(len(texts), 1)
+        rows = [line for line in texts[0]["text"].splitlines() if line.startswith("|")]
+        self.assertEqual(rows[0], "| Check | Result |")
+        self.assertEqual(rows[1], "| --- | --- |")
+        self.assertEqual(len(rows[2:]), 6)
+        self.assertIn("\n".join(rows), texts[0]["text"], "the GFM table rows must be consecutive")
+        self.assertTrue(all(len(row.split("|")) == 4 for row in rows[2:]))
+        self.assertEqual(events[-1]["subtype"], "success")
+        self.assertIs(events[-1]["is_error"], False)
+        self.assertTrue(events[-1]["result"].strip())
+        self.assertEqual(events[-1]["total_cost_usd"], 0.00042)
+        self.assertEqual(events[-1]["usage"], {"input_tokens": 42, "output_tokens": 7})
+        self.assertNotIn("session_id", json.dumps(events))
+
+    def test_tool_prompt_pairs_every_tool_use_with_one_tool_result(self) -> None:
+        events = self.events()
+        calls = self.blocks(events, "assistant", "tool_use")
+        results = self.blocks(events, "user", "tool_result")
+        ids = [call["id"] for call in calls]
+        self.assertEqual(ids, [f"toolu_seed_tools_{i}" for i in range(1, 7)])
+        self.assertEqual(len(set(ids)), len(ids))
+        self.assertEqual([result["tool_use_id"] for result in results], ids)
+        self.assertTrue(all(sum(result["tool_use_id"] == ident for result in results) == 1 for ident in ids))
+        for event in events:
+            if event["type"] == "user":
+                self.assertEqual(event["message"]["role"], "user")
+                self.assertEqual(len(event["message"]["content"]), 1)
+
+    def test_tool_prompt_writes_nothing_and_exits_promptly(self) -> None:
+        # Exercise both the ordinary cwd and the prefix that enables seed writes.
+        for prefix in ("kin-tool-noise-", "kin-journeys-seed-"):
+            with self.subTest(prefix=prefix), tempfile.TemporaryDirectory(prefix=prefix) as cwd:
+                notes = os.path.join(cwd, "notes.md")
+                original = b"# Existing notes\nKeep this file unchanged.\n"
+                with open(notes, "wb") as stream:
+                    stream.write(original)
+                before = os.listdir(cwd)
+                started = time.monotonic()
+                events = self.events(cwd=cwd)
+                self.assertLess(time.monotonic() - started, 2.0)
+                self.assertEqual(os.listdir(cwd), before)
+                with open(notes, "rb") as stream:
+                    self.assertEqual(stream.read(), original)
+                self.assertEqual(len(self.blocks(events, "user", "tool_result")), 6)
+
+    def test_plain_prompt_still_answers_without_tool_use(self) -> None:
+        for prompt in (PLAIN_PROMPT, "Read the long answer [seed] reading"):
+            with self.subTest(prompt=prompt):
+                events = self.events(prompt)
+                self.assertEqual(self.blocks(events, "assistant", "tool_use"), [])
+                self.assertEqual(self.blocks(events, "user", "tool_result"), [])
+                if prompt == PLAIN_PROMPT:
+                    expected = (
+                        '{"type":"system","subtype":"init","cwd":"."}\n'
+                        '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Fake reply"}}}\n'
+                        '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Fake reply from the journey fake agent."}]}}\n'
+                        '{"type":"result","subtype":"success","is_error":false,"result":"Fake reply from the journey fake agent.","total_cost_usd":0.00042,"usage":{"input_tokens":42,"output_tokens":7}}\n'
+                    )
+                    proc = self.start(prompt)
+                    self.assertEqual("".join(self.collect(proc, 1.5)), expected)
+                    self.assertEqual(proc.wait(timeout=0.5), 0)
+                else:
+                    texts = self.blocks(events, "assistant", "text")
+                    self.assertIn("Tablet reading fixture", texts[0]["text"])
+
+
 if __name__ == "__main__":
     unittest.main()
