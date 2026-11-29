@@ -510,6 +510,53 @@ describe("the code viewer's action row", () => {
     expect(decorationLines).not.toContain(6);
   });
 
+  it("KIN-RESULT-003: the header action excludes the trailing ghost line but keeps an internal blank line usable", async () => {
+    const user = userEvent.setup();
+    const onCommentLine = vi.fn();
+    editorState.lineChanges = [
+      {
+        originalStartLineNumber: 1,
+        originalEndLineNumber: 1,
+        modifiedStartLineNumber: 1,
+        modifiedEndLineNumber: 6,
+      },
+    ];
+    editorState.lines = ["notes", "", "second", "", "", ""];
+    editorState.lineText = { 2: "", 6: "" };
+
+    render(
+      <CodeViewer
+        path="a.ts"
+        file={null}
+        loading={false}
+        error={null}
+        diff={{ path: "a.ts", original: "one", modified: "two", source: "write" }}
+        onCommentLine={onCommentLine}
+      />,
+    );
+
+    await waitFor(() => expect(editorState.cursorHandler).not.toBeNull());
+    const action = screen.getByRole("button", {
+      name: t("workspace.comments.action"),
+    }) as HTMLButtonElement;
+
+    await act(async () => {
+      editorState.cursorHandler?.({ position: { lineNumber: 6 } });
+    });
+    await waitFor(() => expect(action.disabled).toBe(true));
+    expect(action.getAttribute("title")).toBe(t("workspace.comments.notChanged"));
+
+    await act(async () => {
+      editorState.cursorHandler?.({ position: { lineNumber: 2 } });
+    });
+    await waitFor(() => expect(action.disabled).toBe(false));
+    expect(action.getAttribute("title")).toBe(t("workspace.comments.actionHint"));
+
+    await user.click(action);
+    expect(onCommentLine).toHaveBeenCalledTimes(1);
+    expect(onCommentLine.mock.calls[0]![0]).toMatchObject({ line: 2, quote: "" });
+  });
+
   it("KIN-RESULT-003: ⌥C on the trailing empty line opens no comment box", async () => {
     const onCommentLine = vi.fn();
     editorState.lineChanges = [
