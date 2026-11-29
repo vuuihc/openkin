@@ -541,6 +541,11 @@ job_phone_baseline_contract() {
   node scripts/phone-console-startup.mjs --self-check || return 1
 }
 
+# RN capture planning and lifecycle contracts need no simulator or network.
+job_rn_capture() {
+  python3 -B scripts/rn-capture.test.py
+}
+
 # The smoke summarizer reads the same journeys.json and walk.json, and its
 # fixture cases are hermetic and cheap, so they run beside the walk contract.
 job_journeys_smoke() {
@@ -615,6 +620,7 @@ start phone-baseline-contract job_phone_baseline_contract
 start journeys-smoke job_journeys_smoke
 start quality-reading-contract job_quality_reading_contract
 start mobile-rn job_mobile_rn
+start rn-capture job_rn_capture
 
 # doc-refs exists only inside a docs-scoped run — it reads $KIN_CHECK_CHANGED, which the
 # default and --all runs do not carry — so its start line lives behind the same kind of
