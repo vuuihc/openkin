@@ -97,27 +97,68 @@ test_heading_already_naming_item_or_slug_is_not_prefixed() {
   [ "$out" = "$ITEM: tidy the loop docs" ] || fail "got '$out', want no second prefix"
 }
 
-# 7. The production seam is what the lane calls, and the creation site uses it: the PR is opened
-# with the derived title, the old `TITLE="$WORKER_TITLE"` creation value is gone, and BODY is
-# assigned before TITLE (the script runs under `set -u`, and TITLE reads BODY).
+# 7. The production creation branch is what the lane executes: extract that exact branch, stub
+# only gh_pr_create, and prove the title argument GitHub receives is the derived round title. The
+# mutant that substitutes WORKER_TITLE back into lane.sh turns this case red without any source-text assertion.
 test_lane_opens_the_pr_with_the_derived_title() {
-  local out body_line title_line
+  local out rc block script
   printf '# %s — the lane opens with this\n' "$ITEM" > "$T/body.md"
   : > "$T/brief.md"
-  out="$(bash "$LANE" --pr-title "$ITEM" "$SLUG" "$T/body.md" "$T/brief.md" 'fix(scripts): unrelated')" \
-    || fail "the --pr-title subprocess exited non-zero"
-  [ "$out" = "$ITEM — the lane opens with this" ] || fail "seam printed '$out'"
+  mkdir -p "$T/state/lanes"
+  block="$T/create-block.sh"
+  awk '/^if \[ -z "\$PRN" \]; then$/ { on = 1 } on { print } on && /^else$/ { exit }' "$LANE" \
+    | sed '/^else$/d' > "$block"
+  [ -s "$block" ] || fail "could not extract the production PR creation branch"
+  printf 'fi\n' >> "$block"
+  script="$T/create-driver.sh"
+  {
+    printf '#!/bin/bash\nset -u\n'
+    printf 'PRN=\nGH_REPO=example/repo\nN=1\nITEM=%q\nSLUG=%q\nBRIEF=%q\nBR=rsi/%q\n' "$ITEM" "$SLUG" "$T/brief.md" "$SLUG"
+    printf 'WORKER_TITLE=%q\n' 'fix(scripts): unrelated'
+    printf 'STATUS_NOTE_FILE=%q\nSTATE=%q\nSELF=%q\n' "$T/body.md" "$T/state" "$LANE"
+    printf 'CLAIM_BODY_SHA=\n'
+    printf 'finish() { :; }\ncount_fail() { :; }\n'
+    printf 'gh_pr_create() { printf "%%s\n%%s\n" "$4" "$5" > %q; printf "https://github.com/example/repo/pull/123\n"; }\n' "$T/create-args.out"
+    cat "$block"
+  } > "$script"
+  out="$(bash "$script" 2>"$T/create.err")"; rc=$?
+  [ "$rc" -eq 0 ] || fail "production creation branch exited $rc: $(cat "$T/create.err")"
+  [ "$(sed -n '1p' "$T/create-args.out")" = "$ITEM — the lane opens with this" ] \
+    || fail "gh received title '$(sed -n '1p' "$T/create-args.out")', want the derived body H1"
+  [ "$(sed -n '2p' "$T/create-args.out")" = "$T/body.md" ] \
+    || fail "gh received body '$(sed -n '2p' "$T/create-args.out")', want $T/body.md"
+  [ "$(sed -n '1p' "$T/create-args.out")" != 'fix(scripts): unrelated' ] \
+    || fail "the worker commit subject became the PR title"
+}
 
-  grep -Eq '^[[:space:]]*TITLE=.*--pr-title' "$LANE" \
-    || fail "lane.sh has no executable TITLE= line that calls --pr-title"
-  if grep -Eq '^[[:space:]]*TITLE="\$WORKER_TITLE"' "$LANE"; then
-    fail "lane.sh still uses TITLE=\"\$WORKER_TITLE\" as a creation value"
-  fi
-  body_line="$(grep -nE '^[[:space:]]*BODY=' "$LANE" | head -1 | cut -d: -f1)"
-  title_line="$(grep -nE '^[[:space:]]*TITLE=.*--pr-title' "$LANE" | head -1 | cut -d: -f1)"
-  [ -n "$body_line" ] || fail "lane.sh has no executable BODY= assignment"
-  [ -n "$title_line" ] || fail "lane.sh has no executable TITLE= creation line"
-  [ "$body_line" -lt "$title_line" ] || fail "BODY= is assigned after TITLE= ($body_line >= $title_line)"
+# 7a. Markdown allows a fence to carry up to three leading spaces; the column-zero `# ` inside it is still code.
+test_indented_fence_does_not_expose_a_column_zero_heading() {
+  local out
+  printf '  ```\n# not a title\n  ```\n# %s: the real heading\n' "$SLUG" > "$T/body.md"
+  : > "$T/brief.md"
+  out="$(derive "$T/body.md" "$T/brief.md" 'chore(rsi): fallback')"
+  [ "$out" = "$SLUG: the real heading" ] || fail "got '$out', want the H1 after the indented fence"
+  [ "$out" != 'not a title' ] || fail "an indented fenced line became the title"
+}
+
+# 7b. A tilde fence does not close a backtick fence.
+test_mixed_fence_characters_do_not_close_the_open_fence() {
+  local out
+  printf '```\n~~~\n# not a title\n```\n# %s: the real heading\n' "$SLUG" > "$T/body.md"
+  : > "$T/brief.md"
+  out="$(derive "$T/body.md" "$T/brief.md" 'chore(rsi): fallback')"
+  [ "$out" = "$SLUG: the real heading" ] || fail "got '$out', want the H1 after the mixed fence"
+  [ "$out" != 'not a title' ] || fail "a mixed fence exposed a fenced line as the title"
+}
+
+# 7c. A shorter same-character fence is content inside a longer opening fence, not its close.
+test_shorter_nested_fence_does_not_close_the_open_fence() {
+  local out
+  printf '````\n```\n# not a title\n````\n# %s: the real heading\n' "$SLUG" > "$T/body.md"
+  : > "$T/brief.md"
+  out="$(derive "$T/body.md" "$T/brief.md" 'chore(rsi): fallback')"
+  [ "$out" = "$SLUG: the real heading" ] || fail "got '$out', want the H1 after the long fence"
+  [ "$out" != 'not a title' ] || fail "a shorter nested fence exposed a fenced line as the title"
 }
 
 # 8. The gate runs this suite (AGENTS.md rule 12); a suite nobody wires is not a check.
@@ -148,6 +189,9 @@ run test_heading_inside_a_fence_is_not_the_title
 run test_title_that_names_neither_item_nor_slug_is_prefixed
 run test_heading_already_naming_item_or_slug_is_not_prefixed
 run test_lane_opens_the_pr_with_the_derived_title
+run test_indented_fence_does_not_expose_a_column_zero_heading
+run test_mixed_fence_characters_do_not_close_the_open_fence
+run test_shorter_nested_fence_does_not_close_the_open_fence
 run test_suite_is_wired_into_check_sh
 [ "$RAN" -gt 0 ] || fail "RSI_TEST_ONLY='$ONLY' matched no case"
 echo "lane PR title: $PASSED/$RAN cases passed"

@@ -14,11 +14,11 @@
     "new": "  elif false; then"
   },
   {
-    "label": "fence ignored: a `# ` line inside a code block becomes the PR title",
+    "label": "indented fence ignored: a `# ` line inside valid indented markdown fencing becomes the PR title",
     "file": "rsi/runtime/lane-pr.sh",
-    "test": "RSI_TEST_ONLY=test_heading_inside_a_fence_is_not_the_title bash rsi/runtime/tests/test-lane-pr-title.sh",
-    "old": "    !fence && /^# / { sub(/^# +/, \"\"); print; exit }",
-    "new": "    /^# / { sub(/^# +/, \"\"); print; exit }"
+    "test": "RSI_TEST_ONLY=test_indented_fence_does_not_expose_a_column_zero_heading bash rsi/runtime/tests/test-lane-pr-title.sh",
+    "old": "  fence_re='^[[:space:]]{0,3}(`{3,}|~{3,})(.*)$'",
+    "new": "  fence_re='^[[:space:]]{0,0}(`{3,}|~{3,})(.*)$'"
   },
   {
     "label": "item/slug prefix dropped: a title naming neither the item nor the slug lands unprefixed",
@@ -33,6 +33,20 @@
     "test": "RSI_TEST_ONLY=test_lane_opens_the_pr_with_the_derived_title bash rsi/runtime/tests/test-lane-pr-title.sh",
     "old": "  TITLE=\"$(bash \"$SELF\" --pr-title \"$ITEM\" \"$SLUG\" \"$BODY\" \"${BRIEF:-}\" \"$WORKER_TITLE\")\"",
     "new": "  TITLE=\"$WORKER_TITLE\""
+  },
+  {
+    "label": "mixed fence characters close: a tilde line ends a backtick fence and exposes fenced markdown as the title",
+    "file": "rsi/runtime/lane-pr.sh",
+    "test": "RSI_TEST_ONLY=test_mixed_fence_characters_do_not_close_the_open_fence bash rsi/runtime/tests/test-lane-pr-title.sh",
+    "old": "      elif [ \"$char\" = \"$fence_char\" ] && [ \"$len\" -ge \"$fence_len\" ] && [[ $rest =~ ^[[:space:]]*$ ]]; then",
+    "new": "      elif true && [ \"$len\" -ge \"$fence_len\" ] && [[ $rest =~ ^[[:space:]]*$ ]]; then"
+  },
+  {
+    "label": "short nested fence closes: a three-backtick line ends a four-backtick fence and exposes fenced markdown as the title",
+    "file": "rsi/runtime/lane-pr.sh",
+    "test": "RSI_TEST_ONLY=test_shorter_nested_fence_does_not_close_the_open_fence bash rsi/runtime/tests/test-lane-pr-title.sh",
+    "old": "      elif [ \"$char\" = \"$fence_char\" ] && [ \"$len\" -ge \"$fence_len\" ] && [[ $rest =~ ^[[:space:]]*$ ]]; then",
+    "new": "      elif [ \"$char\" = \"$fence_char\" ] && [ \"$len\" -ge 0 ] && [[ $rest =~ ^[[:space:]]*$ ]]; then"
   },
   {
     "label": "suite unwired: the gate no longer runs the PR-title proof",

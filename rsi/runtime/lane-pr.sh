@@ -15,10 +15,25 @@
 # inside a fenced code block (``` / ~~~ toggle); print nothing when the file has none.
 first_h1() {
   [ -f "$1" ] || return 0
-  awk '
-    /^```/ || /^~~~/ { fence = !fence; next }
-    !fence && /^# / { sub(/^# +/, ""); print; exit }
-  ' "$1"
+  local line fence_char="" fence_len=0 marker rest char len fence_re
+  fence_re='^[[:space:]]{0,3}(`{3,}|~{3,})(.*)$'
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [[ $line =~ $fence_re ]]; then
+      marker="${BASH_REMATCH[1]}"; rest="${BASH_REMATCH[2]}"
+      char="${marker:0:1}"; len="${#marker}"
+      if [ -z "$fence_char" ]; then
+        fence_char="$char"; fence_len="$len"
+        continue
+      elif [ "$char" = "$fence_char" ] && [ "$len" -ge "$fence_len" ] && [[ $rest =~ ^[[:space:]]*$ ]]; then
+        fence_char=""; fence_len=0
+        continue
+      fi
+    fi
+    if [ -z "$fence_char" ] && [[ $line =~ ^#[[:space:]]+(.*)$ ]]; then
+      printf '%s\n' "${BASH_REMATCH[1]}"
+      return 0
+    fi
+  done < "$1"
 }
 
 # derive_pr_title <item> <slug> <body-file> <brief-file> <fallback-subject>
