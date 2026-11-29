@@ -188,6 +188,19 @@ baseline_success
 echo new-followup >> "$STATE/followups.md"
 expect_change_runs followup-change
 
+new_fixture parity-inventory-change
+baseline_success
+echo '# parity red row' > "$REPO/docs/plans/2026-11-29-mobile-parity-inventory.md"
+expect_change_runs parity-inventory-change
+
+new_fixture parity-inventory-edit
+baseline_success
+echo '# parity red row' > "$REPO/docs/plans/2026-11-29-mobile-parity-inventory.md"
+run_fp 0 1000 check
+run_fp 0 1000 record
+echo '# parity red row, now sharper' > "$REPO/docs/plans/2026-11-29-mobile-parity-inventory.md"
+expect_change_runs parity-inventory-edit
+
 new_fixture origin-change
 baseline_success
 echo change > "$REPO/file.txt"

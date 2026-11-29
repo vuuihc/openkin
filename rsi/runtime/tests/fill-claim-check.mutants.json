@@ -19,5 +19,26 @@
     "test": "bash rsi/runtime/tests/test-fill-claim-check.sh",
     "old": "Codex Full reset and other external scarce assets are never automatic: renewable 5h/window pressure means wait, reschedule, downgrade, or switch models; expiry does not create demand; one use requires Ethan's explicit single-use approval plus fresh verification of balance, expiry, weekly/5h usage, and the unfinished benefit; record the approval and readings before use; the last remaining one is never automatic.",
     "new": ""
+  },
+  {
+    "label": "drop the mobile-parity no-idle rule, so formal slice completion can again masquerade as no dispatchable work",
+    "file": "rsi/runtime/prompts/fill.md",
+    "test": "bash rsi/runtime/tests/test-fill-claim-check.sh",
+    "old": "`Astryx 62/62`, `all acceptance files exist`, and `no ready slice` are never evidence enough.",
+    "new": ""
+  },
+  {
+    "label": "drop the mobile-parity dispatch instruction, so a red row can again be noted without being queued",
+    "file": "rsi/runtime/prompts/fill.md",
+    "test": "bash rsi/runtime/tests/test-fill-claim-check.sh",
+    "old": "turn the highest-priority uncovered row into one `R-*` queue row and dispatch it before §3b dogfood or mechanism cleanup",
+    "new": "note the highest-priority uncovered row for later"
+  },
+  {
+    "label": "drop the mobile-parity row-coverage condition, so no-work prose need not account for red rows",
+    "file": "rsi/runtime/prompts/fill.md",
+    "test": "bash rsi/runtime/tests/test-fill-claim-check.sh",
+    "old": "only after naming how each red inventory row is covered, or proving the inventory has no red rows",
+    "new": "when the queue looks empty"
   }
 ]

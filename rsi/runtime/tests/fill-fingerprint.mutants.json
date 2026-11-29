@@ -40,5 +40,12 @@
     "test": "bash rsi/runtime/tests/test-wiring.sh",
     "old": "  bash rsi/runtime/tests/test-fill-fingerprint.sh || return 1\n",
     "new": ""
+  },
+  {
+    "label": "mobile parity inventory edits never wake the director, so a red user-experience row stays invisible after a no-work pulse",
+    "file": "rsi/runtime/fill_fingerprint.py",
+    "test": "bash rsi/runtime/tests/test-fill-fingerprint.sh",
+    "old": "            \"mobile_parity\": sha_file(repo / \"docs\" / \"plans\" / \"2026-11-29-mobile-parity-inventory.md\")",
+    "new": "            \"mobile_parity\": \"missing\""
   }
 ]
