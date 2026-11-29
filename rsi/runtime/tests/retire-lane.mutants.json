@@ -91,6 +91,20 @@
     "new": "    : failed line removed by mutant"
   },
   {
+    "label": "a timed-out createdAt read keeps the timestamp it printed before stalling, so an unverified cycle row is written",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=land-tail-hang bash rsi/runtime/tests/test-retire-lane.sh",
+    "old": "    say \"#$N $SLUG: created-at read no verdict (${LAND_META_SECS}s)\"\n    CREATED=\"\"",
+    "new": "    say \"#$N $SLUG: created-at read no verdict (${LAND_META_SECS}s)\""
+  },
+  {
+    "label": "a failed createdAt read keeps the timestamp it printed before failing, so a rejected read still writes a cycle row",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=land-tail-partial-fail bash rsi/runtime/tests/test-retire-lane.sh",
+    "old": "    say \"#$N $SLUG: created-at read failed; cycle line skipped\"\n    CREATED=\"\"",
+    "new": "    say \"#$N $SLUG: created-at read failed; cycle line skipped\""
+  },
+  {
     "label": "a rejected scorecard write is discarded, so the merge's durable success row can vanish silently",
     "file": "rsi/runtime/merge.sh",
     "test": "RSI_TEST_ONLY=land-tail-scorecard-fail bash rsi/runtime/tests/test-retire-lane.sh",

@@ -398,6 +398,10 @@ exit 0'
   [ "$RC" -eq 0 ] || bad "land-tail-hang: seam exited $RC ($O; $(cat "$T/err"))"
   case "$O" in *"no verdict"*) : ;; *) bad "land-tail-hang: no no-verdict line in output: $O" ;; esac
   [ "$elapsed" -le 4 ] || bad "land-tail-hang: the metadata read was not bounded (${elapsed}s)"
+  # The stub printed a valid timestamp before it stalled. That partial line is not a verdict:
+  # the timed-out read must be cleared, or the cycle line would record a MERGED row from it.
+  ! grep -q 'MERGED' "$T/hook-state-meta-hang/merge/cycles.log" 2>/dev/null \
+    || bad "land-tail-hang: a timed-out read still wrote a MERGED cycle row"
   grep -q 'MERGED' "$T/hook-state-meta-hang/scorecard.md" 2>/dev/null \
     || bad "land-tail-hang: the merge's success row was not recorded"
   ok "a stalled createdAt read is bounded, logged as no verdict, and the merge row still lands"
@@ -421,6 +425,27 @@ exit 0'
   grep -q 'MERGED' "$T/hook-state-meta-fail/scorecard.md" 2>/dev/null \
     || bad "land-tail-fail: the merge's success row was not recorded"
   ok "a failed createdAt read is reported and still records the merge's success row"
+fi
+
+# --- land-tail-partial-fail --------------------------------------------------------------------
+# gh can print a timestamp and then still exit non-zero: the line is data, the exit status is the
+# verdict. The tail must clear the partial line, say the read failed, skip the cycle row, and
+# still record the merge's success row. Only a read that prints before failing proves the clearing:
+# with GH_CREATED_RC the failed read has already printed nothing, so a missing reset looks green.
+if run_case land-tail-partial-fail; then
+  hook_ctrl meta-partial '#!/bin/bash
+exit 0'
+  O="$(RSI_CTRL="$HCTRL" RSI_GH="$T/bin/gh-stub" RSI_RETIRE_SECS=1 RSI_LAND_META_SECS=1 \
+    GH_STATE="2026-11-29T00:00:00Z" GH_AFTER_RC=1 \
+    bash "$MERGE" --retire-hook-check "$T/hook-state-meta-partial" tailpartial 2>"$T/err")"
+  RC=$?
+  [ "$RC" -eq 0 ] || bad "land-tail-partial-fail: seam exited $RC ($O; $(cat "$T/err"))"
+  case "$O" in *"created-at read failed"*) : ;; *) bad "land-tail-partial-fail: no failure line in output: $O" ;; esac
+  ! grep -q 'MERGED' "$T/hook-state-meta-partial/merge/cycles.log" 2>/dev/null \
+    || bad "land-tail-partial-fail: a rejected partial read still wrote a MERGED cycle row"
+  grep -q 'MERGED' "$T/hook-state-meta-partial/scorecard.md" 2>/dev/null \
+    || bad "land-tail-partial-fail: the merge's success row was not recorded"
+  ok "a createdAt read that printed a timestamp then failed skips the cycle row and still records the merge"
 fi
 
 # --- land-tail-scorecard-fail ------------------------------------------------------------------
