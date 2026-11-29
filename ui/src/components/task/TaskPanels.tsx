@@ -176,6 +176,9 @@ export default function TaskPanels({
             <WorkspacePanel
               taskId={task.id}
               cwd={task.cwd}
+              // The host hides this conversation's pane, not unmounts it; the
+              // panel needs to know so a player in the background stops.
+              active={active}
               openPath={workspaceOpenPath}
               openNonce={workspaceOpenNonce}
               showListNonce={workspaceShowListNonce}

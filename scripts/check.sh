@@ -322,6 +322,8 @@ job_shell_test() {
   bash rsi/runtime/tests/test-claim-merged.sh || return 1
   # A PR merged outside the merge lane still records exactly one merged.log row.
   bash rsi/runtime/tests/test-record-merged.sh || return 1
+  # A merged lane retires its own worktree and local branch; everything unproven stays.
+  bash rsi/runtime/tests/test-retire-lane.sh || return 1
   bash rsi/runtime/tests/test-lanes-claim-paths.sh || return 1
   bash rsi/runtime/tests/test-runtime-modes.sh || return 1
   # An unchanged dry queue skips the paid fill director; every input mutation/probe failure runs it.

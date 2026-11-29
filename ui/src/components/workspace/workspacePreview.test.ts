@@ -50,13 +50,29 @@ describe("previewKind", () => {
       "report.pdf",
       "bundle.zip",
       "app.wasm",
-      "track.mp4",
       "font.woff2",
       "letter.docx",
       "budget.xlsx",
       "deck.pptx",
     ]) {
       expect([name, previewKind(name)]).toEqual([name, "binary"]);
+    }
+  });
+
+  it("KIN-RESULT-004: routes the eight media extensions to the player", () => {
+    // The group that used to be binary now has a player; PDF, archives and
+    // Office documents stay downloads.
+    for (const name of [
+      "clip.mp4",
+      "clip.mov",
+      "clip.webm",
+      "track.mp3",
+      "track.m4a",
+      "track.wav",
+      "track.ogg",
+      "track.flac",
+    ]) {
+      expect([name, previewKind(name)]).toEqual([name, "media"]);
     }
   });
 

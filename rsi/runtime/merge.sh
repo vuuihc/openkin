@@ -256,6 +256,55 @@ archive_sendback() { # slug reason sha8 — move state/sendback/<slug>.md under 
   mkdir -p "$STATE/sendback/done"
   mv "$STATE/sendback/$slug.md" "$STATE/sendback/done/$slug-$reason-$sha8.md"
 }
+# A merged lane retires itself (MANDATE, Ethan 2026-11-28): the squash is in main and the full
+# pre-squash history stays on origin/rsi/<slug>, so the local worktree and branch are 1.2-1.9 GB
+# of dead weight per lane — the tidal disk pressure the outside hourly GC used to reap six hours
+# late. retire-lane.sh re-verifies the merge on its own and refuses a dirty, unmerged or foreign
+# tree, so this call is best-effort: a refusal leaves the lane to the GC and must never change
+# the merge's reported outcome. One function so the success path and its hermetic seam run the
+# same code. It runs after the land lock is released: deletion is slow-io cleanup, not part of
+# the irreversible merge critical section.
+# The retirement runs under a process-tree deadline of its own: its GitHub read is bounded, but a
+# stalled git or filesystem call (a hung NFS handle under the worktree, a lock held by another
+# lane) would otherwise keep the verifier's slot, its cleanup and the follow-up dispatch waiting
+# forever. A timeout is "no verdict", not a merge failure: the lane stays for the hourly GC and
+# the successful merge keeps its reported outcome.
+RETIRE_SECS="${RSI_RETIRE_SECS:-90}"
+case "$RETIRE_SECS" in ''|*[!0-9]*) RETIRE_SECS=90 ;; esac
+retire_merged_lane() { # <slug> — always returns 0
+  local slug="$1" out rc line
+  out="$(bounded_run "$RETIRE_SECS" bash "$RSI_DIR/runtime/retire-lane.sh" "$slug" 2>&1)"; rc=$?
+  if [ "$rc" -eq 124 ]; then
+    say "retire $slug: no verdict (retirement exceeded ${RETIRE_SECS}s; the lane stays for the hourly GC)"
+    return 0
+  fi
+  while IFS= read -r line; do say "retire $slug: $line"; done < <(printf '%s\n' "$out" | head -8)
+  return 0
+}
+# The success tail after a squash merge: one cycle line, the scorecard row, then release the land
+# lock and retire the lane's local residue. The answered sendback stays archived by the
+# merge-success block itself, so test-loop-sendback-stale's source guard still anchors on that
+# block. One function so the success block and the hermetic seam in test-retire-lane.sh run the
+# same code; test-retire-lane.sh also drives the whole `--one` verifier through this block, so
+# deleting the production call reddens the suite instead of leaving only a direct seam green.
+land_success_tail() { # <pr> <slug> <item> <url> <sha8> — always returns 0
+  local N="$1" SLUG="$2" ITEM="$3" PRURL="$4" MSHA="$5" CREATED FPY
+  CREATED="$($GH pr view "$N" --repo "$GH_REPO" --json createdAt --jq .createdAt 2>/dev/null)"
+  python3 - "$CREATED" "$N" "$SLUG" >> "$STATE/merge/cycles.log" <<'PY'
+import sys, datetime
+c, n, s = sys.argv[1:4]
+try:
+    t = datetime.datetime.fromisoformat(c.replace("Z", "+00:00")); m = (datetime.datetime.now(datetime.timezone.utc) - t).total_seconds() / 60
+    print("%s #%s %s MERGED open_to_merge=%.0fm" % (datetime.datetime.now().strftime("%F %H:%M"), n, s, m))
+except Exception: pass
+PY
+  KICK=1; echo 0 > "$STATE/consec_blocked"; python3 "$LANES_PY" cloud-release "$SLUG" >/dev/null 2>&1
+  FPY=pass; [ "$(attempts "$SLUG")" -gt 0 ] && FPY=patched
+  scorecard_row "$ITEM $SLUG" "$M_WORKER" "${RMODEL:-unknown}" "MERGED $MSHA" "[#$N]($PRURL)" "$FPY" "-"
+  rm -rf "$STATE/.land.lock"
+  retire_merged_lane "$SLUG"
+  return 0
+}
 # A merge is irreversible; its delivery record must not be lost with it. Two durable records guard
 # it. (1) A pre-merge intent, written and checked BEFORE `gh pr merge`, is the record that still
 # exists when the append and the pending queue both fail on the same full disk. It stays until the
@@ -2423,6 +2472,18 @@ if [ "${1:-}" != "--one" ]; then
       *) echo "MERGE-FAILED"; exit 3 ;;
     esac
   fi
+  # Hermetic seam for rsi/runtime/tests/test-retire-lane.sh: it runs land_success_tail(), the same
+  # function the merge-success block calls after a squash merge, including the retirement. RSI_CTRL
+  # redirected into a temp tree with a stub rsi/runtime/retire-lane.sh proves the wiring by the
+  # stub's own execution record, not by the call text sitting in this file; deleting the
+  # retirement call from the tail reddens the seam.
+  if [ "${1:-}" = "--retire-hook-check" ]; then
+    [ $# -ge 3 ] || { echo "usage: merge.sh --retire-hook-check <state> <slug>" >&2; exit 2; }
+    STATE="$2"
+    land_success_tail "${RSI_HOOK_PR:-1}" "$3" "${RSI_HOOK_ITEM:-KIN-TEST-000}" \
+      "${RSI_HOOK_URL:-https://example.invalid/pr/1}" "${RSI_HOOK_SHA:-deadbeef}"
+    exit 0
+  fi
   DRY=0; [ "${1:-}" = "--dry-run" ] && DRY=1
   [ -e "$STATE/PAUSE" ] && { echo "paused"; exit 0; }
   # legacy single-instance lock (pre-pipeline merge.sh still running): do not double-process
@@ -3199,19 +3260,8 @@ for round in 1 2 3; do
         say "#$N $SLUG: MERGED (delivery record NOT persisted: neither merged.log nor the pending queue accepted it; the pre-merge intent $(RECORD_INTENT_DIR)/$N.tsv is the recovery record)"
       fi
       archive_sendback "$SLUG" merged "${MSHA:-unknown}"
-      CREATED="$($GH pr view "$N" --repo "$GH_REPO" --json createdAt --jq .createdAt 2>/dev/null)"
-      python3 - "$CREATED" "$N" "$SLUG" >> "$STATE/merge/cycles.log" <<'PY'
-import sys, datetime
-c, n, s = sys.argv[1:4]
-try:
-    t = datetime.datetime.fromisoformat(c.replace("Z", "+00:00")); m = (datetime.datetime.now(datetime.timezone.utc) - t).total_seconds() / 60
-    print("%s #%s %s MERGED open_to_merge=%.0fm" % (datetime.datetime.now().strftime("%F %H:%M"), n, s, m))
-except Exception: pass
-PY
-      KICK=1; echo 0 > "$STATE/consec_blocked"; python3 "$LANES_PY" cloud-release "$SLUG" >/dev/null 2>&1
-      FPY=pass; [ "$(attempts "$SLUG")" -gt 0 ] && FPY=patched
-      scorecard_row "$ITEM $SLUG" "$M_WORKER" "$RMODEL" "MERGED $MSHA" "[#$N]($PRURL)" "$FPY" "-"
-      rm -rf "$STATE/.land.lock"; break
+      land_success_tail "$N" "$SLUG" "$ITEM" "$PRURL" "${MSHA:-}"
+      break
     else say "#$N $SLUG: merge command failed: $(tail -c 200 "$STATE/merge/$SLUG.merge.err")"; rm -rf "$STATE/.land.lock"; exit 0; fi
   fi
   # main moved: sync under the land lock
