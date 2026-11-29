@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createJiti } from "jiti";
+import { useState } from "react";
 import { compile } from "tailwindcss";
 import type { Config } from "tailwindcss";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -299,6 +300,94 @@ describe("opening a media file", () => {
     const aside = container.querySelector("aside") as HTMLElement;
     const row = within(aside).getByTitle(`${CWD}/clip.mp4`);
     await waitFor(() => expect(document.activeElement).toBe(row));
+  });
+
+  it("KIN-RESULT-004: back to the list returns focus to the row after the page writes the list address", async () => {
+    stubContainerWidth(620);
+    function PageHarness() {
+      const [showListNonce, setShowListNonce] = useState(0);
+      return (
+        <WorkspacePanel
+          taskId="task-1"
+          cwd={CWD}
+          changedFiles={[changedFile("clip.mp4")]}
+          events={[]}
+          showListNonce={showListNonce}
+          onSelectPath={(path) => {
+            // Model the page's applied-link effect before the next frame.
+            if (path === CWD) setShowListNonce((nonce) => nonce + 1);
+          }}
+        />
+      );
+    }
+    const { container } = render(<PageHarness />);
+    const aside = container.querySelector("aside") as HTMLElement;
+    const row = aside.querySelector<HTMLElement>("[data-workspace-row]")!;
+    fireEvent.click(row);
+    await findVideo(container);
+
+    fireEvent.click(screen.getByRole("button", { name: t("workspace.backToFiles") }));
+
+    await waitFor(() => expect(row.hasAttribute("data-selected")).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(row));
+    expect(panes(container)?.getAttribute("data-phone-view")).toBe("list");
+  });
+
+  it("KIN-RESULT-004: back to the list still focuses the row without a following address write", async () => {
+    stubContainerWidth(620);
+    const onSelectPath = vi.fn();
+    const { container } = render(
+      <WorkspacePanel
+        taskId="task-1"
+        cwd={CWD}
+        changedFiles={[changedFile("clip.mp4")]}
+        events={[]}
+        onSelectPath={onSelectPath}
+      />,
+    );
+    const aside = container.querySelector("aside") as HTMLElement;
+    const row = aside.querySelector<HTMLElement>("[data-workspace-row]")!;
+    fireEvent.click(row);
+    await findVideo(container);
+
+    fireEvent.click(screen.getByRole("button", { name: t("workspace.backToFiles") }));
+
+    await waitFor(() => expect(document.activeElement).toBe(row));
+    expect(onSelectPath).toHaveBeenLastCalledWith(CWD);
+    expect(panes(container)?.getAttribute("data-phone-view")).toBe("list");
+  });
+
+  it("KIN-RESULT-004: focus falls to the lens tab only when the row left the list", async () => {
+    stubContainerWidth(620);
+    function PageHarness() {
+      const [showListNonce, setShowListNonce] = useState(0);
+      return (
+        <WorkspacePanel
+          taskId="task-1"
+          cwd={CWD}
+          changedFiles={showListNonce ? [] : [changedFile("clip.mp4")]}
+          events={[]}
+          showListNonce={showListNonce}
+          onSelectPath={(path) => {
+            // The address arrival also removes the file from this list.
+            if (path === CWD) setShowListNonce((nonce) => nonce + 1);
+          }}
+        />
+      );
+    }
+    const { container } = render(<PageHarness />);
+    const aside = container.querySelector("aside") as HTMLElement;
+    const row = aside.querySelector<HTMLElement>("[data-workspace-row]")!;
+    fireEvent.click(row);
+    await findVideo(container);
+
+    fireEvent.click(screen.getByRole("button", { name: t("workspace.backToFiles") }));
+
+    await waitFor(() => expect(row.isConnected).toBe(false));
+    const tab = aside.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    expect(tab).not.toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(tab));
+    expect(panes(container)?.getAttribute("data-phone-view")).toBe("list");
   });
 
   it("KIN-RESULT-004: a deep link reopens the same media paused at zero", async () => {
