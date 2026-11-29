@@ -52,7 +52,7 @@ PASSED=0
 # The expected case count is named here, so a case that stops running (a
 # deleted block, a stray early return) reds the suite instead of shrinking the
 # summary: "31/31" was a literal that kept saying 31 after cases were added.
-EXPECTED_CASES=52
+EXPECTED_CASES=53
 
 # common.sh rewrites PATH, so an exported function is the only stub that
 # survives into the child bash.
@@ -866,6 +866,21 @@ j3_discard_fixture "$V9" 'css=[role=region][tabindex="-1"] p:has-text("已丢弃
   || fail "$case_name: could not write the unscoped fixture"
 out="$(check_spec "$V9/journeys.json")"; rc=$?
 [ $rc -ne 0 ] || fail "$case_name: --check-spec accepted an alternative scoped only to [role=region]"
+case "$out" in
+  *discard*) ;;
+  *) fail "$case_name: the refusal does not name the discard wait: $out" ;;
+esac
+pass "$case_name"
+
+case_name="j3-contract-refuses-a-sibling-discard-alternative"
+# The relationship, not only the tokens: this alternative names the scroller
+# and a paragraph and both shipped sentences, but `+` makes that paragraph a
+# sibling outside the transcript, so unrelated copy could satisfy the proof.
+V11="$T/spec-sibling-discard-wait"
+j3_discard_fixture "$V11" 'css=[role=region][tabindex="-1"] p:has-text("已丢弃 1 条排队消息"), [role=region][tabindex="-1"] + p:has-text("1 queued message discarded with the stopped conversation")' \
+  || fail "$case_name: could not write the sibling fixture"
+out="$(check_spec "$V11/journeys.json")"; rc=$?
+[ $rc -ne 0 ] || fail "$case_name: --check-spec accepted a sibling paragraph outside the transcript"
 case "$out" in
   *discard*) ;;
   *) fail "$case_name: the refusal does not name the discard wait: $out" ;;

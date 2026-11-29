@@ -466,9 +466,18 @@ function checkJ3Contract(spec) {
     parts.push(body.slice(start));
     return parts.map((part) => part.trim()).filter(Boolean);
   };
-  const transcriptParagraph = (alt) => /\[role=.?region/.test(alt)
-    && /\[tabindex\s*=\s*["']?-1["']?\s*\]/.test(alt)
-    && /(?:^|[\s>])p:has-text\(/.test(alt);
+  // The paragraph must be that scroller's *descendant*, and the complete
+  // sentence must sit inside its own :has-text(...). Checking the tokens
+  // independently accepts `[role=region][tabindex="-1"] + p:has-text(...)`:
+  // a sibling paragraph outside the transcript, which waitVisible would hand
+  // to Playwright and any unrelated copy could satisfy.
+  const transcriptParagraph = (alt) => {
+    const body = String(alt).trim();
+    const head = /^\[role=region\]\[tabindex=(?:"-1"|'-1'|-1)\](?:\s*>\s*|\s+)/.exec(body);
+    if (!head) return false;
+    const para = /^p:has-text\(\s*(["'])(.*?)\1\s*\)$/s.exec(body.slice(head[0].length));
+    return Boolean(para) && DISCARD_COPY.includes(para[2]);
+  };
   const discardWait = ([op, needle]) => {
     if (op !== 'wait' || !/^css=/.test(String(needle))) return false;
     const alternatives = cssAlternatives(String(needle));
