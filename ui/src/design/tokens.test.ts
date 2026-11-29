@@ -708,6 +708,36 @@ describe("design tokens", () => {
     }
   });
 
+  it("composites metadata ink on the fill washes to its floor in both schemes", () => {
+    // The row's selection wash (`--kin-fill-strong`) and the decided approval's
+    // row (`--kin-fill`) are translucent, so the ink on them is measured
+    // against the composite, not the surface underneath. The direct-surface
+    // case above never saw them: dark muted ink on the strong wash is 3.57:1
+    // and on the plain wash 4.03:1 — the two readings that put the conversation
+    // row's agent name and the decided timestamp below 4.5:1. `--kin-secondary`
+    // is the step metadata takes on a wash; it is the weakest ink allowed
+    // there, and the title's `--kin-text` stays above it. Every fill is checked
+    // in both schemes so a light-only or dark-only repair fails here.
+    for (const [scheme, tokens] of SCHEMES) {
+      for (const fillName of ["--kin-fill", "--kin-fill-strong"]) {
+        const fill = translucent(fillName, tokens[fillName], scheme);
+        const composite = over(fill.rgb, colour(tokens, "--kin-elevated-rgb", scheme), fill.alpha);
+        const ratio = contrast(colour(tokens, "--kin-secondary", scheme), composite);
+        expect({
+          scheme,
+          ink: "--kin-secondary",
+          on: `${fillName} over --kin-elevated-rgb`,
+          passes: ratio >= 4.5,
+        }).toEqual({
+          scheme,
+          ink: "--kin-secondary",
+          on: `${fillName} over --kin-elevated-rgb`,
+          passes: true,
+        });
+      }
+    }
+  });
+
   it("certifies every ink a status tint carries, and the ceiling is where muted stops", () => {
     // A tint is a composite, so the ceiling is a property of the whole ladder:
     // it has to be the strongest tint at which *every* ink drawn on one still
