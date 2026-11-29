@@ -61,5 +61,12 @@
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_capture_job_runs_suite_and_propagates_failure",
     "old": "  python3 -B scripts/rn-capture.test.py\n}",
     "new": "  :\n}"
+  },
+  {
+    "label": "carry lets the rn-capture scripts move without a re-gate",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_regates_every_script_the_gate_runs bash rsi/runtime/tests/test-gate-carry.sh",
+    "old": "    \"scripts/journeys-seed-imported.test.py\",\n    \"scripts/rn-capture.sh\", \"scripts/rn-capture.test.py\",\n",
+    "new": "    \"scripts/journeys-seed-imported.test.py\",\n"
   }
 ]
