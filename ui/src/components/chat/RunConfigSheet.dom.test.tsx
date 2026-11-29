@@ -495,6 +495,62 @@ describe("RunConfigControl", () => {
     expect(document.activeElement?.textContent).toContain("Sonnet");
   });
 
+  it("R-gap-sheet-layer-marker: the model picker marks its portaled panel, not an empty sibling", async () => {
+    setup();
+    await openSheet();
+    await userEvent.click(screen.getByRole("button", { name: /^Model/ }));
+    const menu = screen.getByRole("menu", { name: "Model" });
+
+    // The sheet finds a layer above it by its marker, and the marker has to be
+    // the layer itself: an empty stand-in gives the sheet a layer with nothing
+    // inside, so its controls never join the sheet's keyboard ring.
+    const markers = document.querySelectorAll("[data-sheet-layer]");
+    expect(markers).toHaveLength(1);
+    expect(markers[0]!.contains(menu)).toBe(true);
+    // The marker rides the portaled dialog panel, not a wrapper the panel owns.
+    expect((markers[0] as HTMLElement).getAttribute("role")).toBe("dialog");
+  });
+
+  it("R-gap-sheet-layer-marker: Tab from the menu's last item wraps into the sheet's controls", async () => {
+    setup();
+    const dialog = await openSheet();
+    const trigger = screen.getByRole("button", { name: /^Model/ });
+    await userEvent.click(trigger);
+    const menu = screen.getByRole("menu", { name: "Model" });
+
+    // A short catalog opens on the current choice, which is also the menu's
+    // only Tab stop. The sheet's ring appends the marked layer's controls after
+    // its own, so this row is the modal's last stop and Tab wraps to the first
+    // stop inside the sheet — the row trigger the menu opened from.
+    const last = within(menu).getByRole("menuitemradio", { name: /Sonnet/ });
+    expect(document.activeElement).toBe(last);
+
+    fireEvent.keyDown(last, { key: "Tab" });
+
+    expect(menu.contains(document.activeElement)).toBe(false);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("R-gap-sheet-layer-marker: an ordinary popover does not claim the sheet layer", async () => {
+    // The agent row opens the same shared menu without opting into the sheet
+    // layer, so its panel must stay unmarked: the marker says "this layer is
+    // above the sheet", not "this panel is a popover".
+    setup({
+      agentId: "claude-code",
+      agents: [
+        { id: "claude-code", name: "Claude Code", available: true },
+        { id: "codex", name: "Codex", available: true },
+      ] as never,
+      onAgentChange: vi.fn(),
+    });
+    await openSheet();
+    await userEvent.click(screen.getByRole("button", { name: /^Agent/ }));
+    expect(screen.getByRole("menu", { name: "Agent" })).toBeTruthy();
+
+    expect(document.querySelector("[data-sheet-layer]")).toBeNull();
+  });
+
   it("gives the first Back to the layer and the next to the sheet", async () => {
     setup();
     await openSheet();
