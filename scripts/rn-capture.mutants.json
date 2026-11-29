@@ -1,0 +1,72 @@
+[
+  {
+    "label": "pairing link loses one-time exchange flag",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_pairing_flow_keeps_the_pairing_flag",
+    "old": "printf '%s/pair?pairing=1&token=%s'",
+    "new": "printf '%s/pair?token=%s'"
+  },
+  {
+    "label": "readiness curl loses response deadline",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_every_external_wait_is_bounded",
+    "old": "bounded_run 3 curl -fsS --connect-timeout 1 --max-time 2 \"$url\"",
+    "new": "curl -fsS --connect-timeout 1 \"$url\""
+  },
+  {
+    "label": "gate stops executing the capture job",
+    "file": "scripts/check.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_check_job_is_listed_and_executed",
+    "old": "start rn-capture job_rn_capture",
+    "new": ": rn-capture job_rn_capture"
+  },
+  {
+    "label": "test harness drops observed dry-run output",
+    "file": "scripts/rn-capture.test.py",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_output_files_are_named_by_width_journey_scheme",
+    "old": "return result.stdout",
+    "new": "return \"\""
+  },
+  {
+    "label": "capture becomes a no-op",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_runtime_pairs_captures_and_cleans_owned_processes",
+    "old": "bounded_run 15 xcrun simctl io booted screenshot \"$FILE\"",
+    "new": ": xcrun simctl io booted screenshot \"$FILE\""
+  },
+  {
+    "label": "memory floor allows an undersized host",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_memory_floor_refuses_before_build",
+    "old": "float(sys.argv[1]) >= 4096 and float(sys.argv[2]) >= 512",
+    "new": "True"
+  },
+  {
+    "label": "reading task loses temporary working directory",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_runtime_pairs_captures_and_cleans_owned_processes",
+    "old": "dict(cwd=sys.argv[1], prompt=",
+    "new": "dict(prompt="
+  },
+  {
+    "label": "partial simulator boot skips shutdown",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_partial_simulator_boot_is_cleaned",
+    "old": "SIM_ATTEMPTED=1\nbounded_run 45",
+    "new": "SIM_ATTEMPTED=0\nbounded_run 45"
+  },
+  {
+    "label": "capture gate job becomes a no-op",
+    "file": "scripts/check.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_capture_job_runs_suite_and_propagates_failure",
+    "old": "  python3 -B scripts/rn-capture.test.py\n}",
+    "new": "  :\n}"
+  },
+  {
+    "label": "carry lets the rn-capture scripts move without a re-gate",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_regates_every_script_the_gate_runs bash rsi/runtime/tests/test-gate-carry.sh",
+    "old": "    \"scripts/journeys-seed-imported.test.py\",\n    \"scripts/rn-capture.sh\", \"scripts/rn-capture.test.py\",\n",
+    "new": "    \"scripts/journeys-seed-imported.test.py\",\n"
+  }
+]

@@ -14,10 +14,24 @@
     "new": "SIZE=0"
   },
   {
+    "label": "the merge cap rises to 99999, so oversize PRs skip hold-size at the merge lane",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_merge_size_decision_holds_1801 bash rsi/runtime/tests/test-diff-size.sh",
+    "old": "if [ \"$SIZE\" -gt \"$RSI_SIZE_CAP\" ]; then",
+    "new": "if [ \"$SIZE\" -gt 99999 ]; then"
+  },
+  {
+    "label": "the merge size hold never sets HOLD, so an oversize PR is verified instead of sent back",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_merge_size_decision_holds_1801 bash rsi/runtime/tests/test-diff-size.sh",
+    "old": "    HOLD=\"diff is $SIZE changed lines (>$RSI_SIZE_CAP): split it\"",
+    "new": "    HOLD=\"\""
+  },
+  {
     "label": "the lane's cap rises to 99999, so oversize branches still reach the push",
     "file": "rsi/runtime/lane.sh",
     "test": "RSI_TEST_ONLY=test_lane_oversize_refuses_without_waiver bash rsi/runtime/tests/test-diff-size.sh",
-    "old": "if [ \"$n\" -gt 1000 ] && [ ! -f \"$2\" ]; then echo \"OVERSIZE $n\"; return 1; fi",
+    "old": "if [ \"$n\" -gt \"$RSI_SIZE_CAP\" ] && [ ! -f \"$2\" ]; then echo \"OVERSIZE $n\"; return 1; fi",
     "new": "if [ \"$n\" -gt 99999 ] && [ ! -f \"$2\" ]; then echo \"OVERSIZE $n\"; return 1; fi"
   },
   {
@@ -31,7 +45,35 @@
     "label": "the ingest cap rises to 99999, so oversize NAS results are published again",
     "file": "rsi/runtime/nas/ingest-nas.sh",
     "test": "RSI_TEST_ONLY=test_ingest_holds_oversize bash rsi/runtime/tests/test-diff-size.sh",
-    "old": "if [ \"$NAS_SIZE\" -gt 1000 ] && [ ! -f \"$STATE/merge/$SLUG.size-ok\" ]; then",
+    "old": "if [ \"$NAS_SIZE\" -gt \"$RSI_SIZE_CAP\" ] && [ ! -f \"$STATE/merge/$SLUG.size-ok\" ]; then",
     "new": "if [ \"$NAS_SIZE\" -gt 99999 ] && [ ! -f \"$STATE/merge/$SLUG.size-ok\" ]; then"
+  },
+  {
+    "label": "the NAS size gate never writes its hold, so an oversize result is published",
+    "file": "rsi/runtime/nas/ingest-nas.sh",
+    "test": "RSI_TEST_ONLY=test_ingest_holds_oversize bash rsi/runtime/tests/test-diff-size.sh",
+    "old": "    hold_oversize \"$SLUG\" \"$ITEM\" \"$J\" \"$NAS_SIZE\" \"$PRN\" \"$PUSH_NOTE\"",
+    "new": "    true"
+  },
+  {
+    "label": "the shared default cap silently falls back to 1000, so capability PRs are refused again",
+    "file": "rsi/runtime/common.sh",
+    "test": "RSI_TEST_ONLY=test_lane_oversize_refuses_without_waiver bash rsi/runtime/tests/test-diff-size.sh",
+    "old": "export RSI_SIZE_CAP=\"${RSI_SIZE_CAP:-1800}\"         # hard producer/merge cap; over this needs split or CEO waiver",
+    "new": "export RSI_SIZE_CAP=\"${RSI_SIZE_CAP:-1000}\"         # hard producer/merge cap; over this needs split or CEO waiver"
+  },
+  {
+    "label": "diff-size counts the regenerated console HTML again, inflating every UI diff",
+    "file": "rsi/runtime/diff-size.sh",
+    "test": "RSI_TEST_ONLY=test_diff_size_matches_merge_formula bash rsi/runtime/tests/test-diff-size.sh",
+    "old": "\"${GIT:-git}\" -C \"$WT\" diff --numstat \"$BASE...HEAD\" -- . ':!web/dist/index.html' ':!*package-lock.json' | awk '{s+=$1+$2} END{print s+0}'",
+    "new": "\"${GIT:-git}\" -C \"$WT\" diff --numstat \"$BASE...HEAD\" -- . ':!*package-lock.json' | awk '{s+=$1+$2} END{print s+0}'"
+  },
+  {
+    "label": "the NAS worker contract silently reverts to the old fragmentation envelope",
+    "file": "rsi/runtime/nas/nas-side/nas-lane.sh",
+    "test": "RSI_TEST_ONLY=test_nas_worker_contract_uses_relaxed_cap bash rsi/runtime/tests/test-diff-size.sh",
+    "old": "- Size: target ≤1200 changed lines, hard cap 1800 — the Mac ingest holds anything bigger (same count the merge lane uses). Measure with \\`bash rsi/runtime/diff-size.sh .\\` in your worktree — plain git+awk, no installs. Within the cap, deliver one coherent capability PR: implementation, tests and evidence travel together; do not split merely to make the diff small. Over the cap? Deliver the smallest green first slice and say what remains in the PR body.",
+    "new": "- Size: target ≤800 changed lines, hard cap 1000 — the Mac ingest holds anything bigger (same count the merge lane uses). Measure with \\`bash rsi/runtime/diff-size.sh .\\` in your worktree — plain git+awk, no installs. Over the cap? Deliver the smallest green first slice and say what remains in the PR body."
   }
 ]

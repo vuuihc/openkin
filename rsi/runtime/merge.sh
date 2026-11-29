@@ -825,6 +825,7 @@ GATE_SCRIPTS = {
     "scripts/journeys-smoke.sh", "scripts/journeys_walk_test.py", "scripts/journeys_smoke_test.py",
     "scripts/quality_001_reading_test.py", "scripts/phone-console-startup.mjs",
     "scripts/journeys-seed-imported.test.py",
+    "scripts/rn-capture.sh", "scripts/rn-capture.test.py",
 }
 # A PR's Go package is internal/<pkg>/: a sibling file in it can change the package's behaviour.
 pr_pkgs = {"/".join(p.split("/")[:2]) + "/" for p in pr_files
@@ -2769,11 +2770,11 @@ print(" ".join(sorted(set(bad))))') )"
   [ -z "$BAD" ] && HOLD="" || HOLD="package.json change outside the Astryx programme packages: $BAD"
   ;;
 esac
-if [ "$SIZE" -gt 1000 ]; then
+if [ "$SIZE" -gt "$RSI_SIZE_CAP" ]; then
   if [ -f "$STATE/merge/$SLUG.size-ok" ]; then
     say "#$N $SLUG: CEO size waiver ($SIZE lines; $STATE/merge/$SLUG.size-ok)"
   else
-    HOLD="diff is $SIZE changed lines (>1000): split it"
+    HOLD="diff is $SIZE changed lines (>$RSI_SIZE_CAP): split it"
   fi
 fi
 echo "$CH" | grep -qE '^web/dist/assets/' && HOLD="web/dist/assets in diff"

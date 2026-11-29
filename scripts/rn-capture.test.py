@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""Hermetic capture contracts. No simulator, daemon or network is used."""
+import json
+import os
+import sys
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNNER = ROOT / "scripts/rn-capture.sh"
+DEVICES = (("iPhone 17e", "390"), ("iPad Air 11-inch (M4)", "820"))
+
+
+class CaptureTests(unittest.TestCase):
+    def run_capture(self, *args, env=None):
+        return subprocess.run(
+            ["/bin/bash", str(RUNNER), "--slug", "capture-test", *args],
+            cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, timeout=15,
+        )
+
+    def plan(self, device="iPhone 17e", journey="list"):
+        result = self.run_capture("--journey", journey, "--scheme", "both",
+                                  "--device", device, "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        return result.stdout
+
+    def test_dry_run_plan_names_a_free_loopback_port_and_temp_state(self):
+        names = []
+        for device, width in DEVICES:
+            plan = self.plan(device)
+            port = int(re.search(r"127\.0\.0\.1:(\d+)", plan)[1])
+            self.assertGreater(port, 0)
+            self.assertNotEqual(port, 7777)
+            state = Path(re.search(r"^state=(.+)$", plan, re.M)[1])
+            self.assertTrue(state.is_relative_to(Path(tempfile.gettempdir())), plan)
+            self.assertFalse(state.exists(), "dry-run must clean its temporary state")
+            self.assertIn(device, plan)
+            names += re.findall(r"^output=(.+)$", plan, re.M)
+            for scheme in ("light", "dark"):
+                self.assertIn(f"appearance={scheme}", plan)
+                self.assertIn(f"{width}-list-{scheme}.png", plan)
+        self.assertEqual(len(names), 4)
+
+    def test_dry_run_never_names_the_live_node(self):
+        source = RUNNER.read_text()
+        plan = self.plan()
+        for text in (source, plan):
+            self.assertNotIn(":7777", text)
+            self.assertNotIn("~/.kin", text)
+            self.assertNotIn("$HOME/.kin", text)
+
+    def test_java_home_precondition_names_the_measured_keg(self):
+        with tempfile.TemporaryDirectory() as stripped:
+            env = dict(os.environ, PATH=stripped)
+            env.pop("JAVA_HOME", None)
+            result = self.run_capture("--journey", "list", "--scheme", "both",
+                                      "--device", "iPhone 17e", env=env)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("PRECONDITION java", result.stdout)
+        self.assertIn("/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home",
+                      result.stdout)
+
+    def test_pairing_flow_keeps_the_pairing_flag(self):
+        plan = self.plan()
+        self.assertIn("/pair?pairing=1&token=<redacted>", plan)
+        for journey in ("list", "thread"):
+            flow = (ROOT / f"scripts/rn/flows/{journey}.yaml").read_text()
+            self.assertIn("${PAIR_URL}", flow)
+            self.assertIn("timeout:", flow)
+            self.assertIn("assertVisible:", flow)
+
+    def test_every_external_wait_is_bounded(self):
+        source = RUNNER.read_text()
+        seen = 0
+        for line in source.splitlines():
+            if line.lstrip().startswith("#"):
+                continue
+            if re.search(r"\b(curl|gh|maestro|npx|xcrun)\s|\bgit fetch\b", line):
+                seen += 1
+                self.assertTrue(
+                    re.search(r"(?:^|\s)timeout\s|bounded_run|--max-time| -m |# bounds-ok: .{20,}", line),
+                    line,
+                )
+        self.assertGreater(seen, 5, "the production capture path must exist")
+
+    def test_output_files_are_named_by_width_journey_scheme(self):
+        for device, width in DEVICES:
+            for journey in ("list", "thread"):
+                files = re.findall(r"^output=(.+)$", self.plan(device, journey), re.M)
+                self.assertEqual([Path(p).name for p in files],
+                                 [f"{width}-{journey}-light.png", f"{width}-{journey}-dark.png"])
+                self.assertTrue(all(f"rsi/state/shots/capture-test/rn/" in p for p in files))
+        result = self.run_capture("--journey", "thread", "--scheme", "dark",
+                                  "--device", "iPhone 17e", "--out", "/tmp/capture-custom", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("output=/tmp/capture-custom/390-thread-dark.png", result.stdout)
+        self.assertNotIn("-light.png", result.stdout)
+
+    def test_check_job_is_listed_and_executed(self):
+        env = dict(os.environ, RSI_CHECK_JOB_STUB='echo "EXECUTED $0"')
+        env.pop("KIN_CHECK_SCOPE", None)
+        result = subprocess.run(["bash", "scripts/check.sh", "--list"], cwd=ROOT,
+                                env=env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("rn-capture", result.stdout.splitlines())
+        result = subprocess.run(["bash", "scripts/check.sh"], cwd=ROOT, env=env,
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, r"ok\s+rn-capture")
+
+
+    def runtime(self, *, fail=False, memory=5000, swap=1000, dry=False, missing=None, boot_fail=False, foreign_slot=False):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        for folder in ('scripts/rn/flows', 'mobile-rn/node_modules', 'bin',
+                       'home/.expo/ios-simulator-app-cache/Expo-Go-58.0.7.tar.app'):
+            (root / folder).mkdir(parents=True)
+        if missing == 'modules':
+            (root / 'mobile-rn/node_modules').rmdir()
+        if missing == 'cache':
+            (root / 'home/.expo/ios-simulator-app-cache/Expo-Go-58.0.7.tar.app').rmdir()
+        shutil.copy(RUNNER, root / 'scripts/rn-capture.sh')
+        shutil.copytree(ROOT / 'scripts/rn/flows', root / 'scripts/rn/flows', dirs_exist_ok=True)
+        (root / 'scripts/journeys_seed.py').write_text('print("seeded")\n')
+        dispatcher = root / 'bin/tool'
+        dispatcher.write_text('#!' + sys.executable + '\n' + r"""
+import json, os, pathlib, struct, sys, time
+root = pathlib.Path(os.environ['FIXTURE_ROOT'])
+name, args = pathlib.Path(sys.argv[0]).name, sys.argv[1:]
+with (root/'calls').open('a') as log:
+    log.write(json.dumps([name, args])+'\n')
+if name == 'vm_stat':
+    print('page size of 1048576 bytes\nPages free: '+os.environ['MEMORY']+
+          '\nPages speculative: 0\nPages inactive: 0')
+elif name == 'sysctl':
+    print('vm.swapusage: free = '+os.environ['SWAP']+'M')
+elif name == 'go':
+    binary = pathlib.Path(args[args.index('-o')+1])
+    binary.write_text('#!'+sys.executable+'\n'+
+        'import os,pathlib,time\n'+
+        'pathlib.Path(os.environ["KIN_STATE_DIR"],"token").write_text("test-master")\n'+
+        'pathlib.Path(os.environ["FIXTURE_ROOT"],"daemon.pid").write_text(str(os.getpid()))\n'+
+        'time.sleep(120)\n')
+    binary.chmod(0o755)
+elif name == 'curl':
+    url = args[-1]
+    if url.endswith('/api/tasks') or '/api/tasks/' in url:
+        if '-d' in args:
+            body = json.loads(args[args.index('-d')+1])
+            assert body.get('cwd') == os.environ['KIN_STATE_DIR'], 'cwd is required inside temporary state'
+        print('{"id":"test-reading","status":"succeeded"}')
+    elif url.endswith('/api/pairing/sessions'):
+        print(json.dumps({"secret": "example-" + "code"}))
+    elif url.endswith('/api/health'):
+        sys.exit(0 if list(root.glob('daemon.pid')) else 22)
+    else:
+        sys.exit(0 if (root/'metro.pid').exists() else 22)
+elif name == 'npx':
+    (root/'metro.pid').write_text(str(os.getpid()))
+    time.sleep(120)
+elif name == 'xcrun':
+    if args[:2] == ['simctl', 'boot']:
+        if os.environ['FOREIGN_SLOT'] == '1':
+            sys.exit(75)
+        (root/'sim-booted').touch()
+        if os.environ['BOOT_FAIL'] == '1':
+            sys.exit(124)
+    if args[:3] == ['simctl', 'list', 'devices']:
+        print('{"devices":{}}')
+    if args[:3] == ['simctl', 'io', 'booted']:
+        pathlib.Path(args[-1]).write_bytes(b'\x89PNG\r\n\x1a\n'+b'\0'*8+struct.pack('>II',1170,2532))
+elif name == 'maestro':
+    assert ('pairing=1&token=example-' + 'code') in os.environ['PAIR_URL']
+    if os.environ['FAIL_JOURNEY'] == '1':
+        print(os.environ['PAIR_URL'])
+        sys.exit(9)
+""")
+        dispatcher.chmod(0o755)
+        for tool in ('go', 'curl', 'java', 'vm_stat', 'sysctl', 'npx', 'xcrun', 'maestro'):
+            (root/'bin'/tool).symlink_to(dispatcher)
+        env = dict(os.environ, FIXTURE_ROOT=str(root), HOME=str(root/'home'),
+                   PATH=str(root/'bin')+':'+os.environ['PATH'], JAVA_HOME=str(root),
+                   FAIL_JOURNEY=str(int(fail)), MEMORY=str(memory), SWAP=str(swap),
+                   BOOT_FAIL=str(int(boot_fail)), FOREIGN_SLOT=str(int(foreign_slot)))
+        env.pop('RSI_LANE_PID', None)
+        env.pop('RSI_SIM_SLOT', None)
+        if foreign_slot:
+            slot = root/'foreign-slot'
+            slot.mkdir()
+            (slot/'pid').write_text('other-lane')
+            env.update(RSI_LANE_PID='this-lane', RSI_SIM_SLOT=str(slot))
+        args = ['/bin/bash', str(root/'scripts/rn-capture.sh'), '--slug', 'fixture',
+                '--journey', 'list', '--scheme', 'both', '--device', 'iPhone 17e']
+        if dry:
+            args.append('--dry-run')
+        result = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True, timeout=20)
+        calls = [json.loads(line) for line in (root/'calls').read_text().splitlines()] if (root/'calls').exists() else []
+        return root, result, calls
+
+    def assert_cleaned(self, root):
+        for pidfile in root.glob('*.pid'):
+            pid = int(pidfile.read_text())
+            with self.assertRaises(ProcessLookupError, msg=f'{pidfile.name} survived cleanup'):
+                os.kill(pid, 0)
+
+    def test_runtime_pairs_captures_and_cleans_owned_processes(self):
+        root, result, calls = self.runtime()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        files = sorted((root/'rsi/state/shots/fixture/rn').glob('*.png'))
+        self.assertEqual([p.name for p in files], ['390-list-dark.png', '390-list-light.png'])
+        self.assertEqual(result.stdout.count('pixels=1170x2532'), 2)
+        self.assertEqual(sum(name == 'maestro' for name, _ in calls), 2)
+        self.assertEqual(sum(name == 'curl' and args[-1].endswith('/api/pairing/sessions')
+                             for name, args in calls), 2)
+        self.assertIn(['xcrun', ['simctl', 'shutdown', 'iPhone 17e']], calls)
+        self.assertNotIn('example-' + 'code', result.stdout + result.stderr)
+        self.assert_cleaned(root)
+
+    def test_failed_journey_redacts_secrets_and_cleans_processes(self):
+        root, result, calls = self.runtime(fail=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('FAIL: Maestro journey', result.stderr)
+        self.assertIn('token=<redacted>', result.stderr)
+        self.assertNotIn('example-' + 'code', result.stdout + result.stderr)
+        self.assertFalse(any('screenshot' in args for _, args in calls))
+        self.assert_cleaned(root)
+
+    def test_memory_floor_refuses_before_build(self):
+        for memory, swap in ((4095, 1000), (5000, 511)):
+            root, result, calls = self.runtime(memory=memory, swap=swap)
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertIn(f'memory_available_mib={memory} swap_free_mib={swap}.00', result.stderr)
+            self.assertFalse(any(name == 'go' for name, _ in calls))
+            self.assert_cleaned(root)
+
+    def test_partial_simulator_boot_is_cleaned(self):
+        root, result, calls = self.runtime(boot_fail=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue((root/'sim-booted').exists())
+        self.assertIn('no verdict:', result.stderr)
+        self.assertIn(['xcrun', ['simctl', 'shutdown', 'iPhone 17e']], calls)
+        self.assert_cleaned(root)
+
+    def test_foreign_simulator_slot_is_left_alone(self):
+        root, result, calls = self.runtime(foreign_slot=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((root/'sim-booted').exists())
+        self.assertFalse(any(name == 'xcrun' and args[:2] == ['simctl', 'shutdown'] for name, args in calls))
+        self.assert_cleaned(root)
+
+    def test_capture_job_runs_suite_and_propagates_failure(self):
+        source = (ROOT/'scripts/check.sh').read_text()
+        body = re.search(r'^job_rn_capture\(\) \{\n.*?^\}', source, re.M|re.S)
+        self.assertIsNotNone(body)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root/'scripts').mkdir()
+            (root/'scripts/rn-capture.test.py').write_text('print("CAPTURE_JOB_EXECUTED")\nraise SystemExit(7)\n')
+            result = subprocess.run(['/bin/bash', '-c', body[0]+'\njob_rn_capture'], cwd=root,
+                                    text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
+        self.assertIn('CAPTURE_JOB_EXECUTED', result.stdout)
+
+    def test_missing_dependencies_refuse_without_installing(self):
+        for missing, message in (('modules', 'node_modules'), ('cache', 'expo-cache')):
+            _, result, calls = self.runtime(missing=missing)
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertIn('PRECONDITION ' + message, result.stderr)
+            self.assertEqual(calls, [])
+
+    def test_dry_run_boots_nothing(self):
+        _, result, calls = self.runtime(dry=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
