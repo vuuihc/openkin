@@ -50,7 +50,7 @@ Closed 2026-11-22，五条 done-means 全绿收口：#542 `a007626f` 交付 820 
 4. 820 接进验收：`journeys.json` 的 `tablet: 820x1180`、J16 走查、`rsi/MANDATE.md` 的合并门写 390/820/1100；390/820/1100 三张截图在 PR body。
 5. 走查自己证明它真的在跑：J16 的 hardFail 为 `[]`，且一条变异体能把它打红。
 
-**Parked after this**：`R-list-scan`（820 列表一屏 ≥10 条、一行标题 + 一行元数据、设备/项目层级默认折叠）——保持停着，直到它自己的 story 存在；本相只把它列为 Out of scope，不进 P17 种子。
+**Parked after this**：`R-list-scan`（820 列表一屏 ≥10 条、一行标题 + 一行元数据、设备/项目层级默认折叠）——随后作为 `KIN-CONTINUE-007` 独立 story 交付并翻 `covered`；本相只把它列为 Out of scope，不进 P17 种子。
 
 **Out of scope** — 列表重排/折叠（`R-list-scan`）；把用量/改动文件整块删掉；用新增 bar/badge/banner 解决「状态看不见」；`mac-wide: 1280` 冒充平板。
 
