@@ -1005,11 +1005,12 @@ export default function WorkspacePanel({
   // Focus after the file pane yields to the list: the row that opened the file
   // when the list still knows it, otherwise the lens tab, so focus lands inside
   // the list rather than on <body>.
-  const focusFileList = useCallback(() => {
+  const focusFileList = useCallback((preferredRow?: HTMLElement | null) => {
     requestAnimationFrame(() => {
       const aside = asideRef.current;
       if (!aside) return;
       const target =
+        (preferredRow?.isConnected && aside.contains(preferredRow) ? preferredRow : null) ??
         aside.querySelector<HTMLElement>('[data-selected="true"]') ??
         aside.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
       target?.focus();
@@ -1029,8 +1030,10 @@ export default function WorkspacePanel({
   // `selectFile` is deliberately not used: the reader is not picking the root.
   const goBackToFiles = () => {
     setPhoneView("list");
+    // The page's list-address arrival clears selection before the next frame.
+    const preferredRow = asideRef.current?.querySelector<HTMLElement>('[data-selected="true"]');
     onSelectPath?.(cwd);
-    focusFileList();
+    focusFileList(preferredRow);
   };
 
   // Close means close and hand the keyboard back. The header's close button

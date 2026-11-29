@@ -351,6 +351,31 @@ describe("KIN-MOBILE-002 R4c tool row type", () => {
     systemScheme.mockReturnValue("light");
   });
 
+  it.each(["light", "dark"] as const)(
+    "KIN-MOBILE-001 a collapsed tool group is one borderless 44pt reading row in %s",
+    async (scheme) => {
+      systemScheme.mockReturnValue(scheme);
+      const steps = Array.from({ length: 6 }, (_, index) =>
+        toolStep({ key: `call-${index}` }),
+      );
+      const view = await renderView([agentTurn(toolCard("work", steps))]);
+      const row = view.getByRole("button", { name: "6 个工具调用 · 全部完成" });
+      expect(styleOf(row).minHeight).toBeGreaterThanOrEqual(44);
+      expect(styleOf(row).borderWidth ?? 0).toBe(0);
+      const label = view.getByText("6 个工具调用 · 全部完成");
+      expect(styleOf(label)).toMatchObject({
+        color: palette[scheme].secondary,
+        fontSize: 13,
+      });
+      // Status counts may wrap at large text sizes instead of being clipped.
+      expect(label.props.numberOfLines).toBeUndefined();
+      expect(view.queryAllByTestId(/^conversation:tool:/)).toHaveLength(0);
+      await fireEvent.press(row);
+      expect(view.getAllByText("bash")).toHaveLength(6);
+      expect(view.queryAllByTestId(/^conversation:tool:/)).toHaveLength(6);
+    },
+  );
+
   it("KIN-MOBILE-002 R4c: a collapsed tool row is one mono line", async () => {
     const view = await renderView([agentTurn(toolCard("call-1", [toolStep()]))]);
 
