@@ -8,8 +8,9 @@
 #   (b) lane.sh --diff-size-check (the seam the run path calls before the push) refuses an
 #       oversize branch (rc!=0, "OVERSIZE <n>") unless the CEO waiver file merge.sh honours
 #       (state/merge/<slug>.size-ok) stands.
-#   (c) ingest-nas.sh's hold_oversize writes the same hold record the claim-check hold writes,
-#       and the oversize gate sits before the publish push.
+#   (c) merge.sh's and ingest-nas.sh's own size decisions, extracted verbatim and executed on
+#       real worktrees: 1800 lines is accepted, 1801 is held without the waiver, and the
+#       waiver file releases it. A mutant inside either hold path reddens the behaviour.
 #
 # Hermetic: mktemp repos, stub state dirs, no gh, no model. Set RSI_TEST_ONLY=<case> for one.
 set -u
@@ -25,8 +26,8 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT
 export RSI_STATE="$T/state"
 GIT=/usr/bin/git
 pass() { echo "PASS $*"; }
-fail() { echo "FAIL $*" >&2; exit 1; }
-run() { if [ -n "$ONLY" ] && [ "$1" != "$ONLY" ]; then return 0; fi; "$1" || exit 1; pass "$1"; }
+fail() { echo "FAIL ${RUN_NAME:+$RUN_NAME: }$*" >&2; exit 1; }
+run() { if [ -n "$ONLY" ] && [ "$1" != "$ONLY" ]; then return 0; fi; RUN_NAME="$1"; "$1" || exit 1; pass "$1"; }
 
 # mk_repo <dir> <added-lines> — `main` plus a `feat` commit appending N lines to a.go and
 # rewriting web/dist/index.html (regenerated output the count must exclude).
@@ -44,6 +45,14 @@ mk_repo() {
   $GIT -C "$d" add -A && $GIT -C "$d" commit -qm feat || fail "feat commit"
 }
 
+# extract_between <file> <start-fixed> <end-fixed> <out> — the production lines verbatim from the
+# start line up to (not including) the end line. The size decisions are top-level blocks inside
+# merge.sh/ingest-nas.sh, so the tests run the extracted lines themselves: a mutant inside the
+# block changes what the test observes instead of only what a grep finds.
+extract_between() {
+  awk -v s="$2" -v e="$3" 'index($0,s){on=1} on && index($0,e){exit} on{print}' "$1" > "$4"
+}
+
 test_diff_size_matches_merge_formula() {
   mk_repo "$T/r1" 7
   local want got
@@ -54,10 +63,55 @@ test_diff_size_matches_merge_formula() {
   # and merge.sh no longer carries its own copy of the formula
   grep -q 'runtime/diff-size.sh" "$WT"' "$MERGE" \
     || fail "merge: SIZE is not computed by diff-size.sh"
-  grep -q 'if \[ "\$SIZE" -gt "\$RSI_SIZE_CAP" \]; then' "$MERGE" \
-    || fail "merge: the hard cap does not use RSI_SIZE_CAP"
   ! grep -q 'cap \${RSI_SIZE_CAP}' "$LANE" \
     || fail "lane: the followups printf would print a literal RSI_SIZE_CAP"
+}
+
+# Run merge.sh's real size decision (the shared-formula comment through the hold dispatch, just
+# before step 3) on a worktree whose diff-size count is exactly what mk_repo produced. Host
+# boundaries are stubbed and recorded: say/sendback, and redline_hold_decision (a different gate,
+# covered by test-merge-ceo-ok.sh) clears. Prints CONTINUED when the block accepted the PR and
+# nothing when the hold wrote its sendback and exited.
+run_merge_size_block() { # <worktree> <waiver 0|1> <statedir>
+  local wt="$1" waiver="$2" st="$3"
+  mkdir -p "$st/merge"
+  [ "$waiver" = 1 ] && : > "$st/merge/myslug.size-ok"
+  (
+    STATE="$st" SLUG=myslug ITEM=R-test N=1 WT="$wt" RSI_DIR="$RSI" GIT="$GIT"
+    RSI_SIZE_CAP=1800 CH="internal/x/a.go" LANES_PY=/bin/false
+    say() { echo "$*" >> "$st/say.log"; }
+    sendback() { echo "$*" >> "$st/sendback.log"; }
+    redline_hold_decision() { REDLINE_REASON=""; return 1; }
+    . "$T/merge-size-block.sh"
+    echo CONTINUED
+  )
+}
+
+test_merge_size_decision_holds_1801() {
+  mk_repo "$T/m1800" 1800
+  mk_repo "$T/m1801" 1801
+  extract_between "$MERGE" '# The one formula producers and this lane share' \
+    '# 3. MANDATE 5 screenshots' "$T/merge-size-block.sh"
+  [ -s "$T/merge-size-block.sh" ] || fail "merge: no size decision block extracted from merge.sh"
+  local out st
+  # 1800 is inside the cap: accepted, no sendback detail, no sendback call.
+  st="$T/mst-ok"; out="$(run_merge_size_block "$T/m1800" 0 "$st")"
+  case "$out" in *CONTINUED*) ;; *) fail "merge: 1800 lines was held ($(cat "$st/sendback.log" 2>/dev/null))";; esac
+  [ ! -e "$st/merge/myslug.err" ] || fail "merge: 1800 lines wrote a sendback detail"
+  [ ! -s "$st/sendback.log" ] || fail "merge: 1800 lines called sendback ($(cat "$st/sendback.log"))"
+  # 1801 without the waiver: held through the size sendback before any gate slot.
+  st="$T/mst-over"; out="$(run_merge_size_block "$T/m1801" 0 "$st")"
+  case "$out" in *CONTINUED*) fail "merge: 1801 lines was accepted";; *) ;; esac
+  grep -q '^diff is 1801 changed lines (>1800): split it$' "$st/merge/myslug.err" \
+    || fail "merge: 1801-line hold detail is '$(cat "$st/merge/myslug.err" 2>/dev/null)'"
+  grep -q 'hold-size' "$st/sendback.log" 2>/dev/null \
+    || fail "merge: 1801 lines did not reach the hold-size sendback"
+  # the same 1801 with the CEO waiver file: accepted, and the waiver is said out loud.
+  st="$T/mst-waived"; out="$(run_merge_size_block "$T/m1801" 1 "$st")"
+  case "$out" in *CONTINUED*) ;; *) fail "merge: waived 1801 lines was held";; esac
+  grep -q 'CEO size waiver' "$st/say.log" 2>/dev/null \
+    || fail "merge: waived 1801 lines did not report the CEO waiver"
+  [ ! -e "$st/merge/myslug.err" ] || fail "merge: waived 1801 lines wrote a sendback detail"
 }
 
 test_lane_oversize_refuses_without_waiver() {
@@ -81,27 +135,64 @@ test_lane_oversize_refuses_without_waiver() {
     || fail "lane wiring: oversize check (line $size_ln) is not before the push (line $push_ln)"
 }
 
+# Run ingest-nas.sh's real size gate (the comment through the block that holds and continues) on a
+# worktree whose diff-size count is exactly what mk_repo produced. hold_oversize is the production
+# function; only the host boundary (mark_remote/ack/with_timeout) is stubbed. PRN=1 keeps the
+# waiver-push path out of the test. Prints CONTINUED when the gate let the result through.
+run_ingest_size_block() { # <worktree> <waiver 0|1> <statedir> <jobdir>
+  local wt="$1" waiver="$2" st="$3" j="$4"
+  mkdir -p "$st/merge" "$j"
+  [ "$waiver" = 1 ] && : > "$st/merge/myslug.size-ok"
+  (
+    STATE="$st" SLUG=myslug ITEM=R-test J="$j" WT="$wt" RSI_DIR="$RSI" GIT="$GIT"
+    RSI_SIZE_CAP=1800 PRN=1 CTRL="$T/ctrl" GH_REPO="x/y" BR=rsi/myslug REF=refs/nas/myslug
+    PUSH_NOTE="" IDENT=x ACK_KEY=x
+    with_timeout() { shift; "$@"; }
+    mark_remote() { echo "$*" >> "$st/mark.log"; }
+    ack() { :; }
+    . "$T/hold.sh"
+    for _ in 1; do
+      . "$T/ingest-size-block.sh"
+      echo CONTINUED
+    done
+  )
+}
+
 test_ingest_holds_oversize() {
+  mk_repo "$T/i1800" 1800
+  mk_repo "$T/i1801" 1801
   # The hold writer is the same shape as hold_claim: hold file + needs-ceo line, no publish.
   sed -n '/^hold_oversize()/,/^}/p' "$INGEST" > "$T/hold.sh"
   [ -s "$T/hold.sh" ] || fail "ingest: no hold_oversize function"
-  mkdir -p "$T/j"; : > "$T/j/pr-body.md"
-  (
-    . "$T/hold.sh"
-    STATE="$T/st"; CTRL="$T/ctrl"; GH_REPO="x/y"; RSI_SIZE_CAP=1800
-    hold_oversize myslug R-test "$T/j" 1900 "" "branch push ok"
-    [ -s "$STATE/nas/hold/myslug.md" ] || exit 1
-    grep -q 'oversize' "$STATE/nas/hold/myslug.md" || exit 1
-    grep -q 'held.*oversize' "$STATE/needs-ceo.md" || exit 1
-  ) || fail "ingest: hold_oversize did not write the hold record"
+  # The gate block itself, verbatim: its condition, the hold call and the `continue` that skips
+  # publishing all execute; a mutant that disables the hold makes the 1801 case publish.
+  extract_between "$INGEST" "# The merge lane's 1800-line cap, held before the heavy self-check" \
+    '  SC="green"' "$T/ingest-size-block.sh"
+  [ -s "$T/ingest-size-block.sh" ] || fail "ingest: no size gate block extracted from ingest-nas.sh"
+  local out st
+  # 1800 is inside the cap: the gate falls through to the publish/self-check path.
+  st="$T/ist-ok"; out="$(run_ingest_size_block "$T/i1800" 0 "$st" "$T/j1")"
+  case "$out" in *CONTINUED*) ;; *) fail "ingest: 1800 lines was held ($(cat "$st/nas/hold/myslug.md" 2>/dev/null))";; esac
+  [ ! -e "$st/nas/hold/myslug.md" ] || fail "ingest: 1800 lines wrote a hold record"
+  if grep -q 'held.*oversize' "$st/needs-ceo.md" 2>/dev/null; then fail "ingest: 1800 lines wrote a needs-ceo hold line"; fi
+  # 1801 without the waiver: held before publishing, with the real hold record.
+  st="$T/ist-over"; out="$(run_ingest_size_block "$T/i1801" 0 "$st" "$T/j2")"
+  case "$out" in *CONTINUED*) fail "ingest: 1801 lines was published";; *) ;; esac
+  [ -s "$st/nas/hold/myslug.md" ] || fail "ingest: 1801 lines wrote no hold record"
+  grep -q 'held: oversize (1801 changed lines, cap 1800)' "$st/nas/hold/myslug.md" \
+    || fail "ingest: hold record is '$(head -1 "$st/nas/hold/myslug.md" 2>/dev/null)'"
+  grep -q 'held.*oversize' "$st/needs-ceo.md" 2>/dev/null \
+    || fail "ingest: 1801 lines wrote no needs-ceo hold line"
+  # the same 1801 with the CEO waiver file: published, no hold record.
+  st="$T/ist-waived"; out="$(run_ingest_size_block "$T/i1801" 1 "$st" "$T/j3")"
+  case "$out" in *CONTINUED*) ;; *) fail "ingest: waived 1801 lines was held";; esac
+  [ ! -e "$st/nas/hold/myslug.md" ] || fail "ingest: waived 1801 lines wrote a hold record"
   # the oversize gate runs before the publish push (the last $REF push in the loop body)
   local gate_ln pub_ln
   gate_ln="$(grep -n 'hold_oversize "' "$INGEST" | head -1 | cut -d: -f1)"
   pub_ln="$(grep -n 'push -q origin "$REF:refs/heads/$BR"' "$INGEST" | tail -1 | cut -d: -f1)"
   [ -n "$gate_ln" ] && [ -n "$pub_ln" ] && [ "$gate_ln" -lt "$pub_ln" ] \
     || fail "ingest wiring: oversize hold (line $gate_ln) is not before the publish push (line $pub_ln)"
-  grep -q '"\$NAS_SIZE" -gt "\$RSI_SIZE_CAP"' "$INGEST" \
-    || fail "ingest: the gate does not use the shared size cap"
 }
 
 
@@ -159,6 +250,7 @@ JSON
 }
 
 run test_diff_size_matches_merge_formula
+run test_merge_size_decision_holds_1801
 run test_lane_oversize_refuses_without_waiver
 run test_ingest_holds_oversize
 run test_nas_worker_contract_uses_relaxed_cap

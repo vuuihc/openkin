@@ -16,9 +16,16 @@
   {
     "label": "the merge cap rises to 99999, so oversize PRs skip hold-size at the merge lane",
     "file": "rsi/runtime/merge.sh",
-    "test": "RSI_TEST_ONLY=test_diff_size_matches_merge_formula bash rsi/runtime/tests/test-diff-size.sh",
+    "test": "RSI_TEST_ONLY=test_merge_size_decision_holds_1801 bash rsi/runtime/tests/test-diff-size.sh",
     "old": "if [ \"$SIZE\" -gt \"$RSI_SIZE_CAP\" ]; then",
     "new": "if [ \"$SIZE\" -gt 99999 ]; then"
+  },
+  {
+    "label": "the merge size hold never sets HOLD, so an oversize PR is verified instead of sent back",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_merge_size_decision_holds_1801 bash rsi/runtime/tests/test-diff-size.sh",
+    "old": "    HOLD=\"diff is $SIZE changed lines (>$RSI_SIZE_CAP): split it\"",
+    "new": "    HOLD=\"\""
   },
   {
     "label": "the lane's cap rises to 99999, so oversize branches still reach the push",
@@ -40,6 +47,13 @@
     "test": "RSI_TEST_ONLY=test_ingest_holds_oversize bash rsi/runtime/tests/test-diff-size.sh",
     "old": "if [ \"$NAS_SIZE\" -gt \"$RSI_SIZE_CAP\" ] && [ ! -f \"$STATE/merge/$SLUG.size-ok\" ]; then",
     "new": "if [ \"$NAS_SIZE\" -gt 99999 ] && [ ! -f \"$STATE/merge/$SLUG.size-ok\" ]; then"
+  },
+  {
+    "label": "the NAS size gate never writes its hold, so an oversize result is published",
+    "file": "rsi/runtime/nas/ingest-nas.sh",
+    "test": "RSI_TEST_ONLY=test_ingest_holds_oversize bash rsi/runtime/tests/test-diff-size.sh",
+    "old": "    hold_oversize \"$SLUG\" \"$ITEM\" \"$J\" \"$NAS_SIZE\" \"$PRN\" \"$PUSH_NOTE\"",
+    "new": "    true"
   },
   {
     "label": "the shared default cap silently falls back to 1000, so capability PRs are refused again",
