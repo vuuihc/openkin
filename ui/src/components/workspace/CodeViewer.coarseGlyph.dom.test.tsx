@@ -49,7 +49,9 @@ vi.mock("@monaco-editor/react", async () => {
                   createDecorationsCollection: () => ({ clear() {} }),
                   getPosition: () => ({ lineNumber: editorState.cursorLine }),
                   getModel: () => ({
+                    getLineCount: () => 2,
                     getLineContent: (line: number) => ["first change", "second change"][line - 1],
+                    getLinesContent: () => ["first change", "second change"],
                   }),
                   onDidChangeCursorPosition: () => disposable,
                   onMouseDown: (handler: typeof editorState.mouseDownHandler) => {

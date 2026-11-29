@@ -1002,6 +1002,7 @@ const en: MessageTree = {
       deleted: "Deleted",
       undo: "Undo",
       messageIntro: "I reviewed the diff and left these comments:",
+      blankLine: "(blank line)",
     },
     openWith: {
       title: "Open in another app",

@@ -86,7 +86,11 @@ describe("diff comment anchors", () => {
   });
 
   it("formats one paragraph per comment with path, hunk header and quote", () => {
-    const message = formatDiffCommentsMessage([comment()], "Two notes on the diff:");
+    const message = formatDiffCommentsMessage(
+      [comment()],
+      "Two notes on the diff:",
+      "(blank line)",
+    );
 
     expect(message).toBe(
       [
@@ -119,6 +123,7 @@ describe("diff comment anchors", () => {
         }),
       ],
       "Two notes on the diff:",
+      "(blank line)",
     );
 
     // One message, a blank line between paragraphs, and the exact same text
@@ -132,6 +137,43 @@ describe("diff comment anchors", () => {
     expect(message.match(/^Two notes on the diff:$/gm)).toHaveLength(1);
     // One paragraph per comment: two `path:line` headers, each in its own block.
     expect(message.match(/^src\/[a-z]+\.ts:\d+$/gm)).toHaveLength(2);
+  });
+
+  it("KIN-RESULT-003: a blank changed line quotes the blank-line marker, not an empty line", () => {
+    const message = formatDiffCommentsMessage(
+      [comment({ quote: "", line: 6, hunkHeader: "@@ -1,1 +1,6 @@" })],
+      "Two notes on the diff:",
+      "(blank line)",
+    );
+
+    // The anchor still stores `quote: ""` — part 2 matches on it — so the
+    // message is the one place that names the line instead of quoting nothing.
+    expect(message).toContain(
+      "src/settings.ts:6\n@@ -1,1 +1,6 @@\n> (blank line)\n\nThis should fall back to the default title.",
+    );
+    expect(message).not.toContain("> \n");
+  });
+
+  it("KIN-RESULT-003: a non-blank comment's block is unchanged by the blank-line marker", () => {
+    const message = formatDiffCommentsMessage(
+      [comment()],
+      "Two notes on the diff:",
+      "(blank line)",
+    );
+
+    // Byte for byte what the formatter produced before the marker existed: a
+    // non-blank quote is still the line itself, never the marker.
+    expect(message).toBe(
+      [
+        "Two notes on the diff:",
+        "",
+        "src/settings.ts:11",
+        "@@ -10,3 +10,4 @@",
+        "> const title = settings.title;",
+        "",
+        "This should fall back to the default title.",
+      ].join("\n"),
+    );
   });
 
   it("reads back what was stored for a task and tolerates a corrupt store", () => {
@@ -251,6 +293,20 @@ describe("re-anchoring (KIN-RESULT-003 part 2)", () => {
 
     // Distance alone would pick 14; the saved hunk header wins.
     expect(results).toEqual([{ id: "dc_1", line: 10, stale: false }]);
+  });
+
+  it("KIN-RESULT-003: a blank-line anchor still re-anchors to the nearest blank line in its saved hunk", () => {
+    // The marker is display-only: the saved anchor still carries `quote: ""`,
+    // which is what matches blank lines after a rerun. Writing the marker into
+    // the stored quote would make every blank-line comment permanently stale.
+    const saved = comment({ quote: "", line: 6, hunkHeader: "@@ -1,1 +1,6 @@" });
+    const results = reanchorComments([saved], {
+      path: "src/settings.ts",
+      lineChanges: [block(1, 1, 1, 6)],
+      lines: linesWith({ 1: "notes", 3: "second paragraph" }, 6),
+    });
+
+    expect(results).toEqual([{ id: "dc_1", line: 6, stale: false }]);
   });
 
   it("re-points a stale comment when its quoted line comes back", () => {
