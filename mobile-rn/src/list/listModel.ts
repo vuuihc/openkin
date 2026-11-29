@@ -39,6 +39,7 @@ import {
   type TransportReason,
 } from "../api/transport";
 import type { Session } from "../auth/tokenStore";
+import { formatRowTime } from "./rowTime";
 
 export type ListStatus = "loading" | "ready" | "empty" | "failed" | "offline";
 
@@ -51,7 +52,7 @@ export type ConversationRow = {
   agentId: string;
   /** The row's own clock, for ordering and for the relative-time label. */
   at: number;
-  /** Supplied by the caller so the shared catalogue stays the only source. */
+  /** Formatted in the phone locale unless the caller supplies a formatter. */
   timeLabel: string;
   /** A catalogue key, or null when the status has no signed word. */
   statusKey: string | null;
@@ -281,9 +282,9 @@ export type BuildGroupsOptions = {
    * cwd is its own project, which is what a node with no records means.
    */
   projects?: readonly PhoneProjectRecord[];
-  /** Catalogue lookups; the caller owns every user-visible word. */
+  /** Catalogue lookups for labels other than the default time formatter. */
   t: (key: string, params?: Record<string, string | number>) => string;
-  /** The shared relative-time formatter, injected for the same reason. */
+  /** Optional override; the default uses the phone's catalogue. */
   formatTime?: (at: number) => string;
 };
 
@@ -325,7 +326,7 @@ export function buildListGroups(
     options.selfDeviceId,
     { order: "activity", includeEmptyDevices: true },
   );
-  const formatTime = options.formatTime ?? (() => "");
+  const formatTime = options.formatTime ?? formatRowTime;
 
   return devices.map((device) => ({
     id: device.id,
