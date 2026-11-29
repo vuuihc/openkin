@@ -1,6 +1,6 @@
 # KIN-RESULT-004 · 在工作区里播放生成的音频与视频
 
-状态：approved
+状态：covered
 优先级：P0
 旅程：J4
 归属面：`IA.md`「对话详情 → 文件工作区」
@@ -142,3 +142,4 @@ Job map：定义与定位合成第 1 步；准备与确认合成第 2 步；执�
 - 2026-11-29 交付：八种白名单扩展名从 `binary` 移入新的 `media` 分支，由 `fetchFileBytes` 读取字节后交给浏览器原生 `<video>`/`<audio>`，默认暂停在第 0 秒；加载、空文件、超过 4 MB、解码失败、本机读取失败、15 秒超时、远程工作区各有文字与唯一可行下一步；`MediaPreview.mutants.json` 钉住 820 粗指针 44×44。
 - 2026-11-29 实测补记：真浏览器下播放/暂停/拖动、离开释放、刷新归零与 820 粗指针均通过；返回列表后的焦点有 12 次中 3 次的竞态（落到「目录树」标签），记为未通过单元并留待 `KIN-RESULT-002` 的焦点合同处理，本轮不改产品代码。
 - 2026-11-29 返回焦点修复：保留地址写入前的原行，补齐地址到达、无地址写入与原行消失的 DOM 用例；390 与 1100 真实返回各 12/12 命中原行，820 粗指针保留双栏与长回答表格截图，依据见上方复测记录及 `WorkspacePanel.media.dom.test.tsx.mutants.json`。
+- 2026-11-29 复核并转 `covered`：五行验收按 `main` 重新推导——单元 `ui/src/lib/mediaPreview.test.ts`（八个扩展名、大小写/路径、MIME 只来自白名单、0/恰好 4 MiB/4 MiB+1 边界与失败分流）、组件 `MediaPreview.dom.test.tsx`（可播放、空文件、超限、解码失败、本机失败、15 秒超时、远程工作区各状态与默认暂停）、面板 `WorkspacePanel.media.dom.test.tsx`（唯一播放器、切文件/离开即暂停并释放、返回原行焦点、深链归零）、平板同文件的 820 粗指针 44×44 类断言及 `MediaPreview.mutants.json`、回归 `workspacePreview.test.ts` 与 `WorkspacePanel.preview.dom.test.tsx` 均绿；源码钉住 `workspacePreview.ts` 的 `media` 分支与 `MediaPreview.tsx` 的 `<video>`/`<audio>`、清理时 `pause()` 与 `revokeObjectURL`；真浏览器三宽播放实测与返回焦点修复 `a4ace9b6`（#888）见上方证据。本次在无 `node_modules` 的 NAS 上未执行 vitest，套件由 Mac 复核。
