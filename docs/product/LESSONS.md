@@ -1981,3 +1981,25 @@ seen: 1
 规则：凡是用于回避、审计或独立性判断的来源记录，只能追加或按最强/最高风险来源保留；后续 fallback、rework 或低成本路径不得覆盖它。测试必须包含“先 Codex 后 DeepSeek，仍不得选 Codex 复审”的顺序。
 
 证据：`4ce135a8`（#881）
+
+## 2026-11-30 · 返工单没写 pre-push 门，lane 会在同一个 manifest 检查上反复死
+seen: 1
+
+发生了什么：#905 的 lane 在 05:22 与 06:18 两次以同一个 `MUTANT_EVIDENCE_MISSING` 失败：分支新增了 `scripts/rn-capture-local.sh`（210 行、除 `.git` 外零引用），而 `scripts/rn-capture.mutants.json` 没有它的条目。`rsi/runtime/lane.sh` 的证据检查对任何没有 manifest 的 loop 代码 fail closed，所以无论 flow 修得多对都推不上去；诊断花掉两轮 worker 之后才写进 sendback。
+
+为什么没拦住：sendback 只列 fix list，lane 的五道 pre-push 门与它们的通过 token 没有写进单子；worker 无法从修复内容推出“新增 loop 代码要配 manifest”。
+
+规则：每份 sendback 的头部列出该 lane 的五道 pre-push 门与通过 token；若修复会新增、重命名或删除 loop 代码，单子必须点名 manifest 文件与一条会变红的 mutant。测试用一个“新增未登记脚本”的分支证明 sendback 在派工前就被拒绝。
+
+证据：#912（`rsi/loop-rework-preflight`，`rsi/runtime/merge.sh` 的 `write_sendback` + `test-sendback-provenance.sh`）；#905 的两次失败见 `rsi/state/sendback/rn-capture-dense-list.md:100`。
+
+## 2026-11-30 · 产品判断要先点名支撑它的代码
+seen: 1
+
+发生了什么：11-29 19:42 的决定说「搜索压平层级、行失去项目上下文」，据此排队了 `R-rn-list-search-project`；21:46 在 `d74122eb` 实测 `filterGroups` 保留每个有命中的项目展开（`mobile-rn/src/list/listModel.ts:237-268`），`ConversationList.tsx:280-293` 仍渲染项目标题，前提为假，行被撤回。
+
+为什么没拦住：决定行只写结论，没有点 `path:line`；fill 直接采信并写了队列行，直到下一轮按代码复核才发现。这是 AGENTS 规则 17 在决定行上的同形缺口。
+
+规则：任何以「代码现在是 X」为前提的产品或队列决定，必须在同一行写出 `文件:行号` 与让它成立的测试；点不出来就不立行。撤回时保留原行并注明前提为假，不静默改写。
+
+证据：`rsi/DECISIONS.md` 2026-11-29 19:42 与 21:46 两行；`mobile-rn/src/list/listModel.ts:237-268`、`mobile-rn/src/screens/ConversationList.tsx:280-293`。
