@@ -30,7 +30,7 @@
   {
     "label": "the send control stays enabled while the node is offline, so the only feedback is a silent no-op (R-rn-wire-b)",
     "file": "mobile-rn/src/screens/ConversationView.tsx",
-    "old": "  const canSend = text.trim().length > 0 && !offline && !sending;",
+    "old": "  const canSend = text.trim().length > 0 && !disconnected && !sending;",
     "new": "  const canSend = text.trim().length > 0 && !sending;",
     "test": "cd mobile-rn && npx jest src/screens/Conversation.test.tsx -t \"KIN-MOBILE-001 R4: offline keeps the draft, disables sending and says why\""
   },

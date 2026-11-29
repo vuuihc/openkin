@@ -384,8 +384,12 @@ describe("KIN-MOBILE-001 R7 reconnect", () => {
   it("KIN-MOBILE-001 R7: the offline banner offers one retry that reopens the stream", async () => {
     expect(canRetry({ banner: "offline", status: "ready" })).toBe(true);
     expect(canRetry({ banner: null, status: "ready" })).toBe(false);
+    // KIN-MOBILE-001 §8 慢: a resume already in flight offers no control, so a
+    // second press cannot open a second catch-up.
+    expect(canRetry({ banner: "resuming", status: "ready" })).toBe(false);
     // The blank/expired screen keeps its own full-screen retry.
     expect(canRetry({ banner: "offline", status: "error" })).toBe(false);
+    expect(canRetry({ banner: "resuming", status: "error" })).toBe(false);
 
     const turns: ThreadState["turns"] = [
       {
