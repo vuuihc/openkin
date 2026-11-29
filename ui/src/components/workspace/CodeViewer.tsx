@@ -144,6 +144,7 @@ export default function CodeViewer({
   // KIN-RESULT-003: the comment entry and the tray's jump share this editor
   // state. Line changes come from Monaco's own diff, never a second algorithm.
   const [diffLineChanges, setDiffLineChanges] = useState<MonacoEditor.ILineChange[] | null>(null);
+  const [diffTrailingGhostLine, setDiffTrailingGhostLine] = useState<number | null>(null);
   const [cursorLine, setCursorLine] = useState(1);
   const monacoRef = useRef<Monaco | null>(null);
   const glyphsRef = useRef<MonacoEditor.IEditorDecorationsCollection | null>(null);
@@ -179,6 +180,7 @@ export default function CodeViewer({
     setMdView("preview");
     setDiffLayout("inline");
     setDiffLineChanges(null);
+    setDiffTrailingGhostLine(null);
     setCursorLine(1);
   }, [path]); // eslint-disable-line react-hooks/exhaustive-deps -- only on path change
 
@@ -262,6 +264,18 @@ export default function CodeViewer({
       const applyLineChanges = () => {
         const changes = editor.getLineChanges();
         setDiffLineChanges(changes ?? []);
+        const model = modified.getModel();
+        // KIN-RESULT-003: a file that ends in a newline has one more, empty
+        // model line. That line is not a place in the file — a comment there
+        // would quote nothing and point past the content — so it gets no
+        // glyph, no keyboard entry and no enabled header action. Blank lines
+        // *inside* the content stay commentable insertion points.
+        const trailingGhostLine =
+          model !== null && model.getLineContent(model.getLineCount()) === ""
+            ? model.getLineCount()
+            : null;
+        setDiffTrailingGhostLine(trailingGhostLine);
+        const isTrailingGhostLine = (line: number) => line === trailingGhostLine;
         // Opening a diff puts the cursor on its first changed line. On a phone
         // there is no hover for the disabled comment action's title to explain
         // itself, and the person should not have to guess which line counts as
@@ -283,7 +297,6 @@ export default function CodeViewer({
         const report = onCommentsReanchoredRef.current;
         const saved = commentsRef.current;
         if (report && saved && saved.length > 0 && changes && changes.length > 0) {
-          const model = modified.getModel();
           const currentPath = pathRef.current;
           if (model && currentPath) {
             report(
@@ -307,21 +320,18 @@ export default function CodeViewer({
                 {
                   length: change.modifiedEndLineNumber - change.modifiedStartLineNumber + 1,
                 },
-                (_, offset) => ({
-                  range: new monaco.Range(
-                    change.modifiedStartLineNumber + offset,
-                    1,
-                    change.modifiedStartLineNumber + offset,
-                    1,
-                  ),
+                (_, offset) => change.modifiedStartLineNumber + offset,
+              )
+                .filter((line) => !isTrailingGhostLine(line))
+                .map((line) => ({
+                  range: new monaco.Range(line, 1, line, 1),
                   options: {
                     glyphMarginClassName: "kin-diff-comment-glyph",
                     glyphMarginHoverMessage: {
                       value: translate("workspace.comments.actionHint"),
                     },
                   },
-                }),
-              ),
+                })),
             ),
         );
       };
@@ -334,6 +344,8 @@ export default function CodeViewer({
         // the path that is open now.
         const currentPath = pathRef.current;
         if (!line || !path || !currentPath || !model || !onCommentLineRef.current) return;
+        // The empty line after the file's last newline is not commentable.
+        if (line === model.getLineCount() && model.getLineContent(line) === "") return;
         const anchor = anchorForLine({
           path: currentPath,
           line,
@@ -461,6 +473,7 @@ export default function CodeViewer({
   const showInitialLoading = loading && !file && !useDiff;
   const openRoot = file?.root || cwd || "";
   const cursorOnChangedLine = isChangedLine(diffLineChanges, cursorLine);
+  const cursorOnCommentableLine = cursorOnChangedLine && cursorLine !== diffTrailingGhostLine;
   const modifiedContent =
     file?.content != null && file.content.length > 0 ? file.content : (diff?.modified ?? "");
 
@@ -655,10 +668,10 @@ export default function CodeViewer({
             <Button
               variant="quiet"
               className="h-auto! px-2 py-1 text-caption"
-              disabled={!cursorOnChangedLine}
+              disabled={!cursorOnCommentableLine}
               aria-label={t("workspace.comments.action")}
               title={
-                cursorOnChangedLine
+                cursorOnCommentableLine
                   ? t("workspace.comments.actionHint")
                   : t("workspace.comments.notChanged")
               }

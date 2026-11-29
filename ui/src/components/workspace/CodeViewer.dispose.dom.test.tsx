@@ -33,6 +33,9 @@ type FakeModel = {
   disposed: boolean;
   dispose: () => void;
   isDisposed: () => boolean;
+  getLineCount: () => number;
+  getLineContent: (line: number) => string;
+  getLinesContent: () => string[];
 };
 
 type DiffRecord = {
@@ -63,19 +66,25 @@ vi.mock("./monacoSetup", () => ({}));
 vi.mock("@monaco-editor/react", async () => {
   const React = await vi.importActual<typeof import("react")>("react");
 
-  const makeModel = (): FakeModel => ({
-    disposeCalls: 0,
-    disposed: false,
-    dispose() {
-      this.disposeCalls += 1;
-      // Real `TextModel.dispose()` is idempotent; counting calls still catches
-      // a second owner trying to dispose it.
-      if (!this.disposed) this.disposed = true;
-    },
-    isDisposed() {
-      return this.disposed;
-    },
-  });
+  const makeModel = (content: string): FakeModel => {
+    const lines = content.split("\n");
+    return {
+      disposeCalls: 0,
+      disposed: false,
+      dispose() {
+        this.disposeCalls += 1;
+        // Real `TextModel.dispose()` is idempotent; counting calls still catches
+        // a second owner trying to dispose it.
+        if (!this.disposed) this.disposed = true;
+      },
+      isDisposed() {
+        return this.disposed;
+      },
+      getLineCount: () => lines.length,
+      getLineContent: (line: number) => lines[line - 1] ?? "",
+      getLinesContent: () => [...lines],
+    };
+  };
 
   return {
     default: () => <textarea data-testid="editor" />,
@@ -86,8 +95,8 @@ vi.mock("@monaco-editor/react", async () => {
     }) => {
       const recordRef = React.useRef<DiffRecord | null>(null);
       if (recordRef.current === null) {
-        const original = makeModel();
-        const modified = makeModel();
+        const original = makeModel("one");
+        const modified = makeModel("two");
         recordRef.current = {
           original,
           modified,
