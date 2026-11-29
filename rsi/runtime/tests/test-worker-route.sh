@@ -102,10 +102,15 @@ SH
 chmod +x "$T/fake-claude"
 
 # run_dispatch <brief> <slug> — one worker dispatch through the fake launcher.
+# HOME points at a shim holding the same fake: origin/main's dispatch.sh resolves
+# ~/.local/bin/claude before RSI_CLAUDE_BIN exists, and red-first reverts the file
+# there, so without the shim a revert would launch the real model.
+mkdir -p "$T/home/.local/bin"
+ln -sf "$T/fake-claude" "$T/home/.local/bin/claude"
 run_dispatch() {
   local brief="$1" slug="$2"
   : > "$T/argv"
-  RSI_CTRL="$CTRL" RSI_RUNS="$T/runs" RSI_STATE="$STATE5" \
+  HOME="$T/home" RSI_CTRL="$CTRL" RSI_RUNS="$T/runs" RSI_STATE="$STATE5" \
   RSI_CLAUDE_BIN="$T/fake-claude" FAKE_ARGV="$T/argv" \
   RSI_AGY_ENABLED=0 RSI_CARBON_ENABLED=0 \
     bash "$DISPATCH" worker "$REPO" "$brief" "lane9-$slug-worker" \
@@ -129,6 +134,29 @@ grep -qF -- "--model $deepseek_model" <<<"$argv" && [ "$rec" = "$deepseek_model"
   && ok dispatch_defaults_to_deepseek \
   || notok "dispatch_defaults_to_deepseek: argv='$argv' record='$rec' stderr=$(cat "$T/dispatch.err")"
 
+# --- rework_keeps_codex_worker_record ---------------------------------------
+# A rework brief always runs DeepSeek, but the PR's code was still written by Codex:
+# overwriting the record would let reviewer-alt pick Codex to review Codex. The fresh
+# DeepSeek worker above recorded its own model, so the guard is one-way.
+printf 'codex/gpt-6.1-sol\n' > "$STATE5/lanes/rework.worker-model"
+run_dispatch "$T/b_plain.md" rework
+argv="$(cat "$T/argv")"
+rec="$(cat "$STATE5/lanes/rework.worker-model" 2>/dev/null || true)"
+fresh="$(cat "$STATE5/lanes/probe-ds.worker-model" 2>/dev/null || true)"
+grep -qF -- "--model $deepseek_model" <<<"$argv" && [ "$rec" = "codex/gpt-6.1-sol" ] \
+  && [ "$fresh" = "$deepseek_model" ] \
+  && ok rework_keeps_codex_worker_record \
+  || notok "rework_keeps_codex_worker_record: argv='$argv' record='$rec' fresh='$fresh' stderr=$(cat "$T/dispatch.err")"
+
+# The guard is one-way: a Codex brief still replaces an older DeepSeek record.
+printf 'volcengine-gw/volcengine/deepseek-v4.1-flash[1m]\n' > "$STATE5/lanes/rework2.worker-model"
+run_dispatch "$T/b_codex_dispatch.md" rework2
+argv="$(cat "$T/argv")"
+rec="$(cat "$STATE5/lanes/rework2.worker-model" 2>/dev/null || true)"
+grep -q -- "--model codex/gpt-6.1-sol" <<<"$argv" && [ "$rec" = "codex/gpt-6.1-sol" ] \
+  && ok codex_run_replaces_deepseek_record \
+  || notok "codex_run_replaces_deepseek_record: argv='$argv' record='$rec' stderr=$(cat "$T/dispatch.err")"
+
 # --- reviewer_avoids_worker_model -------------------------------------------
 # A Codex worker's independent review starts on Hydrogen, not Codex. A DeepSeek
 # worker record leaves the documented Codex-first order alone.
@@ -136,10 +164,14 @@ printf '#!/bin/sh\nexit 0\n' > "$T/fake-agy"; chmod +x "$T/fake-agy"
 ST6="$T/st6"; mkdir -p "$ST6/lanes" "$ST6/merge"
 : > "$T/usage.jsonl"
 
-run_check() { # role slug sha
-  RSI_STATE="$ST6" RSI_AGY_ENABLED=1 RSI_CARBON_ENABLED=1 AGY="$T/fake-agy" \
+# An empty cwd keeps the check hermetic: pointed at the live tree it would read this
+# PR's own diff, so any 3+ top-level-area PR would add an architecture reason and
+# change the model the reviewer cases assert.
+mkdir -p "$T/empty-cwd"
+run_check() { # role slug sha [state]
+  RSI_STATE="${4:-$ST6}" RSI_AGY_ENABLED=1 RSI_CARBON_ENABLED=1 AGY="$T/fake-agy" \
   RSI_VOLC_KIMI_DAY_MAX=0 MAGPIE_USAGE_JSONL="$T/usage.jsonl" \
-    python3 "$ESC" --check --role "$1" --slug "$2" --sha "$3" --cwd "$REPO"
+    python3 "$ESC" --check --role "$1" --slug "$2" --sha "$3" --cwd "$T/empty-cwd"
 }
 
 printf 'codex/gpt-6.1-sol\n' > "$ST6/lanes/probe.worker-model"
@@ -165,6 +197,27 @@ case "$model" in
   ""|*deepseek*|*volcengine-gw*) ok route_does_not_change_reviewer_role ;;
   *) notok "route_does_not_change_reviewer_role: reviewer picked '$model' with a Codex worker record" ;;
 esac
+
+# --- reviewer_escalation_avoids_worker_family -------------------------------
+# A necessity signal (here: a second rework round) escalates the first reviewer.
+# Even then it must not pick the family that wrote the PR.
+printf 'codex/gpt-6.1-sol\n' > "$ST6/lanes/esc.worker-model"
+printf '2\n' > "$ST6/merge/esc.attempts"
+out="$(run_check reviewer esc "$CODE_40")"
+grep -qx 'RSI_ESCALATE_MODEL=hydrogen' <<<"$out" && ! grep -q '^RSI_ESCALATE_MODEL=codex' <<<"$out" \
+  && ok reviewer_escalation_avoids_worker_family \
+  || notok "reviewer_escalation_avoids_worker_family: expected hydrogen, got: $out"
+
+# --- ux_fallback_avoids_worker_family ---------------------------------------
+# With agy limited a UX review reaches its fallbacks; a Codex worker's PR must hold
+# rather than send Codex to review Codex.
+ST7="$T/st7"; mkdir -p "$ST7/lanes" "$ST7/merge"
+echo $(( $(date +%s) + 3600 )) > "$ST7/agy-limited-until"
+printf 'codex/gpt-6.1-sol\n' > "$ST7/lanes/uxprobe.worker-model"
+out="$(run_check ux-reviewer uxprobe "$CODE_40" "$ST7")"
+grep -qx 'RSI_ESCALATE_MODEL=' <<<"$out" && ! grep -q '^RSI_ESCALATE_MODEL=codex' <<<"$out" \
+  && ok ux_fallback_avoids_worker_family \
+  || notok "ux_fallback_avoids_worker_family: expected a hold, got: $out"
 
 if [ "$fails" -ne 0 ]; then
   echo "test-worker-route: $fails case(s) failed" >&2

@@ -133,6 +133,11 @@ record_model() {
       slug="${slug%.md}"
       [ -n "$slug" ] || return 0
       mkdir -p "$STATE/lanes"
+      # A rework on DeepSeek must not erase that the PR's code was written by Codex:
+      # reviewer-alt would then pick Codex to review Codex. Keep the Codex record.
+      if [ "$MODEL" != "$M_CODEX" ] && grep -qE 'codex/|gpt-6\.1-sol' "$STATE/lanes/$slug.worker-model" 2>/dev/null; then
+        return 0
+      fi
       printf '%s\n' "$MODEL" > "$STATE/lanes/$slug.worker-model";;
   esac
 }

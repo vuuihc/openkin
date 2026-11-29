@@ -1322,10 +1322,11 @@ def main(argv: list[str]) -> int:
     if reasons or standing:
         use_reasons = reasons or ["standing-strong-review"]
         # The second reviewer's independence: skip the family recorded for this
-        # slug's worker. The first reviewer (`reviewer`) stays DeepSeek-first and
-        # is untouched — it is already a different family from a Codex worker.
+        # slug's worker. An unescalated `reviewer` never enters this block, so it
+        # stays DeepSeek-first; once a necessity signal escalates it, or a UX
+        # reviewer falls back while agy is limited, it must not pick Codex either.
         avoid = ""
-        if role == "reviewer-alt":
+        if role in {"reviewer", "reviewer-alt", "ux-reviewer", "ux-reviewer-alt"}:
             avoid = worker_family(worker_model(state, slug))
         model, fallback, blocked = pick(role, use_reasons, allowed, state, avoid)
         reason = ",".join(use_reasons)
