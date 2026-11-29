@@ -39,14 +39,33 @@ exit "${GH_AFTER_RC:-0}"
 SH
 chmod +x "$T/bin/gh-stub"
 
+# gh-success-stub: answers the calls the `--one` verifier makes on a green, cached, mergeable PR.
+# `pr checks` says "no checks reported" because an unparsable answer makes ci_state poll six times
+# for 25 minutes; the merge and the two metadata reads are the values the success tail records.
+cat > "$T/bin/gh-success-stub" <<'SH'
+#!/bin/bash
+case "$*" in
+  *"pr checks"*) echo "no checks reported" ;;
+  *"pr merge"*) : ;;
+  *"--json body"*) echo "success case body" ;;
+  *"--json mergeCommit"*) echo 0123456789abcdef0123456789abcdef01234567 ;;
+  *"--json createdAt"*) echo 2026-11-29T00:00:00Z ;;
+  *"--json state"*) echo MERGED ;;
+  *"pr list"*) echo "[]" ;;
+esac
+exit 0
+SH
+chmod +x "$T/bin/gh-success-stub"
+
 # --- fixture ---------------------------------------------------------------------------------
-# new_fixture <name> <slug> — a bare origin, a control clone at $CTRL with main plus local
-# branch rsi/<slug> exactly at origin/rsi/<slug>, and a clean worktree at $WTROOT/rsi-<slug>
-# with that branch checked out. $WTROOT is <name>/wts.
+# new_fixture <name> <slug> [wtroot] — a bare origin, a control clone at $CTRL with main plus
+# local branch rsi/<slug> exactly at origin/rsi/<slug>, and a clean worktree at $WTROOT/rsi-<slug>
+# with that branch checked out. $WTROOT is <name>/wts unless the caller names one (the production
+# `--one` case redirects HOME, so its worktree must live under that HOME).
 CTRL=""; WTROOT=""; WT=""
 new_fixture() {
-  local name="$1" slug="$2" base="$T/$1"
-  mkdir -p "$base/wts"
+  local name="$1" slug="$2" base="$T/$1" wtroot="${3:-$T/$1/wts}"
+  mkdir -p "$wtroot"
   git init -q --bare "$base/origin.git" || bad "$name: bare init failed"
   git init -q -b main "$base/seed" || bad "$name: seed init failed"
   ( cd "$base/seed" && git config user.email t@t && git config user.name t && git config commit.gpgsign false \
@@ -56,8 +75,8 @@ new_fixture() {
   git clone -q "$base/origin.git" "$base/ctrl" 2>/dev/null || bad "$name: clone failed"
   ( cd "$base/ctrl" && git config user.email t@t && git config user.name t && git config commit.gpgsign false \
     && git branch "rsi/$slug" "origin/rsi/$slug" 2>/dev/null \
-    && git worktree add "$base/wts/rsi-$slug" "rsi/$slug" >/dev/null 2>&1 ) || bad "$name: worktree add failed"
-  CTRL="$base/ctrl"; WTROOT="$base/wts"; WT="$base/wts/rsi-$slug"
+    && git worktree add "$wtroot/rsi-$slug" "rsi/$slug" >/dev/null 2>&1 ) || bad "$name: worktree add failed"
+  CTRL="$base/ctrl"; WTROOT="$wtroot"; WT="$wtroot/rsi-$slug"
 }
 
 # retire <slug> [state] [gh-rc] [after-rc] [hang-secs] — run the script against the current
@@ -274,6 +293,49 @@ echo "$1" >> "${RETIRE_CALLS:?}"'
   [ -f "$CALLS" ] || bad "hook-wired: retire-lane.sh was never invoked"
   [ "$(cat "$CALLS")" = alphahook ] || bad "hook-wired: stub saw '$(cat "$CALLS")', want alphahook"
   ok "the merge success path invokes retire-lane.sh with the lane slug"
+fi
+
+# --- merge-success-retires ---------------------------------------------------------------------
+# The production success branch, not a helper seam: the real per-PR verifier (`merge.sh --one`)
+# runs with its paid dependencies stubbed (gate and review cached for this head and diff, gh,
+# prep-worktree, tier, slices, item parser, recorder, lanes, run.sh), lands through the same
+# `gh pr merge` call the live lane uses, and must archive the answered sendback and record a
+# retirement of THIS slug. The gate and review caches are seeded, so removing the land_success_tail
+# call from the success block leaves the retire record absent and reddens this case — deleting the
+# production call is what the wiring claim has to survive.
+if run_case merge-success-retires; then
+  mkdir -p "$T/home"
+  new_fixture f15 success "$T/home/.kin/worktrees"
+  RT="$CTRL/rsi/runtime" ST="$CTRL/rsi/state"
+  mkdir -p "$RT/runs" "$ST/merge" "$ST/sendback"
+  noop='#!/bin/sh
+exit 0'
+  for f in prep-worktree.sh record-merged.sh run.sh screenshots-obligation.sh; do
+    printf '%s\n' "$noop" > "$RT/$f"; chmod +x "$RT/$f"
+  done
+  printf '#!/bin/sh\necho 1\n' > "$RT/diff-size.sh"; chmod +x "$RT/diff-size.sh"   # one changed line
+  : > "$RT/review-tier.py"; : > "$RT/slices.py"; : > "$RT/item_marker.py"; : > "$RT/lanes.py"
+  printf '#!/bin/sh\necho "$1" >> "${RETIRE_CALLS:?}"\n' > "$RT/retire-lane.sh"
+  chmod +x "$RT/retire-lane.sh"
+  CALLS="$T/success-retire-calls"; rm -f "$CALLS"
+  SHA="$(git -C "$WT" rev-parse HEAD)"
+  DH="$(git -C "$WT" diff origin/main...HEAD -- . ':!web/dist/index.html' ':!*package-lock.json' | shasum | cut -c1-16)"
+  printf '%s PASS reviewer-alt\n' "$SHA" > "$ST/merge/success.verified"
+  printf '%s PASS %s reviewer-alt\n' "$DH" "$SHA" > "$ST/merge/success.reviewed"
+  : > "$ST/merge/success.force-alt"                       # pin the cached review's role
+  printf 'answered rework\n' > "$ST/sendback/success.md"  # the merge-success block must archive it
+  O="$(HOME="$T/home" RSI_CTRL="$CTRL" RSI_GH="$T/bin/gh-success-stub" \
+    RETIRE_CALLS="$CALLS" RSI_RECORD_RETRY_SLEEP=0 RSI_RETIRE_SECS=20 \
+    bash "$MERGE" --one 101 success "success case" 2>"$T/err")"
+  RC=$?
+  [ "$RC" -eq 0 ] || bad "merge-success-retires: verifier exited $RC ($O; $(cat "$T/err"))"
+  case "$O" in *"success: MERGED"*) : ;; *) bad "merge-success-retires: no MERGED report in the verifier output: $O" ;; esac
+  [ -f "$CALLS" ] || bad "merge-success-retires: the production success block never invoked retire-lane.sh"
+  [ "$(cat "$CALLS")" = success ] || bad "merge-success-retires: stub saw '$(cat "$CALLS")', want success"
+  [ ! -e "$ST/sendback/success.md" ] || bad "merge-success-retires: the success block left the sendback in the queue"
+  [ -s "$ST/sendback/done/success-merged-01234567.md" ] \
+    || bad "merge-success-retires: the answered sendback was not archived under done/"
+  ok "the production merge-success branch archives the sendback and retires the merged lane"
 fi
 
 # --- retire-timeout-no-verdict -----------------------------------------------------------------

@@ -281,13 +281,14 @@ retire_merged_lane() { # <slug> — always returns 0
   while IFS= read -r line; do say "retire $slug: $line"; done < <(printf '%s\n' "$out" | head -8)
   return 0
 }
-# The success tail after a squash merge: archive the answered sendback, one cycle line, the
-# scorecard row, then release the land lock and retire the lane's local residue. One function so
-# the success block and the hermetic seam in test-retire-lane.sh run the same code — deleting the
-# retirement call from the merge-success path reddens the seam instead of leaving it green.
+# The success tail after a squash merge: one cycle line, the scorecard row, then release the land
+# lock and retire the lane's local residue. The answered sendback stays archived by the
+# merge-success block itself, so test-loop-sendback-stale's source guard still anchors on that
+# block. One function so the success block and the hermetic seam in test-retire-lane.sh run the
+# same code; test-retire-lane.sh also drives the whole `--one` verifier through this block, so
+# deleting the production call reddens the suite instead of leaving only a direct seam green.
 land_success_tail() { # <pr> <slug> <item> <url> <sha8> — always returns 0
   local N="$1" SLUG="$2" ITEM="$3" PRURL="$4" MSHA="$5" CREATED FPY
-  archive_sendback "$SLUG" merged "${MSHA:-unknown}"
   CREATED="$($GH pr view "$N" --repo "$GH_REPO" --json createdAt --jq .createdAt 2>/dev/null)"
   python3 - "$CREATED" "$N" "$SLUG" >> "$STATE/merge/cycles.log" <<'PY'
 import sys, datetime
@@ -3258,6 +3259,7 @@ for round in 1 2 3; do
         MSHA=""
         say "#$N $SLUG: MERGED (delivery record NOT persisted: neither merged.log nor the pending queue accepted it; the pre-merge intent $(RECORD_INTENT_DIR)/$N.tsv is the recovery record)"
       fi
+      archive_sendback "$SLUG" merged "${MSHA:-unknown}"
       land_success_tail "$N" "$SLUG" "$ITEM" "$PRURL" "${MSHA:-}"
       break
     else say "#$N $SLUG: merge command failed: $(tail -c 200 "$STATE/merge/$SLUG.merge.err")"; rm -rf "$STATE/.land.lock"; exit 0; fi

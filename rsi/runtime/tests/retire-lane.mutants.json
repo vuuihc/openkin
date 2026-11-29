@@ -28,6 +28,13 @@
     "new": "[ \"$SLUG\" = ceo-loop-x ] && refuse"
   },
   {
+    "label": "the production merge-success block no longer calls the tail, so a landed PR never retires its lane",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=merge-success-retires bash rsi/runtime/tests/test-retire-lane.sh",
+    "old": "      land_success_tail \"$N\" \"$SLUG\" \"$ITEM\" \"$PRURL\" \"${MSHA:-}\"",
+    "new": "      : the production land_success_tail call removed by mutant"
+  },
+  {
     "label": "the retirement helper never invokes retire-lane.sh, so merged lanes pile up exactly as before",
     "file": "rsi/runtime/merge.sh",
     "test": "RSI_TEST_ONLY=hook-wired bash rsi/runtime/tests/test-retire-lane.sh",
