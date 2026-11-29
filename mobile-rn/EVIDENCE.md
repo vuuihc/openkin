@@ -8,6 +8,71 @@
 配对 / 连接页（帧 01）的视觉仍未拍，它的验收归 #825（owner 持有），本文件不认领。
 下方 2026-11-26 与 `14918d30` 的表仍是历史，不证明当前画面或真机表现。**
 
+## 2026-11-30 列表扫描证据（R-rn-list-capture-evidence）
+
+**结论：P0 `R-rn-list-scan-parity` 的截图证据已补齐。** 四张当前画面（390×844 与
+820×1180，明暗各一张）拍自 `origin/main` `df11d2b8` 的代码树；每张都能读到设备分区、
+三个项目标题、两行式行的「标题 · agent · 相对时间 · 状态」，待批行带橙色三角与红色
+计数 pill；820 分栏左列表一屏 11 条完整行（≥10），全部 11 行的相对时间非空。列表
+模型/渲染测试已随 #896（`60a5ae40`）合入，本行只产证据，不改产品代码一行。
+
+### 环境读数
+
+| 项 | 值 |
+|---|---|
+| 日期 | 2026-11-30（主机日期；模拟器时钟为 11-29 11:09–11:24） |
+| 复核提交 | `df11d2b8`（拍摄时的 `origin/main`；其后 main 前进到 `760fcad5`，只新增 #899 的 `scripts/rn-capture*` 与测试，未改 `mobile-rn` 产品代码） |
+| 方式 | Expo Go 58.0.7 + Metro 离线（8081）；一次性 `kin serve --port 64575`（`mktemp -d` 状态目录，绑 `127.0.0.1`）；`scripts/journeys_fake_agent` 在 `PATH` 首位并设 `KIN_CLAUDE_BIN`；`scripts/journeys_seed.py`（`created 24, existing 0, skipped 2`）；另经 `POST /api/tasks` 建 `[seed] reading`（201，`succeeded`）。未启动或读取 `:7777`、`~/.kin` |
+| 内存门槛 | iPhone 启动前 free+speculative+inactive = 4784 MiB、swap free = 1702.31 MiB；iPad 启动前（iPhone 已关机）= 7233 MiB、2288.88 MiB；`rsi/state/.land.lock` 不存在；均满足 ≥4096 MB / ≥512 MB |
+| 设备 | iPhone 17e（390×844 逻辑，截图 1170×2532）与 iPad Air 11-inch (M4)（820×1180 逻辑，截图 1640×2360），iOS 27.2；一次只启动一台 |
+| Expo Go | 58.0.7（`~/.expo/ios-simulator-app-cache/Expo-Go-58.0.7.tar.app`）；两台模拟器都先 `erase`，再安装并由本树 Metro 现打包，不用 Expo Go 的旧缓存会话 |
+| 配对 | `POST /api/pairing/sessions` 铸一次性 secret；链接 `http://127.0.0.1:64575/pair?pairing=1&token=<secret>` 由 Maestro 输入并 Enter；secret 不入图、不入库 |
+| 截图与层级 | `rsi/state/shots/rn-list-capture-evidence/`（本地，不入库；4 张 PNG + 3 份 `.aria.json`） |
+
+### 四张画面
+
+| 设备 | 外观 | 文件 | 像素 | 模拟器时钟 |
+|---|---|---|---|---|
+| 390×844 | 亮 | `390-list-light.png` | 1170×2532 | 11:09 |
+| 390×844 | 暗 | `390-list-dark.png` | 1170×2532 | 11:11 |
+| 820×1180 | 亮 | `820-list-light.png` | 1640×2360 | 11:23 |
+| 820×1180 | 暗 | `820-list-dark.png` | 1640×2360 | 11:24 |
+
+### 读数
+
+| 读数 | 390×844 | 820×1180 |
+|---|---|---|
+| 设备分区 | `此设备` + 计数 `11` | `此设备` + 计数 `11` |
+| 项目标题 | 3 个（Alpha / Beta / Gamma），全部展开 | 3 个（Alpha / Beta / Gamma），全部展开 |
+| 一屏完整行 | 10（Alpha 3 + Beta 5 + Gamma 2；第 11 条在折叠线下未渲染） | 11（Alpha 3 + Beta 5 + Gamma 3，全部在 1180 内） |
+| 行高（bounds） | 56 pt | 56–57 pt |
+| 相对时间 | 已渲染 10/10 行非空（`8 分钟前`、`18 分钟前`） | 11/11 行非空（`21 分钟前`、`31 分钟前`） |
+| 待批标记 | 橙色三角 + 红 `1` / `2` pill（`1 项待你处理`、`2 项待你处理`） | 同左 |
+| 分栏 | 单列 | 左列表 304 pt + 右阅读栏；`conversation:md:table:4` 位于 `[331,577][804,829]`，5 行表格与末句可见 |
+
+两张 820 图是 `[seed] reading` 的阅读态分栏：右侧是长回答正文、5 行 GFM 表格与
+「Final row」末句，不是空栏或占位页。Expo Go 的开发齿轮浮在右上角空白区，没有压住
+任何行或控件。
+
+**关于 #899 的 `scripts/rn-capture.sh`：** 它在本轮拍摄完成后才随 #899 合入
+`origin/main`。它的 `list` 流只等待 `list-root` 与 `[seed] reading` 行，不展开
+Project Beta / Gamma，因此一屏只有 Alpha 的 3 条行；本行要求 820 一屏 ≥10 条完整行，
+所以四张图仍按上一节记录的手工步骤（展开三个项目组后再截图）拍摄，未修改 #899 的
+脚本。要让 harness 的 list 流覆盖本行的密度要求，需要在该 flow 里展开其余项目组，
+留给 harness 的后续行。
+
+### 这组证据证明什么
+
+- KIN-MOBILE-001 §2 的列表行：标题、agent、相对时间、状态同处一行，设备 → 项目 →
+  对话三层在 390 与 820 都成立；相对时间由 #896 恢复后确实是非空字符串。
+- KIN-MOBILE-002 R3 的密度要求：820 一屏 11 条完整行（≥10），行高 56–57 pt；待批、
+  失败与运行状态用三角、方块与红色计数 pill 在折叠态直接可读。
+- 2026-11-29 主路径轮的返回/恢复证据不由本组重复认领；这里只补列表扫描的截图与读数。
+
+**已知观察（非本轮引入）：** 820 阅读栏的 5 行表格在 `[804]` 处裁掉右侧 `After` /
+`Owner` 列，与 2026-11-28 `3156ad74` 的 `820-conversation-light.png` 相同；本行只
+认领列表扫描证据，未据此另开修复行。
+
 ## 2026-11-29 主路径走查（R-rn-mainpath-continuity-proof)
 
 **结论：五步全部 PASS，主路径在 iPhone 17e 上没有断点。** 一次性节点 + 种子后，列表出现
