@@ -21,6 +21,15 @@ export type Locale = "zh" | "en";
 
 const zh = {
   ...sharedZh,
+  time: {
+    justNow: "刚刚",
+    minuteAgo: "{count} 分钟前",
+    minutesAgo: "{count} 分钟前",
+    hourAgo: "{count} 小时前",
+    hoursAgo: "{count} 小时前",
+    dayAgo: "{count} 天前",
+    daysAgo: "{count} 天前",
+  },
   chat: {
     ...sharedZh.chat,
     progress: {
@@ -34,6 +43,15 @@ const zh = {
 };
 const en: typeof zh = {
   ...sharedEn,
+  time: {
+    justNow: "just now",
+    minuteAgo: "{count} minute ago",
+    minutesAgo: "{count} minutes ago",
+    hourAgo: "{count} hour ago",
+    hoursAgo: "{count} hours ago",
+    dayAgo: "{count} day ago",
+    daysAgo: "{count} days ago",
+  },
   chat: {
     ...sharedEn.chat,
     progress: {
