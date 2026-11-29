@@ -387,17 +387,24 @@ fi
 # stalled gh must not hold the verifier's slot: the read is bounded, the tail says "no verdict",
 # and the merge's success row is still recorded. On the unbounded tail this case blocks for the
 # stub's full sleep and prints no no-verdict line.
+# The ceiling is derived from the stall, not a bare second count: the seam must finish in at most
+# half the stub's hang. The 2026-11-30 gate measured 5s against the old 4s ceiling with a 5s hang
+# — the read was bounded (its no-verdict line was there) but the ceiling counted this seam's
+# process startup under 15 parallel check jobs, where an idle machine takes 2s. Ten seconds is
+# twice that high-water mark, and the stub's 20s stall stays clear of it on the unbounded path.
 if run_case land-tail-hang; then
   hook_ctrl meta-hang '#!/bin/bash
 exit 0'
+  HANG=20
   started=$(date +%s)
   O="$(RSI_CTRL="$HCTRL" RSI_GH="$T/bin/gh-stub" RSI_RETIRE_SECS=1 RSI_LAND_META_SECS=1 \
-    GH_STATE="2026-11-29T00:00:00Z" GH_HANG=5 \
+    GH_STATE="2026-11-29T00:00:00Z" GH_HANG="$HANG" \
     bash "$MERGE" --retire-hook-check "$T/hook-state-meta-hang" tailhang 2>"$T/err")"
   RC=$?; elapsed=$(( $(date +%s) - started ))
   [ "$RC" -eq 0 ] || bad "land-tail-hang: seam exited $RC ($O; $(cat "$T/err"))"
   case "$O" in *"no verdict"*) : ;; *) bad "land-tail-hang: no no-verdict line in output: $O" ;; esac
-  [ "$elapsed" -le 4 ] || bad "land-tail-hang: the metadata read was not bounded (${elapsed}s)"
+  [ "$elapsed" -le $((HANG / 2)) ] \
+    || bad "land-tail-hang: the metadata read was not bounded (${elapsed}s of the stub's ${HANG}s hang)"
   # The stub printed a valid timestamp before it stalled. That partial line is not a verdict:
   # the timed-out read must be cleared, or the cycle line would record a MERGED row from it.
   ! grep -q 'MERGED' "$T/hook-state-meta-hang/merge/cycles.log" 2>/dev/null \
