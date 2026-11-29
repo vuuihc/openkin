@@ -68,5 +68,33 @@
     "test": "bash rsi/runtime/tests/test-wiring.sh",
     "old": "  bash rsi/runtime/tests/test-retire-lane.sh || return 1",
     "new": "  # bash rsi/runtime/tests/test-retire-lane.sh || return 1"
+  },
+  {
+    "label": "the success tail's createdAt read has no deadline, so a stalled gh blocks the verifier after the merge landed",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=land-tail-hang bash rsi/runtime/tests/test-retire-lane.sh",
+    "old": "  CREATED=\"$(bounded_run \"$LAND_META_SECS\" \"$GH\" pr view \"$N\" --repo \"$GH_REPO\" --json createdAt --jq .createdAt 2>/dev/null)\"; META_RC=$?",
+    "new": "  CREATED=\"$(\"$GH\" pr view \"$N\" --repo \"$GH_REPO\" --json createdAt --jq .createdAt 2>/dev/null)\"; META_RC=$?"
+  },
+  {
+    "label": "a timed-out createdAt read is no longer said as no verdict, so the missing cycle line is silent",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=land-tail-hang bash rsi/runtime/tests/test-retire-lane.sh",
+    "old": "    say \"#$N $SLUG: created-at read no verdict (${LAND_META_SECS}s)\"",
+    "new": "    : no-verdict line removed by mutant"
+  },
+  {
+    "label": "a failed createdAt read is swallowed again, so the merge records a missing cycle line with no message",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=land-tail-fail bash rsi/runtime/tests/test-retire-lane.sh",
+    "old": "    say \"#$N $SLUG: created-at read failed; cycle line skipped\"",
+    "new": "    : failed line removed by mutant"
+  },
+  {
+    "label": "a rejected scorecard write is discarded, so the merge's durable success row can vanish silently",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=land-tail-scorecard-fail bash rsi/runtime/tests/test-retire-lane.sh",
+    "old": "  scorecard_row \"$ITEM $SLUG\" \"$M_WORKER\" \"${RMODEL:-unknown}\" \"MERGED $MSHA\" \"[#$N]($PRURL)\" \"$FPY\" \"-\" \\\n    || say \"#$N $SLUG: scorecard row write failed\"",
+    "new": "  scorecard_row \"$ITEM $SLUG\" \"$M_WORKER\" \"${RMODEL:-unknown}\" \"MERGED $MSHA\" \"[#$N]($PRURL)\" \"$FPY\" \"-\""
   }
 ]
