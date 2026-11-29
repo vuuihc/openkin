@@ -197,11 +197,14 @@ type FakeStream = {
   connections: Array<{ push(chunk: string): void; end(): void }>;
   failOpen(): void;
   allowOpen(): void;
+  /** Make every later open hang, so only the REST answer can settle a resume. */
+  holdOpen(): void;
 };
 
 function fakeStream(): FakeStream {
   const connections: Array<{ push(chunk: string): void; end(): void }> = [];
   let failing = false;
+  let held = false;
   return {
     connections,
     failOpen() {
@@ -210,8 +213,12 @@ function fakeStream(): FakeStream {
     allowOpen() {
       failing = false;
     },
+    holdOpen() {
+      held = true;
+    },
     source: {
       async open(): Promise<StreamConnection> {
+        if (held) return new Promise<StreamConnection>(() => undefined);
         if (failing) throw new Error("unreachable");
         const queue = chunkQueue();
         connections.push({ push: queue.push, end: queue.end });
@@ -1577,6 +1584,139 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     await settle();
     expect(pendingTurns(model.getState().turns)).toEqual([]);
     expect(userTexts(model.getState().turns)).toEqual(["do it", "flushed"]);
+    model.close();
+  });
+});
+
+/**
+ * KIN-MOBILE-001 §8 慢 — the resume's waiting state belongs to the model.
+ *
+ * `resume()` is the one path a retry press and a foreground return both take.
+ * The band must appear the moment it starts (before the first await, so the
+ * press repaints at once), no second press may open a second catch-up, and
+ * every exit settles the banner — a successful catch-up that publishes nothing
+ * of its own must still clear it, or the sentence sticks forever.
+ */
+describe("KIN-MOBILE-001 §8 resume band", () => {
+  async function offlineModel() {
+    const fake = fakeStream();
+    const catchUp = deferred<Reply>();
+    const prompts: string[] = [];
+    const fetchImpl = routedFetch((url) => {
+      if (url.endsWith("/prompt")) {
+        prompts.push(url);
+        return { body: task() };
+      }
+      if (url.includes("since_seq=")) return catchUp.promise;
+      return url.includes("/events") ? { body: RUNNING } : { body: task() };
+    });
+    const model = liveThread(fetchImpl, fake.source, {
+      backoff: { baseMs: 1, maxMs: 1, maxAttempts: 1 },
+    });
+    await model.start();
+    await settle();
+    fake.failOpen();
+    fake.connections[0].end();
+    await settle();
+    expect(model.getState().banner).toBe("offline");
+    return { model, fake, catchUp, prompts };
+  }
+
+  it("KIN-MOBILE-001 §8: resume publishes the pending banner once, refuses a second flight, and clears it on success", async () => {
+    const { model, fake, catchUp } = await offlineModel();
+    const painted: Array<ThreadState["banner"]> = [];
+    model.subscribe((next) => painted.push(next.banner));
+
+    // The reconnect is slow: the new stream's open hangs, so the catch-up is
+    // the only answer that can settle the band.
+    fake.holdOpen();
+    const first = model.resume();
+    // Published before the first await: the press repaints immediately rather
+    // than after the round trip.
+    expect(model.getState().banner).toBe("resuming");
+
+    // A second press while the first flight is open is a no-op, not a second
+    // catch-up. The held open never reaches `connections`, so the one
+    // connection is the original stream.
+    expect(await model.resume()).toBe(model.getState());
+    await settle();
+    expect(fake.connections).toHaveLength(1);
+    expect(painted.filter((banner) => banner === "resuming")).toHaveLength(1);
+
+    // A successful catch-up with nothing missed publishes no update of its
+    // own, so `resume()` itself must take the sentence down.
+    catchUp.resolve({ body: [] });
+    await first;
+    await settle();
+    expect(model.getState().banner).toBeNull();
+    expect(painted[painted.length - 1]).toBeNull();
+    model.close();
+  });
+
+  it("KIN-MOBILE-001 §8: an unreachable catch-up settles the pending banner back to offline", async () => {
+    const { model, fake, catchUp } = await offlineModel();
+    fake.holdOpen();
+    const first = model.resume();
+    expect(model.getState().banner).toBe("resuming");
+
+    catchUp.resolve({ status: 500, body: {} });
+    await first;
+    await settle();
+
+    expect(model.getState().banner).toBe("offline");
+    model.close();
+  });
+
+  it("KIN-MOBILE-001 §8: a refused catch-up that is not a lost network never leaves resuming", async () => {
+    const { model, fake, catchUp } = await offlineModel();
+    fake.holdOpen();
+    const first = model.resume();
+    expect(model.getState().banner).toBe("resuming");
+
+    // 404 -> rejected: the node answered, so the offline sentence would lie.
+    catchUp.resolve({ status: 404, body: {} });
+    await first;
+    await settle();
+
+    expect(model.getState().banner).toBeNull();
+    model.close();
+  });
+
+  it("KIN-MOBILE-001 §8: a send during the resume is refused without a POST", async () => {
+    const { model, fake, catchUp, prompts } = await offlineModel();
+    fake.holdOpen();
+    const first = model.resume();
+    expect(model.getState().banner).toBe("resuming");
+
+    expect(await model.send("pointless")).toEqual({
+      ok: false,
+      reason: "offline",
+    });
+    expect(prompts).toEqual([]);
+
+    catchUp.resolve({ body: [] });
+    await first;
+    await settle();
+    model.close();
+  });
+
+  it("KIN-MOBILE-001 §8: a healthy stream's resume paints no banner at all", async () => {
+    const fake = fakeStream();
+    const fetchImpl = routedFetch((url) =>
+      url.includes("/events") ? { body: RUNNING } : { body: task() },
+    );
+    const model = liveThread(fetchImpl, fake.source);
+    await model.start();
+    await settle();
+    expect(model.getState().banner).toBeNull();
+
+    const painted: Array<ThreadState["banner"]> = [];
+    model.subscribe((next) => painted.push(next.banner));
+    expect(await model.resume()).toBe(model.getState());
+    await settle();
+
+    expect(painted).toEqual([]);
+    expect(fake.connections).toHaveLength(1);
     model.close();
   });
 });
