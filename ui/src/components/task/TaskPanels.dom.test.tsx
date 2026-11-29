@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import type { Approval, Task, TaskEvent, TaskUsage } from "../../api/client";
@@ -56,10 +56,19 @@ vi.mock("../../api/client", async () => {
     // resolves an empty snapshot without asking GitHub.
     getTaskPullRequest: () => Promise.resolve({ gh: { available: true }, observations: [] }),
     refreshTaskPullRequest: () => Promise.resolve({ gh: { available: true }, observations: [] }),
+    // KIN-RESULT-004: opening a media row reads its bytes through this route;
+    // the player's own suite owns the read's failure modes.
+    fetchFileBytes: () => Promise.resolve(new Blob([new Uint8Array(4)])),
   };
 });
 
 Element.prototype.scrollIntoView = vi.fn();
+
+const createObjectURL = vi.fn(() => "blob:panel-media");
+const revokeObjectURL = vi.fn();
+Object.assign(URL, { createObjectURL, revokeObjectURL });
+const pauseMedia = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+const loadMedia = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
 
 /**
  * The session's floating surfaces, extracted from `TaskDetailPage`. The pull
@@ -133,12 +142,19 @@ function setup(overrides: Partial<TaskPanelsProps> = {}) {
     onPublishRowChanged: vi.fn(),
     ...overrides,
   };
-  const utils = render(
+  const element = (next: Partial<TaskPanelsProps> = {}) => (
     <MemoryRouter>
-      <TaskPanels {...props} />
-    </MemoryRouter>,
+      <TaskPanels {...props} {...next} />
+    </MemoryRouter>
   );
-  return { props, utils };
+  const utils = render(element());
+  return {
+    props,
+    utils,
+    // The host hides a visited conversation by re-rendering it with `active`
+    // off, not by unmounting it.
+    rerender: (next: Partial<TaskPanelsProps> = {}) => utils.rerender(element(next)),
+  };
 }
 
 describe("TaskPanels", () => {
@@ -188,6 +204,38 @@ describe("TaskPanels", () => {
     // the pane the reader is actually looking at from registering.
     setup({ panel: "files", active: true });
     expect(panelOpenCount()).toBe(1);
+  });
+
+  it("KIN-RESULT-004: a player stops when its conversation leaves the screen", async () => {
+    // The host hides a visited conversation rather than unmounting it, so
+    // `active` must reach the panel: a player left mounted keeps playing with
+    // nothing on screen to pause it.
+    const media: ChangedFile = {
+      path: `${task.cwd}/clip.mp4`,
+      action: "write",
+      tool: "claude-code",
+      seq: 1,
+    };
+    const { utils, rerender } = setup({
+      panel: "files",
+      active: true,
+      changedFiles: [media],
+    });
+    fireEvent.click(screen.getByTitle(`${task.cwd}/clip.mp4`));
+    const video = await waitFor(() => {
+      const el = document.querySelector("video");
+      expect(el).toBeTruthy();
+      return el as HTMLVideoElement;
+    });
+    const url = video.getAttribute("src");
+
+    rerender({ active: false });
+
+    await waitFor(() => expect(document.querySelector("video")).toBeNull());
+    expect(pauseMedia).toHaveBeenCalled();
+    expect(loadMedia).toHaveBeenCalled();
+    expect(revokeObjectURL).toHaveBeenCalledWith(url);
+    utils.unmount();
   });
 
   it("renders no publish surface without a machine", () => {

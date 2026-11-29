@@ -1,20 +1,22 @@
 import { ApiError } from "../../api/client";
+import { fileExtension, mediaKind } from "../../lib/mediaPreview";
 
 /**
  * How the file panel shows a file, decided from its name.
  *
  * The daemon decides what a raw read may be drawn as, and this is the same
  * decision on the side that asks for it: an image is fetched as bytes and drawn
- * in an <img>, a table is read as text and laid out in rows, a binary is not
- * read at all and is offered as a download, and everything else goes to the code
- * viewer as before.
+ * in an <img>, a recording or a video is fetched as bytes and handed to the
+ * browser's own player, a table is read as text and laid out in rows, a binary
+ * is not read at all and is offered as a download, and everything else goes to
+ * the code viewer as before.
  *
  * The image list matches the daemon's `rawFileType` exactly. SVG is absent on
  * purpose: it is text, the code viewer already shows it, and as a document it
  * can carry script.
  */
 
-export type PreviewKind = "image" | "table" | "binary" | "text";
+export type PreviewKind = "image" | "media" | "table" | "binary" | "text";
 
 /** The image types the daemon draws inline; kept in step with `rawFileType`. */
 const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif"]);
@@ -23,6 +25,8 @@ const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "i
  * Formats that are files in the browser's sense and not text in any useful
  * sense. Unknown extensions stay text: a Makefile, a Dockerfile and a .env all
  * have no extension, and refusing to show them would be the worse mistake.
+ * The audio/video group this set used to hold lives in the one media whitelist
+ * (`lib/mediaPreview.ts`), so the panel and the player cannot drift.
  */
 const BINARY_EXTENSIONS = new Set([
   "pdf",
@@ -56,14 +60,6 @@ const BINARY_EXTENSIONS = new Set([
   "xlsx",
   "ppt",
   "pptx",
-  "mp3",
-  "m4a",
-  "mp4",
-  "mov",
-  "webm",
-  "wav",
-  "flac",
-  "ogg",
   "woff",
   "woff2",
   "ttf",
@@ -83,18 +79,13 @@ const TABLE_DELIMITERS: Record<string, string> = {
 };
 
 /** The name's extension, lowercased, without the dot. Empty when there is none. */
-export function fileExtension(path: string): string {
-  const name = path.split(/[\\/]/).pop() ?? path;
-  const dot = name.lastIndexOf(".");
-  // A leading dot is a hidden file's name, not an extension: ".bashrc".
-  if (dot <= 0) return "";
-  return name.slice(dot + 1).toLowerCase();
-}
+export { fileExtension };
 
 export function previewKind(path: string): PreviewKind {
   const ext = fileExtension(path);
   if (IMAGE_EXTENSIONS.has(ext)) return "image";
   if (ext in TABLE_DELIMITERS) return "table";
+  if (mediaKind(path)) return "media";
   if (BINARY_EXTENSIONS.has(ext)) return "binary";
   return "text";
 }

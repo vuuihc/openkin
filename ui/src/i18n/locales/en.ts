@@ -928,6 +928,16 @@ const en: MessageTree = {
       saveFailed: "Unable to save file",
       readOnlyTruncated: "File is truncated — read-only",
       imageFailed: "This image could not be previewed.",
+      mediaReading: "Reading the file…",
+      mediaEmpty: "This file is empty (0 bytes), so there is nothing to play.",
+      mediaTooLarge: "This file is over the 4 MB preview limit, so it is not played in the page.",
+      mediaRemote:
+        "This file is in a workspace on another machine. This version cannot preview or download it here.",
+      mediaTimeout: "The read timed out — the workspace did not answer.",
+      mediaFailed: "This file could not be read.",
+      mediaUnsupported: "This browser cannot play .{ext} (or this encoding).",
+      mediaVideo: "video",
+      mediaAudio: "audio",
       binaryHint: "This file type cannot be shown here. Download it to open it.",
       binaryHintDesktop:
         "This file cannot be shown here. Download it, or open it in an installed app on this Mac.",
