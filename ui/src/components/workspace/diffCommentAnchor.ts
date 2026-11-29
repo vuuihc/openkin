@@ -114,12 +114,19 @@ export function anchorForLine(input: {
   };
 }
 
-/** One comment as the paragraph it becomes in the follow-up message. */
-export function formatCommentBlock(comment: DiffComment): string {
+/**
+ * One comment as the paragraph it becomes in the follow-up message.
+ *
+ * `blankQuote` names an empty quote — `(blank line)` / `（空行）` — because a
+ * bare `> ` tells the reader nothing about which line the comment points at.
+ * It is display only: the saved anchor keeps `quote: ""`, which is what
+ * `reanchorComments` matches blank lines against after a rerun.
+ */
+export function formatCommentBlock(comment: DiffComment, blankQuote: string): string {
   return [
     `${comment.path}:${comment.line}`,
     comment.hunkHeader,
-    `> ${comment.quote}`,
+    `> ${comment.quote === "" ? blankQuote : comment.quote}`,
     "",
     comment.text,
   ].join("\n");
@@ -127,11 +134,18 @@ export function formatCommentBlock(comment: DiffComment): string {
 
 /**
  * The single follow-up message for a tray: one short sentence, then one
- * paragraph per comment. The person's words are copied verbatim.
+ * paragraph per comment. The person's words are copied verbatim; only an
+ * empty quotation is replaced by the caller's localized blank-line marker.
  */
-export function formatDiffCommentsMessage(comments: readonly DiffComment[], intro: string): string {
+export function formatDiffCommentsMessage(
+  comments: readonly DiffComment[],
+  intro: string,
+  blankQuote: string,
+): string {
   if (comments.length === 0) return intro;
-  return `${intro}\n\n${comments.map(formatCommentBlock).join("\n\n")}`;
+  return `${intro}\n\n${comments
+    .map((comment) => formatCommentBlock(comment, blankQuote))
+    .join("\n\n")}`;
 }
 
 function isComment(value: unknown): value is DiffComment {
