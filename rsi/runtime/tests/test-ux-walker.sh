@@ -52,7 +52,7 @@ PASSED=0
 # The expected case count is named here, so a case that stops running (a
 # deleted block, a stray early return) reds the suite instead of shrinking the
 # summary: "31/31" was a literal that kept saying 31 after cases were added.
-EXPECTED_CASES=49
+EXPECTED_CASES=52
 
 # common.sh rewrites PATH, so an exported function is the only stub that
 # survives into the child bash.
@@ -821,6 +821,67 @@ case "$out" in
 esac
 out="$(check_spec "$UX/journeys.json")"; rc=$?
 [ $rc -eq 0 ] || fail "$case_name: the tree's own spec fails --check-spec: $out"
+pass "$case_name"
+
+# Both languages and the transcript scope are load-bearing, so each is
+# exercised against the real --check-spec: a one-language wait leaves the
+# other locale unwalked, and an alternative scoped only to [role=region]
+# (or to a non-paragraph element) can match copy the report never wrote.
+j3_discard_fixture() { # <dir> <replacement wait selector>
+  local dir="$1" selector="$2"
+  spec_fixture "$dir"
+  python3 - "$dir/journeys/J3.json" "$selector" <<'PY'
+import json
+import sys
+
+path, selector = sys.argv[1], sys.argv[2]
+journey = json.load(open(path, encoding="utf-8"))
+steps = journey["steps"]
+marks = ("discarded with the stopped conversation", "已丢弃", "discarded with the canceled task")
+found = next((i for i, st in enumerate(steps)
+              if isinstance(st, list) and st and st[0] == "wait"
+              and any(mark in str(st[1]) for mark in marks)), None)
+if found is None:
+    raise SystemExit("the tree's J3 has no discard wait to replace")
+steps[found] = ["wait", selector]
+json.dump(journey, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+PY
+}
+
+case_name="j3-contract-needs-both-discard-languages"
+V8="$T/spec-one-language-discard-wait"
+j3_discard_fixture "$V8" 'css=[role=region][tabindex="-1"] p:has-text("已丢弃 1 条排队消息")' \
+  || fail "$case_name: could not write the one-language fixture"
+out="$(check_spec "$V8/journeys.json")"; rc=$?
+[ $rc -ne 0 ] || fail "$case_name: --check-spec accepted a discard wait in one language only"
+case "$out" in
+  *discard*) ;;
+  *) fail "$case_name: the refusal does not name the discard wait: $out" ;;
+esac
+pass "$case_name"
+
+case_name="j3-contract-refuses-an-unscoped-discard-alternative"
+V9="$T/spec-unscoped-discard-wait"
+j3_discard_fixture "$V9" 'css=[role=region][tabindex="-1"] p:has-text("已丢弃 1 条排队消息"), [role=region] p:has-text("1 queued message discarded with the stopped conversation")' \
+  || fail "$case_name: could not write the unscoped fixture"
+out="$(check_spec "$V9/journeys.json")"; rc=$?
+[ $rc -ne 0 ] || fail "$case_name: --check-spec accepted an alternative scoped only to [role=region]"
+case "$out" in
+  *discard*) ;;
+  *) fail "$case_name: the refusal does not name the discard wait: $out" ;;
+esac
+pass "$case_name"
+
+case_name="j3-contract-refuses-a-non-paragraph-discard-alternative"
+V10="$T/spec-non-paragraph-discard-wait"
+j3_discard_fixture "$V10" 'css=[role=region][tabindex="-1"] p:has-text("已丢弃 1 条排队消息"), [role=region][tabindex="-1"]:has-text("1 queued message discarded with the stopped conversation")' \
+  || fail "$case_name: could not write the non-paragraph fixture"
+out="$(check_spec "$V10/journeys.json")"; rc=$?
+[ $rc -ne 0 ] || fail "$case_name: --check-spec accepted an alternative that reads no paragraph"
+case "$out" in
+  *discard*) ;;
+  *) fail "$case_name: the refusal does not name the discard wait: $out" ;;
+esac
 pass "$case_name"
 
 # Validate anchors after the J3 behavior cases, so a reverted implementation

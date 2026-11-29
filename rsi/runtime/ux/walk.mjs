@@ -439,14 +439,46 @@ function checkJ3Contract(spec) {
   }
   // The discard report is the transcript's own note (chat.discardedPrompt), not
   // the daemon event's retired English sentence: a wait for that sentence can
-  // never match, and every walk that reached Stop hard-failed on it.
-  const discardWait = ([op, needle]) => op === 'wait'
-    && /^css=/.test(String(needle))
-    && /\[role=.?region/.test(String(needle))
-    && /已丢弃|queued message discarded/.test(String(needle));
+  // never match, and every walk that reached Stop hard-failed on it. A bare
+  // fragment ("已丢弃") or an alternative scoped only to [role=region] would
+  // accept unrelated copy in any region, and one language's selector would
+  // leave the other locale unwalked. Both complete shipped sentences are
+  // required (ui/src/i18n/locales/{zh,en}.ts chat.discardedPrompt), each in
+  // its own paragraph inside the transcript scroller.
+  const DISCARD_COPY = [
+    '已丢弃 1 条排队消息',
+    '1 queued message discarded with the stopped conversation',
+  ];
+  const cssAlternatives = (text) => {
+    const body = String(text).slice('css='.length);
+    const parts = [];
+    let depth = 0;
+    let quote = '';
+    let start = 0;
+    for (let i = 0; i < body.length; i++) {
+      const ch = body[i];
+      if (quote) { if (ch === quote && body[i - 1] !== '\\') quote = ''; }
+      else if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === '(' || ch === '[') depth++;
+      else if (ch === ')' || ch === ']') depth--;
+      else if (ch === ',' && depth === 0) { parts.push(body.slice(start, i)); start = i + 1; }
+    }
+    parts.push(body.slice(start));
+    return parts.map((part) => part.trim()).filter(Boolean);
+  };
+  const transcriptParagraph = (alt) => /\[role=.?region/.test(alt)
+    && /\[tabindex\s*=\s*["']?-1["']?\s*\]/.test(alt)
+    && /(?:^|[\s>])p:has-text\(/.test(alt);
+  const discardWait = ([op, needle]) => {
+    if (op !== 'wait' || !/^css=/.test(String(needle))) return false;
+    const alternatives = cssAlternatives(String(needle));
+    return alternatives.every((alt) => transcriptParagraph(alt)
+        && DISCARD_COPY.some((copy) => alt.includes(copy)))
+      && DISCARD_COPY.every((copy) => alternatives.some((alt) => alt.includes(copy)));
+  };
   const discardAt = afterStop(discardWait);
   if (stopClickAt >= 0 && discardAt < 0) {
-    errs.push('J3 never waits for the discard report in the transcript (已丢弃 … / queued message discarded …)');
+    errs.push('J3 never waits for the discard report as a transcript paragraph in both languages (已丢弃 1 条排队消息 / 1 queued message discarded with the stopped conversation)');
   }
   const stoppedAt = shotAt('stopped');
   if (stopClickAt >= 0 && stoppedAt < 0) errs.push('J3 takes no `stopped` shot after Stop');

@@ -140,6 +140,20 @@
     "new": "if False:"
   },
   {
+    "label": "J3 discard wait accepts one language: a zh-only wait walks green while the English locale never shows the report",
+    "file": "rsi/runtime/ux/walk.mjs",
+    "test": "bash rsi/runtime/tests/test-ux-walker.sh",
+    "old": "      && DISCARD_COPY.every((copy) => alternatives.some((alt) => alt.includes(copy)));",
+    "new": "      && DISCARD_COPY.some((copy) => alternatives.some((alt) => alt.includes(copy)));"
+  },
+  {
+    "label": "J3 discard wait drops the transcript-paragraph scope: an unscoped region alternative satisfies the discard proof",
+    "file": "rsi/runtime/ux/walk.mjs",
+    "test": "bash rsi/runtime/tests/test-ux-walker.sh",
+    "old": "    return alternatives.every((alt) => transcriptParagraph(alt)\n        && DISCARD_COPY.some((copy) => alt.includes(copy)))",
+    "new": "    return alternatives.every((alt) => DISCARD_COPY.some((copy) => alt.includes(copy)))"
+  },
+  {
     "label": "J3 runner skips reading the localized discard note",
     "file": "rsi/runtime/ux/walk-mutant-test.sh",
     "test": "bash rsi/runtime/tests/test-walk-mutant.sh",
