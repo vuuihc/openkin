@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, fetchFileBytes, setToken } from "./client";
+import { ApiError, FileBytesTimeoutError, fetchFileBytes, setToken } from "./client";
 
 /**
  * A preview image is bytes, not JSON, and the console fetches it with the token
@@ -72,5 +72,41 @@ describe("fetchFileBytes", () => {
       message: "file exceeds 4194304 bytes",
     });
     await expect(fetchFileBytes("/x")).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it("KIN-RESULT-004: timeoutMs aborts the read and throws FileBytesTimeoutError", async () => {
+    // The abort is the 15 s deadline, a different bound than the 4 MiB cap.
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockImplementation(
+        (_url: RequestInfo | URL, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () =>
+              reject(new DOMException("aborted", "AbortError")),
+            );
+          }),
+      );
+
+      const pending = fetchFileBytes("/x", { timeoutMs: 15_000 });
+      const refused = expect(pending).rejects.toBeInstanceOf(FileBytesTimeoutError);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await refused;
+      expect(fetchMock.mock.calls[0]![1]?.signal).toBeInstanceOf(AbortSignal);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("KIN-RESULT-004: the default call keeps no deadline", async () => {
+    // Existing callers keep the old contract: only the route's own bound.
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockImplementation(() => new Promise<Response>(() => {}));
+      void fetchFileBytes("/x");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(fetchMock.mock.calls[0]![1]?.signal ?? null).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

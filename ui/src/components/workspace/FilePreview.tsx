@@ -38,7 +38,16 @@ function saveBytes(blob: Blob, name: string) {
  * preview cap, a workspace on another machine — arrives as the daemon's own
  * message instead of a saved JSON error page.
  */
-function DownloadButton({ name, downloadURL }: { name: string; downloadURL: string }) {
+export function DownloadButton({
+  name,
+  downloadURL,
+  className = "",
+}: {
+  name: string;
+  downloadURL: string;
+  /** Extra classes for a caller that owns a touch floor (the media pane). */
+  className?: string;
+}) {
   const t = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -66,7 +75,7 @@ function DownloadButton({ name, downloadURL }: { name: string; downloadURL: stri
         variant="secondary"
         onClick={() => void download()}
         disabled={busy}
-        className="flex-none px-2 py-1 text-caption"
+        className={`flex-none px-2 py-1 text-caption ${className}`.trim()}
       >
         {busy ? t("workspace.viewer.downloading") : t("workspace.viewer.download")}
       </Button>

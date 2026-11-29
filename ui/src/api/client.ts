@@ -339,36 +339,61 @@ async function apiErrorFromResponse(res: Response): Promise<ApiError> {
 }
 
 /**
+ * A byte read that passed its caller's deadline. Distinct from an ApiError:
+ * no server answered, and the route's own refusal is not the reason.
+ */
+export class FileBytesTimeoutError extends Error {
+  constructor(message = "file read timed out") {
+    super(message);
+    this.name = "FileBytesTimeoutError";
+  }
+}
+
+/**
  * Fetches a route's bytes — a preview image, a file download.
  *
- * The JSON helpers cannot carry a PNG, and an `<img src>` or `<a href>` cannot
- * say why the daemon refused one. This returns the bytes or throws the daemon's
- * own ApiError, which is what a viewer needs to tell the person what happened.
- * The body is bounded by the route, not by this helper.
+ * This returns the bytes or throws the daemon's own ApiError, which is what a
+ * viewer needs to tell the person what happened. The body is bounded by the
+ * route; `timeoutMs` is a separate, optional bound on the wait.
  */
-export async function fetchFileBytes(path: string): Promise<Blob> {
+export async function fetchFileBytes(
+  path: string,
+  options: { timeoutMs?: number } = {},
+): Promise<Blob> {
   const headers = new Headers();
   const token = getToken();
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
   }
-  const res = await fetch(withRelayCredentials(path), {
-    credentials: "same-origin",
-    headers,
-  });
-  if (!res.ok) {
-    throw await apiErrorFromResponse(res);
+  const controller = options.timeoutMs === undefined ? null : new AbortController();
+  const timer =
+    controller === null ? null : setTimeout(() => controller.abort(), options.timeoutMs);
+  try {
+    const res = await fetch(withRelayCredentials(path), {
+      credentials: "same-origin",
+      headers,
+      ...(controller === null ? {} : { signal: controller.signal }),
+    });
+    if (!res.ok) {
+      throw await apiErrorFromResponse(res);
+    }
+    // A proxy, a Hub sign-in page or an older daemon can answer 200 with a page
+    // or a JSON envelope. Saving that under the file's name is the bug this
+    // route exists to avoid, so it is refused here even though the daemon on the
+    // other side of this call always answers with bytes. The daemon never serves
+    // a text type on this route, so matching all of text/* costs nothing.
+    const type = res.headers.get("Content-Type") ?? "";
+    if (/^(?:text\/|application\/(?:json|problem\+json))/i.test(type)) {
+      throw new ApiError(res.status, t("api.notAFile"));
+    }
+    return await res.blob();
+  } catch (err) {
+    // An abort can land while the body is read, so report it here.
+    if (controller?.signal.aborted) throw new FileBytesTimeoutError();
+    throw err;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
   }
-  // A proxy, a Hub sign-in page or an older daemon can answer 200 with a page
-  // or a JSON envelope. Saving that under the file's name is the bug this
-  // route exists to avoid, so it is refused here even though the daemon on the
-  // other side of this call always answers with bytes. The daemon never serves
-  // a text type on this route, so matching all of text/* costs nothing.
-  const type = res.headers.get("Content-Type") ?? "";
-  if (/^(?:text\/|application\/(?:json|problem\+json))/i.test(type)) {
-    throw new ApiError(res.status, t("api.notAFile"));
-  }
-  return res.blob();
 }
 
 /** Payload for event type "limit_hit" (provider rate limit / quota). */

@@ -1,6 +1,6 @@
 # KIN-RESULT-004 · 在工作区里播放生成的音频与视频
 
-状态：draft
+状态：approved
 优先级：P0
 旅程：J4
 归属面：`IA.md`「对话详情 → 文件工作区」
@@ -129,9 +129,10 @@ Job map：定义与定位合成第 1 步；准备与确认合成第 2 步；执�
 - 粗指针：`ui/src/components/workspace/WorkspacePanel.tsx:201`（`SPLIT_MIN_WIDTH = 640`，按面板容器宽而不是视口）；`ui/src/components/workspace/WorkspacePanel.preview.dom.test.tsx:376`（820×1180 粗指针实测面板 756px、双栏成立）。
 - 需求来源：`docs/plans/2026-11-02-lody-parity-gap-report.md:39` 把「富预览」列为 S2，并注明「预览格式与侧栏组织是主要差距」；本轮按当前代码重验，不沿用它的旧结论。
 - 设计：`KIN-RESULT-004.figma/frames/`（4 张）与 `KIN-RESULT-004.review.html`。
-- 本轮只写合同与设计稿：没有产品代码、没有 UI/文案改动、没有新测试；`registry.json` 保持 `draft`、tests 为空。
+- 交付后：媒体分流、播放器与文案已在 `ui/src/lib/mediaPreview.ts`、`workspacePreview.ts`、`WorkspacePanel.tsx`、`MediaPreview.tsx` 实现，测试随代码落地；`registry.json` 为 `approved`，登记 3 个测试文件。
 
 ## 变更记录
 
 - 2026-11-29 创建为「看结果」意图下的独立故事：只扩展现有文件工作区的预览分流，新增音视频播放与诚实的回退；PDF 与后端流式读取明确留给后续故事。
 - 2026-11-29 返工（独立审阅）：把远程工作区的永久不支持（501，无重试/下载）与本机瞬时读取失败分开；写明 15 秒读取期限，不再用 4 MB 字节上限暗示时间有界；补 820×1180 粗指针平板布局与 44×44 命中区验收及其 mutant。
+- 2026-11-29 交付：八种白名单扩展名从 `binary` 移入新的 `media` 分支，由 `fetchFileBytes` 读取字节后交给浏览器原生 `<video>`/`<audio>`，默认暂停在第 0 秒；加载、空文件、超过 4 MB、解码失败、本机读取失败、15 秒超时、远程工作区各有文字与唯一可行下一步；`MediaPreview.mutants.json` 钉住 820 粗指针 44×44。
