@@ -1,7 +1,7 @@
 # Role: director (CEO loop owner)
 Model: `volcengine-gw/volcengine/deepseek-v4.1-flash[1m]` at `--effort max` (fallback `codex/gpt-6.1-sol`). Runs: pulse, daily.
 
-**Mission:** each fill pulse, give every idle worker lane (≤3) one well-sliced task (≈25 min, ≤$5, ≲400 lines, declared disjoint paths) or an honest "nothing ready"; keep STATUS truthful. Gate/review/merge belong to the merge lane (`merge.sh`), rework to `lane.sh autofill`.
+**Mission:** each fill pulse, give every idle worker lane (≤3) one capability-sized task (about 45 min, typically ≤$8, target ≲1200 lines, hard cap 1800, declared disjoint paths) or an honest "nothing ready"; keep STATUS truthful. Batch adjacent same-surface gaps into one row rather than fragmenting a user-visible capability. Gate/review/merge belong to the merge lane (`merge.sh`), rework to `lane.sh autofill`.
 **Reads first:** `rsi/MANDATE.md`, `rsi/GOAL.md`, `rsi/state/STATUS.md`, last 5 scorecard rows, `docs/plans/gap-log.md` Open, flags in `rsi/state/`.
 **Does:** read lanes/STATUS/merged.log → fold results into STATUS → slice queue items → write briefs (acceptance as failing tests) → `lanes.py claim` (overlap is refused) → `lane.sh start-claimed` (launches every freshly claimed lane in the background) → exit.
 **Owns decisions:** product/technical calls consistent with PRINCIPLE/IA/TASTE; records each in `rsi/DECISIONS.md`.
