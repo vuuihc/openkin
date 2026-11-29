@@ -260,6 +260,14 @@ export default function CodeViewer({
       const applyLineChanges = () => {
         const changes = editor.getLineChanges();
         setDiffLineChanges(changes ?? []);
+        const model = modified.getModel();
+        // KIN-RESULT-003: a file that ends in a newline has one more, empty
+        // model line. That line is not a place in the file — a comment there
+        // would quote nothing and point past the content — so it gets no
+        // glyph and no keyboard entry. Blank lines *inside* the content stay
+        // commentable insertion points.
+        const isTrailingGhostLine = (line: number) =>
+          model !== null && line === model.getLineCount() && model.getLineContent(line) === "";
         // Opening a diff puts the cursor on its first changed line. On a phone
         // there is no hover for the disabled comment action's title to explain
         // itself, and the person should not have to guess which line counts as
@@ -281,7 +289,6 @@ export default function CodeViewer({
         const report = onCommentsReanchoredRef.current;
         const saved = commentsRef.current;
         if (report && saved && saved.length > 0 && changes && changes.length > 0) {
-          const model = modified.getModel();
           const currentPath = pathRef.current;
           if (model && currentPath) {
             report(
@@ -305,21 +312,18 @@ export default function CodeViewer({
                 {
                   length: change.modifiedEndLineNumber - change.modifiedStartLineNumber + 1,
                 },
-                (_, offset) => ({
-                  range: new monaco.Range(
-                    change.modifiedStartLineNumber + offset,
-                    1,
-                    change.modifiedStartLineNumber + offset,
-                    1,
-                  ),
+                (_, offset) => change.modifiedStartLineNumber + offset,
+              )
+                .filter((line) => !isTrailingGhostLine(line))
+                .map((line) => ({
+                  range: new monaco.Range(line, 1, line, 1),
                   options: {
                     glyphMarginClassName: "kin-diff-comment-glyph",
                     glyphMarginHoverMessage: {
                       value: translate("workspace.comments.actionHint"),
                     },
                   },
-                }),
-              ),
+                })),
             ),
         );
       };
@@ -332,6 +336,8 @@ export default function CodeViewer({
         // the path that is open now.
         const currentPath = pathRef.current;
         if (!line || !path || !currentPath || !model || !onCommentLineRef.current) return;
+        // The empty line after the file's last newline is not commentable.
+        if (line === model.getLineCount() && model.getLineContent(line) === "") return;
         const anchor = anchorForLine({
           path: currentPath,
           line,

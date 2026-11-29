@@ -137,6 +137,18 @@ describe("the diff comments tray", () => {
     ).toBeTruthy();
   });
 
+  it("KIN-RESULT-003: a blank-line comment's row shows the blank-line marker", () => {
+    render(<Harness initial={[comment({ quote: "", line: 6 })]} />);
+
+    const marker = t("workspace.comments.blankLine");
+    expect(marker.trim()).not.toBe("");
+    const row = jumpButton("src/settings.ts", 6);
+    // The row names the line instead of leaving the quote line blank: an empty
+    // quotation cannot tell the person which line the comment points at.
+    expect(row.querySelector("span.font-mono.text-micro")?.textContent).toBe(marker);
+    expect(screen.getByText("src/settings.ts:6")).toBeTruthy();
+  });
+
   it("stacks a row's path, quote and text in one column", () => {
     render(<Harness initial={THREE} />);
 

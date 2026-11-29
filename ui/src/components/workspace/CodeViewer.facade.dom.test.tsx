@@ -40,6 +40,12 @@ const editorState = vi.hoisted(() => ({
     ((event: { target: { type: number; position?: { lineNumber: number } } }) => void) | null,
   /** `onDidUpdateDiff`'s handler — fired when a rerun changes the diff. */
   diffHandler: null as (() => void) | null,
+  /** Every decoration collection Monaco was asked to create, in order. */
+  decorations: [] as unknown[][],
+  /** Where the stub cursor is; `getPosition` and ⌥C read it. */
+  cursorLine: 1,
+  /** The ⌥C / Alt+C command the viewer registered. */
+  commandHandler: null as (() => void) | null,
 }));
 
 vi.mock("../../api/client", async () => {
@@ -85,11 +91,19 @@ vi.mock("@monaco-editor/react", async () => {
         const disposable = { dispose: () => {} };
         let timer: number | undefined;
         const modifiedEditor = {
-          createDecorationsCollection: () => ({ clear: () => {}, set: () => {} }),
+          // The comment gutter is a decoration collection; recording it is how
+          // a test can say which lines got a glyph.
+          createDecorationsCollection: (decorations?: unknown[]) => {
+            if (decorations) editorState.decorations.push(decorations);
+            return { clear: () => {}, set: () => {} };
+          },
           onDidChangeCursorPosition: (
             handler: (event: { position: { lineNumber: number } }) => void,
           ) => {
-            editorState.cursorHandler = handler;
+            editorState.cursorHandler = (event) => {
+              editorState.cursorLine = event.position.lineNumber;
+              handler(event);
+            };
             return disposable;
           },
           onMouseDown: (
@@ -100,15 +114,19 @@ vi.mock("@monaco-editor/react", async () => {
             editorState.mouseDownHandler = handler;
             return disposable;
           },
-          addCommand: () => {},
+          addCommand: (_keybinding: number, handler: () => void) => {
+            editorState.commandHandler = handler;
+          },
           getModel: () => ({
             getLineContent: (line: number) => editorState.lineText[line] ?? "",
             getLinesContent: () => editorState.lines,
+            getLineCount: () => editorState.lines.length,
           }),
-          getPosition: () => null,
+          getPosition: () => ({ lineNumber: editorState.cursorLine, column: 1 }),
           // Real Monaco moves the cursor and emits the same change event; the
           // viewer's opening auto-select goes through this one path.
           setPosition: (position: { lineNumber: number; column: number }) => {
+            editorState.cursorLine = position.lineNumber;
             editorState.cursorHandler?.({ position });
           },
         };
@@ -131,7 +149,14 @@ vi.mock("@monaco-editor/react", async () => {
               goToDiff: mocks.goToDiff,
             },
             {
-              Range: class {},
+              Range: class {
+                constructor(
+                  public startLineNumber: number,
+                  public startColumn: number,
+                  public endLineNumber: number,
+                  public endColumn: number,
+                ) {}
+              },
               editor: { MouseTargetType: { GUTTER_GLYPH_MARGIN: 6 } },
               KeyMod: { Alt: 1 },
               KeyCode: { KeyC: 1 },
@@ -185,6 +210,9 @@ beforeEach(() => {
   editorState.cursorHandler = null;
   editorState.mouseDownHandler = null;
   editorState.diffHandler = null;
+  editorState.decorations = [];
+  editorState.cursorLine = 1;
+  editorState.commandHandler = null;
 });
 
 afterEach(() => {
@@ -435,6 +463,95 @@ describe("the code viewer's action row", () => {
     });
     expect(onCommentLine).toHaveBeenCalledTimes(2);
     expect(onCommentLine).toHaveBeenLastCalledWith(anchor);
+  });
+
+  /**
+   * KIN-RESULT-003: a file that ends in a newline still has an empty final
+   * model line. That line is not a place in the file — a comment there quotes
+   * nothing and points past the content — so it gets no glyph. Internal blank
+   * lines are real insertion points and stay commentable.
+   */
+  it("KIN-RESULT-003: the trailing empty line after the file's last newline has no comment glyph", async () => {
+    editorState.lineChanges = [
+      {
+        originalStartLineNumber: 1,
+        originalEndLineNumber: 1,
+        modifiedStartLineNumber: 1,
+        modifiedEndLineNumber: 6,
+      },
+    ];
+    // `notes\n\nsecond\n\n\n`: six model lines; line 6 is after the last
+    // newline and only line 2 is a blank line inside the content.
+    editorState.lines = ["notes", "", "second", "", "", ""];
+    editorState.lineText = { 2: "", 6: "" };
+
+    render(
+      <CodeViewer
+        path="a.ts"
+        file={null}
+        loading={false}
+        error={null}
+        diff={{ path: "a.ts", original: "one", modified: "two", source: "write" }}
+        onCommentLine={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(editorState.decorations.length).toBeGreaterThan(0));
+    const decorationLines = editorState.decorations
+      .at(-1)!
+      .map(
+        (decoration) =>
+          (decoration as { range: { startLineNumber: number } }).range.startLineNumber,
+      );
+
+    expect(decorationLines).toContain(1);
+    expect(decorationLines).toContain(2);
+    expect(decorationLines).toContain(5);
+    expect(decorationLines).not.toContain(6);
+  });
+
+  it("KIN-RESULT-003: ⌥C on the trailing empty line opens no comment box", async () => {
+    const onCommentLine = vi.fn();
+    editorState.lineChanges = [
+      {
+        originalStartLineNumber: 1,
+        originalEndLineNumber: 1,
+        modifiedStartLineNumber: 1,
+        modifiedEndLineNumber: 6,
+      },
+    ];
+    editorState.lines = ["notes", "", "second", "", "", ""];
+    editorState.lineText = { 2: "", 6: "" };
+
+    render(
+      <CodeViewer
+        path="a.ts"
+        file={null}
+        loading={false}
+        error={null}
+        diff={{ path: "a.ts", original: "one", modified: "two", source: "write" }}
+        onCommentLine={onCommentLine}
+      />,
+    );
+
+    await waitFor(() => expect(editorState.commandHandler).not.toBeNull());
+    act(() => {
+      editorState.cursorHandler?.({ position: { lineNumber: 6 } });
+    });
+    act(() => {
+      editorState.commandHandler?.();
+    });
+    expect(onCommentLine).not.toHaveBeenCalled();
+
+    // The same key on an internal blank line still opens the box.
+    act(() => {
+      editorState.cursorHandler?.({ position: { lineNumber: 2 } });
+    });
+    act(() => {
+      editorState.commandHandler?.();
+    });
+    expect(onCommentLine).toHaveBeenCalledTimes(1);
+    expect(onCommentLine.mock.calls[0]![0]).toMatchObject({ line: 2, quote: "" });
   });
 
   /**

@@ -833,32 +833,34 @@ function checkJ8Contract(spec) {
   // glyphs lazily per rendered line, so a slow walk has only line 1's glyph and
   // the `nth=` tap hard-fails while a lucky walk on the same tree passes
   // (#389's first walk lost 11 J8 steps this way, its confirm walk none). The
-  // diff is scrolled, the last glyph is waited for, and all six are counted
+  // diff is scrolled, the last glyph is waited for, and all five are counted
   // before the tap, so the tap cannot race the painter. The count is instant,
-  // so it must follow the wait rather than stand alone.
+  // so it must follow the wait rather than stand alone. Five, not six: the
+  // empty model line after the file's final newline is not a place in the
+  // file, so the viewer draws no glyph there (KIN-RESULT-003).
   if (glyphAt >= 0) {
     const scrollAt = idx((st) => st[0] === 'scroll' && /^css=/.test(sel(st, 1)) && /monaco-diff-editor/.test(sel(st, 1)));
     const paintAt = idx((st) => st[0] === 'wait' && /^css=/.test(sel(st, 1))
-      && /kin-diff-comment-glyph/.test(sel(st, 1)) && />>\s*nth=5\b/.test(sel(st, 1)));
-    const sixAt = idx((st) => st[0] === 'count' && /^css=/.test(sel(st, 1))
-      && /kin-diff-comment-glyph/.test(sel(st, 1)) && String(st[2]) === '6');
+      && /kin-diff-comment-glyph/.test(sel(st, 1)) && />>\s*nth=4\b/.test(sel(st, 1)));
+    const fiveAt = idx((st) => st[0] === 'count' && /^css=/.test(sel(st, 1))
+      && /kin-diff-comment-glyph/.test(sel(st, 1)) && String(st[2]) === '5');
     if (scrollAt < 0) {
       errs.push('J8 never scrolls the diff before the glyph tap (scroll css=.monaco-diff-editor …); Monaco paints glyphs per rendered line, so the nth= tap can find only line 1 painted');
     } else if (scrollAt > glyphAt) {
       errs.push('J8 scrolls the diff after the glyph tap; the paint proof must come before the tap');
     }
     if (paintAt < 0) {
-      errs.push('J8 taps the glyph with no paint proof (wait css=.kin-diff-comment-glyph >> nth=5 before the tap); the tap otherwise races Monaco\'s per-line glyph paint');
+      errs.push('J8 taps the glyph with no paint proof (wait css=.kin-diff-comment-glyph >> nth=4 before the tap); the tap otherwise races Monaco\'s per-line glyph paint');
     } else if (paintAt > glyphAt) {
       errs.push('J8 waits for the painted glyphs after the tap; the paint proof must come before the tap');
     } else if (scrollAt >= 0 && paintAt < scrollAt) {
       errs.push('J8 waits for painted glyphs before it scrolls the diff; the scroll is what paints them');
     }
-    if (sixAt < 0) {
-      errs.push('J8 never asserts all six glyphs are painted (count css=.kin-diff-comment-glyph 6) before the tap');
-    } else if (sixAt > glyphAt) {
+    if (fiveAt < 0) {
+      errs.push('J8 never asserts all five glyphs are painted (count css=.kin-diff-comment-glyph 5) before the tap');
+    } else if (fiveAt > glyphAt) {
       errs.push('J8 counts the painted glyphs after the tap; the count must prove the whole set first');
-    } else if (paintAt >= 0 && sixAt < paintAt) {
+    } else if (paintAt >= 0 && fiveAt < paintAt) {
       errs.push('J8 counts the glyphs before its paint wait; the count is instant and would race the painter');
     }
   }
