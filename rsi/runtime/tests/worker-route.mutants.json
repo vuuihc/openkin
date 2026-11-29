@@ -1,0 +1,44 @@
+[
+  {
+    "label": "route resolver ignores the brief marker: a Codex brief runs DeepSeek",
+    "file": "rsi/runtime/worker-route.py",
+    "test": "bash rsi/runtime/tests/test-worker-route.sh",
+    "old": "                    return \"codex\" if m.group(1).strip().lower() == \"codex\" else \"deepseek\"",
+    "new": "                    return \"deepseek\""
+  },
+  {
+    "label": "sol-limited-until ignored: a Codex route is taken while the allowance is exhausted",
+    "file": "rsi/runtime/worker-route.py",
+    "test": "bash rsi/runtime/tests/test-worker-route.sh",
+    "old": "    if until > (now if now is not None else int(time.time())):",
+    "new": "    if False:"
+  },
+  {
+    "label": "reviewer independence removed: reviewer-alt may re-run the worker's Codex family",
+    "file": "rsi/runtime/escalate.py",
+    "test": "bash rsi/runtime/tests/test-worker-route.sh",
+    "old": "    if avoid and avoid in order:",
+    "new": "    if False:"
+  },
+  {
+    "label": "dispatch never applies the routed model: a Codex brief runs DeepSeek",
+    "file": "rsi/runtime/dispatch.sh",
+    "test": "bash rsi/runtime/tests/test-worker-route.sh",
+    "old": "    if [ \"$ROUTE\" = codex ]; then",
+    "new": "    if [ \"$ROUTE\" = never ]; then"
+  },
+  {
+    "label": "a DeepSeek rework overwrites the Codex worker record, so reviewer-alt picks Codex to review Codex",
+    "file": "rsi/runtime/dispatch.sh",
+    "test": "bash rsi/runtime/tests/test-worker-route.sh",
+    "old": "      if [ \"$MODEL\" != \"$M_CODEX\" ] && grep -qE 'codex/|gpt-6\\.1-sol' \"$STATE/lanes/$slug.worker-model\" 2>/dev/null; then",
+    "new": "      if false; then"
+  },
+  {
+    "label": "the worker-route suite is no longer wired into the gate",
+    "file": "scripts/check.sh",
+    "test": "bash rsi/runtime/tests/test-wiring.sh",
+    "old": "  bash rsi/runtime/tests/test-worker-route.sh || return 1\n",
+    "new": ""
+  }
+]
