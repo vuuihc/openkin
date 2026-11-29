@@ -16,9 +16,10 @@
 #   2. The worktree must be clean (no modified tracked files, no untracked files; ignored
 #      build artifacts do not count). A dirty tree is someone's in-flight work: refuse the
 #      whole retirement, branch included, because the branch is still checked out there.
-#   3. The local branch tip must not be ahead of origin/rsi/<slug>: unpushed local commits
-#      would exist nowhere after the delete. The worktree still retires in that case; the
-#      branch stays for a human.
+#   3. The local branch tip must not be ahead of origin/rsi/<slug>, and that provenance is
+#      proven BEFORE anything is deleted: unpushed local commits would exist nowhere after the
+#      delete. The whole retirement refuses then, so both the worktree and the branch stay for
+#      a human (MANDATE: unpushed work is left for the hourly GC and Ethan).
 #   4. The path must be a worktree directly under $WT_ROOT and must never resolve to the
 #      control checkout or the primary checkout (same family of guard as lane.sh's
 #      control-tree guard). The control branch rsi/ceo-loop is refused by name too.
@@ -61,11 +62,30 @@ esac
 [ "$WT_REAL" = "$CTRL_REAL" ] && refuse "$WT resolves to the control checkout"
 [ -n "$MAIN_REAL" ] && [ "$WT_REAL" = "$MAIN_REAL" ] && refuse "$WT resolves to the primary checkout"
 
-# --- invariant 1: the PR must read MERGED. Anything else — OPEN, CLOSED, empty output, a gh ----
-# error or a bounded-run timeout — is a refusal, because the delete is irreversible locally and
-# only the merge makes it reversible (content in main, history on the remote branch).
-pstate="$(bounded_run 20 "$GH" pr view "$BR" --repo "$GH_REPO" --json state --jq .state 2>/dev/null)"
-[ "$pstate" = MERGED ] || refuse "PR $BR is not MERGED (state='${pstate:-unreadable}')"
+# --- invariant 1: the PR must read MERGED AND the read itself must have succeeded. Anything ----
+# else — OPEN, CLOSED, empty output, a gh error or a bounded-run timeout — is a refusal, because
+# the delete is irreversible locally and only the merge makes it reversible (content in main,
+# history on the remote branch). A command that prints MERGED and then fails or is killed at the
+# deadline is not a merge proof: the state line is data, the exit status is the verdict.
+PR_READ_SECS="${RSI_RETIRE_PR_SECS:-20}"
+case "$PR_READ_SECS" in ''|*[!0-9]*) PR_READ_SECS=20 ;; esac
+pstate="$(bounded_run "$PR_READ_SECS" "$GH" pr view "$BR" --repo "$GH_REPO" --json state --jq .state 2>/dev/null)"; prc=$?
+if [ "$prc" -ne 0 ] || [ "$pstate" != MERGED ]; then
+  refuse "PR $BR is not provably MERGED (state='${pstate:-unreadable}', read exit $prc)"
+fi
+
+# --- invariant 3: provenance of the local branch, proven BEFORE any delete ----------------------
+# The worktree and the branch retire together or not at all. A missing remote ref is unexpected
+# under the mandate (remote branches are never deleted), so it refuses; a local tip ahead of the
+# remote exists nowhere else after a delete, so it refuses too, leaving both objects in place.
+if "$GIT" -C "$RSI_CTRL" rev-parse --verify -q "refs/heads/$BR" >/dev/null 2>&1; then
+  if ! "$GIT" -C "$RSI_CTRL" rev-parse --verify -q "refs/remotes/origin/$BR" >/dev/null 2>&1; then
+    refuse "origin/$BR is missing; cannot prove the local branch is pushed"
+  fi
+  if ! "$GIT" -C "$RSI_CTRL" merge-base --is-ancestor "$BR" "origin/$BR" 2>/dev/null; then
+    refuse "local tip of $BR is ahead of origin/$BR (unpushed commits); nothing is removed"
+  fi
+fi
 
 # --- worktree half -----------------------------------------------------------------------------
 wt_removed=0
@@ -84,17 +104,8 @@ if [ -e "$WT" ]; then
   note "removed worktree $WT"
 fi
 
-# --- branch half -------------------------------------------------------------------------------
+# --- branch half (provenance already established above) ----------------------------------------
 if "$GIT" -C "$RSI_CTRL" rev-parse --verify -q "refs/heads/$BR" >/dev/null 2>&1; then
-  # invariant 3: the local tip must not be ahead of the remote branch. A missing remote ref is
-  # unexpected under the mandate (remote branches are never deleted), so it refuses too.
-  if ! "$GIT" -C "$RSI_CTRL" rev-parse --verify -q "refs/remotes/origin/$BR" >/dev/null 2>&1; then
-    refuse "origin/$BR is missing; cannot prove the local branch is pushed"
-  fi
-  if ! "$GIT" -C "$RSI_CTRL" merge-base --is-ancestor "$BR" "origin/$BR" 2>/dev/null; then
-    note "kept branch $BR: local tip is ahead of origin/$BR (unpushed commits)"
-    exit 0
-  fi
   if ! "$GIT" -C "$RSI_CTRL" branch -D "$BR" >/dev/null 2>&1; then
     refuse "git branch -D $BR failed (worktree already removed: $wt_removed)"
   fi

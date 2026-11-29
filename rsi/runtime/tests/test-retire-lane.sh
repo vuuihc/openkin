@@ -26,12 +26,16 @@ run_case() { [ -z "$ONLY" ] || [ "$1" = "$ONLY" ]; }
 
 # --- stubs -----------------------------------------------------------------------------------
 # gh-stub: prints $GH_STATE for the `pr view` state query; exits $GH_RC when non-zero (an
-# unreadable GitHub). Anything it prints is data, never a verdict the test pre-supposes.
+# unreadable GitHub). GH_AFTER_RC fails the command *after* it printed a state, and GH_HANG makes
+# it print the state and then stall, so the caller's deadline is the only thing that ends it.
+# Anything it prints is data, never a verdict the test pre-supposes.
 mkdir -p "$T/bin"
 cat > "$T/bin/gh-stub" <<'SH'
 #!/bin/sh
 [ "${GH_RC:-0}" -eq 0 ] || exit "${GH_RC}"
-printf '%s\n' "${GH_STATE:-}"
+/bin/echo "${GH_STATE:-}"
+[ -z "${GH_HANG:-}" ] || sleep "${GH_HANG}"
+exit "${GH_AFTER_RC:-0}"
 SH
 chmod +x "$T/bin/gh-stub"
 
@@ -56,13 +60,17 @@ new_fixture() {
   CTRL="$base/ctrl"; WTROOT="$base/wts"; WT="$base/wts/rsi-$slug"
 }
 
-# retire <slug> [state] [gh-rc] — run the script against the current fixture, capture
-# rc/stdout/stderr. The state defaults only when the argument is absent entirely, so a case
-# can pass an explicit empty string for the unreadable-state proof.
+# retire <slug> [state] [gh-rc] [after-rc] [hang-secs] — run the script against the current
+# fixture, capture rc/stdout/stderr. The state defaults only when the argument is absent
+# entirely, so a case can pass an explicit empty string for the unreadable-state proof. after-rc
+# makes gh print a state and then fail; hang-secs makes it print a state and stall, with the
+# read's own deadline cut to one second so the timeout proof stays fast.
 retire() {
-  local slug="$1" st="${2-MERGED}" grc="${3-0}"
-  O="$(RSI_CTRL="$CTRL" RSI_WT_ROOT="$WTROOT" RSI_GH="$T/bin/gh-stub" \
-    GH_STATE="$st" GH_RC="$grc" bash "$RETIRE" "$slug" 2>"$T/err")"
+  local slug="$1" st="${2-MERGED}" grc="${3-0}" arc="${4-0}" hang="${5-}" secs=20
+  [ -n "$hang" ] && secs=1
+  O="$(RSI_CTRL="$CTRL" RSI_WT_ROOT="$WTROOT" RSI_GH="$T/bin/gh-stub" RSI_RETIRE_PR_SECS="$secs" \
+    GH_STATE="$st" GH_RC="$grc" GH_AFTER_RC="$arc" GH_HANG="$hang" \
+    bash "$RETIRE" "$slug" 2>"$T/err")"
   RC=$?; E="$(cat "$T/err")"
 }
 have_branch() { git -C "$CTRL" rev-parse --verify -q "refs/heads/rsi/$1" >/dev/null 2>&1; }
@@ -116,6 +124,32 @@ if run_case gh-unreadable-fail-closed; then
   ok "an unreadable or empty PR state fails closed"
 fi
 
+# --- gh-failed-read-refused --------------------------------------------------------------------
+# A read that prints MERGED and then fails is not a merge proof: the state line is data, the exit
+# status is the verdict. Nothing may be removed.
+if run_case gh-failed-read-refused; then
+  new_fixture f13 lambda
+  retire lambda MERGED 0 1
+  [ "$RC" -eq 1 ] || bad "gh-failed-read-refused: exit $RC, want 1 ($O; $E)"
+  [ -e "$WT" ] || bad "gh-failed-read-refused: worktree removed after a failed PR read"
+  have_branch lambda || bad "gh-failed-read-refused: branch removed after a failed PR read"
+  ok "a PR read that prints MERGED and exits non-zero refuses the whole retirement"
+fi
+
+# --- gh-timeout-refused ------------------------------------------------------------------------
+# A read killed at its deadline is a no-verdict, even when the line it printed looks MERGED.
+if run_case gh-timeout-refused; then
+  new_fixture f14 mu
+  started=$(date +%s)
+  retire mu MERGED 0 0 8
+  elapsed=$(( $(date +%s) - started ))
+  [ "$RC" -eq 1 ] || bad "gh-timeout-refused: exit $RC, want 1 ($O; $E)"
+  [ -e "$WT" ] || bad "gh-timeout-refused: worktree removed after a timed-out PR read"
+  have_branch mu || bad "gh-timeout-refused: branch removed after a timed-out PR read"
+  [ "$elapsed" -le 6 ] || bad "gh-timeout-refused: the read was not bounded (${elapsed}s)"
+  ok "a timed-out PR read refuses, even when it printed MERGED first"
+fi
+
 # --- dirty-worktree-kept ---------------------------------------------------------------------
 # Untracked work in the tree is somebody's in-flight state: the whole retirement refuses,
 # branch included, because the branch is still checked out in that tree.
@@ -141,17 +175,17 @@ if run_case ignored-artifacts-ok; then
 fi
 
 # --- unpushed-branch-kept ----------------------------------------------------------------------
-# Local commits ahead of the remote branch exist nowhere else: the worktree retires but the
-# branch stays for a human.
+# Local commits ahead of the remote branch exist nowhere else. Provenance is proven before any
+# delete, so the whole retirement refuses and BOTH the worktree and the branch stay for a human.
 if run_case unpushed-branch-kept; then
   new_fixture f7 eta
   ( cd "$WT" && echo more >> g && git add g && git commit -qm unpushed ) || bad "unpushed-branch-kept: commit failed"
   retire eta
-  [ "$RC" -eq 0 ] || bad "unpushed-branch-kept: exit $RC ($O; $E)"
-  [ ! -e "$WT" ] || bad "unpushed-branch-kept: clean worktree should still retire"
+  [ "$RC" -eq 1 ] || bad "unpushed-branch-kept: exit $RC, want 1 ($O; $E)"
+  [ -e "$WT" ] || bad "unpushed-branch-kept: worktree removed although the branch has unpushed commits"
   have_branch eta || bad "unpushed-branch-kept: branch with unpushed commits was deleted"
-  case "$O" in *unpushed*) : ;; *) bad "unpushed-branch-kept: no unpushed note in output: $O" ;; esac
-  ok "unpushed commits keep the branch while the clean worktree retires"
+  case "$E" in *unpushed*) : ;; *) bad "unpushed-branch-kept: no unpushed refusal on stderr: $E" ;; esac
+  ok "unpushed commits refuse the whole retirement, keeping the worktree and the branch"
 fi
 
 # --- control-checkout-refused ------------------------------------------------------------------
@@ -220,23 +254,42 @@ if run_case control-branch-refused; then
 fi
 
 # --- hook-wired --------------------------------------------------------------------------------
-# The merge-success path retires through the same retire_merged_lane() this seam runs. A stub
-# retire-lane.sh inside a redirected RSI_CTRL proves the invocation by its own execution record:
-# a merge.sh that never calls it leaves the calls file absent.
-if run_case hook-wired; then
-  HCTRL="$T/hook-ctrl"; mkdir -p "$HCTRL/rsi/runtime" "$T/hook-state"
-  cat > "$HCTRL/rsi/runtime/retire-lane.sh" <<'SH'
-#!/bin/bash
-echo "$1" >> "${RETIRE_CALLS:?}"
-SH
+# The merge-success block runs land_success_tail(), and the seam runs that same production
+# function. A stub retire-lane.sh inside a redirected RSI_CTRL proves the invocation by its own
+# execution record: deleting the retirement call from the success tail leaves the calls file
+# absent, so the seam cannot stay green on a path that never retires.
+hook_ctrl() { # <name> <stub-script> -> sets HCTRL and makes a writable state dir
+  HCTRL="$T/hook-ctrl-$1"; mkdir -p "$HCTRL/rsi/runtime" "$T/hook-state-$1/merge"
+  printf '%s\n' "$2" > "$HCTRL/rsi/runtime/retire-lane.sh"
   chmod +x "$HCTRL/rsi/runtime/retire-lane.sh"
+}
+if run_case hook-wired; then
+  hook_ctrl calls '#!/bin/bash
+echo "$1" >> "${RETIRE_CALLS:?}"'
   CALLS="$T/retire-calls"; rm -f "$CALLS"
-  O="$(RSI_CTRL="$HCTRL" RETIRE_CALLS="$CALLS" bash "$MERGE" --retire-hook-check "$T/hook-state" alphahook 2>"$T/err")"
+  O="$(RSI_CTRL="$HCTRL" RSI_GH=/bin/true RETIRE_CALLS="$CALLS" \
+    bash "$MERGE" --retire-hook-check "$T/hook-state-calls" alphahook 2>"$T/err")"
   RC=$?
   [ "$RC" -eq 0 ] || bad "hook-wired: seam exited $RC ($O; $(cat "$T/err"))"
   [ -f "$CALLS" ] || bad "hook-wired: retire-lane.sh was never invoked"
   [ "$(cat "$CALLS")" = alphahook ] || bad "hook-wired: stub saw '$(cat "$CALLS")', want alphahook"
   ok "the merge success path invokes retire-lane.sh with the lane slug"
+fi
+
+# --- retire-timeout-no-verdict -----------------------------------------------------------------
+# A stalled retirement must not keep the verifier's slot: the success tail logs "no verdict",
+# returns success (the merge itself stands) and leaves the lane for the hourly GC.
+if run_case retire-timeout-no-verdict; then
+  hook_ctrl stall '#!/bin/bash
+sleep 8'
+  started=$(date +%s)
+  O="$(RSI_CTRL="$HCTRL" RSI_GH=/bin/true RSI_RETIRE_SECS=1 \
+    bash "$MERGE" --retire-hook-check "$T/hook-state-stall" stallhook 2>"$T/err")"
+  RC=$?; elapsed=$(( $(date +%s) - started ))
+  [ "$RC" -eq 0 ] || bad "retire-timeout-no-verdict: seam exited $RC ($O; $(cat "$T/err"))"
+  case "$O" in *"no verdict"*) : ;; *) bad "retire-timeout-no-verdict: no no-verdict line in output: $O" ;; esac
+  [ "$elapsed" -le 6 ] || bad "retire-timeout-no-verdict: the retirement was not bounded (${elapsed}s)"
+  ok "a stalled retirement is bounded, logged as no verdict, and the success tail still exits 0"
 fi
 
 echo "PASS retire-lane: all cases"
