@@ -9,8 +9,8 @@
 # This suite pins the seam from both sides:
 #
 #   * KIN_CHECK_SCOPE=rn --list is exactly `stories` then `mobile-rn`, in start order;
-#   * an unset scope leaves the default list untouched (15 jobs incl. shell-test);
-#   * scope=rn with --all still lists the full 23-job set;
+#   * an unset scope leaves the default list untouched (16 jobs incl. shell-test);
+#   * scope=rn with --all still lists the full 24-job set;
 #   * any other scope value exits 2;
 #   * gate.sh --scope-of prints rn only for non-empty all-mobile-rn(/0036-adr) lists.
 #
@@ -50,15 +50,15 @@ echo "PASS rn-list"
 grep -qE '^[[:space:]]*--list\)' "$CHECK" \
   || fail "default-list: $CHECK has no --list mode; refusing to start a full gate"
 out="$(env -u KIN_CHECK_SCOPE bash "$CHECK" --list)" || fail "default-list: exited nonzero: $out"
-[ "$(grep -c . <<<"$out")" -eq 15 ] || fail "default-list: expected 15 jobs, got: $out"
+[ "$(grep -c . <<<"$out")" -eq 16 ] || fail "default-list: expected 16 jobs, got: $out"
 for j in shell-test mobile-rn stories; do
   grep -qx "$j" <<<"$out" || fail "default-list: $j missing from: $out"
 done
 echo "PASS default-list"
 
-# --- --all always wins: scope=rn --all is the full 23-job set --------------------------------
+# --- --all always wins: scope=rn --all is the full 24-job set --------------------------------
 out="$(scoped_list rn --all)" || fail "rn-all-list: --all --list exited nonzero: $out"
-[ "$(grep -c . <<<"$out")" -eq 23 ] || fail "rn-all-list: expected 23 jobs, got: $out"
+[ "$(grep -c . <<<"$out")" -eq 24 ] || fail "rn-all-list: expected 24 jobs, got: $out"
 grep -qx vet <<<"$out" || fail "rn-all-list: vet missing from: $out"
 echo "PASS rn-all-list"
 
