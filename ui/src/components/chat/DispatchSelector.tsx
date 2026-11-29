@@ -302,16 +302,15 @@ export function DispatchSelector({
         align="right"
         width={320}
         maxHeight={360}
+        // `sheetLayer` while this panel is the layer over the one open sheet:
+        // the sheet's Escape/Tab handling then reads the panel itself without
+        // a portal walk, so it declines to close underneath it and keeps Tab
+        // in the controls it holds. It is off when another sheet is above (the
+        // panel is below it) and when no sheet is open (a desktop popover is
+        // nobody's sheet layer).
+        sheetLayer={overSheet}
       >
-        {/* `data-sheet-layer` while this panel is the layer over the one open
-            sheet: the sheet's Escape/Tab handling finds it without a portal
-            walk, so it declines to close underneath this panel. It is off
-            when another sheet is above (the panel is below it) and when no
-            sheet is open (a desktop popover is nobody's sheet layer). */}
-        <div
-          data-sheet-layer={overSheet ? "" : undefined}
-          className="text-body leading-4 space-y-2"
-        >
+        <div className="text-body leading-4 space-y-2">
           {/* Mode toggle */}
           <div className="flex items-center gap-1">
             <Button
