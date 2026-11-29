@@ -7,6 +7,16 @@ appId: host.exp.Exponent
 - extendedWaitUntil:
     visible: "改用节点配对链接|Pair with a node link instead"
     timeout: 60000
+# Expo Go shows its developer-menu sheet on the first launch of an install,
+# with a one-time introduction card inside it. Both cover the pairing screen
+# and swallow the next tap, while the accessibility tree behind them still
+# answers the wait above, so dismiss the card and then the sheet.
+- tapOn:
+    text: "Continue"
+    optional: true
+- tapOn:
+    text: "Close"
+    optional: true
 - tapOn: "改用节点配对链接|Pair with a node link instead"
 # The hint precedes the input with the same accessibility name. Select the input.
 - tapOn:
