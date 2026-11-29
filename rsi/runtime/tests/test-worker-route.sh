@@ -83,6 +83,19 @@ err="$(cat "$T/err_missing")"
   && ok route_missing_brief_is_deepseek \
   || notok "route_missing_brief_is_deepseek: got ($rc) '$out' stderr='$err'"
 
+# --- fill_prompt_teaches_worker_route ---------------------------------------
+# The director is the only writer of new implementation briefs. If its fill prompt
+# drops the marker rule, the resolver above becomes dead code and every clear
+# implementation falls back to DeepSeek even while the subscription allowance is
+# available.
+FILL_PROMPT="$REPO/rsi/runtime/prompts/fill.md"
+grep -q 'Worker route: codex' "$FILL_PROMPT" \
+  && grep -q 'clear-acceptance implementation brief' "$FILL_PROMPT" \
+  && grep -q 'every rework brief omit' "$FILL_PROMPT" \
+  && grep -q 'sol-limited-until' "$FILL_PROMPT" \
+  && ok fill_prompt_teaches_worker_route \
+  || notok "fill_prompt_teaches_worker_route: fill prompt no longer teaches the per-brief Codex marker"
+
 # --- dispatch_uses_routed_model ---------------------------------------------
 # The production pin: dispatch.sh must actually call the resolver and pass the routed
 # model to the launcher, and record it for the reviewer. A resolver nobody calls
