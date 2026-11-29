@@ -9,8 +9,8 @@
   {
     "label": "the Send control ignores the post in flight so a second tap is offered",
     "file": "mobile-rn/src/screens/ConversationView.tsx",
-    "old": "  const canSend = text.trim().length > 0 && !offline && !sending;",
-    "new": "  const canSend = text.trim().length > 0 && !offline;",
+    "old": "  const canSend = text.trim().length > 0 && !disconnected && !sending;",
+    "new": "  const canSend = text.trim().length > 0 && !disconnected;",
     "test": "cd mobile-rn && npx jest src/screens/Conversation.failedSend.test.tsx -t \"KIN-MOBILE-001 §5: a second tap while the post is in flight posts once\""
   },
   {
