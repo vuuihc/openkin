@@ -319,6 +319,8 @@ job_shell_test() {
   bash rsi/runtime/tests/test-throughput.sh || return 1
   bash rsi/runtime/tests/test-lanes-history.sh || return 1
   bash rsi/runtime/tests/test-lane-spare-pressure.sh || return 1
+  # Per-brief worker route and the reviewer-alt family exclusion it records.
+  bash rsi/runtime/tests/test-worker-route.sh || return 1
   bash rsi/runtime/tests/test-claim-merged.sh || return 1
   # A PR merged outside the merge lane still records exactly one merged.log row.
   bash rsi/runtime/tests/test-record-merged.sh || return 1
