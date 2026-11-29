@@ -177,13 +177,9 @@ describe("SessionRow", () => {
     // paints `--kin-fill` on every row, so the ink is unconditional: an
     // inactive row that kept muted would restore the same failure on hover.
     for (const active of [true, false]) {
-      const { container, unmount } = render(
-        <SessionRow {...props({ active })} />,
-      );
+      const { container, unmount } = render(<SessionRow {...props({ active })} />);
       if (active) {
-        expect(rowButton().className).toContain(
-          "bg-[var(--kin-fill-strong)]",
-        );
+        expect(rowButton().className).toContain("bg-[var(--kin-fill-strong)]");
       }
 
       const meta = container.querySelector("[data-session-meta]");
