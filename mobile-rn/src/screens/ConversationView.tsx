@@ -1252,6 +1252,9 @@ export default function ConversationView({
           />
         )}
         scrollEventThrottle={16}
+        // A tool card a tap handles expands with the keyboard still up; empty
+        // space still dismisses it.
+        keyboardShouldPersistTaps="handled"
         style={styles.scroller}
         testID="conversation:turns"
       />
