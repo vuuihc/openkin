@@ -1653,6 +1653,26 @@ describe("KIN-MOBILE-001 §8 resume band", () => {
     model.close();
   });
 
+  it("KIN-MOBILE-001 §8: a stream that connects first clears the pending line before the catch-up answers", async () => {
+    const { model, fake, catchUp } = await offlineModel();
+    // The replacement connection opens at once while the catch-up is still
+    // held: the sentence belongs to the network, so the network clears it.
+    fake.allowOpen();
+    const first = model.resume();
+    expect(model.getState().banner).toBe("resuming");
+
+    await settle();
+    expect(fake.connections).toHaveLength(2);
+    expect(model.getState().banner).toBeNull();
+
+    // The late catch-up answer does not bring the pending line back.
+    catchUp.resolve({ body: [] });
+    await first;
+    await settle();
+    expect(model.getState().banner).toBeNull();
+    model.close();
+  });
+
   it("KIN-MOBILE-001 §8: an unreachable catch-up settles the pending banner back to offline", async () => {
     const { model, fake, catchUp } = await offlineModel();
     fake.holdOpen();
