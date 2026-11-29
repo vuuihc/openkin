@@ -454,7 +454,7 @@ export default function SessionRow({
               a row above 44px even at the mouse's compact padding. */}
           <span
             data-session-meta
-            className="flex min-w-0 items-center text-caption leading-ui text-kin-muted"
+            className="flex min-w-0 items-center text-caption leading-ui text-kin-secondary"
           >
             <span className="min-w-0 truncate">{agent}</span>
             {at ? <span className="shrink-0 whitespace-pre">{agent ? ` · ${at}` : at}</span> : null}

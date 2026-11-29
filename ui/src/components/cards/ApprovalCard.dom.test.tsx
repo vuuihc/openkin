@@ -391,6 +391,32 @@ describe("the approval card", () => {
     expect(onOpenPath).not.toHaveBeenCalled();
   });
 
+  it("R-gap-dark-fill-contrast: the decided timestamp uses the ink that clears 4.5:1 on the card fill", () => {
+    // The decided row paints `--kin-fill` over `--kin-elevated-rgb` — the dark
+    // composite is rgb(57,57,59), where muted ink measures 4.03:1. The status
+    // sentence's main label already uses `--kin-secondary` (6.85:1 on that
+    // fill); the relative time beside it is the same caption weight and takes
+    // the same step, instead of a new colour or a brighter card.
+    render(
+      <MemoryRouter>
+        <ApprovalCard
+          approval={decided("approved")}
+          busy={null}
+          onApprove={() => {}}
+          onDeny={() => {}}
+        />
+      </MemoryRouter>,
+    );
+    const status = screen.getByRole("status");
+    expect(status.className).toContain("bg-[var(--kin-fill)]");
+
+    const stamp = status.querySelector("span span");
+    expect(stamp).not.toBeNull();
+    const classes = stamp!.className.split(/\s+/);
+    expect(classes).toContain("text-kin-secondary");
+    expect(classes).not.toContain("text-kin-muted");
+  });
+
   it("says the run stopped when the engine denied what was pending", () => {
     render(
       <MemoryRouter>

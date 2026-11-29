@@ -168,6 +168,29 @@ describe("SessionRow", () => {
     ).toBeTruthy();
   });
 
+  it("R-gap-dark-fill-contrast: the metadata line uses the ink that clears 4.5:1 on a fill wash", () => {
+    // The active row paints `--kin-fill-strong` over `--kin-elevated-rgb`, and
+    // in the dark scheme (the default) that composite is rgb(65,65,66). Muted
+    // ink on it measures 3.57:1 — the agent name and time are the only text
+    // left under 4.5. Secondary is the existing one step up (6.05:1 on the same
+    // wash), and it stays quieter than the title's `--kin-text`. The hover wash
+    // paints `--kin-fill` on every row, so the ink is unconditional: an
+    // inactive row that kept muted would restore the same failure on hover.
+    for (const active of [true, false]) {
+      const { container, unmount } = render(<SessionRow {...props({ active })} />);
+      if (active) {
+        expect(rowButton().className).toContain("bg-[var(--kin-fill-strong)]");
+      }
+
+      const meta = container.querySelector("[data-session-meta]");
+      expect(meta).not.toBeNull();
+      const classes = meta!.className.split(/\s+/);
+      expect(classes).toContain("text-kin-secondary");
+      expect(classes).not.toContain("text-kin-muted");
+      unmount();
+    }
+  });
+
   it("names every status that draws a dot, so no state is colour alone", () => {
     // The UX review found a failed row drawing only its red dot: the state was
     // in colour and nowhere in words. Every tone that paints a dot must also
