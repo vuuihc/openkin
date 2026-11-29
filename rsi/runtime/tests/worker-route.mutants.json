@@ -1,0 +1,23 @@
+[
+  {
+    "label": "route resolver ignores the brief marker: a Codex brief runs DeepSeek",
+    "file": "rsi/runtime/worker-route.py",
+    "test": "bash rsi/runtime/tests/test-worker-route.sh",
+    "old": "                    return \"codex\" if m.group(1).strip().lower() == \"codex\" else \"deepseek\"",
+    "new": "                    return \"deepseek\""
+  },
+  {
+    "label": "sol-limited-until ignored: a Codex route is taken while the allowance is exhausted",
+    "file": "rsi/runtime/worker-route.py",
+    "test": "bash rsi/runtime/tests/test-worker-route.sh",
+    "old": "    if until > (now if now is not None else int(time.time())):",
+    "new": "    if False:"
+  },
+  {
+    "label": "reviewer independence removed: reviewer-alt may re-run the worker's Codex family",
+    "file": "rsi/runtime/escalate.py",
+    "test": "bash rsi/runtime/tests/test-worker-route.sh",
+    "old": "    if avoid and avoid in order:",
+    "new": "    if False:"
+  }
+]
