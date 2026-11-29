@@ -12,22 +12,23 @@
 
 ## 现在
 
-音视频媒体都落到「下载」：`ui/src/components/workspace/workspacePreview.ts:27` 的 `BINARY_EXTENSIONS` 收了 mp3、m4a、mp4、mov、webm、wav、flac、ogg 八种，`previewKind`（同文件 `:94-99`）因此把它们判成 `binary`，面板只画 `DownloadPreview`（`FilePreview.tsx:162`），没有播放器。图片是另一条路：`ImagePreview`（`FilePreview.tsx:94`）按字节读出后用 `<img>` 画。守护进程也只给图片 inline：`rawFileType`（`internal/api/workspace_generations.go:923`）对非图片统一回 `application/octet-stream` 且 `drawable=false`，响应头还带 `attachment`（同文件 `:880`），所以把 `<video src>` 直接指向现有字节路由不会播。预览读取有 4 MiB 硬上限：`rawFileLimit = PathListStdoutLimit`（`internal/workspace/diff.go:27`），后者是 `4 * 1024 * 1024`（`internal/workspace/git.go:22`）；只有 live 文件的下载能流式绕过上限（`workspace_generations.go:906`），base/final 快照的下载仍受上限（同文件 `:344`）。
+音视频媒体都落到「下载」：`ui/src/components/workspace/workspacePreview.ts:27` 的 `BINARY_EXTENSIONS` 收了 mp3、m4a、mp4、mov、webm、wav、flac、ogg 八种，`previewKind`（同文件 `:94-99`）因此把它们判成 `binary`，面板只画 `DownloadPreview`（`FilePreview.tsx:162`），没有播放器。图片是另一条路：`ImagePreview`（`FilePreview.tsx:94`）按字节读出后用 `<img>` 画。守护进程也只给图片 inline：`rawFileType`（`internal/api/workspace_generations.go:923`）对非图片统一回 `application/octet-stream` 且 `drawable=false`，响应头还带 `attachment`（同文件 `:880`），所以把 `<video src>` 直接指向现有字节路由不会播。预览读取有 4 MiB 硬上限：`rawFileLimit = PathListStdoutLimit`（`internal/workspace/diff.go:27`），后者是 `4 * 1024 * 1024`（`internal/workspace/git.go:22`）；只有 live 文件的下载能流式绕过上限（`workspace_generations.go:906`），base/final 快照的下载仍受上限（同文件 `:344`）。工作区在另一台机器时，`handleReadSourceFile` 对 `raw` 和 `download` 都在读字节之前直接回 501（`workspace_generations.go:636-641`），只有文本读取走 worker；所以远程媒体今天既不能预览也不能下载。
 
 上面每条都可在当前分支复核，旧 parity 报告的「rich preview」结论未直接沿用：
 
 ```bash
 grep -n "mp3\|export function previewKind" ui/src/components/workspace/workspacePreview.ts
 grep -n "rawFileLimit" internal/workspace/diff.go
+grep -n "raw preview and download" internal/api/workspace_generations.go
 ```
 
-第一条输出 `59:  "mp3",` 与 `94:export function previewKind`，第二条输出 `27:` 开头的 `rawFileLimit = PathListStdoutLimit`。
+第一条输出 `59:  "mp3",` 与 `94:export function previewKind`，第二条输出 `27:` 开头的 `rawFileLimit = PathListStdoutLimit`，第三条输出 `641:` 开头的远程拒绝。
 
 ## 范围
 
 - 做：在现有文件面板里，把扩展名属于本故事白名单的音频/视频读成字节、用浏览器原生播放器播放；白名单是 mp4、mov、webm、mp3、m4a、wav、ogg、flac，即当前被判成「二进制」的那一组。
-- 做：打开即读、读完不自动播放；加载、空文件、超过 4 MiB 预览上限、浏览器解不了这种格式、读取失败（含工作区在另一台机器）、播放前文件被删，各有自己的文字和下一步。
-- 做：现有下载与桌面壳「在系统中打开」作为回退；返回文件列表/关闭面板/切换文件时暂停并释放，焦点与 URL 沿用 `KIN-RESULT-002`。
+- 做：打开即读、读完不自动播放；加载（4 MiB 字节上限 + 15 秒读取期限）、空文件、超过 4 MiB 预览上限、浏览器解不了这种格式、本机读取失败、读取超时、工作区在另一台机器（本版不支持）、播放前文件被删，各有自己的文字和下一步。
+- 做：本机工作区里，现有下载与桌面壳「在系统中打开」作为回退；工作区在另一台机器时守护进程对预览和下载一律回 501（`internal/api/workspace_generations.go:636-641`），所以这一状态只给返回，不给重试或下载。返回文件列表/关闭面板/切换文件时暂停并释放，焦点与 URL 沿用 `KIN-RESULT-002`。
 - 不做：PDF——保持下载。理由和去处见 `KIN-RESULT-004.review.html` 的 D3；自建安全渲染要引入新依赖，属另一条故事。
 - 不做：Office（docx/xlsx/pptx）、压缩包、可执行文件、字体；它们继续走 `binary` 下载（`KIN-RESULT-001` 的「二进制文件，无法预览」）。
 - 不做：图片预览（`ImagePreview` 已存在）、HTML 预览/源码（`KIN-RESULT-002`）、diff 与行级评论（`KIN-RESULT-001` / `KIN-RESULT-003`）。
@@ -56,7 +57,7 @@ Job map：定义与定位合成第 1 步；准备与确认合成第 2 步；执�
 | 起点 | 媒体详情刚打开，或详情里换到另一个媒体文件 |
 | 动作 | 不做额外动作；读取自动开始。头部可返回文件列表，也可直接下载 |
 | 立刻看到 | 正文先显示「正在读取…」和文件大小；读完后出现浏览器原生播放器，处于暂停、第 0 秒，绝不自动播放 |
-| 慢 / 空 / 失败 / 断线 | 慢：保留「正在读取…」，返回/关闭不等它。空文件：说「这个文件是空的（0 字节），没有可播放的内容」并给下载。超过 4 MiB：说「超过 4 MB 预览上限，没有在页面里播放」并给下载（live 文件流式下载仍可成功）。读取失败或工作区在另一台机器：显示守护进程的原因并给「重试」，不可请求的路径不给假重试。浏览器解不了这种容器/编码：说「这个浏览器无法播放 .webm（或这种编码）」，只给下载/在系统中打开，不给重试 |
+| 慢 / 空 / 失败 / 断线 | 慢：保留「正在读取…」，返回/关闭不等它；读取有 15 秒期限（客户端 `AbortController`，与 4 MiB 字节上限是两件事），超时说「读取超时，工作区没有响应」并给「重试」和下载。空文件：说「这个文件是空的（0 字节），没有可播放的内容」并给下载。超过 4 MiB：说「超过 4 MB 预览上限，没有在页面里播放」并给下载（live 文件流式下载仍可成功）。本机读取失败：显示守护进程的原因并给「重试」和下载，不可请求的路径不给假重试。工作区在另一台机器：预览和下载都被守护进程拒绝（501），说「文件在另一台机器的工作区，本版不能在页面里预览或下载」，只给返回「文件」「对话」，不给重试或下载。浏览器解不了这种容器/编码：说「这个浏览器无法播放 .webm（或这种编码）」，只给下载/在系统中打开，不给重试 |
 | 键盘与焦点 | 进入详情焦点落在返回（`KIN-RESULT-002`）；Tab 依次到播放器原生控件、下载、桌面壳的「在系统中打开」；Esc 回列表并回到原行 |
 | 离开再回来 | 刷新按 source URL 重读同一文件；播放器从 0 开始且暂停；换文件时先暂停旧媒体并释放它的 object URL |
 
@@ -86,15 +87,16 @@ Job map：定义与定位合成第 1 步；准备与确认合成第 2 步；执�
 
 | 面 | 这一面怎么呈现 | 为什么不同 |
 |---|---|---|
-| Mac | 文件列表与详情双栏，播放器在右栏内；原生控件带全屏；本地工作区额外给「在系统中打开」 | 大屏保留文件上下文，桌面壳能交给系统播放器 |
+| Mac | 文件列表与详情双栏，播放器在右栏内；原生控件带全屏；本机工作区额外给「在系统中打开」 | 大屏保留文件上下文，桌面壳能交给系统播放器 |
 | 手机 | 详情占满一屏，视频按宽度等比、音频一条；返回「文件」和关闭「对话」仍 ≥44px；下载走系统保存，没有「在系统中打开」 | 一屏一件事；手机没有可交给的桌面应用，系统全屏由播放器自己提供 |
-| 两面 | 同一扩展名白名单、同一 4 MiB 上限、同一组状态句与非承诺 | 能不能播由浏览器决定，不因设备改写承诺 |
+| 平板（820×1180，粗指针） | 文件面板是全宽覆盖层；容器 ≥640px 时左右双栏，窄于它时先文件后详情（`WorkspacePanel.tsx:201`）；本面板自己的返回、下载、在系统中打开命中区 ≥44×44，由粗指针作用域（`useCoarsePointer()` 或等价工具）保证 | 粗指针会落在 ≥768px，不能靠 `max-width` 兜底；原生播放器控件由平台绘制，尺寸不由本故事量 |
+| 各面 | 同一扩展名白名单、同一 4 MiB 上限、同一 15 秒期限、同一组状态句与非承诺 | 能不能播由浏览器决定，不因设备改写承诺；远程工作区在各面同样不支持预览与下载 |
 
 ## 设计
 
 设计稿：`KIN-RESULT-004.figma/frames/`（4 张 SVG 帧：手机视频、手机音频、Mac 双栏、状态板）与 `KIN-RESULT-004.review.html`。
 
-必须画到的状态：默认（视频/音频）、加载、空文件、超过预览上限、浏览器不支持该格式、读取失败（含远程机器）、文件已删、断线；另画播放中与返回后的焦点。审阅页先给 MECE 切法与「现在 → 之后」，每帧后跟固定六段用户流程，最后是需要拍板的 D2–D4。
+必须画到的状态：默认（视频/音频）、加载、空文件、超过预览上限、浏览器不支持该格式、本机读取失败、读取超时、远程工作区不支持、文件已删、断线；另画播放中与返回后的焦点。审阅页先给 MECE 切法与「现在 → 之后」，每帧后跟固定六段用户流程，最后是需要拍板的 D2–D4。
 
 已定的边界（D1）：不新增后端媒体路由，预览走现有字节读取并接受 4 MiB 上限；这是本故事能在一次交付里完成的唯一诚实版本。
 
@@ -112,16 +114,19 @@ Job map：定义与定位合成第 1 步；准备与确认合成第 2 步；执�
 | 层级 | 位置 | Given / When / Then |
 |---|---|---|
 | 单元 | `ui/src/lib/mediaPreview.test.ts`（拟建） | Given 八个白名单扩展名、大小写、路径与未知扩展名 When 判定类型与 4 MiB 边界 Then 媒体/二进制/文本分流正确，MIME 只来自白名单，0 字节、恰好 4 MiB 与 4 MiB+1 的边界不多读 |
-| 组件 | `ui/src/components/workspace/MediaPreview.dom.test.tsx`（拟建） | Given 正常 mp4/音频、0 字节、超过上限、解码失败、读取失败、下载失败 When 打开/重试/下载 Then 每种状态各有文字与正确下一步，解码失败不给假重试，播放器默认暂停在第 0 秒 |
+| 组件 | `ui/src/components/workspace/MediaPreview.dom.test.tsx`（拟建） | Given 正常 mp4/音频、0 字节、超过上限、解码失败、本机读取失败、读取超时、远程工作区、下载失败 When 打开/重试/下载 Then 每种状态各有文字与正确下一步；解码失败、远程工作区、超限都不给假重试，远程工作区连下载也不给，只给返回；播放器默认暂停在第 0 秒 |
 | 面板 | `ui/src/components/workspace/WorkspacePanel.media.dom.test.tsx`（拟建） | Given 从列表打开媒体、切换文件、返回列表、关闭面板、刷新深链 When 操作 Then 只有一个播放器、切走即暂停并释放 object URL、焦点回原行、URL 恢复同一文件且不自动播放 |
+| 平板 | `ui/src/components/workspace/WorkspacePanel.media.dom.test.tsx`（拟建） | Given 820×1180 粗指针 When 打开媒体详情并点返回、下载、在系统中打开 Then 面板以全宽覆盖层双栏成立，本面板控件按粗指针实测命中区 ≥44×44；粗指针分支由本故事新增的 `*.mutants.json` 一条 mutant 钉住（去掉粗指针作用域时该测试变红），不用 `max-width` 兜底 |
 | 回归 | `ui/src/components/workspace/workspacePreview.test.ts`、`WorkspacePanel.preview.dom.test.tsx` | Given 现有图片/表格/文本/HTML/二进制 When 打开 Then 原分流与下载行为不变，新类型不吞掉旧类型 |
-| 真浏览器 | 390×844 / 1100×760，测试生成的小样本 | Given 短视频、短音频、超上限文件、会被当前 webview 拒绝的 webm/ogg When 打开、播放、返回、刷新 Then 各状态与焦点可见，页面不整体横滚，Mac 双栏成立 |
+| 真浏览器 | 390×844 / 820×1180（粗指针）/ 1100×760，测试生成的小样本 | Given 短视频、短音频、超上限文件、会被当前 webview 拒绝的 webm/ogg When 打开、播放、返回、刷新 Then 各状态与焦点可见，页面不整体横滚；820 粗指针下面板双栏且本面板控件 ≥44×44，Mac 双栏成立 |
 
 拟建路径不代表覆盖；draft 的 registry tests 为空。批准后先建立带 `KIN-RESULT-004` 的失败测试并登记实际文件，再实现。真机走查与截图是交付证据，本轮的 4 张 SVG 只是设计源。
 
 ## 证据
 
 - 现状代码：`workspacePreview.ts:27`（媒体在 binary 集合）、`workspacePreview.ts:94-99`（`previewKind`）、`FilePreview.tsx:162`（下载面）、`workspace_generations.go:923`（非图片 octet-stream）、`workspace_generations.go:880`（attachment）、`internal/workspace/diff.go:27` 与 `internal/workspace/git.go:22`（4 MiB）。
+- 远程与超时：`internal/api/workspace_generations.go:636-641`（`RunsElsewhere` 时 raw 与 download 一律 501）；`ui/src/api/client.ts:349-358`（`fetchFileBytes` 用裸 `fetch`，没有期限，15 秒要新加）；`ui/src/components/workspace/FilePreview.tsx:34-38`（下载按钮已把远程拒绝交给守护进程的消息，但它仍是个会失败的按钮）。
+- 粗指针：`ui/src/components/workspace/WorkspacePanel.tsx:201`（`SPLIT_MIN_WIDTH = 640`，按面板容器宽而不是视口）；`ui/src/components/workspace/WorkspacePanel.preview.dom.test.tsx:376`（820×1180 粗指针实测面板 756px、双栏成立）。
 - 需求来源：`docs/plans/2026-11-02-lody-parity-gap-report.md:39` 把「富预览」列为 S2，并注明「预览格式与侧栏组织是主要差距」；本轮按当前代码重验，不沿用它的旧结论。
 - 设计：`KIN-RESULT-004.figma/frames/`（4 张）与 `KIN-RESULT-004.review.html`。
 - 本轮只写合同与设计稿：没有产品代码、没有 UI/文案改动、没有新测试；`registry.json` 保持 `draft`、tests 为空。
@@ -129,3 +134,4 @@ Job map：定义与定位合成第 1 步；准备与确认合成第 2 步；执�
 ## 变更记录
 
 - 2026-11-29 创建为「看结果」意图下的独立故事：只扩展现有文件工作区的预览分流，新增音视频播放与诚实的回退；PDF 与后端流式读取明确留给后续故事。
+- 2026-11-29 返工（独立审阅）：把远程工作区的永久不支持（501，无重试/下载）与本机瞬时读取失败分开；写明 15 秒读取期限，不再用 4 MB 字节上限暗示时间有界；补 820×1180 粗指针平板布局与 44×44 命中区验收及其 mutant。
