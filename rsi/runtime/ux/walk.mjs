@@ -437,9 +437,16 @@ function checkJ3Contract(spec) {
   if (stopClickAt >= 0 && afterStop(([op, needle]) => op === 'wait' && /^css=/.test(String(needle)) && /role=status/.test(String(needle)) && /已停止当前轮次|Stopped current round/.test(String(needle))) < 0) {
     errs.push('J3 never waits for the stopped toast (task.stopped)');
   }
-  const discardAt = afterStop(([op, needle]) => op === 'wait' && String(needle).includes('queued prompt(s) discarded with the canceled task'));
+  // The discard report is the transcript's own note (chat.discardedPrompt), not
+  // the daemon event's retired English sentence: a wait for that sentence can
+  // never match, and every walk that reached Stop hard-failed on it.
+  const discardWait = ([op, needle]) => op === 'wait'
+    && /^css=/.test(String(needle))
+    && /\[role=.?region/.test(String(needle))
+    && /已丢弃|queued message discarded/.test(String(needle));
+  const discardAt = afterStop(discardWait);
   if (stopClickAt >= 0 && discardAt < 0) {
-    errs.push("J3 never waits for the daemon's discard report (queued prompt(s) discarded with the canceled task)");
+    errs.push('J3 never waits for the discard report in the transcript (已丢弃 … / queued message discarded …)');
   }
   const stoppedAt = shotAt('stopped');
   if (stopClickAt >= 0 && stoppedAt < 0) errs.push('J3 takes no `stopped` shot after Stop');

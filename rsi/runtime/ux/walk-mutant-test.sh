@@ -21,8 +21,8 @@
 # Three: a held round must be stoppable, and the message queued behind it must
 # be accounted for. The manifest's fourth entry removes the cancel call; the
 # walk presses Stop, requires the control to leave the screen and reads the
-# daemon's own discard report ("1 queued prompt(s) discarded with the canceled
-# task"). A Stop that does nothing leaves the control up and the report absent,
+# localized transcript note ("已丢弃 1 条排队消息" / "1 queued message discarded
+# with the stopped conversation"). A no-op Stop leaves the control up and the note absent,
 # so the walk reddens on the gone, not on a screenshot.
 #
 # Four: a held round must be interruptible with the message already typed. The
@@ -1050,7 +1050,8 @@ steps = json.loads(subprocess.check_output(
     [sys.executable, sys.argv[2], "--resolve", sys.argv[1]]))["journeys"]["J3"]["steps"]
 if not any(st[0] == "shot" and st[1] == "stopped" for st in steps):
     raise SystemExit("no J3 stopped shot")
-if not any(st[0] == "wait" and "queued prompt(s) discarded with the canceled task" in str(st[1]) for st in steps):
+if not any(st[0] == "wait" and str(st[1]).startswith("css=")
+           and "已丢弃" in str(st[1]) and "queued message discarded" in str(st[1]) for st in steps):
     raise SystemExit("no J3 discard report wait")
 PY
 
@@ -1140,7 +1141,7 @@ for vp in ("phone", "mac"):
         unread.append(vp + " (Stop control still on screen)")
     if not any(n.startswith("waited for css=") and ("已停止当前轮次" in n or "Stopped current round" in n) for n in notes):
         unread.append(vp + " (stopped toast)")
-    if not any(n.startswith("waited for text=") and "queued prompt(s) discarded with the canceled task" in n for n in notes):
+    if not any(n.startswith("waited for css=") and "已丢弃 1 条排队消息" in n for n in notes):
         unread.append(vp + " (discard report)")
 if unread:
     print("walk-mutant: J3 red: the stopped screen never read the " + ", ".join(unread))

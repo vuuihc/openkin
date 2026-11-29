@@ -276,7 +276,7 @@
     ],
     [
       "wait",
-      "text=1 queued prompt(s) discarded with the canceled task"
+      "css=[role=region][tabindex=\"-1\"] p:has-text(\"已丢弃 1 条排队消息\"), [role=region][tabindex=\"-1\"] p:has-text(\"1 queued message discarded with the stopped conversation\")"
     ],
     [
       "count",
