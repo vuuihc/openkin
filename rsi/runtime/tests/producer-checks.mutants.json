@@ -40,5 +40,26 @@
     "test": "RSI_TEST_ONLY=test_ingest_holds_oversize bash rsi/runtime/tests/test-diff-size.sh",
     "old": "if [ \"$NAS_SIZE\" -gt \"$RSI_SIZE_CAP\" ] && [ ! -f \"$STATE/merge/$SLUG.size-ok\" ]; then",
     "new": "if [ \"$NAS_SIZE\" -gt 99999 ] && [ ! -f \"$STATE/merge/$SLUG.size-ok\" ]; then"
+  },
+  {
+    "label": "the shared default cap silently falls back to 1000, so capability PRs are refused again",
+    "file": "rsi/runtime/common.sh",
+    "test": "RSI_TEST_ONLY=test_lane_oversize_refuses_without_waiver bash rsi/runtime/tests/test-diff-size.sh",
+    "old": "export RSI_SIZE_CAP=\"${RSI_SIZE_CAP:-1800}\"         # hard producer/merge cap; over this needs split or CEO waiver",
+    "new": "export RSI_SIZE_CAP=\"${RSI_SIZE_CAP:-1000}\"         # hard producer/merge cap; over this needs split or CEO waiver"
+  },
+  {
+    "label": "diff-size counts the regenerated console HTML again, inflating every UI diff",
+    "file": "rsi/runtime/diff-size.sh",
+    "test": "RSI_TEST_ONLY=test_diff_size_matches_merge_formula bash rsi/runtime/tests/test-diff-size.sh",
+    "old": "\"${GIT:-git}\" -C \"$WT\" diff --numstat \"$BASE...HEAD\" -- . ':!web/dist/index.html' ':!*package-lock.json' | awk '{s+=$1+$2} END{print s+0}'",
+    "new": "\"${GIT:-git}\" -C \"$WT\" diff --numstat \"$BASE...HEAD\" -- . ':!*package-lock.json' | awk '{s+=$1+$2} END{print s+0}'"
+  },
+  {
+    "label": "the NAS worker contract silently reverts to the old fragmentation envelope",
+    "file": "rsi/runtime/nas/nas-side/nas-lane.sh",
+    "test": "RSI_TEST_ONLY=test_nas_worker_contract_uses_relaxed_cap bash rsi/runtime/tests/test-diff-size.sh",
+    "old": "- Size: target ≤1200 changed lines, hard cap 1800 — the Mac ingest holds anything bigger (same count the merge lane uses). Measure with \\`bash rsi/runtime/diff-size.sh .\\` in your worktree — plain git+awk, no installs. Within the cap, deliver one coherent capability PR: implementation, tests and evidence travel together; do not split merely to make the diff small. Over the cap? Deliver the smallest green first slice and say what remains in the PR body.",
+    "new": "- Size: target ≤800 changed lines, hard cap 1000 — the Mac ingest holds anything bigger (same count the merge lane uses). Measure with \\`bash rsi/runtime/diff-size.sh .\\` in your worktree — plain git+awk, no installs. Over the cap? Deliver the smallest green first slice and say what remains in the PR body."
   }
 ]

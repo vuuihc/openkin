@@ -64,9 +64,9 @@ test_lane_oversize_refuses_without_waiver() {
   mk_repo "$T/r2" 1900
   mk_repo "$T/r2-in-cap" 1200
   local out rc
-  out="$(bash "$LANE" --diff-size-check "$T/r2-in-cap" "$T/no-waiver" 2>&1)"; rc=$?
+  out="$(env -u RSI_SIZE_CAP bash "$LANE" --diff-size-check "$T/r2-in-cap" "$T/no-waiver" 2>&1)"; rc=$?
   [ $rc -eq 0 ] || fail "lane: 1200-line capability branch refused under the relaxed cap ($out)"
-  out="$(bash "$LANE" --diff-size-check "$T/r2" "$T/no-waiver" 2>&1)"; rc=$?
+  out="$(env -u RSI_SIZE_CAP bash "$LANE" --diff-size-check "$T/r2" "$T/no-waiver" 2>&1)"; rc=$?
   [ $rc -ne 0 ] || fail "lane: oversize branch accepted ($out)"
   case "$out" in *"OVERSIZE 1900"*) ;; *) fail "lane: verdict '$out', want OVERSIZE 1900";; esac
   : > "$T/waiver"
@@ -104,7 +104,62 @@ test_ingest_holds_oversize() {
     || fail "ingest: the gate does not use the shared size cap"
 }
 
+
+test_nas_worker_contract_uses_relaxed_cap() {
+  # Execute the real NAS lane far enough to produce its worker prompt: fake only the host
+  # boundary (base picker, timeout, claude), not the contract generation under test.
+  local root="$T/nas-contract" slug=capproof prompt rc
+  mkdir -p "$root/bl" "$root/bin" "$root/work/jobs/$slug" "$root/src/rsi/runtime"
+  (
+    cd "$root/src" || exit 1
+    $GIT init -q -b main .
+    printf '#!/bin/sh\nexit 0\n' > rsi/runtime/commit-leftovers.sh
+    chmod +x rsi/runtime/commit-leftovers.sh
+    $GIT add -A && $GIT commit -qm base
+  ) || fail "nas-contract: could not create source repo"
+  $GIT clone -q --bare "$root/src" "$root/work/openkin.git" || fail "nas-contract: bare clone failed"
+  printf '#!/bin/sh\necho refs/heads/main\n' > "$root/bl/nas-base.sh"
+  chmod +x "$root/bl/nas-base.sh"
+  : > "$root/bl/claude-env.sh"
+  cat > "$root/bin/timeout" <<'SH'
+#!/bin/sh
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --*) shift ;;
+    *[!0-9]*) break ;;
+    *) shift; break ;;
+  esac
+done
+exec "$@"
+SH
+  cat > "$root/bin/claude" <<'SH'
+#!/bin/sh
+echo captured > generated.txt
+git add generated.txt
+git commit -qm 'test: generated'
+SH
+  chmod +x "$root/bin/timeout" "$root/bin/claude"
+  cat > "$root/work/jobs/$slug/job.json" <<'JSON'
+{"paths":["x"],"item":"R-test","brief":"test brief"}
+JSON
+  NAS_LANE_BL="$root/bl" NAS_LANE_WORK="$root/work" PATH="$root/bin:$PATH" \
+    bash "$RSI/runtime/nas/nas-side/nas-lane.sh" "$slug" >"$root/stdout" 2>&1; rc=$?
+  if [ $rc -ne 0 ]; then
+    cat "$root/work/logs/$slug.log" 2>/dev/null >&2
+    fail "nas-contract: nas-lane.sh exited $rc"
+  fi
+  prompt="$root/work/jobs/$slug/worker-prompt.md"
+  [ -s "$prompt" ] || fail "nas-contract: no worker prompt generated"
+  grep -Fq 'Size: target ≤1200 changed lines, hard cap 1800' "$prompt" \
+    || fail "nas-contract: prompt does not carry the 1200/1800 envelope"
+  grep -Fq 'do not split merely to make the diff small' "$prompt" \
+    || fail "nas-contract: prompt does not forbid fragmentation inside the cap"
+  ! grep -Fq 'target ≤800 changed lines, hard cap 1000' "$prompt" \
+    || fail "nas-contract: prompt still carries the old 800/1000 envelope"
+}
+
 run test_diff_size_matches_merge_formula
 run test_lane_oversize_refuses_without_waiver
 run test_ingest_holds_oversize
+run test_nas_worker_contract_uses_relaxed_cap
 echo ALL-PASS
