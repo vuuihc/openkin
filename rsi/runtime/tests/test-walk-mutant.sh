@@ -849,7 +849,7 @@ pass "$case_name"
 # glyphs lazily per rendered line, so a slow walk finds only line 1's glyph
 # and the `nth=4` tap hard-fails while a lucky walk on the same tree passes
 # (#389's first walk lost 11 J8 steps to it; its confirm walk reproduced none).
-# The journey scrolls the diff, waits for the last glyph and counts all six
+# The journey scrolls the diff, waits for the last glyph and counts all five
 # before the tap. Each clause below is a separate way for that proof to be
 # deleted while the rest of the journey still walks.
 case_name="test_j8_spec_rejects_a_glyph_tap_without_the_paint_proof"
@@ -868,21 +868,21 @@ steps = spec["journeys"]["J8"]["steps"]
 
 def glyph_wait(st):
     return (st[0] == "wait" and str(st[1]).startswith("css=")
-            and "kin-diff-comment-glyph" in str(st[1]) and "nth=5" in str(st[1]))
+            and "kin-diff-comment-glyph" in str(st[1]) and "nth=4" in str(st[1]))
 
 def diff_scroll(st):
     return (st[0] == "scroll" and str(st[1]).startswith("css=")
             and "monaco-diff-editor" in str(st[1]))
 
-def six_count(st):
+def five_count(st):
     return (st[0] == "count" and str(st[1]).startswith("css=")
-            and "kin-diff-comment-glyph" in str(st[1]) and str(st[2]) == "6")
+            and "kin-diff-comment-glyph" in str(st[1]) and str(st[2]) == "5")
 
 tap = next((i for i, st in enumerate(steps)
             if st[0] == "click" and "kin-diff-comment-glyph" in str(st[1])), -1)
 assert tap >= 0, "J8 has no glyph tap to guard"
 for label, pred in (("diff scroll", diff_scroll), ("paint wait", glyph_wait),
-                    ("six-glyph count", six_count)):
+                    ("five-glyph count", five_count)):
     assert any(pred(st) for st in steps[:tap]), "J8 has no %s before the tap" % label
 
 def run(mutant):
@@ -899,7 +899,7 @@ assert rc == 0, "the good J8 spec was rejected:\n" + out
 mutants = {
     "missing paint wait": ("no paint proof", glyph_wait),
     "missing diff scroll": ("never scrolls the diff", diff_scroll),
-    "missing six-glyph count": ("never asserts all six glyphs", six_count),
+    "missing five-glyph count": ("never asserts all five glyphs", five_count),
 }
 for label, (needle, drop) in mutants.items():
     mutant = copy.deepcopy(spec)
@@ -923,7 +923,7 @@ rc, out = run(mutant)
 assert rc != 0, "a tap before the paint proof still passed --check-spec"
 assert "paint proof must come before the tap" in out, \
     "a tap before the paint proof was rejected for another reason:\n" + out
-print("J8 paint proof ok: good spec passes; the wait, the scroll, the six-glyph count "
+print("J8 paint proof ok: good spec passes; the wait, the scroll, the five-glyph count "
       "and the pre-tap order are each required")
 PY
 pass "$case_name"

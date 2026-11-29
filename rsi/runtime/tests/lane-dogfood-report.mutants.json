@@ -1,0 +1,65 @@
+[
+  {
+    "label": "stale dogfood report is accepted without freshness",
+    "file": "rsi/runtime/lane.sh",
+    "test": "RSI_TEST_ONLY=case_R-loop-dogfood-clean-pass_dogfood_report_from_a_previous_pass_does_not_count bash rsi/runtime/tests/test-lane-dogfood-report.sh",
+    "old": " -newermt \"$DOGFOOD_SINCE\"",
+    "new": ""
+  },
+  {
+    "label": "unrelated item is accepted without dogfood prefix",
+    "file": "rsi/runtime/lane.sh",
+    "test": "RSI_TEST_ONLY=case_R-loop-dogfood-clean-pass_non_dogfood_no_commits_still_fails bash rsi/runtime/tests/test-lane-dogfood-report.sh",
+    "old": "[[ \"$ITEM\" == R-dogfood-* ]]",
+    "new": "true"
+  },
+  {
+    "label": "undersized dogfood report is accepted without byte floor",
+    "file": "rsi/runtime/lane.sh",
+    "test": "RSI_TEST_ONLY=case_R-loop-dogfood-clean-pass_dogfood_199_byte_report_still_fails bash rsi/runtime/tests/test-lane-dogfood-report.sh",
+    "old": " -size +199c",
+    "new": ""
+  },
+  {
+    "label": "report success becomes a no-op",
+    "file": "rsi/runtime/lane.sh",
+    "test": "RSI_TEST_ONLY=case_R-loop-dogfood-clean-pass_dogfood_report_only_finishes_done bash rsi/runtime/tests/test-lane-dogfood-report.sh",
+    "old": "&& [ -n \"$DOGFOOD_REPORT\" ]; then",
+    "new": "&& false; then"
+  },
+  {
+    "label": "nested report is accepted without depth limit",
+    "file": "rsi/runtime/lane.sh",
+    "test": "RSI_TEST_ONLY=case_R-loop-dogfood-clean-pass_dogfood_nested_report_still_fails bash rsi/runtime/tests/test-lane-dogfood-report.sh",
+    "old": "find \"$STATE/dogfood\" -maxdepth 1",
+    "new": "find \"$STATE/dogfood\""
+  },
+  {
+    "label": "symlink report is accepted when find follows links",
+    "file": "rsi/runtime/lane.sh",
+    "test": "RSI_TEST_ONLY=case_R-loop-dogfood-clean-pass_dogfood_symlink_report_still_fails bash rsi/runtime/tests/test-lane-dogfood-report.sh",
+    "old": "find \"$STATE/dogfood\" -maxdepth 1 -type f",
+    "new": "find -L \"$STATE/dogfood\" -maxdepth 1 -type f"
+  },
+  {
+    "label": "success does not reset failure streaks",
+    "file": "rsi/runtime/lane.sh",
+    "test": "RSI_TEST_ONLY=case_R-loop-dogfood-clean-pass_dogfood_report_only_finishes_done bash rsi/runtime/tests/test-lane-dogfood-report.sh",
+    "old": "      count_ok\n      scorecard_row \"$ITEM $SLUG (lane $N)\"",
+    "new": "      :\n      scorecard_row \"$ITEM $SLUG (lane $N)\""
+  },
+  {
+    "label": "dogfood suite is removed from shell job",
+    "file": "scripts/check.sh",
+    "test": "RSI_TEST_ONLY=case_R-loop-dogfood-clean-pass_shell_job_runs_dogfood_suite bash rsi/runtime/tests/test-lane-dogfood-report.sh",
+    "old": "  bash rsi/runtime/tests/test-lane-dogfood-report.sh || return 1",
+    "new": "  : # dogfood suite disabled"
+  },
+  {
+    "label": "dogfood suite failure is ignored by shell job",
+    "file": "scripts/check.sh",
+    "test": "RSI_TEST_ONLY=case_R-loop-dogfood-clean-pass_shell_job_runs_dogfood_suite bash rsi/runtime/tests/test-lane-dogfood-report.sh",
+    "old": "  bash rsi/runtime/tests/test-lane-dogfood-report.sh || return 1",
+    "new": "  bash rsi/runtime/tests/test-lane-dogfood-report.sh || :"
+  }
+]

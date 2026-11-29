@@ -971,6 +971,7 @@ const zh = {
       deleted: "已删除",
       undo: "撤销",
       messageIntro: "我看了这次 diff，有这几条评论：",
+      blankLine: "（空行）",
     },
     openWith: {
       title: "在其他软件中打开",

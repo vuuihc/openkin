@@ -336,7 +336,7 @@ export default function DiffCommentsTray({
                         {comment.path}:{line}
                       </span>
                       <span className="w-full truncate font-mono text-micro text-kin-muted">
-                        {comment.quote}
+                        {comment.quote === "" ? tr("workspace.comments.blankLine") : comment.quote}
                       </span>
                       {stale && (
                         // The failure state is text, not colour alone: the row also

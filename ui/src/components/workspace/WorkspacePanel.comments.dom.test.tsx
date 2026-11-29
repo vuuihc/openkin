@@ -188,6 +188,35 @@ describe("KIN-RESULT-003 · sending the tray back to the conversation", () => {
     }
   });
 
+  it("KIN-RESULT-003: sending a blank-line comment carries the marker and no empty quote", async () => {
+    const blank: DiffComment = {
+      id: "comment-blank",
+      path: "src/f1.ts",
+      hunkHeader: "@@ -1,1 +1,6 @@",
+      quote: "",
+      line: 6,
+      text: "keep this line empty as a separator",
+      createdAt: 4,
+    };
+    seed([...COMMENTS, blank]);
+    const onSendFollowUp = vi.fn(async (_text: string) => {});
+    renderPanel({ onSendFollowUp });
+
+    expandTrayIfCollapsed(COMMENTS.length + 1);
+    fireEvent.click(sendButton(COMMENTS.length + 1));
+
+    await waitFor(() => expect(onSendFollowUp).toHaveBeenCalledTimes(1));
+    const message = onSendFollowUp.mock.calls[0]![0] as string;
+    const marker = t("workspace.comments.blankLine");
+    expect(marker.trim()).not.toBe("");
+    // Path and hunk still identify the line; the marker names it as blank, so
+    // the follow-up never carries a quotation with nothing after `> `.
+    expect(message).toContain(
+      `src/f1.ts:6\n@@ -1,1 +1,6 @@\n> ${marker}\n\nkeep this line empty as a separator`,
+    );
+    expect(message).not.toContain("> \n");
+  });
+
   it("a failed send keeps every comment and says so", async () => {
     seed();
     const onSendFollowUp = vi.fn(async (_text: string) => {
