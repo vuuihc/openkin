@@ -170,7 +170,7 @@ write_sb_for() { # slug source
   {
     echo "item: R-$1"; echo "attempt: 1"; echo "kind: targeted"
     echo "source: $2"; echo "spec: -"; echo "cmd: -"
-    echo "# Sent back by the merge lane: diff is 1201 changed lines (>1000): split it"
+    echo "# Sent back by the merge lane: diff is 1901 changed lines (>1800): split it"
   } > "$(st)/sendback/$1.md"
 }
 
