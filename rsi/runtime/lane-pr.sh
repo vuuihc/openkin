@@ -11,6 +11,44 @@
 #
 # Sourced by lane.sh and the suite; no top-level side effects.
 
+# first_h1 <file> — print the first markdown H1 (`# ` at column 0, exactly one `#`) that is not
+# inside a fenced code block (``` / ~~~ toggle); print nothing when the file has none.
+first_h1() {
+  [ -f "$1" ] || return 0
+  awk '
+    /^```/ || /^~~~/ { fence = !fence; next }
+    !fence && /^# / { sub(/^# +/, ""); print; exit }
+  ' "$1"
+}
+
+# derive_pr_title <item> <slug> <body-file> <brief-file> <fallback-subject>
+# A squash-merge lands the PR title as the commit subject on main, so that title must name the
+# round the human wrote about, not whichever commit happened to be first on the branch (PR #671
+# delivered a measurement script and merged as a drive-by fix). Prefer the body's first H1, then
+# the brief's, then the worker's commit subject; always keep the item or slug in the title.
+derive_pr_title() {
+  local item="$1" slug="$2" body="$3" brief="$4" fallback="$5"
+  local body_heading brief_heading title
+  body_heading="$(first_h1 "$body")"
+  brief_heading="$(first_h1 "$brief")"
+  if [ -n "$body_heading" ]; then
+    title="$body_heading"
+  elif [ -n "$brief_heading" ]; then
+    title="$brief_heading"
+  else
+    title="$fallback"
+  fi
+  # One line and trimmed: a heading or subject can carry trailing whitespace or an embedded newline.
+  title="$(printf '%s' "$title" | tr '\n' ' ' \
+    | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/[[:space:]]{2,}/ /g')"
+  [ -n "$title" ] || title="chore(rsi): $item $slug"
+  case "$title" in
+    *"$item"*|*"$slug"*) ;;
+    *) title="$item: $title" ;;
+  esac
+  printf '%s\n' "$title"
+}
+
 # gh_pr_create <repo> <base> <head> <title> <body-file>
 # Prints only the PR URL on stdout (the caller parses it for the number); every
 # diagnostic goes to stderr. Returns 1 after RSI_GH_PR_RETRY_ATTEMPTS total

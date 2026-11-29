@@ -1,0 +1,44 @@
+[
+  {
+    "label": "body heading ignored: the incidental commit subject becomes the merged title again",
+    "file": "rsi/runtime/lane-pr.sh",
+    "test": "RSI_TEST_ONLY=test_body_heading_wins_over_an_incidental_commit bash rsi/runtime/tests/test-lane-pr-title.sh",
+    "old": "  if [ -n \"$body_heading\" ]; then",
+    "new": "  if false; then"
+  },
+  {
+    "label": "brief fallback dropped: a body without an H1 never reaches the brief's title",
+    "file": "rsi/runtime/lane-pr.sh",
+    "test": "RSI_TEST_ONLY=test_brief_heading_used_when_the_body_has_none bash rsi/runtime/tests/test-lane-pr-title.sh",
+    "old": "  elif [ -n \"$brief_heading\" ]; then",
+    "new": "  elif false; then"
+  },
+  {
+    "label": "fence ignored: a `# ` line inside a code block becomes the PR title",
+    "file": "rsi/runtime/lane-pr.sh",
+    "test": "RSI_TEST_ONLY=test_heading_inside_a_fence_is_not_the_title bash rsi/runtime/tests/test-lane-pr-title.sh",
+    "old": "    !fence && /^# / { sub(/^# +/, \"\"); print; exit }",
+    "new": "    /^# / { sub(/^# +/, \"\"); print; exit }"
+  },
+  {
+    "label": "item/slug prefix dropped: a title naming neither the item nor the slug lands unprefixed",
+    "file": "rsi/runtime/lane-pr.sh",
+    "test": "RSI_TEST_ONLY=test_title_that_names_neither_item_nor_slug_is_prefixed bash rsi/runtime/tests/test-lane-pr-title.sh",
+    "old": "    *) title=\"$item: $title\" ;;",
+    "new": "    *) ;;"
+  },
+  {
+    "label": "creation site reverts: the PR is titled from the worker's commit subject",
+    "file": "rsi/runtime/lane.sh",
+    "test": "RSI_TEST_ONLY=test_lane_opens_the_pr_with_the_derived_title bash rsi/runtime/tests/test-lane-pr-title.sh",
+    "old": "  TITLE=\"$(bash \"$SELF\" --pr-title \"$ITEM\" \"$SLUG\" \"$BODY\" \"${BRIEF:-}\" \"$WORKER_TITLE\")\"",
+    "new": "  TITLE=\"$WORKER_TITLE\""
+  },
+  {
+    "label": "suite unwired: the gate no longer runs the PR-title proof",
+    "file": "scripts/check.sh",
+    "test": "RSI_TEST_ONLY=test_suite_is_wired_into_check_sh bash rsi/runtime/tests/test-lane-pr-title.sh",
+    "old": "  bash rsi/runtime/tests/test-lane-pr-title.sh || return 1\n",
+    "new": ""
+  }
+]
