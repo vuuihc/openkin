@@ -996,6 +996,18 @@ if [ -n "$SWEPT" ]; then
 fi
 AHEAD="$($GIT -C "$WT" rev-list --count origin/main..HEAD 2>/dev/null || echo 0)"
 if [ "$MODE" != rework ] && [ "$AHEAD" -eq 0 ]; then
+  if [[ "$ITEM" == R-dogfood-* ]] && [ -d "$STATE/dogfood" ]; then
+    # BSD find cannot parse @epoch; UTC calendar time preserves the worker-start boundary.
+    if DOGFOOD_SINCE="$(python3 -c 'import sys,time; print(time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(int(sys.argv[1]))))' "$W_START")" \
+      && DOGFOOD_REPORT="$(find "$STATE/dogfood" -maxdepth 1 -type f -name '*.md' -newermt "$DOGFOOD_SINCE" -size +199c -print -quit)" \
+      && [ -n "$DOGFOOD_REPORT" ]; then
+      DOGFOOD_NAME="${DOGFOOD_REPORT##*/}"
+      count_ok
+      scorecard_row "$ITEM $SLUG (lane $N)" "$M_WORKER" "-" "done" "-" "-" "dogfood report $DOGFOOD_NAME"
+      finish done "" "dogfood report $DOGFOOD_NAME; no product change"
+      exit 0
+    fi
+  fi
   [ $TIMEDOUT -eq 1 ] && count_timeout "lane $N ($SLUG)" "no commits; log ${LASTLOG##*/}" || count_fail "lane $N ($SLUG)" "no commits; ${LASTLOG##*/}"
   scorecard_row "$ITEM $SLUG (lane $N)" "$M_WORKER" "-" "no commits (rc=$WRC, ${W_MIN}m)" "-" "failed" "slice smaller"
   finish failed "" "worker produced no commits rc=$WRC after ${W_MIN}m"; exit 1
