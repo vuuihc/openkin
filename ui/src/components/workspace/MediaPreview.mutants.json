@@ -1,8 +1,8 @@
 [
   {
-    "label": "the coarse pointer no longer widens the media pane's download control",
+    "label": "the coarse pointer no longer gives the media pane's download control its effective floor",
     "file": "ui/src/components/workspace/MediaPreview.tsx",
-    "test": "cd ui && VITEST_MAX_WORKERS=1 npx vitest run src/components/workspace/WorkspacePanel.media.dom.test.tsx -t \"at 820 coarse\"",
+    "test": "cd ui && VITEST_MAX_WORKERS=1 npx vitest run src/components/workspace/WorkspacePanel.media.dom.test.tsx -t \"built CSS gives\"",
     "old": "  const coarseFloor = coarse ? \"min-h-11! min-w-11!\" : \"\";",
     "new": "  const coarseFloor = \"\";"
   }

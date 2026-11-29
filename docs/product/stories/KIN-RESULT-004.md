@@ -129,7 +129,7 @@ Job map：定义与定位合成第 1 步；准备与确认合成第 2 步；执�
 - 粗指针：`ui/src/components/workspace/WorkspacePanel.tsx:201`（`SPLIT_MIN_WIDTH = 640`，按面板容器宽而不是视口）；`ui/src/components/workspace/WorkspacePanel.preview.dom.test.tsx:376`（820×1180 粗指针实测面板 756px、双栏成立）。
 - 需求来源：`docs/plans/2026-11-02-lody-parity-gap-report.md:39` 把「富预览」列为 S2，并注明「预览格式与侧栏组织是主要差距」；本轮按当前代码重验，不沿用它的旧结论。
 - 设计：`KIN-RESULT-004.figma/frames/`（4 张）与 `KIN-RESULT-004.review.html`。
-- 本轮只写合同与设计稿：没有产品代码、没有 UI/文案改动、没有新测试；`registry.json` 保持 `draft`、tests 为空。
+- 交付后：媒体分流、播放器与文案已在 `ui/src/lib/mediaPreview.ts`、`workspacePreview.ts`、`WorkspacePanel.tsx`、`MediaPreview.tsx` 实现，测试随代码落地；`registry.json` 为 `approved`，登记 3 个测试文件。
 
 ## 变更记录
 
