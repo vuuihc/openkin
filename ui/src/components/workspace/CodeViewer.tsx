@@ -18,6 +18,7 @@ import {
   type WorkspaceFileResponse,
 } from "../../api/client";
 import { useT } from "../../i18n/react";
+import { useCoarsePointer } from "../../hooks/useMediaQuery";
 import { t as translate } from "../../i18n";
 import type { FileDiffSnippet } from "../../lib/changedFiles";
 import Markdown from "../Markdown";
@@ -129,6 +130,7 @@ export default function CodeViewer({
   focusLine,
 }: Props) {
   const t = useT();
+  const coarseCommentEntries = useCoarsePointer() && Boolean(onCommentLine);
   const [draft, setDraft] = useState("");
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -437,8 +439,11 @@ export default function CodeViewer({
       // The gutter is the line-level comment entry; it only exists when the
       // page has somewhere to put a comment.
       glyphMargin: Boolean(onCommentLine),
+      // Monaco derives the glyph column from lineHeight. Give each finger
+      // target its own row so adjacent comments never overlap.
+      ...(coarseCommentEntries ? { lineHeight: 44 } : {}),
     }),
-    [diffLayout, onCommentLine],
+    [diffLayout, onCommentLine, coarseCommentEntries],
   );
 
   if (!path) {
@@ -492,6 +497,8 @@ export default function CodeViewer({
           opacity: 0.65;
         }
         .kin-diff-comment-glyph:hover::after { opacity: 1; }
+        .kin-diff-coarse-comments .kin-diff-comment-glyph { width: 44px !important; }
+        .kin-diff-coarse-comments .kin-diff-comment-glyph::after { line-height: 44px; }
       `}</style>
       {/*
         Two compact rows, not one wrapping row. The file's own facts and the
@@ -740,6 +747,7 @@ export default function CodeViewer({
                 cleanup as closing the panel. */}
             <OwnedDiffEditor
               key={`diff-${diffLayout}-${path}`}
+              className={coarseCommentEntries ? "kin-diff-coarse-comments" : undefined}
               height="100%"
               theme="vs-dark"
               language={languageForPath(path)}
