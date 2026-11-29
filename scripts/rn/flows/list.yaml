@@ -22,5 +22,26 @@ appId: host.exp.Exponent
     id: "list-root"
 - assertVisible:
     text: ".*\\[seed\\] reading.*"
+# Only the newest project starts open, and a folded project renders no child
+# rows at all, so a bare screenshot would judge a sparse list. Open the other
+# two before the screenshot; the child-row guard keeps the step idempotent —
+# a project already open (a previous appearance, a persisted fold) is never
+# tapped and folded back.
+- runFlow:
+    when:
+      notVisible: ".*\\[seed\\] Phone review.*"
+    commands:
+      - tapOn: ".*\\[seed\\] Project Beta.*"
+      - extendedWaitUntil:
+          visible: ".*\\[seed\\] Phone review.*"
+          timeout: 10000
+- runFlow:
+    when:
+      notVisible: ".*\\[seed\\] Gamma (planning|review).*"
+    commands:
+      - tapOn: ".*\\[seed\\] Project Gamma.*"
+      - extendedWaitUntil:
+          visible: ".*\\[seed\\] Gamma (planning|review).*"
+          timeout: 10000
 - waitForAnimationToEnd:
     timeout: 5000
