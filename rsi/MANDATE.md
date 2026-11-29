@@ -6,6 +6,7 @@ calls are the CEO's; report after, not before. This file is the contract. It may
 ## Auto-approved (reversible)
 - Create worktrees/branches named `rsi/*` under `~/.kin/worktrees/rsi-*`; commit; push `rsi/*` branches.
 - Open PRs against `main` of `vuuihc/openkin`; **squash-merge** them when the merge gate below is green; **close** superseded/obsolete `rsi/*` PRs without `--delete-branch` (reversible via `gh pr reopen`; never ask Ethan to approve closing a PR).
+- **Retire a merged lane locally** (added by Ethan 2026-11-28): after its PR reads MERGED, remove the lane's `~/.kin/worktrees/rsi-*` worktree and delete the local `rsi/*` branch — but only when the tree is clean and the branch tip is not ahead of the remote. Reversible because the squash is in `main` and the full pre-squash history stays on the remote branch, which is never deleted. retirement runs through `rsi/runtime/retire-lane.sh`, which re-verifies every condition itself; anything unmerged, dirty, unpushed or foreign is left for the hourly GC and Ethan.
 - Edit code, tests, docs, `docs/product/*`, stories, gap-log, LESSONS; add ADRs.
 - Make product/UX decisions consistent with PRINCIPLE.md, IA.md, TASTE.md; record them in `rsi/DECISIONS.md` (one line: date · decision · why · how to reverse).
 - Sign stories on Ethan's behalf **only** when recorded in DECISIONS.md as a CEO call.
@@ -27,7 +28,7 @@ calls are the CEO's; report after, not before. This file is the contract. It may
    `rsi/runtime/gap_log_check.py` before the reviewer and sends the PR back mechanically otherwise.
 
 ## Red lines (never, even if a model argues for it)
-- No force-push, no `reset --hard` outside `rsi-*` worktrees, no deleting branches or worktrees, no `--delete-branch`.
+- No force-push, no `reset --hard` outside `rsi-*` worktrees, no deleting **unmerged** branches or worktrees, no `--delete-branch` (the remote branch always stays). The one exception is merged-lane retirement through `rsi/runtime/retire-lane.sh` per the auto-approved rule above; the control checkouts and the primary checkout are never worktrees a retirement may remove.
 - No tag, dmg, relay deploy, or Hub **config** change (domain, OAuth, tunnel, compose overlays). Those still need Ethan.
 - No secrets: never read or print `~/.kin/secrets`, tokens, `.env`, keychain, magpie keys. Never commit them.
 - Codex Full reset and other external scarce assets are never automatic: renewable 5h/window pressure means wait, reschedule, downgrade, or switch models; expiry does not create demand; one use requires Ethan's explicit single-use approval plus fresh verification of balance, expiry, weekly/5h usage, and the unfinished benefit; record the approval and readings before use; the last remaining one is never automatic.
