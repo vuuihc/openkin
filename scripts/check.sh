@@ -430,6 +430,8 @@ job_shell_test() {
   bash rsi/runtime/tests/test-switch-attribution.sh || return 1
   bash rsi/runtime/tests/test-lane-leftovers.sh || return 1
   bash rsi/runtime/tests/test-lane-partial-handoff.sh || return 1
+  # A squash-merge subject is the round's own sentence, not the first incidental commit.
+  bash rsi/runtime/tests/test-lane-pr-title.sh || return 1
   bash rsi/runtime/tests/test-lane-mutants.sh || return 1
   bash rsi/runtime/tests/test-lane-claim-check.sh || return 1
   bash rsi/runtime/tests/test-removed-literal-check.sh || return 1

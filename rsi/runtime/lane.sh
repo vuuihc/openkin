@@ -721,6 +721,10 @@ if [ "$CMD" = --worker-contract-check ]; then
   worker_contract "$2" "$3" "$4" "$5"
   exit 0
 fi
+if [ "$CMD" = --pr-title ]; then
+  [ "$#" -eq 6 ] || { echo "usage: lane.sh --pr-title <item> <slug> <body-file> <brief-file> <fallback-subject>" >&2; exit 2; }
+  derive_pr_title "$2" "$3" "$4" "$5" "$6"; exit 0
+fi
 if [ "$CMD" = _worker-brief ]; then
   [ -n "$N" ] || { echo "usage: lane.sh _worker-brief <n>" >&2; exit 2; }
   eval "$(python3 "$LANES_PY" get "$N")"
@@ -1211,8 +1215,12 @@ if ! git_push_retry "$GIT" "$WT" "$BR" "$STATE/lanes/$N.push.err"; then
 fi
 PRN="$($GH pr list --repo "$GH_REPO" --head "$BR" --state open --json number --jq '.[0].number' 2>/dev/null)"
 if [ -z "$PRN" ]; then
-  TITLE="$WORKER_TITLE"; [ -n "$TITLE" ] || TITLE="$($GIT -C "$WT" log -1 --format=%s origin/main..HEAD 2>/dev/null | head -1)"; TITLE="${TITLE:-chore(rsi): $ITEM $SLUG}"
   BODY="$STATUS_NOTE_FILE"; [ -s "$BODY" ] || { BODY="$STATE/lanes/$N.pr-body.fallback.md"; printf 'RSI lane %s, item %s.\n\nWorker summary:\n\n%s\n\nRSI item: %s\n' "$N" "$ITEM" "$(tail -c 3000 "$STATE/lanes/$N.worker.txt")" "$ITEM" > "$BODY"; }
+  # Title from the round's own sentence (body H1 → brief H1 → worker subject), never the first
+  # incidental commit; derive_pr_title keeps the item/slug in the title. BODY must be assigned
+  # first: this runs under `set -u` and TITLE reads it.
+  TITLE="$(bash "$SELF" --pr-title "$ITEM" "$SLUG" "$BODY" "${BRIEF:-}" "$WORKER_TITLE")"
+  [ -n "$TITLE" ] || TITLE="chore(rsi): $ITEM $SLUG"
   # The PR body must be the bytes the claim seam hashed. The generated fallback is only legitimate
   # when the seam had no body to read (a code-only PR whose worker died before writing one); a
   # switched path or a snapshot changed since the seam is the body-it-uploads gap and must not
