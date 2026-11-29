@@ -1,0 +1,40 @@
+appId: host.exp.Exponent
+---
+- openLink: "${EXP_URL}/--/pair"
+- tapOn:
+    text: "Open|打开"
+    optional: true
+- extendedWaitUntil:
+    visible: "改用节点配对链接|Pair with a node link instead"
+    timeout: 60000
+- tapOn: "改用节点配对链接|Pair with a node link instead"
+# The hint precedes the input with the same accessibility name. Select the input.
+- tapOn:
+    text: "粘贴节点打印的链接|Paste the link the node printed"
+    index: 1
+- inputText: "${PAIR_URL}"
+- pressKey: Enter
+- extendedWaitUntil:
+    visible:
+      id: "list-root"
+    timeout: 30000
+- assertVisible:
+    id: "list-root"
+- assertVisible:
+    text: ".*\\[seed\\] reading.*"
+- waitForAnimationToEnd:
+    timeout: 5000
+- tapOn:
+    text: ".*\\[seed\\] reading.*"
+- extendedWaitUntil:
+    visible:
+      id: "conversation:composer"
+    timeout: 30000
+- assertVisible:
+    id: "conversation:title"
+- assertVisible:
+    text: ".*Tablet reading fixture.*"
+- assertVisible:
+    id: "conversation:md:table:4"
+- waitForAnimationToEnd:
+    timeout: 5000
