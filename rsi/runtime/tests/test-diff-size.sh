@@ -1,5 +1,5 @@
 #!/bin/bash
-# test-diff-size.sh — R-producer-checks part B: the 1000-line merge cap is measured ONCE
+# test-diff-size.sh — R-producer-checks part B: the 1800-line merge cap is measured ONCE
 # (diff-size.sh) and enforced at the producers, not only inside merge.sh.
 #
 #   (a) diff-size.sh prints exactly merge.sh's old inline formula on the same tree — three-dot
@@ -54,14 +54,21 @@ test_diff_size_matches_merge_formula() {
   # and merge.sh no longer carries its own copy of the formula
   grep -q 'runtime/diff-size.sh" "$WT"' "$MERGE" \
     || fail "merge: SIZE is not computed by diff-size.sh"
+  grep -q 'if \[ "\$SIZE" -gt "\$RSI_SIZE_CAP" \]; then' "$MERGE" \
+    || fail "merge: the hard cap does not use RSI_SIZE_CAP"
+  ! grep -q 'cap \${RSI_SIZE_CAP}' "$LANE" \
+    || fail "lane: the followups printf would print a literal RSI_SIZE_CAP"
 }
 
 test_lane_oversize_refuses_without_waiver() {
-  mk_repo "$T/r2" 1200
+  mk_repo "$T/r2" 1900
+  mk_repo "$T/r2-in-cap" 1200
   local out rc
+  out="$(bash "$LANE" --diff-size-check "$T/r2-in-cap" "$T/no-waiver" 2>&1)"; rc=$?
+  [ $rc -eq 0 ] || fail "lane: 1200-line capability branch refused under the relaxed cap ($out)"
   out="$(bash "$LANE" --diff-size-check "$T/r2" "$T/no-waiver" 2>&1)"; rc=$?
   [ $rc -ne 0 ] || fail "lane: oversize branch accepted ($out)"
-  case "$out" in *"OVERSIZE 1200"*) ;; *) fail "lane: verdict '$out', want OVERSIZE 1200";; esac
+  case "$out" in *"OVERSIZE 1900"*) ;; *) fail "lane: verdict '$out', want OVERSIZE 1900";; esac
   : > "$T/waiver"
   out="$(bash "$LANE" --diff-size-check "$T/r2" "$T/waiver" 2>&1)"; rc=$?
   [ $rc -eq 0 ] || fail "lane: waived oversize refused ($out)"
@@ -81,8 +88,8 @@ test_ingest_holds_oversize() {
   mkdir -p "$T/j"; : > "$T/j/pr-body.md"
   (
     . "$T/hold.sh"
-    STATE="$T/st"; CTRL="$T/ctrl"; GH_REPO="x/y"
-    hold_oversize myslug R-test "$T/j" 1500 "" "branch push ok"
+    STATE="$T/st"; CTRL="$T/ctrl"; GH_REPO="x/y"; RSI_SIZE_CAP=1800
+    hold_oversize myslug R-test "$T/j" 1900 "" "branch push ok"
     [ -s "$STATE/nas/hold/myslug.md" ] || exit 1
     grep -q 'oversize' "$STATE/nas/hold/myslug.md" || exit 1
     grep -q 'held.*oversize' "$STATE/needs-ceo.md" || exit 1
@@ -93,8 +100,8 @@ test_ingest_holds_oversize() {
   pub_ln="$(grep -n 'push -q origin "$REF:refs/heads/$BR"' "$INGEST" | tail -1 | cut -d: -f1)"
   [ -n "$gate_ln" ] && [ -n "$pub_ln" ] && [ "$gate_ln" -lt "$pub_ln" ] \
     || fail "ingest wiring: oversize hold (line $gate_ln) is not before the publish push (line $pub_ln)"
-  grep -q '"\$NAS_SIZE" -gt 1000' "$INGEST" \
-    || fail "ingest: the gate does not pin the 1000-line cap"
+  grep -q '"\$NAS_SIZE" -gt "\$RSI_SIZE_CAP"' "$INGEST" \
+    || fail "ingest: the gate does not use the shared size cap"
 }
 
 run test_diff_size_matches_merge_formula

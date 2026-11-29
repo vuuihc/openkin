@@ -85,8 +85,10 @@ export RSI_LANE2_SWAP_FREE_MIN_MB="${RSI_LANE2_SWAP_FREE_MIN_MB:-512}"
 export VITEST_MAX_WORKERS="${VITEST_MAX_WORKERS:-2}"  # three lanes of default-parallel vitest overload 8 cores
 export GOMAXPROCS="${GOMAXPROCS:-2}"
 export GO_TEST_P="${GO_TEST_P:-2}"
-LANE_WORKER_SECS="${LANE_WORKER_SECS:-3000}"       # worker watchdog (50 min); Astryx slices target ~45 min / <= $8 / <= 800 lines
-LANE_BUDGET_USD="${LANE_BUDGET_USD:-9}"            # runaway guard per worker run (target spend <= $5)
+export RSI_SIZE_TARGET="${RSI_SIZE_TARGET:-1200}"   # capability-sized PRs batch adjacent fixes; not a goal to reach
+export RSI_SIZE_CAP="${RSI_SIZE_CAP:-1800}"         # hard producer/merge cap; over this needs split or CEO waiver
+LANE_WORKER_SECS="${LANE_WORKER_SECS:-3000}"       # worker watchdog (50 min); slices target ~45 min / <= $8 / <= 1200 lines
+LANE_BUDGET_USD="${LANE_BUDGET_USD:-9}"            # runaway guard per worker run (target spend <= $8)
 FILL_SECS="${FILL_SECS:-1200}"
 LANES_PY="$RSI_DIR/runtime/lanes.py"
 mkdir -p "$STATE/lanes" "$STATE/sendback" "$STATE/merge"

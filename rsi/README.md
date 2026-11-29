@@ -4,10 +4,10 @@ A small agent team that moves Kin toward T3-Code-class dogfood quality, unattend
 
 ```
 launchd every 20 min (+ whenever a lane finishes) ─► run.sh pulse = FILL: director (DeepSeek --effort max, ≤20 min, no-op if no lane is idle)
-        │   rework sendbacks → idle lanes automatically; queue → ≤25 min / ≤$5 / ≲400-line slices, each declaring its paths
+        │   rework sendbacks → idle lanes automatically; queue → capability-sized slices (about 45 min / ≤$8 / target ≲1200 lines, hard cap 1800), each declaring its paths
         ▼   lanes.py claim REFUSES overlapping paths between active lanes
- worker lane 1 ┐   lane.sh run N: worktree ~/.kin/worktrees/rsi-<slug> (branch rsi/<slug>) → worker (deepseek flash, 40 min watchdog,
- worker lane 2 ├─►   $6 guard) → format changed UI/Go → push → PR → hand over   (own lock per lane; default RSI_MAX_LANES=2 (3 supported), vitest workers=2)
+ worker lane 1 ┐   lane.sh run N: worktree ~/.kin/worktrees/rsi-<slug> (branch rsi/<slug>) → worker (deepseek flash, 50 min watchdog,
+ worker lane 2 ├─►   $9 guard) → format changed UI/Go → push → PR → hand over   (own lock per lane; default RSI_MAX_LANES=2 (3 supported), vitest workers=2)
  (lane 3 only if RSI_MAX_LANES=3) ┘
         ▼
  launchd every 10 min (+ after each lane) ─► merge.sh = MERGE LANE (one at a time, oldest PR first)
