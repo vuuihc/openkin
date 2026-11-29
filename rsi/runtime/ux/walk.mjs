@@ -437,9 +437,57 @@ function checkJ3Contract(spec) {
   if (stopClickAt >= 0 && afterStop(([op, needle]) => op === 'wait' && /^css=/.test(String(needle)) && /role=status/.test(String(needle)) && /已停止当前轮次|Stopped current round/.test(String(needle))) < 0) {
     errs.push('J3 never waits for the stopped toast (task.stopped)');
   }
-  const discardAt = afterStop(([op, needle]) => op === 'wait' && String(needle).includes('queued prompt(s) discarded with the canceled task'));
+  // The discard report is the transcript's own note (chat.discardedPrompt), not
+  // the daemon event's retired English sentence: a wait for that sentence can
+  // never match, and every walk that reached Stop hard-failed on it. A bare
+  // fragment ("已丢弃") or an alternative scoped only to [role=region] would
+  // accept unrelated copy in any region, and one language's selector would
+  // leave the other locale unwalked. Both complete shipped sentences are
+  // required (ui/src/i18n/locales/{zh,en}.ts chat.discardedPrompt), each in
+  // its own paragraph inside the transcript scroller.
+  const DISCARD_COPY = [
+    '已丢弃 1 条排队消息',
+    '1 queued message discarded with the stopped conversation',
+  ];
+  const cssAlternatives = (text) => {
+    const body = String(text).slice('css='.length);
+    const parts = [];
+    let depth = 0;
+    let quote = '';
+    let start = 0;
+    for (let i = 0; i < body.length; i++) {
+      const ch = body[i];
+      if (quote) { if (ch === quote && body[i - 1] !== '\\') quote = ''; }
+      else if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === '(' || ch === '[') depth++;
+      else if (ch === ')' || ch === ']') depth--;
+      else if (ch === ',' && depth === 0) { parts.push(body.slice(start, i)); start = i + 1; }
+    }
+    parts.push(body.slice(start));
+    return parts.map((part) => part.trim()).filter(Boolean);
+  };
+  // The paragraph must be that scroller's *descendant*, and the complete
+  // sentence must sit inside its own :has-text(...). Checking the tokens
+  // independently accepts `[role=region][tabindex="-1"] + p:has-text(...)`:
+  // a sibling paragraph outside the transcript, which waitVisible would hand
+  // to Playwright and any unrelated copy could satisfy.
+  const transcriptParagraph = (alt) => {
+    const body = String(alt).trim();
+    const head = /^\[role=region\]\[tabindex=(?:"-1"|'-1'|-1)\](?:\s*>\s*|\s+)/.exec(body);
+    if (!head) return false;
+    const para = /^p:has-text\(\s*(["'])(.*?)\1\s*\)$/s.exec(body.slice(head[0].length));
+    return Boolean(para) && DISCARD_COPY.includes(para[2]);
+  };
+  const discardWait = ([op, needle]) => {
+    if (op !== 'wait' || !/^css=/.test(String(needle))) return false;
+    const alternatives = cssAlternatives(String(needle));
+    return alternatives.every((alt) => transcriptParagraph(alt)
+        && DISCARD_COPY.some((copy) => alt.includes(copy)))
+      && DISCARD_COPY.every((copy) => alternatives.some((alt) => alt.includes(copy)));
+  };
+  const discardAt = afterStop(discardWait);
   if (stopClickAt >= 0 && discardAt < 0) {
-    errs.push("J3 never waits for the daemon's discard report (queued prompt(s) discarded with the canceled task)");
+    errs.push('J3 never waits for the discard report as a transcript paragraph in both languages (已丢弃 1 条排队消息 / 1 queued message discarded with the stopped conversation)');
   }
   const stoppedAt = shotAt('stopped');
   if (stopClickAt >= 0 && stoppedAt < 0) errs.push('J3 takes no `stopped` shot after Stop');

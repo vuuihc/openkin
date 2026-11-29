@@ -52,7 +52,7 @@ PASSED=0
 # The expected case count is named here, so a case that stops running (a
 # deleted block, a stray early return) reds the suite instead of shrinking the
 # summary: "31/31" was a literal that kept saying 31 after cases were added.
-EXPECTED_CASES=47
+EXPECTED_CASES=53
 
 # common.sh rewrites PATH, so an exported function is the only stub that
 # survives into the child bash.
@@ -598,47 +598,6 @@ grep -q "^PATH=$WTP/scripts/journeys_fake_agent:" "$DUMP" \
   || fail "$case_name: the fake is no longer first on the daemon's PATH"
 pass "$case_name"
 
-# --- 9: the committed red proof still points at this selection ------------------
-# scripts/mutants.py runs this script unmutated, then with entry.old replaced;
-# the selection entry must go red in case 2, the slot entry in case 6, the pin
-# entry in case 8. This case keeps the manifest from rotting into a pattern that
-# no longer occurs (which would silently retire a proof).
-case_name="test_mutant_manifest_changes_the_selection"
-[ -f "$MANIFEST" ] || fail "$case_name: no rsi/runtime/tests/ux-walker.mutants.json"
-python3 - "$MANIFEST" "$REPO" <<'PY' || exit 1
-import json
-import os
-import sys
-
-manifest, repo = sys.argv[1], sys.argv[2]
-entries = json.load(open(manifest, encoding="utf-8"))
-if not isinstance(entries, list) or not entries:
-    raise SystemExit("manifest must be a non-empty list of entries, got %r" % (entries,))
-files = {}
-for index, entry in enumerate(entries):
-    if not isinstance(entry, dict):
-        raise SystemExit("entry %d is not an object" % index)
-    label = entry.get("label") or "entry %d" % index
-    for key in ("label", "file", "old", "new", "test"):
-        if not isinstance(entry.get(key), str) or not entry[key]:
-            raise SystemExit("%s is missing a non-empty %r" % (label, key))
-    target = entry["file"]
-    if target not in ("rsi/runtime/ux-walk.sh", "rsi/runtime/ux/walk.mjs"):
-        raise SystemExit("%s mutates %r, not the walker or its shell wrapper" % (label, target))
-    if entry["old"] == entry["new"]:
-        raise SystemExit("%s: `new` is identical to `old`; the mutant changes nothing" % label)
-    if target not in files:
-        files[target] = open(os.path.join(repo, target), encoding="utf-8").read()
-    count = files[target].count(entry["old"])
-    if count != 1:
-        raise SystemExit("%s: `old` occurs %d times in %s, not once" % (label, count, target))
-    if "test-ux-walker.sh" not in entry["test"]:
-        raise SystemExit("%s: `test` does not run rsi/runtime/tests/test-ux-walker.sh" % label)
-print("manifest ok: %d entries, each changes its file exactly once" % len(entries))
-PY
-[ $? -eq 0 ] || fail "$case_name: manifest check failed"
-pass "$case_name"
-
 # --- J15: the mid-run question leg has a seeded target and a resolver ------------
 # No journey walked the question card at all: answer an option, answer the
 # Other field, watch the card leave, reload and find the transcript still
@@ -796,6 +755,194 @@ spec_fixture() { # <dir>: the index plus every journey body, relative paths inta
 check_spec() { # <spec>: the walker's spec contract, no browser and no daemon
   "$REAL_NODE" "$UX/walk.mjs" --check-spec --spec "$1" 2>&1
 }
+
+# --- J3's discard wait follows the shipped copy --------------------------------
+# The daemon's English event ("1 queued prompt(s) discarded with the canceled
+# task") stopped being rendered on 2026-11-29: the transcript now shows the
+# localized chat.discardedPrompt note (已丢弃 1 条排队消息 / 1 queued message
+# discarded with the stopped conversation). A wait for the retired sentence can
+# never match, so every walk that reached Stop hard-failed and the gate wrote a
+# false sendback. These cases keep the walk reading what the product shows and
+# keep the contract from sliding back to the daemon's internal wording.
+case_name="j3-discard-wait-names-the-shipped-copy"
+out="$(python3 - "$UX/journeys.json" "$UX/spec.py" "$REPO/ui/src/i18n/locales/en.ts" "$REPO/ui/src/i18n/locales/zh.ts" 2>&1 <<'PY'
+import json
+import re
+import subprocess
+import sys
+
+index, specpy, en_path, zh_path = sys.argv[1:5]
+
+def shipped(path):
+    text = open(path, encoding="utf-8").read()
+    found = re.search(r'discardedPrompt:\s*"([^"]+)"', text)
+    if not found:
+        raise SystemExit("no discardedPrompt copy in " + path)
+    return found.group(1)
+
+wanted = [shipped(zh_path), shipped(en_path)]
+steps = json.loads(subprocess.check_output(
+    [sys.executable, specpy, "--resolve", index]))["journeys"]["J3"]["steps"]
+waits = [st for st in steps if isinstance(st, list) and st and st[0] == "wait"]
+named = [st for st in waits if all(copy in str(st[1]) for copy in wanted)]
+if not named:
+    raise SystemExit("no J3 wait names both shipped sentences %r; waits: %r"
+                     % (wanted, [str(st[1]) for st in waits]))
+print("J3 discard wait names: " + " / ".join(wanted))
+PY
+)"; rc=$?
+[ $rc -eq 0 ] || fail "$case_name: $out"
+pass "$case_name"
+
+case_name="j3-contract-refuses-the-retired-discard-wait"
+V7="$T/spec-retired-discard-wait"; spec_fixture "$V7"
+python3 - "$V7/journeys/J3.json" <<'PY' || exit 1
+import json
+import sys
+
+path = sys.argv[1]
+journey = json.load(open(path, encoding="utf-8"))
+steps = journey["steps"]
+marks = ("discarded with the stopped conversation", "已丢弃", "discarded with the canceled task")
+found = next((i for i, st in enumerate(steps)
+              if isinstance(st, list) and st and st[0] == "wait"
+              and any(mark in str(st[1]) for mark in marks)), None)
+if found is None:
+    raise SystemExit("the tree's J3 has no discard wait to retire")
+steps[found] = ["wait", "text=1 queued prompt(s) discarded with the canceled task"]
+json.dump(journey, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+PY
+[ $? -eq 0 ] || fail "$case_name: could not write the retired fixture"
+out="$(check_spec "$V7/journeys.json")"; rc=$?
+[ $rc -ne 0 ] || fail "$case_name: --check-spec accepted the retired text= discard wait"
+case "$out" in
+  *discard*) ;;
+  *) fail "$case_name: the refusal does not name the discard wait: $out" ;;
+esac
+out="$(check_spec "$UX/journeys.json")"; rc=$?
+[ $rc -eq 0 ] || fail "$case_name: the tree's own spec fails --check-spec: $out"
+pass "$case_name"
+
+# Both languages and the transcript scope are load-bearing, so each is
+# exercised against the real --check-spec: a one-language wait leaves the
+# other locale unwalked, and an alternative scoped only to [role=region]
+# (or to a non-paragraph element) can match copy the report never wrote.
+j3_discard_fixture() { # <dir> <replacement wait selector>
+  local dir="$1" selector="$2"
+  spec_fixture "$dir"
+  python3 - "$dir/journeys/J3.json" "$selector" <<'PY'
+import json
+import sys
+
+path, selector = sys.argv[1], sys.argv[2]
+journey = json.load(open(path, encoding="utf-8"))
+steps = journey["steps"]
+marks = ("discarded with the stopped conversation", "已丢弃", "discarded with the canceled task")
+found = next((i for i, st in enumerate(steps)
+              if isinstance(st, list) and st and st[0] == "wait"
+              and any(mark in str(st[1]) for mark in marks)), None)
+if found is None:
+    raise SystemExit("the tree's J3 has no discard wait to replace")
+steps[found] = ["wait", selector]
+json.dump(journey, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+PY
+}
+
+case_name="j3-contract-needs-both-discard-languages"
+V8="$T/spec-one-language-discard-wait"
+j3_discard_fixture "$V8" 'css=[role=region][tabindex="-1"] p:has-text("已丢弃 1 条排队消息")' \
+  || fail "$case_name: could not write the one-language fixture"
+out="$(check_spec "$V8/journeys.json")"; rc=$?
+[ $rc -ne 0 ] || fail "$case_name: --check-spec accepted a discard wait in one language only"
+case "$out" in
+  *discard*) ;;
+  *) fail "$case_name: the refusal does not name the discard wait: $out" ;;
+esac
+pass "$case_name"
+
+case_name="j3-contract-refuses-an-unscoped-discard-alternative"
+V9="$T/spec-unscoped-discard-wait"
+j3_discard_fixture "$V9" 'css=[role=region][tabindex="-1"] p:has-text("已丢弃 1 条排队消息"), [role=region] p:has-text("1 queued message discarded with the stopped conversation")' \
+  || fail "$case_name: could not write the unscoped fixture"
+out="$(check_spec "$V9/journeys.json")"; rc=$?
+[ $rc -ne 0 ] || fail "$case_name: --check-spec accepted an alternative scoped only to [role=region]"
+case "$out" in
+  *discard*) ;;
+  *) fail "$case_name: the refusal does not name the discard wait: $out" ;;
+esac
+pass "$case_name"
+
+case_name="j3-contract-refuses-a-sibling-discard-alternative"
+# The relationship, not only the tokens: this alternative names the scroller
+# and a paragraph and both shipped sentences, but `+` makes that paragraph a
+# sibling outside the transcript, so unrelated copy could satisfy the proof.
+V11="$T/spec-sibling-discard-wait"
+j3_discard_fixture "$V11" 'css=[role=region][tabindex="-1"] p:has-text("已丢弃 1 条排队消息"), [role=region][tabindex="-1"] + p:has-text("1 queued message discarded with the stopped conversation")' \
+  || fail "$case_name: could not write the sibling fixture"
+out="$(check_spec "$V11/journeys.json")"; rc=$?
+[ $rc -ne 0 ] || fail "$case_name: --check-spec accepted a sibling paragraph outside the transcript"
+case "$out" in
+  *discard*) ;;
+  *) fail "$case_name: the refusal does not name the discard wait: $out" ;;
+esac
+pass "$case_name"
+
+case_name="j3-contract-refuses-a-non-paragraph-discard-alternative"
+V10="$T/spec-non-paragraph-discard-wait"
+j3_discard_fixture "$V10" 'css=[role=region][tabindex="-1"] p:has-text("已丢弃 1 条排队消息"), [role=region][tabindex="-1"]:has-text("1 queued message discarded with the stopped conversation")' \
+  || fail "$case_name: could not write the non-paragraph fixture"
+out="$(check_spec "$V10/journeys.json")"; rc=$?
+[ $rc -ne 0 ] || fail "$case_name: --check-spec accepted an alternative that reads no paragraph"
+case "$out" in
+  *discard*) ;;
+  *) fail "$case_name: the refusal does not name the discard wait: $out" ;;
+esac
+pass "$case_name"
+
+# Validate anchors after the J3 behavior cases, so a reverted implementation
+# fails its named regression before a missing mutant anchor can mask it.
+# --- 9: the committed red proof still points at this selection ------------------
+# scripts/mutants.py runs this script unmutated, then with entry.old replaced;
+# the selection entry must go red in case 2, the slot entry in case 6, the pin
+# entry in case 8. This case keeps the manifest from rotting into a pattern that
+# no longer occurs (which would silently retire a proof).
+case_name="test_mutant_manifest_changes_the_selection"
+[ -f "$MANIFEST" ] || fail "$case_name: no rsi/runtime/tests/ux-walker.mutants.json"
+python3 - "$MANIFEST" "$REPO" <<'PY' || exit 1
+import json
+import os
+import sys
+
+manifest, repo = sys.argv[1], sys.argv[2]
+entries = json.load(open(manifest, encoding="utf-8"))
+if not isinstance(entries, list) or not entries:
+    raise SystemExit("manifest must be a non-empty list of entries, got %r" % (entries,))
+files = {}
+for index, entry in enumerate(entries):
+    if not isinstance(entry, dict):
+        raise SystemExit("entry %d is not an object" % index)
+    label = entry.get("label") or "entry %d" % index
+    for key in ("label", "file", "old", "new", "test"):
+        if not isinstance(entry.get(key), str) or not entry[key]:
+            raise SystemExit("%s is missing a non-empty %r" % (label, key))
+    target = entry["file"]
+    if target not in ("rsi/runtime/ux-walk.sh", "rsi/runtime/ux/walk.mjs",
+                      "rsi/runtime/ux/journeys/J3.json", "rsi/runtime/ux/walk-mutant-test.sh"):
+        raise SystemExit("%s mutates %r, not the walker, J3 or its shell runners" % (label, target))
+    if entry["old"] == entry["new"]:
+        raise SystemExit("%s: `new` is identical to `old`; the mutant changes nothing" % label)
+    if target not in files:
+        files[target] = open(os.path.join(repo, target), encoding="utf-8").read()
+    count = files[target].count(entry["old"])
+    if count != 1:
+        raise SystemExit("%s: `old` occurs %d times in %s, not once" % (label, count, target))
+    suite = "test-walk-mutant.sh" if target == "rsi/runtime/ux/walk-mutant-test.sh" else "test-ux-walker.sh"
+    if suite not in entry["test"]:
+        raise SystemExit("%s: `test` does not run rsi/runtime/tests/%s" % (label, suite))
+print("manifest ok: %d entries, each changes its file exactly once" % len(entries))
+PY
+[ $? -eq 0 ] || fail "$case_name: manifest check failed"
+pass "$case_name"
 
 case_name="j13-binary-leg-present"
 out="$(python3 - "$UX/journeys/J13.json" <<'PY' 2>&1
