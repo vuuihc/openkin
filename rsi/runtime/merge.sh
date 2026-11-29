@@ -287,9 +287,23 @@ retire_merged_lane() { # <slug> — always returns 0
 # block. One function so the success block and the hermetic seam in test-retire-lane.sh run the
 # same code; test-retire-lane.sh also drives the whole `--one` verifier through this block, so
 # deleting the production call reddens the suite instead of leaving only a direct seam green.
+# The success tail's cycle line needs the PR's creation time, a GitHub read taken after the merge
+# already landed. It runs under its own deadline (AGENTS rule 13): a stalled gh must not hold the
+# verifier's slot, and a timeout is "no verdict", never a merge failure (AGENTS rule 23). A failed
+# or empty read is said on stdout and the cycle line is skipped, but the merge's success row is
+# still recorded. RSI_LAND_META_SECS is the hermetic test seam, validated like RETIRE_SECS.
+LAND_META_SECS="${RSI_LAND_META_SECS:-30}"
+case "$LAND_META_SECS" in ''|*[!0-9]*) LAND_META_SECS=30 ;; esac
 land_success_tail() { # <pr> <slug> <item> <url> <sha8> — always returns 0
-  local N="$1" SLUG="$2" ITEM="$3" PRURL="$4" MSHA="$5" CREATED FPY
-  CREATED="$($GH pr view "$N" --repo "$GH_REPO" --json createdAt --jq .createdAt 2>/dev/null)"
+  local N="$1" SLUG="$2" ITEM="$3" PRURL="$4" MSHA="$5" CREATED FPY META_RC
+  CREATED="$(bounded_run "$LAND_META_SECS" "$GH" pr view "$N" --repo "$GH_REPO" --json createdAt --jq .createdAt 2>/dev/null)"; META_RC=$?
+  if [ "$META_RC" -eq 124 ]; then
+    say "#$N $SLUG: created-at read no verdict (${LAND_META_SECS}s)"
+    CREATED=""
+  elif [ "$META_RC" -ne 0 ] || [ -z "$CREATED" ]; then
+    say "#$N $SLUG: created-at read failed; cycle line skipped"
+    CREATED=""
+  fi
   python3 - "$CREATED" "$N" "$SLUG" >> "$STATE/merge/cycles.log" <<'PY'
 import sys, datetime
 c, n, s = sys.argv[1:4]
@@ -300,7 +314,8 @@ except Exception: pass
 PY
   KICK=1; echo 0 > "$STATE/consec_blocked"; python3 "$LANES_PY" cloud-release "$SLUG" >/dev/null 2>&1
   FPY=pass; [ "$(attempts "$SLUG")" -gt 0 ] && FPY=patched
-  scorecard_row "$ITEM $SLUG" "$M_WORKER" "${RMODEL:-unknown}" "MERGED $MSHA" "[#$N]($PRURL)" "$FPY" "-"
+  scorecard_row "$ITEM $SLUG" "$M_WORKER" "${RMODEL:-unknown}" "MERGED $MSHA" "[#$N]($PRURL)" "$FPY" "-" \
+    || say "#$N $SLUG: scorecard row write failed"
   rm -rf "$STATE/.land.lock"
   retire_merged_lane "$SLUG"
   return 0

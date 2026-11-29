@@ -28,16 +28,40 @@ run_case() { [ -z "$ONLY" ] || [ "$1" = "$ONLY" ]; }
 # gh-stub: prints $GH_STATE for the `pr view` state query; exits $GH_RC when non-zero (an
 # unreadable GitHub). GH_AFTER_RC fails the command *after* it printed a state, and GH_HANG makes
 # it print the state and then stall, so the caller's deadline is the only thing that ends it.
+# GH_CREATED_RC fails only the `--json createdAt` read, leaving the PR-state reads intact.
 # Anything it prints is data, never a verdict the test pre-supposes.
 mkdir -p "$T/bin"
 cat > "$T/bin/gh-stub" <<'SH'
 #!/bin/sh
+case "$*" in
+  *"--json createdAt"*) [ "${GH_CREATED_RC:-0}" -eq 0 ] || exit "${GH_CREATED_RC}" ;;
+esac
 [ "${GH_RC:-0}" -eq 0 ] || exit "${GH_RC}"
 /bin/echo "${GH_STATE:-}"
 [ -z "${GH_HANG:-}" ] || sleep "${GH_HANG}"
 exit "${GH_AFTER_RC:-0}"
 SH
 chmod +x "$T/bin/gh-stub"
+
+# This container ships no `pgrep`/`ps` (macOS always does), so bounded_run's process-tree kill
+# cannot find the orphaned `sleep` and a deadline case would wait out the stub's full sleep for a
+# reason unrelated to the code under test. Provide a stdlib `pgrep -P` from /proc as an exported
+# function (common.sh resets PATH, so a file shim would be invisible), only when the real tool is
+# absent; the assertions are untouched. `ps` stays absent: bounded_run already treats an
+# unreadable identity as "fall back to liveness".
+if ! command -v pgrep >/dev/null 2>&1; then
+  pgrep() { # -P <pid>: direct children from /proc
+    [ "${1:-}" = "-P" ] && [ -n "${2:-}" ] || return 2
+    local parent="$2" d st
+    for d in /proc/[0-9]*; do
+      [ -r "$d/stat" ] || continue
+      st="$(sed 's/.*) //' "$d/stat" 2>/dev/null)" || continue
+      set -- $st
+      [ "${2:-}" = "$parent" ] && printf '%s\n' "${d#/proc/}"
+    done
+  }
+  export -f pgrep
+fi
 
 # gh-success-stub: answers the calls the `--one` verifier makes on a green, cached, mergeable PR.
 # `pr checks` says "no checks reported" because an unparsable answer makes ci_state poll six times
@@ -67,6 +91,10 @@ new_fixture() {
   local name="$1" slug="$2" base="$T/$1" wtroot="${3:-$T/$1/wts}"
   mkdir -p "$wtroot"
   git init -q --bare "$base/origin.git" || bad "$name: bare init failed"
+  # Pin the bare HEAD to main: a git whose init.defaultBranch is master otherwise leaves the
+  # clone with no checked-out HEAD and `worktree add -b` fails on a fixture that is not the code
+  # under test.
+  git -C "$base/origin.git" symbolic-ref HEAD refs/heads/main || bad "$name: bare HEAD failed"
   git init -q -b main "$base/seed" || bad "$name: seed init failed"
   ( cd "$base/seed" && git config user.email t@t && git config user.name t && git config commit.gpgsign false \
     && echo base > f && printf 'node_modules/\n' > .gitignore && git add f .gitignore && git commit -qm init \
@@ -352,6 +380,95 @@ sleep 8'
   case "$O" in *"no verdict"*) : ;; *) bad "retire-timeout-no-verdict: no no-verdict line in output: $O" ;; esac
   [ "$elapsed" -le 6 ] || bad "retire-timeout-no-verdict: the retirement was not bounded (${elapsed}s)"
   ok "a stalled retirement is bounded, logged as no verdict, and the success tail still exits 0"
+fi
+
+# --- land-tail-hang ----------------------------------------------------------------------------
+# The success tail's createdAt read is a GitHub call made after the merge already landed. A
+# stalled gh must not hold the verifier's slot: the read is bounded, the tail says "no verdict",
+# and the merge's success row is still recorded. On the unbounded tail this case blocks for the
+# stub's full sleep and prints no no-verdict line.
+# The ceiling is derived from the stall, not a bare second count: the seam must finish in at most
+# half the stub's hang. The 2026-11-30 gate measured 5s against the old 4s ceiling with a 5s hang
+# — the read was bounded (its no-verdict line was there) but the ceiling counted this seam's
+# process startup under 15 parallel check jobs, where an idle machine takes 2s. Ten seconds is
+# twice that high-water mark, and the stub's 20s stall stays clear of it on the unbounded path.
+if run_case land-tail-hang; then
+  hook_ctrl meta-hang '#!/bin/bash
+exit 0'
+  HANG=20
+  started=$(date +%s)
+  O="$(RSI_CTRL="$HCTRL" RSI_GH="$T/bin/gh-stub" RSI_RETIRE_SECS=1 RSI_LAND_META_SECS=1 \
+    GH_STATE="2026-11-29T00:00:00Z" GH_HANG="$HANG" \
+    bash "$MERGE" --retire-hook-check "$T/hook-state-meta-hang" tailhang 2>"$T/err")"
+  RC=$?; elapsed=$(( $(date +%s) - started ))
+  [ "$RC" -eq 0 ] || bad "land-tail-hang: seam exited $RC ($O; $(cat "$T/err"))"
+  case "$O" in *"no verdict"*) : ;; *) bad "land-tail-hang: no no-verdict line in output: $O" ;; esac
+  [ "$elapsed" -le $((HANG / 2)) ] \
+    || bad "land-tail-hang: the metadata read was not bounded (${elapsed}s of the stub's ${HANG}s hang)"
+  # The stub printed a valid timestamp before it stalled. That partial line is not a verdict:
+  # the timed-out read must be cleared, or the cycle line would record a MERGED row from it.
+  ! grep -q 'MERGED' "$T/hook-state-meta-hang/merge/cycles.log" 2>/dev/null \
+    || bad "land-tail-hang: a timed-out read still wrote a MERGED cycle row"
+  grep -q 'MERGED' "$T/hook-state-meta-hang/scorecard.md" 2>/dev/null \
+    || bad "land-tail-hang: the merge's success row was not recorded"
+  ok "a stalled createdAt read is bounded, logged as no verdict, and the merge row still lands"
+fi
+
+# --- land-tail-fail ----------------------------------------------------------------------------
+# A failed createdAt read must be said out loud, not swallowed by the cycle-line's writer: the
+# cycle line is skipped, the tail reports "created-at read failed", and the merge's success row
+# still lands. On the old tail the failure is discarded silently.
+if run_case land-tail-fail; then
+  hook_ctrl meta-fail '#!/bin/bash
+exit 0'
+  started=$(date +%s)
+  O="$(RSI_CTRL="$HCTRL" RSI_GH="$T/bin/gh-stub" RSI_RETIRE_SECS=1 RSI_LAND_META_SECS=1 \
+    GH_STATE="2026-11-29T00:00:00Z" GH_CREATED_RC=1 \
+    bash "$MERGE" --retire-hook-check "$T/hook-state-meta-fail" tailfail 2>"$T/err")"
+  RC=$?; elapsed=$(( $(date +%s) - started ))
+  [ "$RC" -eq 0 ] || bad "land-tail-fail: seam exited $RC ($O; $(cat "$T/err"))"
+  case "$O" in *"created-at read failed"*) : ;; *) bad "land-tail-fail: no failure line in output: $O" ;; esac
+  [ "$elapsed" -le 4 ] || bad "land-tail-fail: the failed read hung (${elapsed}s)"
+  grep -q 'MERGED' "$T/hook-state-meta-fail/scorecard.md" 2>/dev/null \
+    || bad "land-tail-fail: the merge's success row was not recorded"
+  ok "a failed createdAt read is reported and still records the merge's success row"
+fi
+
+# --- land-tail-partial-fail --------------------------------------------------------------------
+# gh can print a timestamp and then still exit non-zero: the line is data, the exit status is the
+# verdict. The tail must clear the partial line, say the read failed, skip the cycle row, and
+# still record the merge's success row. Only a read that prints before failing proves the clearing:
+# with GH_CREATED_RC the failed read has already printed nothing, so a missing reset looks green.
+if run_case land-tail-partial-fail; then
+  hook_ctrl meta-partial '#!/bin/bash
+exit 0'
+  O="$(RSI_CTRL="$HCTRL" RSI_GH="$T/bin/gh-stub" RSI_RETIRE_SECS=1 RSI_LAND_META_SECS=1 \
+    GH_STATE="2026-11-29T00:00:00Z" GH_AFTER_RC=1 \
+    bash "$MERGE" --retire-hook-check "$T/hook-state-meta-partial" tailpartial 2>"$T/err")"
+  RC=$?
+  [ "$RC" -eq 0 ] || bad "land-tail-partial-fail: seam exited $RC ($O; $(cat "$T/err"))"
+  case "$O" in *"created-at read failed"*) : ;; *) bad "land-tail-partial-fail: no failure line in output: $O" ;; esac
+  ! grep -q 'MERGED' "$T/hook-state-meta-partial/merge/cycles.log" 2>/dev/null \
+    || bad "land-tail-partial-fail: a rejected partial read still wrote a MERGED cycle row"
+  grep -q 'MERGED' "$T/hook-state-meta-partial/scorecard.md" 2>/dev/null \
+    || bad "land-tail-partial-fail: the merge's success row was not recorded"
+  ok "a createdAt read that printed a timestamp then failed skips the cycle row and still records the merge"
+fi
+
+# --- land-tail-scorecard-fail ------------------------------------------------------------------
+# The success block's scorecard write is the durable record of the merge. A write the disk
+# rejects must be said out loud instead of disappearing into a discarded exit status; the tail
+# still returns 0 because the merge itself stands.
+if run_case land-tail-scorecard-fail; then
+  hook_ctrl meta-score '#!/bin/bash
+exit 0'
+  mkdir -p "$T/hook-state-meta-score/scorecard.md"   # a directory where the row file must be written
+  O="$(RSI_CTRL="$HCTRL" RSI_GH="$T/bin/gh-success-stub" RSI_RETIRE_SECS=1 RSI_LAND_META_SECS=5 \
+    bash "$MERGE" --retire-hook-check "$T/hook-state-meta-score" tailscore 2>"$T/err")"
+  RC=$?
+  [ "$RC" -eq 0 ] || bad "land-tail-scorecard-fail: seam exited $RC ($O; $(cat "$T/err"))"
+  case "$O" in *"scorecard row write failed"*) : ;; *) bad "land-tail-scorecard-fail: the failed scorecard write was silent: $O" ;; esac
+  ok "a failed scorecard write is reported, not swallowed"
 fi
 
 echo "PASS retire-lane: all cases"
