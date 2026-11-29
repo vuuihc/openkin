@@ -1,0 +1,37 @@
+[
+  {
+    "label": "the MERGED check passes for any non-empty state, so an OPEN or CLOSED-unmerged lane is retired as merged",
+    "file": "rsi/runtime/retire-lane.sh",
+    "test": "RSI_TEST_ONLY=open-pr-refused bash rsi/runtime/tests/test-retire-lane.sh",
+    "old": "[ \"$pstate\" = MERGED ] || refuse",
+    "new": "[ -n \"$pstate\" ] || refuse"
+  },
+  {
+    "label": "the unpushed-commits guard is dropped, so local commits that exist nowhere else are deleted with the branch",
+    "file": "rsi/runtime/retire-lane.sh",
+    "test": "RSI_TEST_ONLY=unpushed-branch-kept bash rsi/runtime/tests/test-retire-lane.sh",
+    "old": "if ! \"$GIT\" -C \"$RSI_CTRL\" merge-base --is-ancestor \"$BR\" \"origin/$BR\" 2>/dev/null; then",
+    "new": "if false; then"
+  },
+  {
+    "label": "the control-branch name check matches nothing, so rsi/ceo-loop itself can be retired",
+    "file": "rsi/runtime/retire-lane.sh",
+    "test": "RSI_TEST_ONLY=control-branch-refused bash rsi/runtime/tests/test-retire-lane.sh",
+    "old": "[ \"$SLUG\" = ceo-loop ] && refuse",
+    "new": "[ \"$SLUG\" = ceo-loop-x ] && refuse"
+  },
+  {
+    "label": "the merge-success hook never invokes retire-lane.sh, so merged lanes pile up exactly as before",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=hook-wired bash rsi/runtime/tests/test-retire-lane.sh",
+    "old": "    bash \"$RSI_DIR/runtime/retire-lane.sh\" \"$slug\" 2>&1 | head -8",
+    "new": "    : retire call removed by mutant"
+  },
+  {
+    "label": "the retire-lane suite is commented out of the gate, so it never runs in CI",
+    "file": "scripts/check.sh",
+    "test": "bash rsi/runtime/tests/test-wiring.sh",
+    "old": "  bash rsi/runtime/tests/test-retire-lane.sh || return 1",
+    "new": "  # bash rsi/runtime/tests/test-retire-lane.sh || return 1"
+  }
+]

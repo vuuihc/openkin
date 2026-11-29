@@ -256,6 +256,21 @@ archive_sendback() { # slug reason sha8 — move state/sendback/<slug>.md under 
   mkdir -p "$STATE/sendback/done"
   mv "$STATE/sendback/$slug.md" "$STATE/sendback/done/$slug-$reason-$sha8.md"
 }
+# A merged lane retires itself (MANDATE, Ethan 2026-11-28): the squash is in main and the full
+# pre-squash history stays on origin/rsi/<slug>, so the local worktree and branch are 1.2-1.9 GB
+# of dead weight per lane — the tidal disk pressure the outside hourly GC used to reap six hours
+# late. retire-lane.sh re-verifies the merge on its own and refuses a dirty, unmerged or foreign
+# tree, so this call is best-effort: a refusal leaves the lane to the GC and must never change
+# the merge's reported outcome. One function so the success path and its hermetic seam run the
+# same code. It runs after the land lock is released: deletion is slow-io cleanup, not part of
+# the irreversible merge critical section.
+retire_merged_lane() { # <slug> — always returns 0
+  local slug="$1" line
+  while IFS= read -r line; do say "retire $slug: $line"; done < <(
+    bash "$RSI_DIR/runtime/retire-lane.sh" "$slug" 2>&1 | head -8
+  )
+  return 0
+}
 # A merge is irreversible; its delivery record must not be lost with it. Two durable records guard
 # it. (1) A pre-merge intent, written and checked BEFORE `gh pr merge`, is the record that still
 # exists when the append and the pending queue both fail on the same full disk. It stays until the
@@ -2423,6 +2438,16 @@ if [ "${1:-}" != "--one" ]; then
       *) echo "MERGE-FAILED"; exit 3 ;;
     esac
   fi
+  # Hermetic seam for rsi/runtime/tests/test-retire-lane.sh: the post-merge retirement hook runs
+  # the same retire_merged_lane() the success block calls. RSI_CTRL redirected into a temp tree
+  # with a stub rsi/runtime/retire-lane.sh proves the wiring by the stub's own execution record,
+  # not by the call text sitting in this file.
+  if [ "${1:-}" = "--retire-hook-check" ]; then
+    [ $# -ge 3 ] || { echo "usage: merge.sh --retire-hook-check <state> <slug>" >&2; exit 2; }
+    STATE="$2"
+    retire_merged_lane "$3"
+    exit 0
+  fi
   DRY=0; [ "${1:-}" = "--dry-run" ] && DRY=1
   [ -e "$STATE/PAUSE" ] && { echo "paused"; exit 0; }
   # legacy single-instance lock (pre-pipeline merge.sh still running): do not double-process
@@ -3211,7 +3236,9 @@ PY
       KICK=1; echo 0 > "$STATE/consec_blocked"; python3 "$LANES_PY" cloud-release "$SLUG" >/dev/null 2>&1
       FPY=pass; [ "$(attempts "$SLUG")" -gt 0 ] && FPY=patched
       scorecard_row "$ITEM $SLUG" "$M_WORKER" "$RMODEL" "MERGED $MSHA" "[#$N]($PRURL)" "$FPY" "-"
-      rm -rf "$STATE/.land.lock"; break
+      rm -rf "$STATE/.land.lock"
+      retire_merged_lane "$SLUG"
+      break
     else say "#$N $SLUG: merge command failed: $(tail -c 200 "$STATE/merge/$SLUG.merge.err")"; rm -rf "$STATE/.land.lock"; exit 0; fi
   fi
   # main moved: sync under the land lock
