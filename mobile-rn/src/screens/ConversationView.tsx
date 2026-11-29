@@ -598,7 +598,12 @@ function Composer({
     text: draftMemory.read(state.taskId),
   }));
   const text = draft.taskId === state.taskId ? draft.text : "";
-  const offline = state.banner === "offline";
+  // Anything but a healthy banner means the node is not connected: offline
+  // *and* the pending reconnect. One predicate drives the send guard, the
+  // Send/Stop disabled styles and the box's own gate below, so the composer
+  // cannot be open in one of the two states and closed in the other
+  // (KIN-MOBILE-001 §8 慢).
+  const disconnected = state.banner !== null;
   // The post this composer is waiting on. A ref, not only the disabled state
   // below: two taps in one frame both read the last rendered `sending` before
   // React repaints, and the guard must hold for the second one too.
@@ -619,10 +624,10 @@ function Composer({
     taskId: string;
     reason: SendFailure;
   } | null>(null);
-  // An offline node takes nothing, so Send is closed; the transcript above
-  // states why. An empty box has nothing to send, and a post already in flight
-  // must not be posted a second time.
-  const canSend = text.trim().length > 0 && !offline && !sending;
+  // A disconnected node takes nothing, so Send is closed; the transcript
+  // above states why. An empty box has nothing to send, and a post already in
+  // flight must not be posted a second time.
+  const canSend = text.trim().length > 0 && !disconnected && !sending;
   // The screen's one filled primary (DESIGN.md:47): a draft makes Send it,
   // unless a waiting 批准 already holds that role — then Send stays the
   // outlined circle beside it.
@@ -661,7 +666,7 @@ function Composer({
 
   const send = (): void => {
     const trimmed = text.trim();
-    if (!trimmed || offline || inFlight.current) return;
+    if (!trimmed || disconnected || inFlight.current) return;
     const forTask = state.taskId;
     inFlight.current = true;
     setSending(true);
@@ -793,13 +798,13 @@ function Composer({
         {state.running ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityState={{ disabled: offline }}
-            disabled={offline}
+            accessibilityState={{ disabled: disconnected }}
+            disabled={disconnected}
             onPress={() => onStop?.()}
             style={[
               styles.circle,
               styles.stopCircle,
-              offline && styles.circleDisabled,
+              disconnected && styles.circleDisabled,
             ]}
             testID="conversation:stop"
           >
@@ -1091,6 +1096,17 @@ export default function ConversationView({
               <Text style={styles.retryText}>{t("pairing.retry")}</Text>
             </Pressable>
           ) : null}
+        </View>
+      ) : state.banner === "resuming" ? (
+        // KIN-MOBILE-001 §8 慢: the retry was taken and the stream/catch-up is
+        // still running. One polite sentence and no control — a second retry
+        // would only start a second catch-up. The transcript, the draft and
+        // the scroll stay exactly where they were; the offline branch below
+        // owns the failure, with its one alert and its one button.
+        <View style={styles.failed} testID="conversation:reconnect-band">
+          <Text accessibilityLiveRegion="polite" style={styles.notice}>
+            {t("app.reconnecting")}
+          </Text>
         </View>
       ) : state.banner === "offline" ? (
         // A refresh that failed with the turns already read keeps them and

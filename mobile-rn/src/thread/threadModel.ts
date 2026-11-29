@@ -44,7 +44,33 @@ import {
 
 export type ThreadStatus = "loading" | "ready" | "error";
 
-export type ThreadBanner = "offline" | null;
+/**
+ * The network sentence above the transcript: `offline` when the stream gave
+ * up, `resuming` while one resume's stream and catch-up are still in flight.
+ * It never outlives the resume that published it (KIN-MOBILE-001 §8 慢).
+ */
+export type ThreadBanner = "offline" | "resuming" | null;
+
+/** What one durable catch-up did; `resume()` settles its pending band on it. */
+type GapFillOutcome = "ok" | "unreachable" | "failed" | "stale";
+
+/**
+ * The banner a resume ends on, or `undefined` when it must leave the state
+ * alone. A success with nothing to merge publishes no update of its own, so
+ * the resume — not the catch-up — is what takes 「正在重连…」 down. A refusal
+ * that is not a lost network ends the pending line without claiming to be
+ * offline; an unreachable answer is the newer fact and wins even over a
+ * connection that came back meanwhile. A stale answer belongs to a flow that
+ * is no longer current (AGENTS.md §11).
+ */
+function bannerAfterResume(
+  outcome: GapFillOutcome,
+  current: ThreadBanner,
+): ThreadBanner | undefined {
+  if (outcome === "stale") return undefined;
+  if (outcome === "unreachable") return "offline";
+  return current === "resuming" ? null : undefined;
+}
 
 export type QueuedSend = {
   id: string;
@@ -308,7 +334,10 @@ export function createThread(options: ThreadOptions): Thread {
   // accepted it, so leaving the screen must settle it rather than leave it in
   // the shared memory for the next visit to post again.
   let inFlightId: string | null = null;
-  let recovering: Promise<void> | null = null;
+  let recovering: Promise<GapFillOutcome> | null = null;
+  // One resume at a time: a second press during the first flight must not open
+  // a second stream or a second catch-up (KIN-MOBILE-001 §8 慢).
+  let inFlightResume = false;
   const listeners = new Set<(state: ThreadState) => void>();
 
   const publish = (patch: Partial<ThreadState>): void => {
@@ -400,22 +429,29 @@ export function createThread(options: ThreadOptions): Thread {
   // The stream can skip a seq (a reconnect, a daemon that replays past the
   // cursor). The durable log is the repair: one REST catch-up at the contiguous
   // cursor, filtered to the epoch the stream is delivering.
-  const applyGapFill = async (afterSeq: number, myGeneration: number): Promise<void> => {
+  //
+  // The outcome is returned because `resume()` owns the pending banner: a
+  // successful catch-up with nothing to merge publishes no state of its own,
+  // so a caller that only awaited this would leave 「正在重连…」 up forever.
+  const applyGapFill = async (
+    afterSeq: number,
+    myGeneration: number,
+  ): Promise<GapFillOutcome> => {
     const result = await apiFetch<TaskEvent[]>(
       origin,
       taskEventsPath(taskId, afterSeq),
       request,
     );
-    if (myGeneration !== generation) return;
+    if (myGeneration !== generation) return "stale";
     if (!result.ok) {
       if (result.reason === "unreachable") publish({ banner: "offline" });
-      return;
+      return result.reason === "unreachable" ? "unreachable" : "failed";
     }
     const incoming = result.data.filter((event) => event.event_epoch === epoch);
-    if (incoming.length === 0) return;
+    if (incoming.length === 0) return "ok";
     const merged = mergeEventsBySeq(events, incoming);
     // Nothing new: do not repaint a transcript that is already correct.
-    if (merged.length === events.length) return;
+    if (merged.length === events.length) return "ok";
     events = merged;
     settlePending();
     // A recovered `result` is the round's durable end even when the live
@@ -438,9 +474,10 @@ export function createThread(options: ThreadOptions): Thread {
       ...(ended ? { running: false } : {}),
     });
     if (ended) void flushQueue();
+    return "ok";
   };
 
-  const recoverGap = (afterSeq: number): Promise<void> => {
+  const recoverGap = (afterSeq: number): Promise<GapFillOutcome> => {
     if (recovering) return recovering;
     const myGeneration = generation;
     const pending = applyGapFill(afterSeq, myGeneration).finally(() => {
@@ -489,7 +526,16 @@ export function createThread(options: ThreadOptions): Thread {
 
   const onStreamStatus = (status: StreamStatus): void => {
     if (status === "offline") publish({ banner: "offline" });
-    if (status === "connected" && state.banner === "offline") publish({ banner: null });
+    // A connection that came back clears either network sentence: the pending
+    // one while the catch-up is still reading, the offline one after a failed
+    // stream. A resume's own failure publishes after this, so the final word
+    // is the failure, not a stale success.
+    if (
+      status === "connected" &&
+      (state.banner === "offline" || state.banner === "resuming")
+    ) {
+      publish({ banner: null });
+    }
   };
 
   const startStream = (afterSeq = highestContiguousSeq(events)): void => {
@@ -540,7 +586,9 @@ export function createThread(options: ThreadOptions): Thread {
     flushing = true;
     try {
       while (state.sendQueue.length > 0) {
-        if (state.banner === "offline") return;
+        // Neither an offline node nor one still reconnecting takes a prompt;
+        // the items stay queued for the round that comes back.
+        if (state.banner !== null) return;
         const item = state.sendQueue[0];
         if (!item) return;
         const myGeneration = generation;
@@ -620,8 +668,14 @@ export function createThread(options: ThreadOptions): Thread {
       // blank/expired screen keeps its own full-screen retry (`canRetry` in
       // native/reconnect.ts), so neither is a resume.
       if (state.status !== "ready") return state;
+      // One flight at a time. The banner is the same fact made visible; the
+      // flag also covers the instant between the publish and the first await,
+      // so two taps in one frame cannot open two streams or two catch-ups
+      // (KIN-MOBILE-001 §8 慢).
+      if (inFlightResume || state.banner === "resuming") return state;
       // Healthy: a live stream is in the slot and nothing says offline. A
-      // foreground return must not open a second connection.
+      // foreground return must not open a second connection, and it must not
+      // paint a banner either — the refresh is silent.
       if (state.banner !== "offline" && stream) return state;
 
       // Resume from the last applied seq, not from zero: replaying would
@@ -629,20 +683,41 @@ export function createThread(options: ThreadOptions): Thread {
       // no-op if it already stopped itself) and the bounded catch-up repairs
       // what it missed while the screen was away.
       const resumeAfter = highestContiguousSeq(events);
+      inFlightResume = true;
+      // The press repaints at once: the offline sentence becomes the pending
+      // one before the round trip, and nothing else moves. No
+      // `status: "loading"` here, by design: `turns`, `sendQueue`, `task` and
+      // `running` stay as they are, so the page is never cleared.
+      publish({ banner: "resuming" });
       stream?.stop();
       stream = null;
       startStream(resumeAfter);
-      // No `status: "loading"` here, by design: the story asks for a silent
-      // refresh, and `turns`, `sendQueue`, `task` and `running` stay as they
-      // are. An unreachable catch-up only re-publishes the offline banner.
-      await applyGapFill(resumeAfter, generation);
+      // The catch-up's own result settles the sentence. A success with
+      // nothing to merge publishes no state of its own, so this method — not
+      // `applyGapFill` — is what takes the pending line down on every exit.
+      let outcome: GapFillOutcome = "failed";
+      try {
+        outcome = await applyGapFill(resumeAfter, generation);
+      } catch {
+        // The transport reports failures as results; a thrown one is still a
+        // failed resume, and the band must not stay pending on it.
+      } finally {
+        inFlightResume = false;
+      }
+      // Re-read after the await: the stream may have repainted the banner
+      // meanwhile, and the compiler's pre-await narrowing of `state` is stale.
+      const nextBanner = bannerAfterResume(outcome, state.banner);
+      if (nextBanner !== undefined) publish({ banner: nextBanner });
       return state;
     },
 
     async send(text) {
       const trimmed = text.trim();
       if (!trimmed) return { ok: false, reason: "empty" };
-      if (state.banner === "offline") return { ok: false, reason: "offline" };
+      // Neither an offline node nor one still reconnecting takes a prompt; a
+      // POST now would only fail. The composer is closed in both states, so
+      // this guard is the model's own copy of the same rule.
+      if (state.banner !== null) return { ok: false, reason: "offline" };
       // A queue that still holds items (a failed flush keeps them) must keep
       // its order: a direct post here would jump ahead of the queue.
       if (state.running || flushing || state.sendQueue.length > 0) {

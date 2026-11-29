@@ -16,7 +16,7 @@ import sys
 import time
 from pathlib import Path
 
-VERSION = 3
+VERSION = 4
 DOGFOOD_THROTTLE_SECS = 6 * 60 * 60
 DEFAULT_MAX_AGE = 45 * 60
 
@@ -235,6 +235,9 @@ def probe(repo, state, gh_repo, now=None):
         "repo_inputs": {
             "decisions": sha_file(repo / "rsi" / "DECISIONS.md"),
             "goal": sha_file(repo / "rsi" / "GOAL.md"),
+            "mobile_parity": sha_file(repo / "docs" / "plans" / "2026-11-29-mobile-parity-inventory.md")
+            if (repo / "docs" / "plans" / "2026-11-29-mobile-parity-inventory.md").exists()
+            else "missing",
         },
         "dogfood": {
             "latest_name": latest_name,
