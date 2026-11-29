@@ -877,6 +877,8 @@ lane_release_host() {
   # trap is armed, so guard for the early-exit path. Failures print "no verdict"
   # inside rsi_reap_cwd and never turn the lane red.
   if [ -n "${WT:-}" ]; then rsi_reap_cwd "$WT" || true; fi
+  # A bounded host sweep with no verdict must not fail an otherwise finished lane.
+  bash "${RSI_REAP_ORPHANS:-$RSI_DIR/runtime/reap-orphans.sh}" --apply >>"$STATE/reap-orphans.log" 2>&1 || true
   # Simulators a worker booted are launchd-owned, never our children either.
   # Shut down only the ones that were not booted when this lane launched — and
   # only when no other live lane could still be using them.
