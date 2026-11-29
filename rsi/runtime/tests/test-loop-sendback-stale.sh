@@ -372,7 +372,10 @@ test_open_unchanged() {
   [ "$(att)" = 1 ] || fail "open-unchanged: attempts is $(att), want 1"
   local want="$T/open_unchanged.want" det="$DET"
   cp "$(sf)" "$want"
-  new_case open_unchanged_baseline
+  # The control runs in the SAME control tree: a fresh case resolves a different $STATE, and the
+  # preflight block's body-file paths legitimately name it, so the bytes could never match. Clear
+  # the counter so both sendbacks carry `attempt: 1`.
+  rm -f "$(st)/merge/$SLUG.attempts"
   DET="$det"
   run_seam_no_state 242 aaaa1111
   [ -s "$(sf)" ] || fail "open-unchanged: the no-state control wrote no sendback"
