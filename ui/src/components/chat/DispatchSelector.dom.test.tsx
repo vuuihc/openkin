@@ -283,6 +283,14 @@ describe("the dispatch panel", () => {
     expect(panel.contains(field)).toBe(true);
   });
 
+  it("R-gap-sheet-layer-marker: the sheet layer marker is on the dialog panel", async () => {
+    // The sheet reads the marker's descendants as the modal's Tab ring, so the
+    // marker must be the layer holding the controls — the portaled dialog
+    // panel — not a wrapper inside it.
+    const panel = await openDispatchInSheet();
+    await waitFor(() => expect(document.querySelector("[data-sheet-layer]")).toBe(panel));
+  });
+
   it("spends Escape on the option sheet, then the dispatch panel, then the run settings", async () => {
     await openDispatchInSheet();
     const field = phoneTrigger(/^Default team/);
