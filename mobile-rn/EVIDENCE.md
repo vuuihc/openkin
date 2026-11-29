@@ -8,6 +8,91 @@
 配对 / 连接页（帧 01）的视觉仍未拍，它的验收归 #825（owner 持有），本文件不认领。
 下方 2026-11-26 与 `14918d30` 的表仍是历史，不证明当前画面或真机表现。**
 
+## 2026-11-29 主路径走查（R-rn-mainpath-continuity-proof)
+
+**结论：五步全部 PASS，主路径在 iPhone 17e 上没有断点。** 一次性节点 + 种子后，列表出现
+设备 → 项目 → 对话三层且 `[seed]` 行可见；`[seed] reading` 打开后标题、正文与底部 composer
+都在；follow-up 的用户气泡立刻出现，header 进入「运行中」并显示「思考中…」与「停止」；
+返回后同一行仍在、滚动位置与离开前一致；`Home` 送后台再前台是同一个进程（PID 62145 未变），
+正文、已读位置与 composer 都在，没有骨架，follow-up 回合只出现一次。本轮不改产品代码，
+未发现需要另立修复行的主路径缺陷。
+
+### 环境读数
+
+| 项 | 值 |
+|---|---|
+| 日期 | 2026-11-29（主机日期；模拟器时钟 07:42–07:52） |
+| 方式 | Expo Go + Metro 离线（8081）；一次性 `kin serve --port 57178`（`mktemp -d` 状态目录，绑 `127.0.0.1`）；`scripts/journeys_fake_agent` 在 `PATH` 首位并设 `KIN_CLAUDE_BIN`；`scripts/journeys_seed.py` 种子（`created 24, existing 0, skipped 2`：imported 与 routine-failed 两项跳过）；另经 `POST /api/tasks` 建 `[seed] reading`（201，`succeeded`，id `01M8KN5Y37P90BEV0B1EF7XTGP`）。未启动或读取 `:7777`、`~/.kin` |
+| 内存门槛 | 启动前 `vm_stat` 的 free + speculative + inactive = 4249 MiB，`vm.swapusage` free = 1351.56 MiB，`rsi/state/.land.lock` 不存在；满足本文件 4096 MB / 512 MB 的门槛 |
+| 设备 | iPhone 17e（390×844 逻辑，截图 1170×2532），iOS 27.2；一次只启动这一台 |
+| Expo Go | 58.0.7（`~/.expo/ios-simulator-app-cache/Expo-Go-58.0.7.tar.app`；`simctl listapps` 读回 `CFBundleShortVersionString = "58.0.7"`） |
+| 配对 | `POST /api/pairing/sessions` 铸一次性 secret；链接 `http://127.0.0.1:57178/pair?pairing=1&token=<secret>` 由 Maestro 一次 `inputText` + Enter 输入；secret 不入图、不入库。`pairing=1` 是必需的：少了它，一次性 secret 会被当成设备令牌（`mobile-rn/src/auth/pairingLink.ts:82`），屏幕报「链接已过期」 |
+| 截图与层级 | `rsi/state/shots/rn-mainpath-continuity-proof/`（本地，不入库；12 张 PNG + 9 份 `*.aria.txt`，共 21 个文件） |
+
+### 五步账
+
+| 步 | 用户动作 | 断言（`maestro hierarchy` 可见文本） | 截图 | 判定 |
+|---|---|---|---|---|
+| 1 列表 | 配对后停在列表 | `此设备` + `11`；`▾ [seed] Project Alpha`、`[seed] Project Beta`、`[seed] Project Gamma`；`row:… :: [seed] reading · claude-code · 已完成` 等 `[seed]` 行 | `01-list.png`、`01b-list-scrolled.png` | PASS |
+| 2 打开 | 点 `[seed] reading` | `conversation:title :: [seed] reading`；正文 `Tablet reading fixture: a long answer for the 820x1180 reading pane.`；底部 `conversation:composer :: 跟 Kin 说…` 与 `conversation:send :: 发送`（控件见 `mobile-rn/src/screens/ConversationView.tsx:1163`、`:746`、`:762`） | `02-open.png` | PASS |
+| 3 继续问 | composer 输入并发送 `mainpath follow-up 2026-11-29 [seed] slow` | 用户气泡 `mainpath follow-up 2026-11-29 [seed] slow` 立刻出现；header `运行中`；正文区 `思考中…`；发送键变为 `停止` | `03-sent-running.png`；回合结束后 `03b-sent-answered.png` | PASS |
+| 4 返回 | 按 `返回`（`conversation:back`，`ConversationView.tsx:1150`） | `row:01M8KN5Y37P90BEV0B1EF7XTGP :: [seed] reading · claude-code · 已完成` 仍在；滚动条 `100%`；reading 行 bounds 离开前 `[0,196][390,252]`、返回后 `[0,196][390,252]`（同一列表滚到顶部时为 `[0,249][390,305]` / `0%`） | `04-back-list.png` | PASS |
+| 5 恢复 | Maestro `pressKey: Home` → `xcrun simctl launch <udid> host.exp.Exponent` | 前台前后 `launchctl list` 的 PID 都是 `62145`；`conversation:title`、`conversation:md:p:0`、`conversation:md:p:1`、`conversation:md:table:4` 的 bounds 与后台前逐项相同；无 `conversation-skeleton`；`conversation:turn:1/2/3` 且 follow-up 只出现一次；composer 仍为空 | `05a-before-background.png`、`05b-backgrounded-home.png`、`05c-foreground-immediate.png`、`05d-foreground-settled.png`、`05e-foreground-bottom.png`、`05f-foreground-followup.png` | PASS |
+
+**第 3 步的句子为什么带 `[seed] slow`：** fake agent 的默认分支回复在一秒内结束，第一版走查
+（裸句子）只来得及看到已完成的回合；`[seed] slow` 是 fake agent 的保持分支
+（`scripts/journeys_fake_agent/claude:210`，保持 `RSI_FAKE_SLOW_SECS`，本机默认 3 秒），追加它
+才稳定拍到「运行中」。用户可见的句子仍是 `mainpath follow-up 2026-11-29`，`[seed] slow` 是给
+夹具的标记。
+
+**第 4 步的读法：** 先把 Beta / Gamma 展开让列表超过一屏（2 页），再滚到 `100%`，记录 reading
+行 bounds；打开、返回后再读一次。返回后 bounds 与滚动条百分比都与离开前相同，说明列表没有
+回到顶部（顶部是 `0%`，reading 行在 `[0,249][390,305]`）。
+
+**第 5 步的读法：** `pressKey: Home` 把 Expo Go 送后台（`05b` 是主屏），`xcrun simctl launch`
+把它调回前台；`launchctl list` 前后都是 `62145 UIKitApplication:host.exp.Exponent`，所以这是
+挂起/恢复而不是冷启动。前台后立刻截图（`05c`）没有骨架，层级里的正文节点与 `05a` 同 bounds；
+再滚动到 follow-up 回合（`05f`），`turn:1`、`turn:2`、`turn:3` 各一次，用户那条
+`mainpath follow-up 2026-11-29 [seed] slow` 只出现一次。步骤 3 的草稿已随发送清空，前台后
+composer 仍是空占位，没有「草稿还在」的情况要记。
+
+### 证据原文
+
+```
+# 01-list.aria.txt
+此设备
+11
+▾ [seed] Project Alpha
+row:01M8KN5Y37P90BEV0B1EF7XTGP :: [seed] reading · claude-code · 已完成
+
+# 02-open.aria.txt
+conversation:title :: [seed] reading
+conversation:md:p:0 :: Tablet reading fixture: a long answer for the 820x1180 reading pane.
+conversation:composer :: 跟 Kin 说… 跟 Kin 说…
+conversation:send :: 发送
+
+# 03-sent-running.png（运行态；Maestro 断言 `.*运行中.*` COMPLETED）
+mainpath follow-up 2026-11-29 [seed] slow
+运行中
+思考中…
+停止
+
+# 04-back-list.aria.txt
+Vertical scroll bar, 2 pages · 100%
+row:01M8KN5Y37P90BEV0B1EF7XTGP :: [seed] reading · claude-code · 已完成 · bounds [0,196][390,252]
+
+# 05c-foreground.aria.txt（与 05a 逐项同 bounds）
+conversation:title :: [seed] reading
+conversation:md:p:0 :: Tablet reading fixture: a long answer for the 820x1180 reading pane. · bounds [27,-6][374,32]
+conversation:md:table:4 · bounds [27,427][374,678]
+
+# 05f-foreground-followup.aria.txt
+conversation:turn:1
+conversation:turn:2
+mainpath follow-up 2026-11-29 [seed] slow
+conversation:turn:3
+```
+
 ## 这次运行
 
 | 项 | 值 |
@@ -182,6 +267,13 @@ Web 控制台，不在 RN 客户端此行范围。820 配对沿用模拟器里�
 
 ## 缺陷
 
+### 2026-11-29 主路径走查：无新增缺陷
+
+五步都 PASS，不需要另立修复行。走查中看到的两件事按既有记录处理，不是产品缺陷：
+Expo Go 的悬浮 dev 按钮会压住 composer 右下角，先把它拖到屏幕中部再发送（§运行经验）；
+种子的审批卡在 fake agent 的保持超时后由「待审批」变成「失败」，这是夹具行为（见
+2026-11-28 补齐轮的经验），不在主路径上。
+
 ### 已修
 
 #### D1 对话把 GFM 表格当普通文本渲染
@@ -345,3 +437,16 @@ Web 控制台，不在 RN 客户端此行范围。820 配对沿用模拟器里�
   配对输入框会保留上一次文本，重试前先 `simctl terminate` 再打开，或
   `xcrun simctl keychain <udid> reset` 清掉旧会话；本轮的干净配对是重置 Keychain
   后一次输入设备令牌链接完成的。
+- 2026-11-29 主路径走查的新经验：**fake agent 的默认分支立即回复**，要拍「运行中」就在句子
+  里带 `[seed] slow`（`scripts/journeys_fake_agent/claude:210`），并让 Maestro 先断言
+  `.*运行中.*`、紧接着 `xcrun simctl io booted screenshot`；`maestro hierarchy` 比截图慢，
+  运行态以截图 + Maestro 断言为准，层级留给回合结束后的结构证据。
+- Expo Go 的悬浮 dev 按钮会盖住 composer 的发送区；先 `swipe` 从 `91%,87%` 拖到屏幕中部，
+  再点输入框与 `发送`。
+- 后台 → 前台用 `pressKey: Home` + `xcrun simctl launch <udid> host.exp.Exponent`：
+  `launchctl list` 里的 PID 不变就是挂起/恢复，不是冷启动。`simctl terminate` 才是冷启动，
+  不要混用来证明第 5 步。
+- 列表位置要可测：先展开折叠的项目让列表超过一屏，记录 `Vertical scroll bar` 百分比与目标
+  行的 bounds，再打开、返回对比；只证明「行还在」不足以证明列表没有回到顶部。
+- 配对链接必须带 `pairing=1`；少了它，一次性 secret 会被当成设备令牌
+  （`mobile-rn/src/auth/pairingLink.ts:82`），屏幕报「链接已过期」。
