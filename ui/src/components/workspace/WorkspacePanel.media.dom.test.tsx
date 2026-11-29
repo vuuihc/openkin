@@ -334,46 +334,48 @@ describe("opening a media file", () => {
     expect(hasToken(download, "min-w-11!")).toBe(true);
   });
 
-  browserIt("KIN-RESULT-004: built CSS gives the 820 coarse media controls a measured 44 by 44 box", async () => {
-    // The class-token case above cannot tell a working utility from one the
-    // stylesheet stopped emitting. This one renders the real panel's markup in
-    // Chrome at the tablet's finger viewport, with the shipped stylesheet, and
-    // reads the box the reader actually taps.
-    if (!chromium) return;
-    stubContainerWidth(756);
-    stubPointer(true);
-    const { container } = openMedia("clip.mp4");
-    await findVideo(container);
+  browserIt(
+    "KIN-RESULT-004: built CSS gives the 820 coarse media controls a measured 44 by 44 box",
+    async () => {
+      // The class-token case above cannot tell a working utility from one the
+      // stylesheet stopped emitting. This one renders the real panel's markup in
+      // Chrome at the tablet's finger viewport, with the shipped stylesheet, and
+      // reads the box the reader actually taps.
+      if (!chromium) return;
+      stubContainerWidth(756);
+      stubPointer(true);
+      const { container } = openMedia("clip.mp4");
+      await findVideo(container);
 
-    const candidates = new Set<string>();
-    for (const el of container.querySelectorAll<HTMLElement>("*")) {
-      for (const token of (el.getAttribute("class") ?? "").split(/\s+/)) {
-        if (token) candidates.add(token);
+      const candidates = new Set<string>();
+      for (const el of container.querySelectorAll<HTMLElement>("*")) {
+        for (const token of (el.getAttribute("class") ?? "").split(/\s+/)) {
+          if (token) candidates.add(token);
+        }
       }
-    }
-    const css = await builtStylesheet([...candidates]);
+      const css = await builtStylesheet([...candidates]);
 
-    const browser = await chromium.launch({ channel: "chrome", headless: true });
-    try {
-      const page = await browser.newPage({
-        viewport: { width: 820, height: 1180 },
-        hasTouch: true,
-      });
-      await page.setContent(
-        `<!doctype html><html><head><style>${css}</style></head><body>${container.innerHTML}</body></html>`,
-        { waitUntil: "domcontentloaded" },
-      );
-      // The player is what proves the measured tree is the media pane.
-      expect(await page.locator("video").count()).toBe(1);
-      const download = page
-        .getByRole("button", { name: t("workspace.viewer.download") })
-        .first();
-      const box = await download.boundingBox();
-      expect(box).not.toBeNull();
-      expect(box!.width).toBeGreaterThanOrEqual(44);
-      expect(box!.height).toBeGreaterThanOrEqual(44);
-    } finally {
-      await browser.close();
-    }
-  }, 120_000);
+      const browser = await chromium.launch({ channel: "chrome", headless: true });
+      try {
+        const page = await browser.newPage({
+          viewport: { width: 820, height: 1180 },
+          hasTouch: true,
+        });
+        await page.setContent(
+          `<!doctype html><html><head><style>${css}</style></head><body>${container.innerHTML}</body></html>`,
+          { waitUntil: "domcontentloaded" },
+        );
+        // The player is what proves the measured tree is the media pane.
+        expect(await page.locator("video").count()).toBe(1);
+        const download = page.getByRole("button", { name: t("workspace.viewer.download") }).first();
+        const box = await download.boundingBox();
+        expect(box).not.toBeNull();
+        expect(box!.width).toBeGreaterThanOrEqual(44);
+        expect(box!.height).toBeGreaterThanOrEqual(44);
+      } finally {
+        await browser.close();
+      }
+    },
+    120_000,
+  );
 });
