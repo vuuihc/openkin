@@ -36,6 +36,7 @@ import {
 import {
   shouldShowGenericThinking,
   type ChatItem,
+  type NoteStep,
   type ToolStep,
   type Turn,
 } from "../../../ui/src/components/chat/transcriptProjection";
@@ -358,7 +359,7 @@ function toolRowKey(
   return stepKey;
 }
 
-/** One row per step: a note says its text, a tool is a control. */
+/** Notes stay inline; consecutive tools share one disclosure in the reading flow. */
 function ProgressRows({
   item,
   turnIndex,
@@ -371,32 +372,86 @@ function ProgressRows({
   turnIndex: number;
   itemIndex: number;
   expandedSteps: Record<string, boolean>;
-  onToggleStep: (key: string) => void;
+  onToggleStep: (key: string, next?: boolean) => void;
   t: ConversationViewProps["t"];
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const rows: (NoteStep | ToolStep[])[] = [];
+  for (const step of item.steps) {
+    const previous = rows[rows.length - 1];
+    if (step.kind === "note") rows.push(step);
+    else if (Array.isArray(previous)) previous.push(step);
+    else rows.push([step]);
+  }
+  const tool = (step: ToolStep, groupKey?: string) => (
+    <ToolRow
+      expanded={
+        expandedSteps[toolRowKey(turnIndex, itemIndex, step.key)] === true
+      }
+      key={step.key}
+      onToggle={() => {
+        if (groupKey) onToggleStep(groupKey, true);
+        onToggleStep(toolRowKey(turnIndex, itemIndex, step.key));
+      }}
+      step={step}
+      t={t}
+    />
+  );
   return (
     <View style={styles.progress}>
-      {item.steps.map((step) =>
-        step.kind === "note" ? (
-          <Text key={step.key} numberOfLines={2} style={styles.note}>
-            {step.text}
-          </Text>
-        ) : (
-          <ToolRow
-            expanded={
-              expandedSteps[toolRowKey(turnIndex, itemIndex, step.key)] === true
-            }
-            key={step.key}
-            onToggle={() =>
-              onToggleStep(toolRowKey(turnIndex, itemIndex, step.key))
-            }
-            step={step}
-            t={t}
-          />
-        ),
-      )}
+      {rows.map((row) => {
+        if (!Array.isArray(row)) {
+          return (
+            <Text key={row.key} numberOfLines={2} style={styles.note}>
+              {row.text}
+            </Text>
+          );
+        }
+        if (row.length === 1) return tool(row[0]!);
+        // The first call anchors the disclosure even when a note splits the
+        // item or a new call extends this run. Keep it separate from detail keys.
+        const key = `tools:${toolRowKey(turnIndex, itemIndex, row[0]!.key)}`;
+        const expanded =
+          expandedSteps[key] ??
+          row.some(
+            (step) =>
+              expandedSteps[toolRowKey(turnIndex, itemIndex, step.key)] ===
+              true,
+          );
+        const running = row.filter((step) => step.status === "running").length;
+        const failed = row.filter((step) => step.status === "error").length;
+        const status =
+          [
+            running > 0
+              ? t("chat.progress.runningCalls", { count: running })
+              : null,
+            failed > 0
+              ? t("chat.progress.failedCalls", { count: failed })
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" · ") || t("chat.progress.allCompleted");
+        const label = `${t("chat.progress.toolCalls", { count: row.length })} · ${status}`;
+        return (
+          <View key={key} style={styles.toolGroup}>
+            <Pressable
+              accessibilityLabel={label}
+              accessibilityRole="button"
+              accessibilityState={{ expanded }}
+              onPress={() => onToggleStep(key, !expanded)}
+              style={styles.toolSummary}
+              testID={`conversation:${key}`}
+            >
+              <Text style={styles.toolSummaryLabel}>{label}</Text>
+              <Text style={styles.toolToggle}>
+                {t(expanded ? "chat.progress.hide" : "chat.progress.details")}
+              </Text>
+            </Pressable>
+            {expanded ? row.map((step) => tool(step, key)) : null}
+          </View>
+        );
+      })}
     </View>
   );
 }
@@ -428,7 +483,7 @@ function TurnBlock({
   /** The thread-level facts the spine's decision table reads. */
   spine: SpineContext;
   expandedSteps: Record<string, boolean>;
-  onToggleStep: (key: string) => void;
+  onToggleStep: (key: string, next?: boolean) => void;
   t: ConversationViewProps["t"];
 }) {
   const { colors } = useTheme();
@@ -803,9 +858,9 @@ export default function ConversationView({
   // on the close transition only: a mount with the sheet closed and a repaint
   // while it stays closed move nothing (`Approvals.tsx:70-79`, AGENTS.md §11).
   const usageWasOpen = useRef(false);
-  // The reading surface's own transient UI: which tool rows are open. Keyed by
-  // the step's key (see `toolRowKey`), so a streamed append cannot collapse a
-  // row the person opened; a different conversation starts closed.
+  // The reading surface's transient disclosures: tool details use their step
+  // key, groups prefix their first step's key. Streaming cannot collapse an
+  // open disclosure; a different conversation starts closed.
   const [expandedSteps, setExpandedSteps] = useState<Record<string, boolean>>(
     {},
   );
@@ -883,8 +938,11 @@ export default function ConversationView({
     usageWasOpen.current = usageOpen;
   }, [usageOpen]);
 
-  const toggleStep = (key: string): void => {
-    setExpandedSteps((current) => ({ ...current, [key]: current[key] !== true }));
+  const toggleStep = (key: string, next?: boolean): void => {
+    setExpandedSteps((current) => ({
+      ...current,
+      [key]: next ?? current[key] !== true,
+    }));
   };
 
   const handleScroll = (
@@ -1515,6 +1573,21 @@ const makeStyles = (
   toolDetail: {
     gap: 6,
     paddingTop: 6,
+  },
+  toolGroup: {
+    gap: 4,
+  },
+  toolSummary: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 8,
+    minHeight: BACK_SIZE,
+    paddingVertical: 8,
+  },
+  toolSummaryLabel: {
+    color: colors.secondary,
+    flexShrink: 1,
+    fontSize: 13,
   },
   toolHead: {
     alignItems: "center",
