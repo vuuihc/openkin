@@ -193,7 +193,7 @@ pass "reset-freeze-negative-fixture-is-refused"
 # 2026-11-29: Ethan corrected the CEO for reporting no dispatchable work while the RN phone
 # main path was visibly below the old web/T3 bar. Formal slice completion and existing test
 # files must not be accepted as evidence that no work exists.
-PARITY_MARKERS=('## 2e. Mobile parity inventory outranks a formally empty queue' 'docs/plans/2026-11-29-mobile-parity-inventory.md' 'at most three parity rows' 'CEO does not self-certify' 'never evidence enough')
+PARITY_MARKERS=('## 2e. Mobile parity inventory outranks a formally empty queue' 'docs/plans/2026-11-29-mobile-parity-inventory.md' 'turn the highest-priority uncovered row into one `R-*` queue row and dispatch it before §3b dogfood or mechanism cleanup' 'at most three parity rows' 'CEO does not self-certify' 'only after naming how each red inventory row is covered' 'never evidence enough')
 if ! missing "$FILL" "fill-prompt-carries-mobile-parity-inventory" "${PARITY_MARKERS[@]}"; then
   fail "fill-prompt-carries-mobile-parity-inventory"
 fi
@@ -205,5 +205,39 @@ if missing "$T/fill-no-2e.md" "mobile-parity-negative-fixture-is-refused" "${PAR
   fail "mobile-parity-negative-fixture-is-refused: the copy without §2e still passed"
 fi
 pass "mobile-parity-negative-fixture-is-refused"
+
+python3 - "$FILL" "$T/fill-no-parity-dispatch.md" <<'PYFIX'
+import sys
+from pathlib import Path
+src, dst = map(Path, sys.argv[1:])
+text = src.read_text()
+text = text.replace(
+    'turn the highest-priority uncovered row into one `R-*` queue row and dispatch it before §3b dogfood or mechanism cleanup',
+    'note the highest-priority uncovered row for later',
+    1,
+)
+dst.write_text(text)
+PYFIX
+if missing "$T/fill-no-parity-dispatch.md" "parity-dispatch-negative-fixture-is-refused" "${PARITY_MARKERS[@]}"; then
+  fail "parity-dispatch-negative-fixture-is-refused: the copy without the dispatch instruction still passed"
+fi
+pass "parity-dispatch-negative-fixture-is-refused"
+
+python3 - "$FILL" "$T/fill-no-parity-coverage.md" <<'PYFIX'
+import sys
+from pathlib import Path
+src, dst = map(Path, sys.argv[1:])
+text = src.read_text()
+text = text.replace(
+    'only after naming how each red inventory row is covered, or proving the inventory has no red rows',
+    'when the queue looks empty',
+    1,
+)
+dst.write_text(text)
+PYFIX
+if missing "$T/fill-no-parity-coverage.md" "parity-coverage-negative-fixture-is-refused" "${PARITY_MARKERS[@]}"; then
+  fail "parity-coverage-negative-fixture-is-refused: the copy without the row-coverage condition still passed"
+fi
+pass "parity-coverage-negative-fixture-is-refused"
 
 echo "test-fill-claim-check: ALL-PASS"
