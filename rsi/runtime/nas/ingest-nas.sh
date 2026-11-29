@@ -362,7 +362,7 @@ hold_claim() { # SLUG ITEM J WHY [PRN] [VERDICT] [PUSH_NOTE]
   echo "held $SLUG for claim check: $WHY"
 }
 
-# The merge lane's 1000-line cap at the NAS gate (R-producer-checks). Same shape as hold_claim:
+# The merge lane's 1800-line cap at the NAS gate (R-producer-checks). Same shape as hold_claim:
 # an oversize result is held before publishing rather than pushed into a guaranteed hold-size
 # sendback, and the branch is pushed only so the work survives for the local rework. The waiver
 # is the same file merge.sh honours, so a CEO-waived slice is never stopped twice.
@@ -370,8 +370,8 @@ hold_oversize() { # SLUG ITEM J SIZE [PRN] [PUSH_NOTE]
   local SLUG="$1" ITEM="$2" J="$3" SIZE="$4" PRN="${5:-}" PUSH_NOTE="${6:-}"
   mkdir -p "$STATE/nas/hold"
   {
-    echo "# $ITEM $SLUG held: oversize ($SIZE changed lines >1000)"
-    echo "merge.sh holds any PR over 1000 changed lines without a CEO waiver"
+    echo "# $ITEM $SLUG held: oversize ($SIZE changed lines, cap $RSI_SIZE_CAP)"
+    echo "merge.sh holds any PR over $RSI_SIZE_CAP changed lines without a CEO waiver"
     echo "($STATE/merge/$SLUG.size-ok), so this result was not published."
     if [ -z "$PRN" ] && [ -z "$PUSH_NOTE" ]; then
       echo "The branch was pushed so the result survives for the local rework."
@@ -386,8 +386,8 @@ hold_oversize() { # SLUG ITEM J SIZE [PRN] [PUSH_NOTE]
       echo "  gh pr create --repo $GH_REPO --base main --head rsi/$SLUG --title '<title>' --body-file $J/pr-body.md"
     fi
   } > "$STATE/nas/hold/$SLUG.md"
-  echo "- $(date '+%F %H:%M') nas job $ITEM $SLUG held: oversize ($SIZE>1000); see rsi/state/nas/hold/$SLUG.md" >> "$STATE/needs-ceo.md"
-  echo "held $SLUG: oversize ($SIZE>1000)"
+  echo "- $(date '+%F %H:%M') nas job $ITEM $SLUG held: oversize ($SIZE, cap $RSI_SIZE_CAP); see rsi/state/nas/hold/$SLUG.md" >> "$STATE/needs-ceo.md"
+  echo "held $SLUG: oversize ($SIZE, cap $RSI_SIZE_CAP)"
 }
 
 # The prose claim rule, before the self-check and before any publish (R-nas-claim-gate). The live
@@ -637,12 +637,12 @@ while IFS=, read -r SLUG ST <&3; do
     continue
   fi
 
-  # The merge lane's 1000-line cap, held before the heavy self-check: an oversize NAS result is
+  # The merge lane's 1800-line cap, held before the heavy self-check: an oversize NAS result is
   # sent back by merge.sh as hold-size anyway, so publishing it buys a sendback round and nothing
   # else. The waiver is the same file merge.sh honours; the branch is pushed so the work survives.
   NAS_SIZE="$(GIT="$GIT" bash "$RSI_DIR/runtime/diff-size.sh" "$WT" 2>/dev/null || echo 0)"
   case "$NAS_SIZE" in ''|*[!0-9]*) NAS_SIZE=0;; esac
-  if [ "$NAS_SIZE" -gt 1000 ] && [ ! -f "$STATE/merge/$SLUG.size-ok" ]; then
+  if [ "$NAS_SIZE" -gt "$RSI_SIZE_CAP" ] && [ ! -f "$STATE/merge/$SLUG.size-ok" ]; then
     PUSH_NOTE=""
     if [ -z "$PRN" ]; then
       with_timeout "$XFER_T" "$GIT" -C "$CTRL" push -q origin "$REF:refs/heads/$BR" 2>"$STATE/nas/push.err" \

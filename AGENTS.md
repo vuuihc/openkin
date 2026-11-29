@@ -446,8 +446,11 @@ lines, tests, open decisions), not by hours.
   explicit exit condition; a watcher that matches its own command line and
   never exits is a defect. Waits longer than a few minutes belong in a
   schedule/cron wake-up, not a live poll.
-- **Small diffs review cheaper.** If a round's diff exceeds ~800 lines, split
-  the cluster; review findings compound when they land on a 4000-line branch.
+- **Capability-sized diffs review better than fragments.** Batch adjacent
+  same-surface fixes into one reviewable PR; use ~1200 lines as the normal
+  upper target and split only independent capabilities or technical
+  dependencies. Review findings still compound when they land on a
+  4000-line branch.
 
 ## Documentation and safety
 

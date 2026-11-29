@@ -15,7 +15,7 @@ calls are the CEO's; report after, not before. This file is the contract. It may
 ## Merge gate (ALL required)
 1. `rsi/runtime/gate.sh <worktree>` prints `GATE_RESULT=PASS` (check.sh, typecheck, lint, tests, build, ratchet).
 2. Reviewer (a model different from the worker) reports **no blocker/major** on the final diff.
-3. Diff ≤ ~800 changed lines (excluding `web/dist/index.html`, lockfiles); otherwise split.
+3. Diff target ≲1200 changed lines, hard cap 1800 (excluding `web/dist/index.html`, lockfiles); over the cap needs a split or an explicit CEO size waiver. Adjacent fixes on the same user surface should be batched into one capability-sized PR rather than split merely to stay small.
 4. `web/dist/index.html` committed if the console changed; **never** `web/dist/assets/`.
 5. UI change: 390/820/1100 screenshots saved under the PR body or `rsi/state/shots/<slug>/`.
    The 820 shot must show the surface's real reading state — for a conversation surface, a long

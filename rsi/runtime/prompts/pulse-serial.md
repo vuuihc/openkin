@@ -11,7 +11,7 @@ rsi/MANDATE.md (red lines and merge gate are binding), rsi/GOAL.md, rsi/roles/di
 Run `/usr/bin/git -C {{CTRL}} fetch origin main` and `/opt/homebrew/bin/gh pr list --repo {{GH_REPO}} --state open --json number,title,headRefName,labels,url`.
 
 ## 1. Choose exactly ONE item
-Priority: (a) an open `rsi/*` PR that only needs a fix or a merge; (b) top ready item in {{STATE}}/STATUS.md queue; (c) highest gap-log Open entry (高 first); (d) if nothing ready or every 4th pulse: a dogfood pass (role dogfooder, rsi/roles/dogfooder.md). Skip items already covered by an open PR. If an item is bigger than ~800 changed lines, split it by technical dependency and take the first slice only; update the queue.
+Priority: (a) an open `rsi/*` PR that only needs a fix or a merge; (b) top ready item in {{STATE}}/STATUS.md queue; (c) highest gap-log Open entry (高 first); (d) if nothing ready or every 4th pulse: a dogfood pass (role dogfooder, rsi/roles/dogfooder.md). Skip items already covered by an open PR. If an item is bigger than the 1800-line hard cap, split it by technical dependency and take the first capability-sized slice; update the queue. Do not split adjacent same-surface fixes merely to keep a PR small.
 Write your pick and reason as the first line of your final message.
 
 ## 2. Prepare
