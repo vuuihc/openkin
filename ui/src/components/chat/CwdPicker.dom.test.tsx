@@ -48,8 +48,7 @@ vi.mock("../../lib/desktop", () => ({
  * and still a finger). */
 function viewport(wide: boolean, coarse = false) {
   vi.stubGlobal("matchMedia", (query: string) => ({
-    matches:
-      query === "(min-width: 768px)" ? wide : query === "(pointer: coarse)" ? coarse : false,
+    matches: query === "(min-width: 768px)" ? wide : query === "(pointer: coarse)" ? coarse : false,
     media: query,
     onchange: null,
     addEventListener: vi.fn(),
