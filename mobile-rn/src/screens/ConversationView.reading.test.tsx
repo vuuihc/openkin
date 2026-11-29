@@ -251,10 +251,15 @@ describe("KIN-MOBILE-001 R4 reading a long conversation", () => {
 
   it("KIN-MOBILE-001 R4: expanding a tool step survives a later streamed item", async () => {
     const tool = toolStep();
+    const second = toolStep({ key: "call-2", output: "second result" });
     // The card starts as the turn's first item...
-    const before = [userTurn("run the tests"), agentTurn([toolCard("call-1", [tool])])];
+    const before = [
+      userTurn("run the tests"),
+      agentTurn([toolCard("call-1", [tool, second])]),
+    ];
     const view = await renderView(before);
 
+    await fireEvent.press(view.getByTestId("conversation:tools:call-1"));
     await fireEvent.press(view.getByTestId("conversation:tool:call-1"));
     expect(view.getByText("all green")).toBeTruthy();
 
@@ -263,12 +268,18 @@ describe("KIN-MOBILE-001 R4 reading a long conversation", () => {
     // position, and must still be open.
     const after = [
       userTurn("run the tests"),
-      agentTurn([noteCard("note-1", "checking the suite"), toolCard("call-1", [tool])]),
+      agentTurn([
+        noteCard("note-1", "checking the suite"),
+        toolCard("reprojected", [tool, second, toolStep({ key: "call-3" })]),
+      ]),
     ];
     await view.rerender(element(after));
 
     expect(view.getByText("checking the suite")).toBeTruthy();
     expect(view.getByText("all green")).toBeTruthy();
+    expect(
+      view.getByTestId("conversation:tools:call-1").props.accessibilityState,
+    ).toEqual({ expanded: true });
     expect(
       view.getByTestId("conversation:tool:call-1").props.accessibilityState,
     ).toEqual({ expanded: true });
