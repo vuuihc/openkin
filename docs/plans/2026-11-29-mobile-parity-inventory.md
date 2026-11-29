@@ -21,7 +21,7 @@
 | 优先级 | Row | 现状症状 | 验收方向 | 状态 |
 |---|---|---|---|---|
 | P0 | `R-rn-tool-noise-collapse` | 一轮中的连续 Bash/工具完成卡片把回答挤出屏幕；每张卡只有「完成/详情」 | 连续已完成工具默认折叠成一个紧凑摘要；展开后才看单个工具；running/error 在折叠态仍可见 | dispatched 2026-11-29; open PR/claim coverage is re-read live, never copied from this cell |
-| P0 | `R-rn-list-scan-parity` | 相同标题的对话行难以区分；每行只有 agent/status，缺少帮助选择的上下文 | 相同标题也能用相对时间、项目归属、待批/失败/运行状态或摘要区分；390/820 截图证明密度与层级 | queued |
+| P0 | `R-rn-list-scan-parity` | 相同标题的对话行难以区分；每行只有 agent/status，缺少帮助选择的上下文 | 相同标题也能用相对时间、项目归属、待批/失败/运行状态或摘要区分；390/820 截图证明密度与层级 | evidence: rsi/state/shots/rn-list-capture-evidence/{390,820}-list-{light,dark}.png @ df11d2b8；读数见 mobile-rn/EVIDENCE.md「2026-11-30 列表扫描证据」 |
 | P1 | `R-rn-mainpath-continuity-proof` | 返回、后台恢复、重进对话的连续性已有测试，但缺一张按主路径串起来的真实证据账 | 用 simulator/可行设备走「列表→对话→继续问→返回→恢复」并报告哪一步断；若断裂则拆出修复 row | queued |
 
 ## 使用规则
