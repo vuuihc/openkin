@@ -822,7 +822,7 @@
     },
     {
       "id": "KIN-RESULT-004",
-      "state": "approved",
+      "state": "covered",
       "priority": "P0",
       "journeys": [
         "J4"
