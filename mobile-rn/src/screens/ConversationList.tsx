@@ -535,6 +535,9 @@ export default function ConversationList({
       }}
       onScroll={(event) => onScrollOffset?.(event.nativeEvent.contentOffset.y)}
       scrollEventThrottle={16}
+      // `'handled'`, not `'always'`: a tap a row handles opens it with the
+      // keyboard still up, while a tap on empty space still dismisses.
+      keyboardShouldPersistTaps="handled"
       testID="list-scroller"
       keyExtractor={(item) =>
         item.kind === "project"
