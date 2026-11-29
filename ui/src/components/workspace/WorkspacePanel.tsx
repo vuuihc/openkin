@@ -57,6 +57,7 @@ import {
   type ReanchoredComment,
 } from "./diffCommentAnchor";
 import FileTree from "./FileTree";
+import MediaPreview from "./MediaPreview";
 
 import {
   effectiveCurrentWorkspaceID,
@@ -663,11 +664,12 @@ export default function WorkspacePanel({
       setLoading(true);
       setError(null);
       const kind = previewKind(readPath);
-      if (kind === "image" || kind === "binary") {
+      if (kind === "image" || kind === "binary" || kind === "media") {
         // These are not read as text: an image is not UTF-8 and the daemon
-        // refuses it, and a binary has nothing to show in an editor. Their
-        // bytes are fetched by the viewer itself, which is also what keeps a
-        // large file out of memory until it is drawn — or saved.
+        // refuses it, a binary has nothing to show in an editor, and a
+        // recording is played from its bytes. The viewer fetches them itself,
+        // which is also what keeps a large file out of memory until it is
+        // drawn — or saved.
         setFile(null);
         setLoading(false);
         setPreviewNonce((nonce) => nonce + 1);
@@ -929,7 +931,8 @@ export default function WorkspacePanel({
   // The path is workspace-relative, the same form `loadFile` reads with.
   const preview = selectedPath ? previewKind(selectedPath) : "text";
   const fileBytes = useMemo(() => {
-    if (!selectedPath || (preview !== "image" && preview !== "binary")) return null;
+    if (!selectedPath || (preview !== "image" && preview !== "binary" && preview !== "media"))
+      return null;
     const rel = toWorkspaceRelativePath(cwd, selectedPath);
     if (!rel) return null;
     return {
@@ -1481,6 +1484,17 @@ export default function WorkspacePanel({
                 name={selectedPath}
                 previewURL={fileBytes.preview}
                 downloadURL={fileBytes.download}
+              />
+            ) : selectedPath && preview === "media" && fileBytes ? (
+              <MediaPreview
+                key={`${selectedPath}:${previewNonce}`}
+                name={selectedPath}
+                previewURL={fileBytes.preview}
+                downloadURL={fileBytes.download}
+                openIn={binaryOpenIn ?? undefined}
+                // A path this panel cannot ask for has no honest retry; the
+                // refusal happened before any request.
+                canRetry={Boolean(toWorkspaceRelativePath(cwd, selectedPath))}
               />
             ) : selectedPath && preview === "binary" && fileBytes ? (
               <DownloadPreview
