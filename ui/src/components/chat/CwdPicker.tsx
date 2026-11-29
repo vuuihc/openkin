@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { recentCwds } from "../../api/client";
+import { useCoarsePointer } from "../../hooks/useMediaQuery";
 import { useT } from "../../i18n/react";
 import { cwdPickerMode } from "../../lib/devices";
 import { isKinDesktop, pickDirectory } from "../../lib/desktop";
@@ -304,6 +305,9 @@ function processPlaceholder(): string {
  */
 function PathHoverTag({ cwd, compact }: { cwd: string; compact?: boolean }) {
   const tr = useT();
+  // The floor follows the pointer, not the width: an iPad at 820 is a desktop
+  // layout with a finger, and `sm:min-h-0` would cancel its 44px target.
+  const coarse = useCoarsePointer();
   const pushToast = useAppStore((s) => s.pushToast);
   const anchorRef = useRef<HTMLSpanElement>(null);
   const closeTimerRef = useRef<number | null>(null);
@@ -352,7 +356,13 @@ function PathHoverTag({ cwd, compact }: { cwd: string; compact?: boolean }) {
   return (
     <span
       ref={anchorRef}
-      className="relative flex min-h-11 min-w-0 flex-1 items-center rounded-sm sm:min-h-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-kin-focus-ring"
+      className={[
+        "relative flex min-h-11 min-w-0 flex-1 items-center rounded-sm",
+        coarse ? null : "sm:min-h-0",
+        "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-kin-focus-ring",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       role="button"
       tabIndex={0}
       aria-label={`${tr("cwd.workingDir", { path: cwd })}. ${tr("cwd.copy")}`}

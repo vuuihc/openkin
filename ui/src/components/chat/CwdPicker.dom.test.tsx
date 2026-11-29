@@ -43,10 +43,13 @@ vi.mock("../../lib/desktop", () => ({
 }));
 
 /* The phone shape keeps these tests on the `Sheet`; the wide test below pins
- * the anchored `Popover`, which needs no platform stubs. */
-function viewport(wide: boolean) {
+ * the anchored `Popover`, which needs no platform stubs. `coarse` is the
+ * pointer query, which is independent of the width one (an iPad is 820 wide
+ * and still a finger). */
+function viewport(wide: boolean, coarse = false) {
   vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: query === "(min-width: 768px)" ? wide : false,
+    matches:
+      query === "(min-width: 768px)" ? wide : query === "(pointer: coarse)" ? coarse : false,
     media: query,
     onchange: null,
     addEventListener: vi.fn(),
@@ -59,11 +62,21 @@ function viewport(wide: boolean) {
 
 const CWD = "/Users/me/proj";
 
-function setup(props: Partial<ComponentProps<typeof CwdPicker>> = {}, wide = false) {
-  viewport(wide);
+function setup(
+  props: Partial<ComponentProps<typeof CwdPicker>> = {},
+  wide = false,
+  coarse = false,
+) {
+  viewport(wide, coarse);
   const onChange = vi.fn();
   const view = render(<CwdPicker cwd={CWD} onChange={onChange} {...props} />);
   return { onChange, ...view };
+}
+
+function copyTag() {
+  return screen.getByRole("button", {
+    name: "Working directory: /Users/me/proj. Copy",
+  });
 }
 
 beforeEach(() => {
@@ -189,6 +202,42 @@ describe("the cwd row", () => {
 
     fireEvent.keyDown(tag, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("button", { name: "Copy" })).toBeNull());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  /* R-gap-coarse-copy-tag: the copy tag's 44px floor follows the pointer, not
+   * the `sm:` width breakpoint. jsdom has no layout, so these pin the wiring;
+   * the shipped heights are measured in a real browser. */
+  it("R-gap-coarse-copy-tag: the working-directory copy control keeps its floor when the pointer is coarse", () => {
+    // The 820×1180 iPad: desktop-width layout, finger for a pointer.
+    setup({ device: "macbook" }, true, true);
+
+    const tag = copyTag();
+    expect(tag.className).toContain("min-h-11");
+    expect(tag.className).not.toContain("sm:min-h-0");
+  });
+
+  it("R-gap-coarse-copy-tag: the copy control stays compact on a fine pointer at 1100", () => {
+    setup({ device: "macbook" }, true, false);
+
+    // The Mac keeps the desktop row's own height: the width breakpoint still
+    // cancels the floor when the pointer is a mouse.
+    expect(copyTag().className).toContain("sm:min-h-0");
+  });
+
+  it("R-gap-coarse-copy-tag: a coarse tap still copies the path", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const href = window.location.href;
+    setup({ device: "macbook" }, true, true);
+
+    await userEvent.click(copyTag());
+
+    expect(writeText).toHaveBeenCalledWith(CWD);
+    expect(window.location.href).toBe(href);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
