@@ -28,6 +28,13 @@
     "new": "[ \"$SLUG\" = ceo-loop-x ] && refuse"
   },
   {
+    "label": "the success block no longer archives the answered sendback, so a merged PR leaves its rework note behind",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=merge-success-retires bash rsi/runtime/tests/test-retire-lane.sh",
+    "old": "      archive_sendback \"$SLUG\" merged \"${MSHA:-unknown}\"",
+    "new": "      : archive call removed by mutant"
+  },
+  {
     "label": "the production merge-success block no longer calls the tail, so a landed PR never retires its lane",
     "file": "rsi/runtime/merge.sh",
     "test": "RSI_TEST_ONLY=merge-success-retires bash rsi/runtime/tests/test-retire-lane.sh",
