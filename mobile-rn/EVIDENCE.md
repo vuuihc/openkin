@@ -73,6 +73,67 @@ Project Beta / Gamma，因此一屏只有 Alpha 的 3 条行；本行要求 820 
 `Owner` 列，与 2026-11-28 `3156ad74` 的 `820-conversation-light.png` 相同；本行只
 认领列表扫描证据，未据此另开修复行。
 
+## 2026-11-30 工具摘要证据（R-rn-tool-noise-evidence）
+
+**结论：P0 `R-rn-tool-noise-collapse` 的截图证据已补齐。** 四张当前画面（390×844 亮 / 暗
+折叠与亮展开各一张、820×1180 亮折叠一张）拍自 `origin/main` `30896500` 的代码树。390 与
+820 的折叠态都只有一条 `6 个工具调用 · 全部完成` 摘要，层级里没有单条工具行；对摘要做一次
+真实点击后，同一轮展开为 6 条 `Bash · 完成` 行，右侧按钮由 `详情` 变为 `收起`；回答的 6 行
+GFM 表格在摘要下方可见。390 暗色跟随系统外观，820 分栏左侧列表与右侧阅读栏同时成立。折叠
+摘要的渲染与可访问名由 `mobile-rn/src/screens/Conversation.toolNoise.test.tsx` 钉住（#890，
+`965c45d3`），本行只产截图证据，不改产品代码一行。
+
+### 环境读数
+
+| 项 | 值 |
+|---|---|
+| 日期 | 2026-11-30（主机日期；模拟器时钟 iPhone 13:07–13:22、iPad 13:27，iPad 状态栏日期读作 Sun Nov 29） |
+| 复核提交 | `30896500`（拍摄时的 `origin/main`，也是本分支基点） |
+| 方式 | Expo Go 58.0.7 + Metro 离线（8081）；一次性 `kin serve --port 64575`（`/tmp` 下一次性状态目录，绑 `127.0.0.1`）；`scripts/journeys_seed.py` 以 fake agent 在 `PATH` 首位运行（`created 7, existing 0, skipped 13`）；另经 `POST /api/tasks` 建 `[seed] tool summary`（201，`succeeded`）。该任务的 prompt 由一个只在 `/tmp` 下运行的临时 fake agent 包装器回答：按仓库 fake agent 的 stream-json 形状输出 6 个 `Bash` `tool_use`、6 个配对 `tool_result` 与含 6 行 GFM 表格的回答；非本夹具的种子 prompt 仍交给 `scripts/journeys_fake_agent/claude`。包装器不入库。未启动或读取 `:7777`、`~/.kin` |
+| 内存门槛 | iPhone 启动前 free+speculative+inactive = 4325 MiB、swap free = 1568.62 MiB；iPad 启动前（iPhone 已关机）= 7157 MiB、632.50 MiB；`rsi/state/.land.lock` 不存在；均满足 ≥4096 MB / ≥512 MB |
+| 设备 | iPhone 17e（390×844 逻辑，截图 1170×2532）与 iPad Air 11-inch (M4)（820×1180 逻辑，截图 1640×2360），iOS 27.2；一次只启动一台 |
+| Expo Go | 58.0.7（`~/.expo/ios-simulator-app-cache/Expo-Go-58.0.7.tar.app`）；两台模拟器都先 `erase`，再由本树 Metro 现打包，不用旧缓存会话 |
+| 配对 | `POST /api/pairing/sessions` 每次运行铸一次性 secret；链接 `http://127.0.0.1:64575/pair?pairing=1&token=<secret>` 由 Maestro 先清空输入框再一次输入；secret 不入图、不入库 |
+| 截图与层级 | `rsi/state/shots/rn-evidence-closeout/`（本地，不入库；4 张 PNG + 4 份 `*.aria.txt`） |
+
+### 四张画面
+
+| 设备 | 外观 | 状态 | 文件 | 像素 | 模拟器时钟 |
+|---|---|---|---|---|---|
+| 390×844 | 亮 | 折叠 | `390-tool-collapsed-light.png` | 1170×2532 | 13:07 |
+| 390×844 | 暗 | 折叠 | `390-tool-collapsed-dark.png` | 1170×2532 | 13:19 |
+| 390×844 | 亮 | 展开（真实点击摘要后） | `390-tool-expanded-light.png` | 1170×2532 | 13:22 |
+| 820×1180 | 亮 | 折叠（右阅读栏） | `820-tool-collapsed-light.png` | 1640×2360 | 13:27 |
+
+### 读数
+
+| 读数 | 390 亮折叠 | 390 暗折叠 | 390 亮展开 | 820 亮折叠 |
+|---|---|---|---|---|
+| 摘要文本（可访问名） | `6 个工具调用 · 全部完成` | 同左 | 同左，右侧按钮为 `收起` | 同左 |
+| 折叠摘要数（层级） | 1 | 1 | 1 | 1 |
+| 单条工具行数（层级） | 0 | 0 | 6（`toolu_check_0…5`，各 `Bash · 完成`） | 0 |
+| 回答表格 | `conversation:md:table:1`；`Check 0–5 / Passed` 六行全可见 | 同左 | 表格在六条工具行下方，首屏见 `Check 0–3`，层级含完整表格 | 同左，六行全在右阅读栏内 |
+| 分栏 | 单列 | 单列 | 单列 | 左列表（`此设备` → `state` → `[seed] tool summary`，行内有 agent 与相对时间）+ 右阅读栏 |
+
+### 这组证据证明什么
+
+- 「阅读一轮工作」的默认形态：六条连续已完成的 `Bash` 调用在 390 与 820 都收成一条摘要，
+  不是六张工具卡；回答（含表格）是首屏主角，符合主路径门槛的「已完成工具调用不逐张卡刷屏」。
+- 渐进披露确实可操作：对摘要做一次真实点击后出现 6 条单调用行，摘要按钮变 `收起`；再收起
+  的行为由渲染测试钉住，不在本组原生截图里重复认领。
+- 暗色跟随系统：390 暗色与亮色是同一状态、同一层级读数，摘要、表格与 composer 都取暗色 token。
+- 820 分栏：左侧列表仍可选中同一行，右侧阅读栏同时显示折叠摘要与完整 6 行表格。
+
+### 不证明什么
+
+- 只有一对模拟器（iPhone 17e / iPad Air 11-inch (M4)）和一个 fake agent 夹具；不是真机，
+  也不是真实模型回合。
+- 折叠态的 `运行中` / `失败` 由 `mobile-rn/src/screens/Conversation.toolNoise.test.tsx:84-85,169`
+  钉住（`6 个工具调用 · 1 个运行中`、`6 个工具调用 · 1 个失败`），本组没有对应的原生截图。
+- 未做 VoiceOver 朗读走查；这里的可访问名是 `maestro hierarchy` 读到的文本，不等于朗读顺序、
+  焦点移动或真机手感。
+- 未拍摄单条工具详情展开后的 input / output 画面；该行为由同一测试文件内的断言覆盖。
+
 ## 2026-11-29 主路径走查（R-rn-mainpath-continuity-proof)
 
 **结论：五步全部 PASS，主路径在 iPhone 17e 上没有断点。** 一次性节点 + 种子后，列表出现
