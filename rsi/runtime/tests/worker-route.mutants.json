@@ -1,5 +1,12 @@
 [
   {
+    "label": "the fill prompt stops teaching the per-brief Codex marker, so clear implementations fall back to DeepSeek",
+    "file": "rsi/runtime/prompts/fill.md",
+    "test": "bash rsi/runtime/tests/test-worker-route.sh",
+    "old": "Worker route: codex",
+    "new": "Worker route: never"
+  },
+  {
     "label": "route resolver ignores the brief marker: a Codex brief runs DeepSeek",
     "file": "rsi/runtime/worker-route.py",
     "test": "bash rsi/runtime/tests/test-worker-route.sh",
