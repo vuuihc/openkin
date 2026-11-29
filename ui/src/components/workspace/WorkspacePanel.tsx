@@ -872,7 +872,11 @@ export default function WorkspacePanel({
     if (!onSendFollowUp) throw new Error("follow-up send is not wired");
     // One ordinary message: the page's own follow-up path builds the pending
     // bubble, applies queue-vs-interrupt, and reports a failure.
-    const message = formatDiffCommentsMessage(diffComments, t("workspace.comments.messageIntro"));
+    const message = formatDiffCommentsMessage(
+      diffComments,
+      t("workspace.comments.messageIntro"),
+      t("workspace.comments.blankLine"),
+    );
     await onSendFollowUp(message);
     // Only after the send resolved: a rejection leaves every comment in place.
     setDiffComments([]);
