@@ -43,5 +43,15 @@ appId: host.exp.Exponent
       - extendedWaitUntil:
           visible: ".*\\[seed\\] Gamma (planning|review).*"
           timeout: 10000
+# Alpha is the second bucket, so it stays above the fold while Beta and Gamma
+# open; expanding it last cannot push a later tap off screen at 390.
+- runFlow:
+    when:
+      notVisible: ".*\\[seed\\] Morning planning.*"
+    commands:
+      - tapOn: ".*\\[seed\\] Project Alpha.*"
+      - extendedWaitUntil:
+          visible: ".*\\[seed\\] Morning planning.*"
+          timeout: 10000
 - waitForAnimationToEnd:
     timeout: 5000

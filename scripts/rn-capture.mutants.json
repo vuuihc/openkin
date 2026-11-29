@@ -77,6 +77,13 @@
     "new": "# mutant: Project Beta expansion removed\n"
   },
   {
+    "label": "list flow never opens Project Alpha, so the 820 list stops below ten rows",
+    "file": "scripts/rn/flows/list.yaml",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_list_flow_expands_every_folded_project_before_the_screenshot",
+    "old": "- runFlow:\n    when:\n      notVisible: \".*\\\\[seed\\\\] Morning planning.*\"\n    commands:\n      - tapOn: \".*\\\\[seed\\\\] Project Alpha.*\"\n      - extendedWaitUntil:\n          visible: \".*\\\\[seed\\\\] Morning planning.*\"\n          timeout: 10000\n",
+    "new": "# mutant: Project Alpha expansion removed\n"
+  },
+  {
     "label": "list flow taps an open project unconditionally and folds it back",
     "file": "scripts/rn/flows/list.yaml",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_list_flow_does_not_collapse_an_open_project",

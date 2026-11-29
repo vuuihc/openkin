@@ -177,9 +177,11 @@ class CaptureTests(unittest.TestCase):
         steps = list_flow_steps()
         expansions = {project: (index, when, commands)
                       for index, project, when, commands in project_expansions(steps)}
-        self.assertEqual(set(expansions), {"Project Beta", "Project Gamma"},
-                         "the list flow must open Beta and Gamma before the screenshot")
-        for project, titles in (("Project Beta", ("Phone review",)),
+        self.assertEqual(set(expansions),
+                         {"Project Alpha", "Project Beta", "Project Gamma"},
+                         "the list flow must open Alpha, Beta and Gamma before the screenshot")
+        for project, titles in (("Project Alpha", ("Morning planning",)),
+                                ("Project Beta", ("Phone review",)),
                                 ("Project Gamma", ("planning", "review"))):
             index, when, commands = expansions[project]
             condition = (when.get("notVisible") or "").replace("\\", "")
