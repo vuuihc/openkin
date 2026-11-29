@@ -58,6 +58,12 @@
 # The hold is bounded so a crashed walk can never leave a turn running for
 # minutes, and it changes nothing for any other prompt.
 #
+# A prompt containing "[seed] reading" answers with long prose and a GFM table
+# for the tablet reading capture. A prompt containing "[seed] tools" emits six
+# Bash tool_use blocks, six paired successful tool_result lines, then an answer
+# with a six-row GFM table. These are simulated read-only checks: no commands
+# run, no files are written, no sleep or session_id, and the turn exits 0.
+#
 # One prompt never answers. A prompt containing "[seed] hold" prints the init
 # line and one assistant message, then stays alive for RSI_FAKE_HOLD_SECS
 # (default 2400, clamped 0..3600, a malformed value falls back to the default)
@@ -294,6 +300,25 @@ case "$prompt" in
     cat <<'EOF'
 {"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_seed_change","name":"Write","input":{"file_path":"notes.md","content":"- [seed] change: the journey walk reads this line as a real diff."}}]}}
 EOF
+    ;;
+esac
+
+# Completed calls for the RN tool-summary capture, followed by real reading
+# content. Keep this in the shared fake so a later walk needs no wrapper.
+case "$prompt" in
+  *"[seed] tools"*)
+    cat <<'EOF'
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_seed_tools_1","name":"Bash","input":{"command":"git status --short"}},{"type":"tool_use","id":"toolu_seed_tools_2","name":"Bash","input":{"command":"ls"}},{"type":"tool_use","id":"toolu_seed_tools_3","name":"Bash","input":{"command":"pwd"}},{"type":"tool_use","id":"toolu_seed_tools_4","name":"Bash","input":{"command":"git diff --stat"}},{"type":"tool_use","id":"toolu_seed_tools_5","name":"Bash","input":{"command":"git branch --show-current"}},{"type":"tool_use","id":"toolu_seed_tools_6","name":"Bash","input":{"command":"git log -1 --oneline"}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_seed_tools_1","is_error":false,"content":"clean workspace"}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_seed_tools_2","is_error":false,"content":"README.md\nnotes.md"}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_seed_tools_3","is_error":false,"content":"."}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_seed_tools_4","is_error":false,"content":"no changes"}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_seed_tools_5","is_error":false,"content":"main"}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_seed_tools_6","is_error":false,"content":"0000000 seed fixture"}]}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Tool summary fixture: six read-only checks completed.\n\nAll checks below are simulated by the journey fake agent. The completed calls collapse above this answer so the reader can focus on the results.\n\n| Check | Result |\n| --- | --- |\n| `git status --short` | clean workspace |\n| `ls` | README.md, notes.md |\n| `pwd` | . |\n| `git diff --stat` | no changes |\n| `git branch --show-current` | main |\n| `git log -1 --oneline` | 0000000 seed fixture |\n\nThe workspace is unchanged and every check has a matching successful result."}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"Tool summary fixture: six read-only checks completed.","total_cost_usd":0.00042,"usage":{"input_tokens":42,"output_tokens":7}}
+EOF
+    exit 0
     ;;
 esac
 
