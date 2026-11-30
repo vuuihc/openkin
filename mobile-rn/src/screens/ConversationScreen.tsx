@@ -161,8 +161,14 @@ export default function ConversationScreen({
   const [state, setState] = useState<ThreadState | null>(null);
   // The node-wide pending lists, scoped to this conversation at render time
   // by `entriesForTask`: the model keeps the whole list because decisions
-  // address cards by id.
-  const [approvals, setApprovals] = useState<ApprovalsState | null>(null);
+  // address cards by id. The task the snapshot was read for is kept beside
+  // it: a split route swaps `taskId` in place, and for the commit that swap
+  // renders, the previous task's ready list is still the state — it must not
+  // stand in for the new task's own pending read (AGENTS.md §11).
+  const [approvals, setApprovals] = useState<{
+    taskId: string;
+    state: ApprovalsState;
+  } | null>(null);
   // This conversation's provider/usage view. The model keeps the chosen window
   // for the whole screen, so it survives the sheet closing and reopening; the
   // sheet itself owns no data (AGENTS.md §11).
@@ -281,9 +287,9 @@ export default function ConversationScreen({
         });
         approvalsRef.current = approvalsModel;
         approvalsUnsubscribeRef.current = approvalsModel.subscribe((next) => {
-          if (live) setApprovals(next);
+          if (live) setApprovals({ taskId, state: next });
         });
-        setApprovals(approvalsModel.getState());
+        setApprovals({ taskId, state: approvalsModel.getState() });
         void approvalsModel.load();
 
         // One providers model beside the thread, from the same session. It is
@@ -337,11 +343,13 @@ export default function ConversationScreen({
   // (AGENTS.md §11/§14).
   useEffect(() => {
     if (focus === undefined || focus === "") return;
-    if (approvals === null) return;
-    const scoped = entriesForTask(approvals, taskId);
+    // A split-route swap renders one commit with the previous task's list
+    // still in state: it cannot say whether this task's id is waiting.
+    if (approvals === null || approvals.taskId !== taskId) return;
+    const scoped = entriesForTask(approvals.state, taskId);
     if (scoped.status !== "ready") return;
     const found = revealFor(scoped.items, focus);
-    if (found === null && approvals.error !== undefined) return;
+    if (found === null && approvals.state.error !== undefined) return;
     if (!claims.claim(taskId, focus)) return;
     if (found === null) {
       onFocusConsumed?.();
@@ -371,6 +379,13 @@ export default function ConversationScreen({
   // the parameter in place for the next paint.
   useEffect(() => {
     if (revealed === null || state === null) return;
+    // The view mounts before the read names the conversation and moves the
+    // reader to that title (`ConversationView.tsx:992`). A pending read that
+    // lands first must not move the reader before that move: the title would
+    // steal it back when the thread answers. Wait for a title or a settled
+    // read, so the view's own move runs first and this one second.
+    const threadSettled = state.status === "ready" || state.status === "error";
+    if (state.title.trim() === "" && !threadSettled) return;
     const pair = `${revealed.taskId}\u0000${revealed.focus}\u0000${revealed.key}`;
     if (announced.current === pair) return;
     if (!moveReader(revealRef)) return;
@@ -478,7 +493,8 @@ export default function ConversationScreen({
     );
   }
 
-  const scoped = approvals === null ? null : entriesForTask(approvals, taskId);
+  const scoped =
+    approvals === null ? null : entriesForTask(approvals.state, taskId);
   const revealedKey =
     revealed !== null && revealed.taskId === taskId ? revealed.key : null;
   // The named card leads the dock. The order is re-derived from the current

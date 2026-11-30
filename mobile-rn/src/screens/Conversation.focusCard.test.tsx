@@ -377,4 +377,126 @@ describe("KIN-MOBILE-001 §6 conversation focus card", () => {
     // and a later visit cannot jump.
     await waitFor(() => expect(consumed).toHaveBeenCalledTimes(1));
   });
+
+  it("KIN-MOBILE-001 §6: a pending read that lands before the thread does not move the reader before the title", async () => {
+    const a1 = approval("a1", 1);
+    let releaseThread!: () => void;
+    const threadGate = new Promise<void>((resolve) => {
+      releaseThread = resolve;
+    });
+    const { fetchImpl } = routedFetch((url) => {
+      const pending = pendingReply([a1])(url);
+      if (pending) return pending;
+      const thread = threadReply(url);
+      if (thread) return threadGate.then(() => thread);
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const focusMock = jest.fn((_ref: unknown) => true);
+    const consumed = jest.fn();
+
+    const screen = await render(
+      <ConversationScreen
+        fetchImpl={fetchImpl}
+        focus="a1"
+        focusNodeImpl={focusMock}
+        onBack={jest.fn()}
+        onFocusConsumed={consumed}
+        readSessionImpl={storedSession}
+        taskId={TASK_ID}
+      />,
+    );
+
+    // The pending read settles while the transcript is still loading: the
+    // named card is already drawn, but the reader has not moved. The view's
+    // own entry move (the conversation title) is still the first move.
+    await waitFor(() => expect(screen.getByTestId("card:approval:a1")).toBeTruthy());
+    expect(focusMock).not.toHaveBeenCalled();
+    expect(realFocus).not.toHaveBeenCalled();
+
+    await act(async () => {
+      releaseThread();
+      await threadGate;
+    });
+    await waitFor(() => expect(focusMock).toHaveBeenCalledTimes(1));
+
+    // The title move ran first in the same commit, then the named card: the
+    // deferred title focus cannot steal the reader back after the reveal.
+    expect(focusedTestID(realFocus.mock.calls[0]![0])).toBe(
+      "conversation:title",
+    );
+    expect(focusedTestID(focusMock.mock.calls[0]![0])).toBe("card:approval:a1");
+    expect(realFocus.mock.invocationCallOrder[0]).toBeLessThan(
+      focusMock.mock.invocationCallOrder[0]!,
+    );
+    expect(consumed).toHaveBeenCalledTimes(1);
+  });
+
+  it("KIN-MOBILE-001 §6: a conversation swap waits for the new task's pending read instead of spending the old list", async () => {
+    const TASK_B = "task-2";
+    const a1 = approval("a1", 1, TASK_ID);
+    const b1 = approval("b1", 1, TASK_B);
+    let pendingReads = 0;
+    let releasePending!: () => void;
+    const pendingGate = new Promise<void>((resolve) => {
+      releasePending = resolve;
+    });
+    const { fetchImpl } = routedFetch((url) => {
+      if (url === `${ORIGIN}/api/approvals?status=pending`) {
+        pendingReads += 1;
+        // The first mount reads only this task's card; the swapped mount's
+        // read is held, so the swap is exercised while it is in flight.
+        return pendingReads === 1
+          ? { body: [a1] }
+          : pendingGate.then(() => ({ body: [a1, b1] }));
+      }
+      if (url === `${ORIGIN}/api/user-questions?status=pending`) {
+        return { body: [] };
+      }
+      if (url === `${ORIGIN}/api/tasks/${TASK_ID}/events`) return { body: [] };
+      if (url === `${ORIGIN}/api/tasks/${TASK_ID}`) return { body: task() };
+      if (url === `${ORIGIN}/api/tasks/${TASK_B}/events`) return { body: [] };
+      if (url === `${ORIGIN}/api/tasks/${TASK_B}`) {
+        return { body: task({ id: TASK_B, title: "B conversation" }) };
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const focusMock = jest.fn((_ref: unknown) => true);
+    const consumed = jest.fn();
+
+    const screen = await render(
+      <ConversationScreen
+        fetchImpl={fetchImpl}
+        onBack={jest.fn()}
+        readSessionImpl={storedSession}
+        taskId={TASK_ID}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId("card:approval:a1")).toBeTruthy());
+
+    // The split route swaps the conversation in place and names a card this
+    // task's pending read has not answered yet. The previous task's ready
+    // snapshot must not spend the new id: it cannot say what task B waits on.
+    await screen.rerender(
+      <ConversationScreen
+        fetchImpl={fetchImpl}
+        focus="b1"
+        focusNodeImpl={focusMock}
+        onBack={jest.fn()}
+        onFocusConsumed={consumed}
+        readSessionImpl={storedSession}
+        taskId={TASK_B}
+      />,
+    );
+    await act(async () => {});
+    expect(consumed).not.toHaveBeenCalled();
+    expect(focusMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      releasePending();
+      await pendingGate;
+    });
+    await waitFor(() => expect(focusMock).toHaveBeenCalledTimes(1));
+    expect(focusedTestID(focusMock.mock.calls[0]![0])).toBe("card:approval:b1");
+    expect(consumed).toHaveBeenCalledTimes(1);
+  });
 });
