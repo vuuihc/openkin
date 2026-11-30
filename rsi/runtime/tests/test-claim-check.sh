@@ -430,6 +430,45 @@ test_citation_missing_file() {
   pass "$CASE"
 }
 
+# --- 10b. a changed prose file the diff deleted is skipped, not failed closed --------------------
+# A deletion-only prose path is in the changed list but cannot be read in the tree; the scan skips
+# it (claim_check.py's `not os.path.exists(source): continue`), so a PR that retires a plan page
+# is not sent back for a citation the deletion removed.
+test_citation_deleted_prose_is_skipped() {
+  new_prose_case citation-deleted-prose
+  mkdir -p "$WT/docs/plans"
+  paths "docs/plans/retired.md"
+  body "Claim check: none: the retired plan page is deleted in this PR, so it carries no citation"
+  run_check
+  [ "$RC" -eq 0 ] || fail "$CASE: exit $RC, want 0 for a deleted prose file ($OUT)"
+  case "$OUT" in CLAIM_WAIVED:*) ;; *) fail "$CASE: output is '$OUT', want CLAIM_WAIVED" ;; esac
+  pass "$CASE"
+}
+
+# --- 10c. a missing citation teaches the walk-fixture repair ------------------------------------
+# R-gap-coarse-comment-glyph (2026-11-30): a gap-log entry quoted the dogfood walk's `notes.md`
+# fixture as `notes.md:1`; the fixture is not in the tree, so lane.sh ended with CLAIM_LANE_FAIL
+# after the source change and its test already existed. The token and the missing-file reason stay
+# exactly as before; the detail gains the one-line repair so the next lane can act on it.
+test_citation_fixture_hint() {
+  new_prose_case citation-fixture-hint
+  # `new_prose_case` writes NOTES.md; on a case-insensitive filesystem that file would resolve
+  # `notes.md` and the citation would pass for the wrong reason, so the fixture name is only
+  # genuinely missing in a tree without it.
+  rm -f "$WT/NOTES.md"
+  mkdir -p "$WT/docs/plans"
+  printf '%s\n' '相邻两行中心各自打开 `notes.md:1` 与 `notes.md:2`。' > "$WT/docs/plans/patrol.md"
+  paths "docs/plans/patrol.md"
+  body "Claim check: none: the dogfood walk fixture is quoted in prose"
+  run_check
+  [ "$RC" -eq 1 ] || fail "$CASE: exit $RC, want 1 ($OUT)"
+  case "$OUT" in CLAIM_FAIL:*) ;; *) fail "$CASE: output is '$OUT', want CLAIM_FAIL" ;; esac
+  case "$OUT" in *"notes.md:1"*) ;; *) fail "$CASE: does not name notes.md:1: $OUT" ;; esac
+  case "$OUT" in *"no such file"*) ;; *) fail "$CASE: drops the missing-file reason: $OUT" ;; esac
+  case "$OUT" in *"第 N 行"*) ;; *) fail "$CASE: does not teach the fixture form: $OUT" ;; esac
+  pass "$CASE"
+}
+
 # --- 11. a range must fit the file: 10-20 fails on 15 lines and resolves on 30 ------------------
 test_citation_range() {
   new_prose_case citation-range
@@ -576,6 +615,8 @@ run test_waiver_with_a_reason_is_accepted_and_a_bare_none_is_not
 run test_last_claim_check_line_wins_over_a_quoted_one
 run test_citation_missing_line citation-missing-line
 run test_citation_missing_file citation-missing-file
+run test_citation_deleted_prose_is_skipped citation-deleted-prose
+run test_citation_fixture_hint citation-fixture-hint
 run test_citation_range citation-range
 run test_citation_resolves_waives citation-resolves-waives
 run test_citation_code_only_na citation-code-only-na

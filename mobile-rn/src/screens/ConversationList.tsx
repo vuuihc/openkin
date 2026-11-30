@@ -133,6 +133,11 @@ export type ConversationListProps = {
    * never blocks a row.
    */
   insecure?: boolean;
+  /**
+   * Ask the container for the page before the oldest loaded row. Absent on
+   * the pre-session frame, where there is no controller to ask.
+   */
+  onLoadOlder?: () => void;
 };
 
 /**
@@ -182,6 +187,64 @@ function ResumeBand({
           <Text style={styles.resumeRetryText}>{t("pairing.retry")}</Text>
         </Pressable>
       ) : null}
+    </View>
+  );
+}
+
+/**
+ * The list's last row: the way past the first page (KIN-MOBILE-001 R3).
+ *
+ * Three states, one control at most: while an older page is in flight there
+ * is nothing to press; after it fails the retry is the reader's one manual
+ * action; a can-load page offers the button. An exhausted list draws nothing,
+ * exactly as the web list hides its button. The button exists so a
+ * keyboard/reader user can page without the scroll gesture `onEndReached`
+ * needs, and it takes the signed ≥44pt floor like every other control.
+ */
+function OlderFooter({
+  state,
+  styles,
+  t,
+  onLoadOlder,
+}: {
+  state: ListViewState;
+  styles: Styles;
+  t: ConversationListProps["t"];
+  onLoadOlder: () => void;
+}) {
+  // Exhausted (or never loaded): the web hides its button, and so does this
+  // footer. A short page cleared `hasMore`.
+  if (state.hasMore !== true) return null;
+  if (state.loadingOlder === true) {
+    return (
+      <View style={styles.olderRow} testID="list-older-loading">
+        <Text accessibilityLiveRegion="polite" style={styles.olderLoadingText}>
+          {t("sessions.loadingOlder")}
+        </Text>
+      </View>
+    );
+  }
+  const failed = state.olderError != null;
+  return (
+    <View style={styles.olderFooter}>
+      {failed ? (
+        <Text accessibilityRole="alert" style={styles.olderErrorText}>
+          {t(errorKey(state.olderError))}
+        </Text>
+      ) : null}
+      <Pressable
+        accessibilityRole="button"
+        onPress={onLoadOlder}
+        style={({ pressed }) => [
+          styles.olderButton,
+          pressed && styles.olderButtonPressed,
+        ]}
+        testID="list-older"
+      >
+        <Text style={styles.olderText}>
+          {failed ? t("pairing.retry") : t("sessions.loadOlder")}
+        </Text>
+      </Pressable>
     </View>
   );
 }
@@ -270,8 +333,8 @@ function ListSkeleton({ styles, t }: { styles: Styles; t: ConversationListProps[
 }
 
 /** The catalogue sentence for a failed read, by transport reason. */
-function errorKey(state: ListViewState): string {
-  switch (state.error) {
+function errorKey(reason: ListViewState["olderError"]): string {
+  switch (reason) {
     case "expired":
       return "pairing.expired";
     case "rejected":
@@ -328,6 +391,7 @@ export default function ConversationList({
   returnFocusEpoch = 0,
   resume,
   insecure = false,
+  onLoadOlder,
 }: ConversationListProps) {
   // The device's own insets, read by the list so both presentations agree: a
   // missing provider is a device that reports none, exactly as the
@@ -546,6 +610,11 @@ export default function ConversationList({
       // keyboard still up, while a tap on empty space still dismisses.
       keyboardShouldPersistTaps="handled"
       testID="list-scroller"
+      // Reaching the end asks for the page before the oldest row. The model
+      // is the guard (in-flight, exhausted, a narrowing query); the screen
+      // only reports the gesture.
+      onEndReached={() => onLoadOlder?.()}
+      onEndReachedThreshold={0.2}
       keyExtractor={(item) =>
         item.kind === "project"
           ? `project:${item.deviceId}:${item.project.key}`
@@ -691,7 +760,7 @@ export default function ConversationList({
           (state.status === "failed" || state.status === "offline") ? (
             <View style={styles.banner}>
               <Text accessibilityRole="alert" style={styles.bannerText}>
-                {t(errorKey(state))}
+                {t(errorKey(state.error))}
               </Text>
               <Pressable
                 accessibilityRole="button"
@@ -737,7 +806,7 @@ export default function ConversationList({
                 {resume.status === "offline" &&
                 state.error !== null &&
                 state.error !== "unreachable" ? (
-                  <Text style={styles.emptyHint}>{t(errorKey(state))}</Text>
+                  <Text style={styles.emptyHint}>{t(errorKey(state.error))}</Text>
                 ) : null}
               </>
             ) : (
@@ -745,7 +814,7 @@ export default function ConversationList({
                 <Text accessibilityRole="alert" style={styles.emptyTitle}>
                   {t("sessions.loadError")}
                 </Text>
-                <Text style={styles.emptyHint}>{t(errorKey(state))}</Text>
+                <Text style={styles.emptyHint}>{t(errorKey(state.error))}</Text>
                 <Pressable
                   accessibilityRole="button"
                   onPress={onRefresh}
@@ -767,6 +836,19 @@ export default function ConversationList({
       onRefresh={onRefresh}
       refreshing={state.status === "loading"}
       stickySectionHeadersEnabled={false}
+      ListFooterComponent={
+        // The footer continues the first page. A query narrows the loaded
+        // rows only (server-side search is its own story), so "load older"
+        // under a search would page something the filter never sees.
+        searching || onLoadOlder == null ? undefined : (
+          <OlderFooter
+            onLoadOlder={onLoadOlder}
+            state={state}
+            styles={styles}
+            t={t}
+          />
+        )
+      }
     />
     </View>
   );
@@ -898,6 +980,40 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   navTitle: {
     color: colors.text,
     ...type.largeTitle,
+  },
+  olderButton: {
+    alignItems: "center",
+    justifyContent: "center",
+    // The signed touch floor, on the one control the footer offers.
+    minHeight: ROW_MIN_HEIGHT,
+    paddingHorizontal: 16,
+  },
+  olderButtonPressed: {
+    backgroundColor: colors.fillStrong,
+  },
+  olderErrorText: {
+    color: colors.orangeInk,
+    fontSize: 13,
+  },
+  olderFooter: {
+    alignItems: "center",
+    gap: 4,
+    paddingVertical: 8,
+  },
+  olderLoadingText: {
+    color: colors.muted,
+    fontSize: 15,
+  },
+  olderRow: {
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: ROW_MIN_HEIGHT,
+    paddingHorizontal: 16,
+  },
+  olderText: {
+    color: colors.blueInk,
+    fontSize: 15,
+    fontWeight: "600",
   },
   searchField: {
     alignItems: "center",

@@ -13,7 +13,7 @@
  */
 
 import type { Session } from "../auth/tokenStore";
-import type { Task, TaskEvent } from "../../../ui/src/api/contract";
+import type { Approval, Task, TaskEvent } from "../../../ui/src/api/contract";
 import {
   buildChatItems,
   groupIntoTurns,
@@ -26,6 +26,7 @@ import {
   highestContiguousSeq,
   mergeEventsBySeq,
 } from "../../../ui/src/lib/eventStream";
+import { decidedApprovalsFromEvents } from "../../../ui/src/lib/needsYou";
 import {
   pendingSend,
   settlePendingSends,
@@ -91,6 +92,13 @@ export type ThreadState = {
   banner: ThreadBanner;
   /** Why the last load or send failed; null while healthy. */
   reason: TransportReason | null;
+  /**
+   * The approvals this conversation already decided, joined from its own
+   * events by the shared helper the web console uses (KIN-MOBILE-001 §6
+   * 离开再回来: the handled state is re-read from the server, never remembered
+   * locally). Absent means "no timeline read yet"; `[]` means read and none.
+   */
+  decidedApprovals?: Approval[];
 };
 
 /** The web client's `/api/tasks/:id/events` path and query, in one place. */
@@ -364,6 +372,13 @@ export function createThread(options: ThreadOptions): Thread {
     pending = settlePendingSends(pending, events);
   };
 
+  // The settled approvals the timeline already carries. Read from the events,
+  // not from the pending list: that list drops a row once it is decided, and
+  // the transcript line must still read its answer after a reload
+  // (KIN-MOBILE-001 §6 离开再回来). Called only where the timeline changes —
+  // decisions are rare, streamed message chunks are not.
+  const decidedNow = (): Approval[] => decidedApprovalsFromEvents(events);
+
   // A retry can rewrite the tail at a new epoch, where earlier seqs no longer
   // mean what they did (the same reason `applyEvent` drops the old events). A
   // local copy's `startSeq` came from the old timeline, and its echo's new seq
@@ -422,6 +437,7 @@ export function createThread(options: ThreadOptions): Thread {
       running: loadedTask ? !isTerminalStatus(loadedTask.status) : false,
       banner: null,
       reason: null,
+      decidedApprovals: decidedNow(),
     });
     return state;
   };
@@ -472,6 +488,7 @@ export function createThread(options: ThreadOptions): Thread {
     publish({
       turns: project(state.turns),
       ...(ended ? { running: false } : {}),
+      decidedApprovals: decidedNow(),
     });
     if (ended) void flushQueue();
     return "ok";
@@ -492,7 +509,8 @@ export function createThread(options: ThreadOptions): Thread {
   const applyEvent = (event: TaskEvent): void => {
     if (event.task_id !== taskId) return;
     if (event.event_epoch < epoch) return;
-    if (event.event_epoch > epoch) {
+    const replacedTimeline = event.event_epoch > epoch;
+    if (replacedTimeline) {
       // A retry rewrote the tail: earlier seqs no longer mean what they did,
       // and a repair still fetching the old epoch must not answer for the new
       // one, so drop it from the slot before the next gap asks.
@@ -515,9 +533,15 @@ export function createThread(options: ThreadOptions): Thread {
         status: event.payload.is_error === true ? "failed" : "succeeded",
       };
     }
+    // Only a decision, or a timeline that was replaced (and so lost the old
+    // events), changes the decided set. A streamed message chunk must not
+    // rescan the event list.
+    const decidedChanged =
+      replacedTimeline || event.type === "approval_decided";
     publish({
       turns: project(state.turns),
       ...(roundEnded ? { running: false } : {}),
+      ...(decidedChanged ? { decidedApprovals: decidedNow() } : {}),
       banner: null,
     });
     if (hasSequenceGap(cursor, event.seq)) void recoverGap(cursor);
@@ -535,6 +559,11 @@ export function createThread(options: ThreadOptions): Thread {
       (state.banner === "offline" || state.banner === "resuming")
     ) {
       publish({ banner: null });
+      // A reconnect band held the queue back (`flushQueue` posts nothing while
+      // a banner is up), and an idle conversation has no round whose `result`
+      // would come to flush it. Mirror `start()`: the reconnected stream is the
+      // send. A running round already gets its flush from its own `result`.
+      if (!state.running && state.sendQueue.length > 0) void flushQueue();
     }
   };
 
@@ -556,6 +585,13 @@ export function createThread(options: ThreadOptions): Thread {
       onEvent: applyEvent,
       onStatus: onStreamStatus,
       onReconnect: (afterSeq) => {
+        // A reconnect is a retry the reader did not ask for, so it says so at
+        // once instead of freezing the transcript until the budget runs out
+        // (KIN-MOBILE-001 §8 慢). This only fires on a stream that connected
+        // before (`stream.ts` guards it with `everConnected`), so a first
+        // connect can never paint the band. A give-up is the newer, stronger
+        // fact: it is not overwritten by a retry that follows it.
+        if (state.banner !== "offline") publish({ banner: "resuming" });
         // Web parity: a reconnect catches up through the durable cursor
         // (`listEvents(since_seq)`) before the new connection replays anything.
         void recoverGap(afterSeq);

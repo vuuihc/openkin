@@ -355,6 +355,9 @@ job_shell_test() {
   # or an honest capture gap, refused before the merge gate spends a review round.
   bash rsi/runtime/tests/test-screenshots-obligation.sh || return 1
   bash rsi/runtime/tests/test-ci-early-red.sh || return 1
+  # A cached strong-review FAIL for the current head sends back before the serialised gate
+  # (R-loop-cached-fail-fast): the verdict the rework round needs is already on disk.
+  bash rsi/runtime/tests/test-merge-review-early-fail.sh || return 1
   bash rsi/runtime/tests/test-ingest-rn-selfcheck.sh || return 1
   bash rsi/runtime/tests/test-gate-lock-timeout.sh || return 1
   bash rsi/runtime/tests/test-gate-no-verdict.sh || return 1
