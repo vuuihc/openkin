@@ -449,20 +449,9 @@ job_shell_test() {
 # reproducible path. Either install is stamped inside node_modules and skipped
 # while the manifest's hash is unchanged, so a repeat run does not reinstall.
 job_mobile_rn() {
-  ( cd mobile-rn || exit 1
-    if [[ -f package-lock.json ]]; then
-      stamp=node_modules/.kin-lock-sha; want="$(git hash-object package-lock.json)" || exit 1
-      if [[ "$(cat "$stamp" 2>/dev/null)" != "$want" ]]; then
-        npm ci --no-audit --no-fund || exit 1
-        printf '%s\n' "$want" > "$stamp" || exit 1
-      fi
-    else
-      stamp=node_modules/.kin-pkg-sha; want="$(git hash-object package.json)" || exit 1
-      if [[ "$(cat "$stamp" 2>/dev/null)" != "$want" ]]; then
-        npm install --no-package-lock --no-audit --no-fund || exit 1
-        printf '%s\n' "$want" > "$stamp" || exit 1
-      fi
-    fi
+  ( source "$ROOT/rsi/runtime/node-stamp.sh" || exit 1
+    node_stamp_ensure "$ROOT/mobile-rn" || exit 1
+    cd mobile-rn || exit 1
     npx tsc --noEmit || exit 1
     npx jest --ci )
 }
