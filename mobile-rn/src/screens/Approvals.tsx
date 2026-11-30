@@ -17,7 +17,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { RefObject } from "react";
+import type { Ref, RefObject } from "react";
 import * as Haptics from "expo-haptics";
 import {
   Pressable,
@@ -257,6 +257,7 @@ function ApprovalCard({
   onApprove,
   onDeny,
   onRetry,
+  cardRef,
 }: {
   entry: ApprovalEntry;
   online: boolean;
@@ -264,6 +265,8 @@ function ApprovalCard({
   onApprove: (id: string) => void;
   onDeny: (id: string) => void;
   onRetry?: (id: string) => void;
+  /** The card the conversation's `?focus=` named, so the reader can land on it. */
+  cardRef?: Ref<ViewInstance>;
 }) {
   const { toolName, detail } = approvalView(entry.approval.payload);
   const { colors } = useTheme();
@@ -280,7 +283,7 @@ function ApprovalCard({
   useApprovalHaptics(entry);
 
   return (
-    <View style={styles.card} testID={`card:${entry.key}`}>
+    <View ref={cardRef} style={styles.card} testID={`card:${entry.key}`}>
       <Text accessibilityRole="header" style={styles.cardTitle}>
         {title}
       </Text>
@@ -363,6 +366,7 @@ function QuestionCard({
   onChoose,
   onAnswer,
   onRetry,
+  cardRef,
 }: {
   entry: QuestionEntry;
   online: boolean;
@@ -371,6 +375,8 @@ function QuestionCard({
   onChoose: (key: string, option: string) => void;
   onAnswer: (id: string, text: string) => void;
   onRetry?: (id: string) => void;
+  /** The card the conversation's `?focus=` named, so the reader can land on it. */
+  cardRef?: Ref<ViewInstance>;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -390,7 +396,7 @@ function QuestionCard({
   useReaderFocus(entry.failure != null, failureRef);
 
   return (
-    <View style={styles.card} testID={`card:${entry.key}`}>
+    <View ref={cardRef} style={styles.card} testID={`card:${entry.key}`}>
       <Text accessibilityRole="header" style={styles.cardTitle}>
         {t("question.cardTitle")}
       </Text>
@@ -481,6 +487,18 @@ function QuestionCard({
   );
 }
 
+/**
+ * The card a conversation's `?focus=` named (KIN-MOBILE-001 §6/§8). The dock
+ * draws it first and hands the container its node, so the screen reader lands
+ * on the card the notification was about instead of the first waiting one.
+ */
+export type ApprovalsReveal = {
+  /** The entry key the dock leads with (`approval:<id>` / `question:<id>`). */
+  key: string;
+  /** The named card's node, for the one reader move. */
+  ref?: Ref<ViewInstance>;
+};
+
 export type ApprovalsSectionProps = ApprovalsScreenProps & {
   /**
    * Hosted inside another scroller (the conversation). An embedded section
@@ -488,6 +506,13 @@ export type ApprovalsSectionProps = ApprovalsScreenProps & {
    * card only when there is one — and owns no `ScrollView` of its own.
    */
   embedded?: boolean;
+  /**
+   * The named card, when a push or deep link asked for one. The section still
+   * owns no scroller: the reveal is an order, never a scroll (the standalone
+   * screen below owns the page's one `ScrollView`), so the phone never nests
+   * two vertical scrollers.
+   */
+  reveal?: ApprovalsReveal;
 };
 
 export function ApprovalsSection({
@@ -499,6 +524,7 @@ export function ApprovalsSection({
   onRetry,
   onRefresh,
   embedded = false,
+  reveal,
 }: ApprovalsSectionProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -518,10 +544,21 @@ export function ApprovalsSection({
     }));
   };
 
-  const approvals = state.items.filter(
+  // A named card leads the dock across kinds: the conversation's reveal order
+  // already put it at the head of `state.items`, so this section only lifts
+  // that head out of its kind's group and keeps the two labels for the
+  // remainder. A list whose head is not the named card (a later read replaced
+  // it) renders exactly as before. With no reveal the arrays are the same ones
+  // as always.
+  const named =
+    reveal !== undefined && state.items[0]?.key === reveal.key
+      ? state.items[0]
+      : undefined;
+  const rest = named === undefined ? state.items : state.items.slice(1);
+  const approvals = rest.filter(
     (entry): entry is ApprovalEntry => entry.kind === "approval",
   );
-  const questions = state.items.filter(
+  const questions = rest.filter(
     (entry): entry is QuestionEntry => entry.kind === "question",
   );
   const countLine =
@@ -582,6 +619,29 @@ export function ApprovalsSection({
           <Text style={styles.emptyHint}>{t("inbox.allClearHint")}</Text>
         </View>
       ) : null}
+
+      {named === undefined ? null : named.kind === "approval" ? (
+        <ApprovalCard
+          cardRef={reveal?.ref}
+          entry={named}
+          onApprove={onApprove}
+          onDeny={onDeny}
+          onRetry={onRetry}
+          online={state.online}
+          t={t}
+        />
+      ) : (
+        <QuestionCard
+          cardRef={reveal?.ref}
+          chosen={chosenFor(named)}
+          entry={named}
+          onAnswer={onAnswer}
+          onChoose={choose}
+          onRetry={onRetry}
+          online={state.online}
+          t={t}
+        />
+      )}
 
       {approvals.length > 0 ? (
         <Text accessibilityRole="header" style={styles.section}>
