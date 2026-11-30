@@ -88,6 +88,25 @@ export type ListViewState = {
   status: ListStatus;
   groups: DeviceGroup[];
   error: ListError | null;
+  /**
+   * Whether the node may hold conversations older than the loaded ones. A
+   * full page leaves it true; a short page ends the list, exactly as the web
+   * list's `setTaskMore(page.length >= taskLimit)` does.
+   *
+   * The older-page fields are optional on the type because a presentation
+   * fixture may hand-build a page; the controller writes all of them.
+   */
+  hasMore?: boolean;
+  /** One older page is in flight; the footer's disabled state. */
+  loadingOlder?: boolean;
+  /** The last older read's failure, kept beside the rows it did not cost. */
+  olderError?: ListError | null;
+  /**
+   * The raw rows behind `groups`, so a refresh can merge the fresh first page
+   * into what the reader had already loaded instead of truncating the list
+   * they scrolled (KIN-MOBILE-001 §2 离开再回来). The screen never reads it.
+   */
+  tasks?: readonly Task[];
 };
 
 /** The signed status vocabulary, mapped to the catalogue keys the screen reads. */
@@ -394,6 +413,54 @@ function projectRecordsFrom(
 /** Every wait is bounded; the transport applies this to the whole request. */
 export const LIST_TIMEOUT_MS = 10_000;
 
+/**
+ * One page of conversations, and the short-page rule's denominator: a page
+ * shorter than this is the list's end (`ui/src/components/sessions/
+ * SessionList.tsx` stops the same way). The URL builder takes it explicitly so
+ * the cursor and the stop rule can never disagree about the page size.
+ */
+export const LIST_PAGE_SIZE = 20;
+
+/**
+ * Merge two row lists by task id, first occurrence winning: callers pass the
+ * fresher answer first. A page that repeats a row already loaded — the store
+ * pages by `id < before`, but a refresh and an older page can overlap — never
+ * doubles a conversation or a key.
+ */
+function mergeTasks(
+  primary: readonly Task[],
+  extra: readonly Task[],
+): Task[] {
+  const seen = new Set<string>();
+  const merged: Task[] = [];
+  for (const item of [...primary, ...extra]) {
+    if (!item || typeof item.id !== "string" || seen.has(item.id)) continue;
+    seen.add(item.id);
+    merged.push(item);
+  }
+  return merged;
+}
+
+/**
+ * The cursor for the next older page: the smallest loaded row id.
+ *
+ * Task ids are ULIDs, so the smallest id is the oldest row; the grouped view
+ * reorders rows by project and activity, so the last row drawn is not the
+ * cursor. Skipping rows the screen cannot draw (imported sessions) is fine —
+ * they carry no task id, and `before` pages by task id alone.
+ */
+function oldestRowId(groups: readonly DeviceGroup[]): string | null {
+  let oldest: string | null = null;
+  for (const device of groups) {
+    for (const project of device.projects) {
+      for (const row of project.rows) {
+        if (oldest === null || row.id < oldest) oldest = row.id;
+      }
+    }
+  }
+  return oldest;
+}
+
 export type ListControllerOptions = BuildGroupsOptions & {
   origin: string;
   /** The stored session; a Hub session sends its cookie instead of a token. */
@@ -414,6 +481,14 @@ export type ListController = {
   state(): ListViewState;
   /** Fetch the first page; a stale generation's answer never lands. */
   load(): Promise<ListViewState>;
+  /**
+   * Fetch the page before the oldest loaded row and append it. One request is
+   * in flight at a time, a short page ends the list, and a refresh supersedes
+   * an answer still on its way. The query is passed in because server-side
+   * search is its own story: while a query narrows the loaded rows, paging
+   * would answer a different question.
+   */
+  loadOlder(query?: string): Promise<ListViewState>;
   /** Flip one project's fold and remember it. */
   toggleProject(deviceId: string, projectKey: string): ListViewState;
 };
@@ -498,7 +573,7 @@ export function createListController(
       // The pending pair and the project records are supporting reads: they
       // name and count the rows but never decide whether the page loaded.
       const [result, approvals, questions, projects] = await Promise.all([
-        apiFetch<Task[]>(options.origin, listTasksPath(), {
+        apiFetch<Task[]>(options.origin, listTasksPath(LIST_PAGE_SIZE), {
           session: options.session,
           token: options.token,
           fetchImpl: options.fetchImpl,
@@ -531,12 +606,16 @@ export function createListController(
       if (!result.ok) {
         const kept = state.groups;
         state = {
+          ...state,
           status:
             kept.length > 0 && result.reason === "unreachable"
               ? "offline"
               : "failed",
           groups: kept,
           error: result.reason,
+          // The refresh bumped the generation, so an older answer still on
+          // its way will be dropped; its spinner must not outlive it.
+          loadingOlder: false,
         };
         return state;
       }
@@ -560,14 +639,84 @@ export function createListController(
         records = projectRecordsFrom(projects.data);
         lastProjects = records;
       }
-      const groups = groupsOf(result.data, counts, records);
+      // A refresh merges its first page into the rows the reader already
+      // loaded instead of truncating them: returning from a conversation (or
+      // a resume read) must not throw away the older pages they scrolled, and
+      // the snapshot carries those rows across a remount (KIN-MOBILE-001 §2
+      // 离开再回来). The fresh first page wins on a duplicate id, so a task
+      // that was retitled or finished shows its newest state.
+      const tasks = mergeTasks(result.data, state.tasks ?? []);
+      const groups = groupsOf(tasks, counts, records);
       const empty = groups.every((device) =>
         device.projects.every((project) => project.rows.length === 0),
       );
       state = {
+        ...state,
         status: empty ? "empty" : "ready",
         groups,
         error: null,
+        hasMore: result.data.length >= LIST_PAGE_SIZE,
+        loadingOlder: false,
+        olderError: null,
+        tasks,
+      };
+      return state;
+    },
+
+    async loadOlder(query = ""): Promise<ListViewState> {
+      // Server-side search is a separate story. The query narrows the rows
+      // already loaded, so paging past them would answer a different
+      // question and drop the cursor's guarantee.
+      if (query.trim() !== "") return state;
+      // One older request at a time: a second end reach while the first is
+      // out would read the same cursor twice.
+      if (state.loadingOlder === true) return state;
+      // Exhausted (or never loaded): the footer is hidden anyway, and a
+      // request with no cursor would re-read the first page.
+      if (state.hasMore !== true) return state;
+      const oldest = oldestRowId(state.groups);
+      if (oldest === null) {
+        state = { ...state, hasMore: false };
+        return state;
+      }
+      // The generation is read, never bumped: an older page belongs to the
+      // page it extends, and a refresh that starts while it is in flight
+      // bumps the generation and supersedes the answer (rule 11). Bumping
+      // here instead would cancel the refresh's own answer.
+      const mine = generation;
+      state = { ...state, loadingOlder: true, olderError: null };
+      const result = await apiFetch<Task[]>(
+        options.origin,
+        `${listTasksPath(LIST_PAGE_SIZE)}&before=${encodeURIComponent(oldest)}`,
+        {
+          session: options.session,
+          token: options.token,
+          fetchImpl: options.fetchImpl,
+          timeoutMs: options.timeoutMs ?? LIST_TIMEOUT_MS,
+        },
+      );
+      if (mine !== generation) {
+        // A refresh bumped the generation while this page was in flight; its
+        // rows were read from a cursor the refreshed list has replaced.
+        return state;
+      }
+      if (!result.ok) {
+        // The rows the reader has are untouched; the footer offers the retry,
+        // which re-runs this same cursor (the state did not move).
+        state = { ...state, loadingOlder: false, olderError: result.reason };
+        return state;
+      }
+      const page = Array.isArray(result.data) ? result.data : [];
+      const tasks = mergeTasks(state.tasks ?? [], page);
+      state = {
+        ...state,
+        groups: groupsOf(tasks, lastCounts, lastProjects),
+        // A page shorter than the page size is the list's last page, the
+        // same stop the web list uses.
+        hasMore: page.length >= LIST_PAGE_SIZE,
+        loadingOlder: false,
+        olderError: null,
+        tasks,
       };
       return state;
     },
