@@ -143,6 +143,7 @@ export default function ListScreen({
     if (
       page &&
       origin !== undefined &&
+      next.loadingOlder !== true &&
       memoryRef.current.isCurrent(claimRef.current)
     ) {
       memoryRef.current.writeSnapshot(origin, next);
@@ -287,7 +288,11 @@ export default function ListScreen({
   const loadOlder = useCallback(() => {
     const controller = controllerRef.current;
     if (!controller) return;
-    void controller.loadOlder(query).then((next) => {
+    const before = controller.state();
+    const pending = controller.loadOlder(query);
+    const started = controller.state();
+    if (started !== before) publish(started);
+    void pending.then((next) => {
       if (controllerRef.current !== controller) return;
       publish(next);
     });
