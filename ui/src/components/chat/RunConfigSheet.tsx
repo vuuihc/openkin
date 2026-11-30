@@ -626,6 +626,8 @@ function RunConfigBody({
             initialFocusId={mode}
             placement="above"
             width={288}
+            // The portaled permission panel must join the sheet's keyboard ring.
+            sheetLayer
           />
         </RunConfigSheetRow>
       ) : null}
