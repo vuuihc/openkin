@@ -559,6 +559,11 @@ export function createThread(options: ThreadOptions): Thread {
       (state.banner === "offline" || state.banner === "resuming")
     ) {
       publish({ banner: null });
+      // A reconnect band held the queue back (`flushQueue` posts nothing while
+      // a banner is up), and an idle conversation has no round whose `result`
+      // would come to flush it. Mirror `start()`: the reconnected stream is the
+      // send. A running round already gets its flush from its own `result`.
+      if (!state.running && state.sendQueue.length > 0) void flushQueue();
     }
   };
 
@@ -580,6 +585,13 @@ export function createThread(options: ThreadOptions): Thread {
       onEvent: applyEvent,
       onStatus: onStreamStatus,
       onReconnect: (afterSeq) => {
+        // A reconnect is a retry the reader did not ask for, so it says so at
+        // once instead of freezing the transcript until the budget runs out
+        // (KIN-MOBILE-001 §8 慢). This only fires on a stream that connected
+        // before (`stream.ts` guards it with `everConnected`), so a first
+        // connect can never paint the band. A give-up is the newer, stronger
+        // fact: it is not overwritten by a retry that follows it.
+        if (state.banner !== "offline") publish({ banner: "resuming" });
         // Web parity: a reconnect catches up through the durable cursor
         // (`listEvents(since_seq)`) before the new connection replays anything.
         void recoverGap(afterSeq);
