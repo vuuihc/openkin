@@ -228,4 +228,40 @@ after="$(wc -l < "$T/ctrl/rsi/state/escalations.log")"
   || fail "case 5: escalations.log grew by $((after - before)) lines, not 1"
 pass "the recorded note is one bounded line"
 
+# 6. An echoed prompt instruction must not override the final PASS.
+fake_codex <<'SH'
+#!/bin/bash
+printf 'The review prompt uses VERDICT: FAIL only for blockers.\nVERDICT: PASS\n'
+exit 0
+SH
+printf 'RSI_ESCALATE_ID=test-case6\n' > "$T/check.env"
+seed_record test-case6
+run_case case6 reviewer-alt
+[ "$TIMED_OUT" -eq 0 ] || fail "case 6: dispatch had to be killed after ${ELAPSED}s"
+[ "$(field test-case6 outcome)" = PASS ] || fail "case 6: outcome=$(field test-case6 outcome), not PASS"
+case "$(field test-case6 outcome_note)" in
+  "VERDICT: PASS"*) ;;
+  *) fail "case 6: outcome_note does not start with VERDICT: PASS: $(field test-case6 outcome_note)" ;;
+esac
+[ "$(field test-case6 has_bm)" = false ] || fail "case 6: has_bm=$(field test-case6 has_bm), not false"
+pass "case 6: an echoed FAIL instruction before a final PASS records PASS"
+
+# 7. An earlier PASS must not hide a final FAIL or its finding.
+fake_codex <<'SH'
+#!/bin/bash
+printf 'VERDICT: PASS\nVERDICT: FAIL\n**Blocker** the follow-up is dropped\n'
+exit 0
+SH
+printf 'RSI_ESCALATE_ID=test-case7\n' > "$T/check.env"
+seed_record test-case7
+run_case case7 reviewer-alt
+[ "$TIMED_OUT" -eq 0 ] || fail "case 7: dispatch had to be killed after ${ELAPSED}s"
+[ "$(field test-case7 outcome)" = FAIL ] || fail "case 7: outcome=$(field test-case7 outcome), not FAIL"
+[ "$(field test-case7 has_bm)" = true ] || fail "case 7: has_bm=$(field test-case7 has_bm), not true"
+case "$(field test-case7 outcome_note)" in
+  *"the follow-up is dropped"*) ;;
+  *) fail "case 7: the blocker line is missing from outcome_note: $(field test-case7 outcome_note)" ;;
+esac
+pass "case 7: an early PASS before a final FAIL records FAIL and its blocker"
+
 echo "$n/$n cases passed"
