@@ -1,0 +1,44 @@
+[
+  {
+    "label": "the older page drops its cursor and re-reads the newest rows instead of the page before them (R-rn-list-older-pages)",
+    "file": "mobile-rn/src/list/listModel.ts",
+    "old": "        `${listTasksPath(LIST_PAGE_SIZE)}&before=${encodeURIComponent(oldest)}`,",
+    "new": "        `${listTasksPath(LIST_PAGE_SIZE)}`,",
+    "test": "cd mobile-rn && npx jest src/list/listModel.test.ts -t \"KIN-MOBILE-001 R3: reaching the end loads the page before the oldest row and appends it\""
+  },
+  {
+    "label": "a short older page never ends the list, so every further end reach asks the node again (R-rn-list-older-pages)",
+    "file": "mobile-rn/src/list/listModel.ts",
+    "old": "        hasMore: page.length >= LIST_PAGE_SIZE,",
+    "new": "        hasMore: true,",
+    "test": "cd mobile-rn && npx jest src/list/listModel.test.ts -t \"KIN-MOBILE-001 R3: a short older page ends the list\""
+  },
+  {
+    "label": "the in-flight guard is gone, so a second end reach reads the same cursor twice (R-rn-list-older-pages)",
+    "file": "mobile-rn/src/list/listModel.ts",
+    "old": "      if (state.loadingOlder === true) return state;",
+    "new": "      // in-flight guard removed by the mutant",
+    "test": "cd mobile-rn && npx jest src/list/listModel.test.ts -t \"KIN-MOBILE-001 R3: a second end reach while the older page is in flight does not fetch twice\""
+  },
+  {
+    "label": "a narrowing query still pages, appending rows the filter never asked the node for (R-rn-list-older-pages)",
+    "file": "mobile-rn/src/list/listModel.ts",
+    "old": "      if (query.trim() !== \"\") return state;",
+    "new": "      // query guard removed by the mutant",
+    "test": "cd mobile-rn && npx jest src/list/listModel.test.ts -t \"KIN-MOBILE-001 R3: no older page is requested while a query is active\""
+  },
+  {
+    "label": "an older page answered after a refresh is appended to a list it no longer describes (R-rn-list-older-pages)",
+    "file": "mobile-rn/src/list/listModel.ts",
+    "old": "      if (mine !== generation) {\n        // A refresh bumped the generation while this page was in flight; its",
+    "new": "      if (mine !== generation && false) {\n        // A refresh bumped the generation while this page was in flight; its",
+    "test": "cd mobile-rn && npx jest src/list/listModel.test.ts -t \"KIN-MOBILE-001 R3: an older page answered after a refresh is dropped\""
+  },
+  {
+    "label": "the footer's press is a no-op, so a reader who never scrolls cannot load the older page (R-rn-list-older-pages)",
+    "file": "mobile-rn/src/screens/ConversationList.tsx",
+    "old": "        onPress={onLoadOlder}",
+    "new": "        onPress={() => {}}",
+    "test": "cd mobile-rn && npx jest src/screens/ConversationList.test.tsx -t \"KIN-MOBILE-001 R3: the list footer asks for the older page and shows loading and failure\""
+  }
+]

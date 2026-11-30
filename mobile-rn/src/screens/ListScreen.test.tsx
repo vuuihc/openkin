@@ -567,6 +567,58 @@ describe("KIN-MOBILE-001 R3 list route", () => {
     expect(screen.getByText("First conversation")).toBeTruthy();
   });
 
+  it("KIN-MOBILE-001 R3: an older page shows its in-flight state before the rows append", async () => {
+    const firstPage = Array.from({ length: 20 }, (_, index) => {
+      const n = String(index + 1).padStart(2, "0");
+      return task({
+        id: `task-${n}`,
+        title: `Newest conversation ${n}`,
+        created_at: 2000 + index,
+        started_at: 2000 + index,
+        finished_at: 2000 + index,
+      });
+    });
+    let releaseOlder!: () => void;
+    const olderGate = new Promise<void>((resolve) => {
+      releaseOlder = resolve;
+    });
+    const fetchImpl = routedFetch(async (url) => {
+      if (url.includes("/api/tasks") && url.includes("&before=")) {
+        await olderGate;
+        return {
+          body: [
+            task({
+              id: "task-00",
+              title: "Oldest conversation",
+              created_at: 900,
+              started_at: 900,
+              finished_at: 900,
+            }),
+          ],
+        };
+      }
+      if (url.includes("/api/tasks")) return { body: firstPage };
+      return { body: [] };
+    });
+    const memory = createListMemory();
+    const screen = await renderList({ fetchImpl, memory });
+    await waitFor(() => expect(screen.getByTestId("list-older")).toBeTruthy());
+
+    await fireEvent.press(screen.getByTestId("list-older"));
+    await waitFor(() =>
+      expect(screen.getByTestId("list-older-loading")).toBeTruthy(),
+    );
+    expect(screen.queryByTestId("list-older")).toBeNull();
+
+    releaseOlder();
+    await waitFor(() =>
+      expect(JSON.stringify(memory.readSnapshot(ORIGIN)?.tasks)).toContain(
+        "Oldest conversation",
+      ),
+    );
+    expect(screen.queryByTestId("list-older-loading")).toBeNull();
+  });
+
   it("KIN-MOBILE-001 R3: folding a project hides its rows", async () => {
     const readSessionImpl = jest.fn(storedSession);
     const fetchImpl = routedFetch(() => ({ body: [task()] }));

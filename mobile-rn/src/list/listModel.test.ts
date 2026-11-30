@@ -405,6 +405,13 @@ function controllerFetch(handlers: {
   }) as unknown as typeof fetch;
 }
 
+/** The loaded page's row ids, in draw order. */
+function rowIds(state: ListViewState): string[] {
+  return state.groups.flatMap((group) =>
+    group.projects.flatMap((project) => project.rows.map((row) => row.id)),
+  );
+}
+
 /** The loaded page as `[taskId, pending]`, in draw order. */
 function pendingRows(state: ListViewState): [string, number][] {
   return state.groups.flatMap((group) =>
@@ -565,6 +572,268 @@ function deferred<T>(): {
   });
   return { promise, resolve };
 }
+
+/**
+ * KIN-MOBILE-001 R3 — older pages (`before` paging).
+ *
+ * The node pages by task id: `GET /api/tasks?page=1&limit=20&before=<oldest
+ * loaded id>`. The web list has scrolled this way since the list shipped
+ * (`ui/src/components/sessions/SessionList.tsx` `loadOlder()`); these cases
+ * pin the phone's cursor rule, its stop rule and the two answers it must
+ * refuse (a duplicate request and a page a refresh has superseded).
+ */
+describe("KIN-MOBILE-001 R3 list model — older pages", () => {
+  /**
+   * rNN..rMM. Task ids are ULIDs, so a higher number is a newer row: the
+   * server's `id DESC` page runs newest to oldest, and the smallest id on it
+   * is the `before` cursor.
+   */
+  function pageOf(from: number, count: number): Task[] {
+    return Array.from({ length: count }, (_, i) => {
+      const n = from + i;
+      return pageTask(`r${String(n).padStart(2, "0")}`, 20_000 + n);
+    });
+  }
+
+  /** One page's ids in draw order: newest first. */
+  function newestFirst(page: Task[]): string[] {
+    return page.map((item) => item.id).reverse();
+  }
+
+  /** One fake node: `/api/tasks` answers through `answer`, the rest is empty. */
+  function pagedFetch(
+    urls: string[],
+    answer: (taskCall: number) => Response | Promise<Response>,
+  ): typeof fetch {
+    let taskCalls = 0;
+    return ((input: string) => {
+      const url = String(input);
+      urls.push(url);
+      if (!url.includes("/api/tasks")) return Promise.resolve(response([]));
+      taskCalls += 1;
+      return Promise.resolve(answer(taskCalls));
+    }) as unknown as typeof fetch;
+  }
+
+  function controllerWith(fetchImpl: typeof fetch) {
+    return createListController({
+      origin: "http://kin.example.com",
+      selfDeviceId: "dev-a",
+      t,
+      formatTime,
+      fetchImpl,
+    });
+  }
+
+  it("KIN-MOBILE-001 R3: reaching the end loads the page before the oldest row and appends it", async () => {
+    const urls: string[] = [];
+    const controller = controllerWith(
+      pagedFetch(urls, (call) =>
+        call === 1
+          ? response(pageOf(5, 20))
+          : // The page repeats r20 on purpose: the cursor row must never double.
+            response([pageTask("r05", 20_005), ...pageOf(3, 2)]),
+      ),
+    );
+
+    const loaded = await controller.load();
+    expect(loaded.hasMore).toBe(true);
+    expect(rowIds(loaded)).toHaveLength(20);
+
+    const state = await controller.loadOlder();
+
+    const taskUrls = urls.filter((url) => url.includes("/api/tasks"));
+    expect(taskUrls).toHaveLength(2);
+    expect(taskUrls[1]).toBe(
+      "http://kin.example.com/api/tasks?page=1&limit=20&before=r05",
+    );
+    expect(rowIds(state)).toEqual([
+      ...newestFirst(pageOf(5, 20)),
+      "r04",
+      "r03",
+    ]);
+    expect(new Set(rowIds(state)).size).toBe(rowIds(state).length);
+    // The older page held three rows, short of a full page: the list ends.
+    expect(state.hasMore).toBe(false);
+  });
+
+  it("KIN-MOBILE-001 R3: a short older page ends the list", async () => {
+    let calls = 0;
+    const controller = controllerWith(
+      pagedFetch([], () => {
+        calls += 1;
+        return response(calls === 1 ? pageOf(5, 20) : pageOf(1, 4));
+      }),
+    );
+    const first = await controller.load();
+    expect(first.hasMore).toBe(true);
+
+    const ended = await controller.loadOlder();
+    expect(ended.hasMore).toBe(false);
+    expect(rowIds(ended)).toHaveLength(24);
+
+    // A further end reach must not send a request, let alone read the same
+    // cursor again.
+    const again = await controller.loadOlder();
+    expect(again).toBe(ended);
+    expect(calls).toBe(2);
+  });
+
+  it("KIN-MOBILE-001 R3: a second end reach while the older page is in flight does not fetch twice", async () => {
+    const older = deferred<Response>();
+    let calls = 0;
+    const controller = controllerWith(
+      pagedFetch([], () => {
+        calls += 1;
+        return calls === 1 ? response(pageOf(5, 20)) : older.promise;
+      }),
+    );
+    await controller.load();
+
+    const first = controller.loadOlder();
+    const second = controller.loadOlder();
+    expect(controller.state().loadingOlder).toBe(true);
+
+    older.resolve(response(pageOf(1, 1)));
+    await Promise.all([first, second]);
+
+    expect(calls).toBe(2);
+    expect(controller.state().loadingOlder).toBe(false);
+    expect(rowIds(controller.state())).toHaveLength(21);
+  });
+
+  it("KIN-MOBILE-001 R3: a failed older page keeps the rows and can be retried", async () => {
+    const urls: string[] = [];
+    let fail = true;
+    const controller = controllerWith(
+      pagedFetch(urls, (call) => {
+        if (call === 1) return response(pageOf(5, 20));
+        return fail
+          ? response({ error: "boom" }, 500)
+          : response(pageOf(1, 2));
+      }),
+    );
+    await controller.load();
+
+    const failed = await controller.loadOlder();
+    expect(rowIds(failed)).toHaveLength(20);
+    expect(failed.hasMore).toBe(true);
+    expect(failed.olderError).toBe("unreachable");
+    // The page itself is still the good one; the failure belongs to the
+    // footer, not to the list's own status.
+    expect(failed.error).toBeNull();
+    expect(failed.status).toBe("ready");
+
+    fail = false;
+    const retried = await controller.loadOlder();
+    expect(rowIds(retried)).toHaveLength(22);
+    expect(retried.olderError).toBeNull();
+
+    const olderUrls = urls.filter((url) => url.includes("before="));
+    expect(olderUrls).toHaveLength(2);
+    expect(olderUrls[0]).toBe(olderUrls[1]);
+  });
+
+  it("KIN-MOBILE-001 R3: an older page answered after a refresh is dropped", async () => {
+    const older = deferred<Response>();
+    let calls = 0;
+    const controller = controllerWith(
+      pagedFetch([], () => {
+        calls += 1;
+        if (calls === 1) return response(pageOf(5, 20));
+        if (calls === 2) return older.promise;
+        // The refresh's first page: one new row, then the old newest 19.
+        return response([pageTask("r25", 20_025), ...pageOf(6, 19)]);
+      }),
+    );
+    await controller.load();
+
+    const pendingOlder = controller.loadOlder();
+    const refreshed = await controller.load();
+    // The refresh superseded the older page; its spinner must not survive it.
+    expect(refreshed.loadingOlder).toBe(false);
+
+    older.resolve(response(pageOf(1, 3)));
+    await pendingOlder;
+
+    const state = controller.state();
+    expect(rowIds(state)).not.toContain("r01");
+    // The refresh merged into the page it replaced instead of truncating it.
+    expect(rowIds(state)).toHaveLength(21);
+  });
+
+  it("KIN-MOBILE-001 R3: no older page is requested while a query is active", async () => {
+    let calls = 0;
+    const controller = controllerWith(
+      pagedFetch([], () => {
+        calls += 1;
+        return response(calls === 1 ? pageOf(5, 20) : pageOf(1, 1));
+      }),
+    );
+    await controller.load();
+    const before = controller.state();
+
+    const searched = await controller.loadOlder("seed");
+    expect(searched).toBe(before);
+    expect(calls).toBe(1);
+
+    // A blank query is not a search: it may page.
+    const blank = await controller.loadOlder("   ");
+    expect(rowIds(blank)).toHaveLength(21);
+    expect(calls).toBe(2);
+  });
+
+  it("KIN-MOBILE-001 R3: a refresh keeps the rows loaded past the first page", async () => {
+    let calls = 0;
+    const controller = controllerWith(
+      pagedFetch([], () => {
+        calls += 1;
+        if (calls === 1) return response(pageOf(5, 20));
+        if (calls === 2) return response(pageOf(1, 4));
+        return response(pageOf(5, 20));
+      }),
+    );
+    await controller.load();
+    expect(rowIds(await controller.loadOlder())).toHaveLength(24);
+
+    const refreshed = await controller.load();
+    expect(rowIds(refreshed)).toHaveLength(24);
+    expect(new Set(rowIds(refreshed)).size).toBe(24);
+  });
+
+  it("KIN-MOBILE-001 R3: a restored page with older rows keeps them when the first page is re-read", async () => {
+    let calls = 0;
+    const source = controllerWith(
+      pagedFetch([], () => {
+        calls += 1;
+        return response(calls === 1 ? pageOf(5, 20) : pageOf(1, 4));
+      }),
+    );
+    await source.load();
+    const snapshot = await source.loadOlder();
+    // The snapshot carries the raw rows, so the restore has something to
+    // merge the re-read first page into.
+    expect(snapshot.tasks).toHaveLength(24);
+
+    let reread = 0;
+    const restored = createListController({
+      origin: "http://kin.example.com",
+      selfDeviceId: "dev-a",
+      t,
+      formatTime,
+      initialState: snapshot,
+      fetchImpl: pagedFetch([], () => {
+        reread += 1;
+        return response(pageOf(5, 20));
+      }),
+    });
+    expect(rowIds(restored.state())).toHaveLength(24);
+
+    const refreshed = await restored.load();
+    expect(rowIds(refreshed)).toHaveLength(24);
+    expect(reread).toBe(1);
+  });
+});
 
 describe("KIN-MOBILE-001 R3 list memory", () => {
   it("KIN-MOBILE-001 R3: a claim supersedes the earlier one and only the newest mount is current", () => {
