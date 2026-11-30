@@ -1,0 +1,65 @@
+[
+  {
+    "label": "prep skips mobile-rn",
+    "file": "rsi/runtime/prep-worktree.sh",
+    "old": "for sub in ui desktop mobile-rn; do",
+    "new": "for sub in ui desktop; do",
+    "test": "bash rsi/runtime/tests/node-stamp-test.sh"
+  },
+  {
+    "label": "manifest mode is rejected as stale",
+    "file": "rsi/runtime/node-stamp.sh",
+    "old": "elif [ -f \"$1/package.json\" ]; then echo pkg",
+    "new": "elif false; then echo pkg",
+    "test": "bash rsi/runtime/tests/node-stamp-test.sh"
+  },
+  {
+    "label": "RN gate skips shared install repair",
+    "file": "scripts/check.sh",
+    "old": "    node_stamp_ensure \"$ROOT/mobile-rn\" || exit 1",
+    "new": "    : # skip install repair",
+    "test": "bash rsi/runtime/tests/node-stamp-test.sh"
+  },
+  {
+    "label": "prep clones a different manifest donor",
+    "file": "rsi/runtime/prep-worktree.sh",
+    "old": "        [ \"$(node_stamp_sha \"$d\")\" = \"$(node_stamp_sha \"$pkg\")\" ] || continue",
+    "new": "        : # skip matching manifest hash",
+    "test": "bash rsi/runtime/tests/node-stamp-test.sh"
+  },
+  {
+    "label": "prep accepts an unstamped manifest donor",
+    "file": "rsi/runtime/prep-worktree.sh",
+    "old": "      [ \"$(node_stamp_state \"$d\")\" = fresh ] || continue",
+    "new": "      [ -d \"$d/node_modules\" ] || continue",
+    "test": "bash rsi/runtime/tests/node-stamp-test.sh"
+  },
+  {
+    "label": "successful manifest install is never stamped",
+    "file": "rsi/runtime/node-stamp.sh",
+    "test": "bash rsi/runtime/tests/node-stamp-test.sh",
+    "old": "  node_stamp_mark \"$dir\"\n",
+    "new": "  : # omit marking the install\n"
+  },
+  {
+    "label": "RN gate ignores shared install failure",
+    "file": "scripts/check.sh",
+    "test": "bash rsi/runtime/tests/node-stamp-test.sh",
+    "old": "    node_stamp_ensure \"$ROOT/mobile-rn\" || exit 1",
+    "new": "    node_stamp_ensure \"$ROOT/mobile-rn\""
+  },
+  {
+    "label": "shared repair leaves the RN symlink in place",
+    "file": "rsi/runtime/node-stamp.sh",
+    "test": "bash rsi/runtime/tests/node-stamp-test.sh",
+    "old": "    rm -f \"$dir/node_modules\" || return 1",
+    "new": "    : # leave the donor link in place"
+  },
+  {
+    "label": "prep installs lockless UI and desktop packages",
+    "file": "rsi/runtime/prep-worktree.sh",
+    "test": "bash rsi/runtime/tests/node-stamp-test.sh",
+    "old": "  if [ \"$sub\" != mobile-rn ] && [ ! -f \"$pkg/package-lock.json\" ]; then continue; fi",
+    "new": "  : # remove the UI and desktop lockfile guard"
+  }
+]

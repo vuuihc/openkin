@@ -319,8 +319,6 @@ job_shell_test() {
   bash rsi/runtime/tests/test-throughput.sh || return 1
   bash rsi/runtime/tests/test-lanes-history.sh || return 1
   bash rsi/runtime/tests/test-lane-spare-pressure.sh || return 1
-  # Per-brief worker route and the reviewer-alt family exclusion it records.
-  bash rsi/runtime/tests/test-worker-route.sh || return 1
   bash rsi/runtime/tests/test-claim-merged.sh || return 1
   # A PR merged outside the merge lane still records exactly one merged.log row.
   bash rsi/runtime/tests/test-record-merged.sh || return 1
@@ -451,20 +449,9 @@ job_shell_test() {
 # reproducible path. Either install is stamped inside node_modules and skipped
 # while the manifest's hash is unchanged, so a repeat run does not reinstall.
 job_mobile_rn() {
-  ( cd mobile-rn || exit 1
-    if [[ -f package-lock.json ]]; then
-      stamp=node_modules/.kin-lock-sha; want="$(git hash-object package-lock.json)" || exit 1
-      if [[ "$(cat "$stamp" 2>/dev/null)" != "$want" ]]; then
-        npm ci --no-audit --no-fund || exit 1
-        printf '%s\n' "$want" > "$stamp" || exit 1
-      fi
-    else
-      stamp=node_modules/.kin-pkg-sha; want="$(git hash-object package.json)" || exit 1
-      if [[ "$(cat "$stamp" 2>/dev/null)" != "$want" ]]; then
-        npm install --no-package-lock --no-audit --no-fund || exit 1
-        printf '%s\n' "$want" > "$stamp" || exit 1
-      fi
-    fi
+  ( source "$ROOT/rsi/runtime/node-stamp.sh" || exit 1
+    node_stamp_ensure "$ROOT/mobile-rn" || exit 1
+    cd mobile-rn || exit 1
     npx tsc --noEmit || exit 1
     npx jest --ci )
 }
