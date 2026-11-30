@@ -79,7 +79,9 @@ import {
   type SpineTone,
 } from "../thread/turnSpine";
 import type { SendOutcome, ThreadState } from "../thread/threadModel";
+import type { Approval } from "../../../ui/src/api/contract";
 import {
+  approvalDecisionTitle,
   ApprovalsSection,
   type ApprovalsScreenProps,
 } from "./Approvals";
@@ -248,6 +250,23 @@ function itemBody(item: ChatItem): string {
     case "progress":
       return "";
   }
+}
+
+/**
+ * The words for the approval line whose decision the transcript already holds:
+ * the card's own settled title, joined from the events, so a decided ask still
+ * reads as decided after a reload instead of keeping 「需要你的审批 ↓」 forever
+ * (KIN-MOBILE-001 §6 离开再回来). A still-waiting ask and every other meta line
+ * keep `itemBody`'s own text.
+ */
+function decidedApprovalLabel(
+  item: ChatItem,
+  decided: ReadonlyMap<string, Approval>,
+  t: ConversationViewProps["t"],
+): string | null {
+  if (item.kind !== "meta" || item.pending?.kind !== "approval") return null;
+  const approval = decided.get(item.pending.id);
+  return approval ? approvalDecisionTitle(approval.decision, t) : null;
 }
 
 type ProgressItem = Extract<ChatItem, { kind: "progress" }>;
@@ -474,6 +493,7 @@ function TurnBlock({
   turn,
   index,
   spine,
+  decided,
   expandedSteps,
   onToggleStep,
   t,
@@ -482,6 +502,8 @@ function TurnBlock({
   index: number;
   /** The thread-level facts the spine's decision table reads. */
   spine: SpineContext;
+  /** The approvals this conversation already decided, by id. */
+  decided: ReadonlyMap<string, Approval>;
   expandedSteps: Record<string, boolean>;
   onToggleStep: (key: string, next?: boolean) => void;
   t: ConversationViewProps["t"];
@@ -539,7 +561,7 @@ function TurnBlock({
             key={`${index}:${item.key}`}
             style={item.kind === "error" ? styles.errorItem : styles.item}
           >
-            {itemBody(item)}
+            {decidedApprovalLabel(item, decided, t) ?? itemBody(item)}
           </Text>
         ),
       )}
@@ -1032,6 +1054,20 @@ export default function ConversationView({
       approvals.state.status === "loading" ||
       approvals.state.status === "error");
 
+  // The approvals the server already decided, by id. They come from the
+  // transcript's own events, not from this screen's memory: the pending list
+  // drops a row once it is decided, and the line that asked must still read
+  // its answer (KIN-MOBILE-001 §6 离开再回来).
+  const decidedApprovals = useMemo(
+    () =>
+      new Map(
+        (state.decidedApprovals ?? []).map(
+          (approval) => [approval.id, approval] as const,
+        ),
+      ),
+    [state.decidedApprovals],
+  );
+
   // The spine's thread-level facts (KIN-MOBILE-002 R4b): the live agent turn
   // owns the live tone, an unclean round is red, and a waiting approval
   // outranks the running flag so the blocked turn reads orange.
@@ -1246,6 +1282,7 @@ export default function ConversationView({
         ref={listRef}
         renderItem={({ item, index }) => (
           <TurnBlock
+            decided={decidedApprovals}
             expandedSteps={expandedSteps}
             index={index}
             onToggleStep={toggleStep}
