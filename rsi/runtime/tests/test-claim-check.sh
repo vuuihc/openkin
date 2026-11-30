@@ -430,6 +430,21 @@ test_citation_missing_file() {
   pass "$CASE"
 }
 
+# --- 10c. a changed prose file the diff deleted is skipped, not failed closed --------------------
+# A deletion-only prose path is in the changed list but cannot be read in the tree; the scan skips
+# it (claim_check.py's `not os.path.exists(source): continue`), so a PR that retires a plan page
+# is not sent back for a citation the deletion removed.
+test_citation_deleted_prose_is_skipped() {
+  new_prose_case citation-deleted-prose
+  mkdir -p "$WT/docs/plans"
+  paths "docs/plans/retired.md"
+  body "Claim check: none: the retired plan page is deleted in this PR, so it carries no citation"
+  run_check
+  [ "$RC" -eq 0 ] || fail "$CASE: exit $RC, want 0 for a deleted prose file ($OUT)"
+  case "$OUT" in CLAIM_WAIVED:*) ;; *) fail "$CASE: output is '$OUT', want CLAIM_WAIVED" ;; esac
+  pass "$CASE"
+}
+
 # --- 10b. a missing citation teaches the walk-fixture repair ------------------------------------
 # R-gap-coarse-comment-glyph (2026-11-30): a gap-log entry quoted the dogfood walk's `notes.md`
 # fixture as `notes.md:1`; the fixture is not in the tree, so lane.sh ended with CLAIM_LANE_FAIL
@@ -600,6 +615,7 @@ run test_waiver_with_a_reason_is_accepted_and_a_bare_none_is_not
 run test_last_claim_check_line_wins_over_a_quoted_one
 run test_citation_missing_line citation-missing-line
 run test_citation_missing_file citation-missing-file
+run test_citation_deleted_prose_is_skipped citation-deleted-prose
 run test_citation_fixture_hint citation-fixture-hint
 run test_citation_range citation-range
 run test_citation_resolves_waives citation-resolves-waives
