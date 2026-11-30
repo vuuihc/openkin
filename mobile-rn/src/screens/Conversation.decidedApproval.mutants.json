@@ -1,0 +1,16 @@
+[
+  {
+    "label": "the transcript always draws the waiting sentence, so a decided ask reads as pending forever (R-rn-approval-decided)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "            {decidedApprovalLabel(item, decided, t) ?? itemBody(item)}",
+    "new": "            {itemBody(item)}",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.decidedApproval.test.tsx -t \"a decided approval reads as 已批准\""
+  },
+  {
+    "label": "a denied decision reads as approved, so the line lies about what was chosen (R-rn-approval-decided)",
+    "file": "mobile-rn/src/screens/Approvals.tsx",
+    "old": "    case \"denied\":\n      return t(\"approval.deniedTitle\");",
+    "new": "    case \"denied\":\n      return t(\"approval.approvedTitle\");",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.decidedApproval.test.tsx -t \"a denied approval reads as 已拒绝\""
+  }
+]

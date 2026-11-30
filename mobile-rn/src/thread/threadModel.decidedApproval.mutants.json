@@ -1,0 +1,16 @@
+[
+  {
+    "label": "a read publishes an empty decided set, so a reload forgets the answer (R-rn-approval-decided)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "      reason: null,\n      decidedApprovals: decidedNow(),",
+    "new": "      reason: null,\n      decidedApprovals: [],",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.decidedApproval.test.ts -t \"a read after a decision carries the decided approval\""
+  },
+  {
+    "label": "the stream ignores approval_decided, so a live decision never reaches the line (R-rn-approval-decided)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "    const decidedChanged =\n      replacedTimeline || event.type === \"approval_decided\";",
+    "new": "    const decidedChanged = replacedTimeline;",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.decidedApproval.test.ts -t \"a decision on the live stream lands without a reload\""
+  }
+]
