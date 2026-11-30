@@ -1021,13 +1021,16 @@ export default function ConversationView({
   };
 
   // A conversation draws no approval chrome when there is nothing to say: no
-  // card and no empty state, exactly as an unblocked turn reads today.
+  // card and no empty state, exactly as an unblocked turn reads today. The
+  // network fact alone is not approval chrome: with no card there is nothing
+  // to disable, and the conversation's own offline sentence already speaks it
+  // (KIN-MOBILE-001 §6 断线). Offline with a card stays, because that card is
+  // what the sentence beside it is about.
   const showApprovals =
     approvals !== undefined &&
     (approvals.state.items.length > 0 ||
       approvals.state.status === "loading" ||
-      approvals.state.status === "error" ||
-      !approvals.state.online);
+      approvals.state.status === "error");
 
   // The spine's thread-level facts (KIN-MOBILE-002 R4b): the live agent turn
   // owns the live tone, an unclean round is red, and a waiting approval
