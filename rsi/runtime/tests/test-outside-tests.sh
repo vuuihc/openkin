@@ -167,6 +167,101 @@ test_starved_pool_does_not_swallow_non_test_failures() {
   pass "$c"
 }
 
+# 2026-11-30 (#906): the shell harness can exceed its lane budget under load.
+# A timeout alone is a rerun, but mixed test/non-test failures stay QUALITY.
+test_lane_timeout_is_machine_load() {
+  want_case test_lane_timeout_is_machine_load || return 0
+  local c=test_lane_timeout_is_machine_load
+  printf 'docs/plans/gap-log.md\n' > "$T/timeout.changed"
+  printf 'FAIL case_ab12_dogfood_199_byte_report_still_fails: lane exceeded 30s\n' > "$T/timeout.log"
+  classify "$T/timeout.changed" "$T/timeout.log"
+  expect_rc "$c" 0 "$RC" "$OUT"
+  expect_prefix "$c" "MECHANICAL:" "$OUT"
+  expect_contains "$c" "lane exceeded 30s" "$OUT"
+  pass "$c"
+}
+
+test_lane_timeout_keeps_a_real_failure_quality() {
+  want_case test_lane_timeout_keeps_a_real_failure_quality || return 0
+  local c=test_lane_timeout_keeps_a_real_failure_quality
+  printf 'docs/plans/gap-log.md\n' > "$T/timeout-real.changed"
+  {
+    printf 'FAIL case_ab12_dogfood_199_byte_report_still_fails: lane exceeded 30s\n'
+    printf 'FAIL  src/screens/Foo.test.tsx > asserts the old copy\n'
+  } > "$T/timeout-real.log"
+  classify "$T/timeout-real.changed" "$T/timeout-real.log"
+  expect_rc "$c" 1 "$RC" "$OUT"
+  expect_prefix "$c" "QUALITY:" "$OUT"
+  pass "$c"
+}
+
+test_lane_timeout_does_not_swallow_non_test_failures() {
+  want_case test_lane_timeout_does_not_swallow_non_test_failures || return 0
+  local c=test_lane_timeout_does_not_swallow_non_test_failures
+  printf 'docs/plans/gap-log.md\n' > "$T/timeout-non-test.changed"
+  {
+    printf 'FAIL case_ab12_dogfood_199_byte_report_still_fails: lane exceeded 30s\n'
+    printf "ui  Typecheck  2026-11-30T08:00:00.0Z  error TS2322: Type 'X' is not assignable\n"
+  } > "$T/timeout-non-test.log"
+  classify "$T/timeout-non-test.changed" "$T/timeout-non-test.log"
+  expect_rc "$c" 1 "$RC" "$OUT"
+  expect_prefix "$c" "QUALITY:" "$OUT"
+  expect_contains "$c" "non-test" "$OUT"
+  pass "$c"
+}
+
+test_lane_timeout_keeps_shell_assertions_quality() {
+  want_case test_lane_timeout_keeps_shell_assertions_quality || return 0
+  local c=test_lane_timeout_keeps_shell_assertions_quality other order
+  printf 'docs/plans/gap-log.md\n' > "$T/timeout-shell.changed"
+  # Both the timed-out case and another shell case can report an assertion.
+  for other in case_ab12_dogfood_199_byte_report_still_fails case_other; do
+    for order in before after; do
+      {
+        [ "$order" != before ] || printf 'FAIL %s: expected QUALITY, got MECHANICAL\n' "$other"
+        printf 'FAIL case_ab12_dogfood_199_byte_report_still_fails: lane exceeded 30s\n'
+        [ "$order" != after ] || printf 'FAIL %s: expected QUALITY, got MECHANICAL\n' "$other"
+      } > "$T/timeout-shell.log"
+      classify "$T/timeout-shell.changed" "$T/timeout-shell.log"
+      expect_rc "$c" 1 "$RC" "$OUT"
+      expect_prefix "$c" "QUALITY:" "$OUT"
+    done
+  done
+  pass "$c"
+}
+
+test_lane_timeout_normalizes_log_lines() {
+  want_case test_lane_timeout_normalizes_log_lines || return 0
+  local c=test_lane_timeout_normalizes_log_lines
+  printf 'docs/plans/gap-log.md\n' > "$T/timeout-normalized.changed"
+  {
+    printf 'shell-test\tRun shell tests\t2026-11-30T08:00:00.0Z \033[31mFAIL case_ab12: lane exceeded 45s\033[0m\n'
+    printf 'fail case_other: lane exceeded 60s  \n'
+  } > "$T/timeout-normalized.log"
+  classify "$T/timeout-normalized.changed" "$T/timeout-normalized.log"
+  expect_rc "$c" 0 "$RC" "$OUT"
+  expect_prefix "$c" "MECHANICAL:" "$OUT"
+  expect_contains "$c" "FAIL case_ab12: lane exceeded 45s" "$OUT"
+  pass "$c"
+}
+
+test_lane_timeout_requires_exact_failure_line() {
+  want_case test_lane_timeout_requires_exact_failure_line || return 0
+  local c=test_lane_timeout_requires_exact_failure_line line
+  printf 'docs/plans/gap-log.md\n' > "$T/timeout-prose.changed"
+  for line in \
+    'The previous lane exceeded 30s under load' \
+    'Example: FAIL case_ab12: lane exceeded 30s' \
+    'case_ab12: lane exceeded 30s' \
+    'FAIL case_ab12: lane exceeded 30s but assertion also failed'; do
+    printf '%s\n' "$line" > "$T/timeout-prose.log"
+    classify "$T/timeout-prose.changed" "$T/timeout-prose.log"
+    expect_rc "$c" 1 "$RC" "$OUT"
+    expect_prefix "$c" "QUALITY:" "$OUT"
+  done
+  pass "$c"
+}
+
 # The python self-test covers the same rule in-process; skip it when one named
 # case is requested so a mutant is judged by that case alone.
 if [ -z "$ONLY" ]; then
@@ -180,5 +275,13 @@ test_locale_rule_does_not_swallow_non_test_failures
 test_starved_pool_makes_in_footprint_failure_mechanical
 test_in_footprint_failure_without_pool_lines_is_quality
 test_starved_pool_does_not_swallow_non_test_failures
+
+test_lane_timeout_is_machine_load
+test_lane_timeout_keeps_a_real_failure_quality
+test_lane_timeout_does_not_swallow_non_test_failures
+
+test_lane_timeout_keeps_shell_assertions_quality
+test_lane_timeout_normalizes_log_lines
+test_lane_timeout_requires_exact_failure_line
 
 echo "test-outside-tests: ALL-PASS"

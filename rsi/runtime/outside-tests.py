@@ -3,8 +3,8 @@
 
 Exit 0 when every failing test is either a known-flaky name or lives in a
 package the PR did not touch (origin/main...HEAD). Exit 1 otherwise, including
-when no failing tests can be parsed, go.mod changed (unless every failure is
-known-flaky), or a non-test CI job failed.
+when no failing tests can be parsed (except a recognized harness timeout),
+go.mod changed (unless every failure is known-flaky), or a non-test CI job failed.
 
 Used by merge.sh so those failures are mechanical: rerun once, not a quality
 sendback.
@@ -49,6 +49,11 @@ NON_TEST_HINTS = re.compile(
 # worker pool and fails test files wholesale, in-footprint ones included.
 VITEST_POOL_STARVED = re.compile(
     r"\[vitest-pool(?:-runner)?\]: (?:Timeout waiting for worker to respond|Failed to start \w+ worker)"
+)
+# 2026-11-30 (#906): a docs-only gate was sent back when the shell harness
+# exceeded its 30s lane budget under load, without any assertion failure.
+LANE_TIMED_OUT = re.compile(
+    r"^FAIL\s+\S+:\s+lane exceeded \d+s\s*$", re.MULTILINE | re.IGNORECASE
 )
 # CI check names (first column of `gh pr checks`) that run the test suites
 # this classifier understands. Anything else failing is not mechanical.
@@ -234,6 +239,22 @@ def classify(
     failures, saw_non_test = parse_failures(log_text, mod)
     if saw_non_test:
         return False, "log contains a non-test failure (typecheck/lint/inventory/build)"
+    # A timeout-only log is mechanical even without a parsed test name.
+    # Fail closed on other FAIL lines, including shell assertions that the
+    # package-aware parser does not understand. Check the entire log first.
+    lane_timeout = None
+    other_failure = False
+    for raw in log_text.splitlines():
+        line = normalize(raw)
+        m = LANE_TIMED_OUT.match(line)
+        if m:
+            lane_timeout = lane_timeout or m.group(0)
+        elif re.match(r"^FAIL\b", line, re.IGNORECASE):
+            other_failure = True
+    if lane_timeout:
+        if failures or other_failure:
+            return False, "log contains a real test failure alongside a harness timeout"
+        return True, f"test harness timed out under machine load ({lane_timeout}): not the diff"
     # 2026-11-25 (#712): a starved vitest worker pool is machine load, not the
     # diff — even when a failed file sits in the PR footprint. Placed after
     # the non-test check so tsc/lint/inventory failures still send the PR back.
