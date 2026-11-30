@@ -373,11 +373,15 @@ run_codex() {
   return $rc
 }
 
+final_verdict() { # file: the last verdict wins over echoed prompt instructions
+  grep -oE 'VERDICT: *(PASS|FAIL|UNSURE)' "$1" | tail -1 | grep -oE 'PASS|FAIL|UNSURE'
+}
+
 stamp_review() { # file: persist DeepSeek / strong verdict against this SHA so the next cycle can reuse it
   local f="${1:-}" verd=""
   [ -n "$f" ] && [ -s "$f" ] || return 0
   [ -n "$SHA" ] || return 0
-  verd="$(grep -oE 'VERDICT: *(PASS|FAIL|UNSURE)' "$f" | tail -1 | grep -oE 'PASS|FAIL|UNSURE')"
+  verd="$(final_verdict "$f")"
   [ -n "$verd" ] || return 0
   local slug=""
   case "$TAG" in
@@ -396,9 +400,10 @@ stamp_review() { # file: persist DeepSeek / strong verdict against this SHA so t
 }
 emit_and_exit() { # rc  [file]
   local rc="$1" f="${2:-}"
-  local oc=PASS note=""
-  if [ -n "$f" ] && grep -qE 'VERDICT: *FAIL' "$f"; then oc=FAIL; note="$(review_note FAIL "$f")"
-  elif [ -n "$f" ] && grep -qE 'VERDICT: *PASS' "$f"; then oc=PASS; note="VERDICT: PASS"
+  local oc=PASS note="" verd=""
+  [ -n "$f" ] && verd="$(final_verdict "$f")"
+  if [ "$verd" = FAIL ]; then oc=FAIL; note="$(review_note FAIL "$f")"
+  elif [ "$verd" = PASS ]; then oc=PASS; note="VERDICT: PASS"
   elif [ $rc -eq 3 ]; then oc=hold; note="hold"
   elif [ $rc -ne 0 ]; then oc=error; note="exit $rc"
   fi
@@ -479,8 +484,9 @@ if [ -n "${RSI_ESCALATE_MODEL:-}" ]; then
   if [ $rc -eq 0 ]; then
     python3 "$(dirname "$0")/parse_result.py" "$LOG"; pr=$?
     # parse_result prints the text; stitch outcome
-    if grep -qE 'VERDICT: *FAIL' "$LOG" 2>/dev/null; then record_outcome FAIL "$(review_note FAIL "$LOG")"; stamp_review "$LOG"
-    elif grep -qE 'VERDICT: *PASS' "$LOG" 2>/dev/null; then record_outcome PASS "VERDICT: PASS"; stamp_review "$LOG"
+    verd="$(final_verdict "$LOG" 2>/dev/null)"
+    if [ "$verd" = FAIL ]; then record_outcome FAIL "$(review_note FAIL "$LOG")"; stamp_review "$LOG"
+    elif [ "$verd" = PASS ]; then record_outcome PASS "VERDICT: PASS"; stamp_review "$LOG"
     elif [ $pr -ne 0 ]; then record_outcome error "parse_result $pr"
     else record_outcome PASS "ok"
     fi
