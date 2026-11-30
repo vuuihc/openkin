@@ -19,5 +19,12 @@
     "test": "cd ui && VITEST_MAX_WORKERS=2 npx vitest run src/components/chat/RunConfigSheet.dom.test.tsx src/components/chat/DispatchSelector.dom.test.tsx",
     "old": "      width={width}\n      maxHeight={360}\n      sheetLayer={sheetLayer}",
     "new": "      width={width}\n      maxHeight={360}\n      sheetLayer={false}"
+  },
+  {
+    "label": "a sheet layer stops hearing Escape after Tab returns to the sheet",
+    "file": "ui/src/components/ui/Popover.tsx",
+    "test": "cd ui && VITEST_MAX_WORKERS=2 npx vitest run src/components/chat/RunConfigSheet.dom.test.tsx",
+    "old": "    if (reaches(cursor, node) || sheetKeyboardReaches(cursor, node)) return true;",
+    "new": "    if (reaches(cursor, node)) return true;"
   }
 ]
