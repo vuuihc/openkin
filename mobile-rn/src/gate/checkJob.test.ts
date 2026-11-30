@@ -12,6 +12,10 @@ import { describe, expect, it } from "@jest/globals";
  */
 
 const CHECK_SH = path.resolve(__dirname, "../../../scripts/check.sh");
+const NODE_STAMP_SH = path.resolve(
+  __dirname,
+  "../../../rsi/runtime/node-stamp.sh",
+);
 const PACKAGE_JSON = path.resolve(__dirname, "../../package.json");
 const START_LINE = /^\s*start mobile-rn job_mobile_rn\s*$/;
 
@@ -30,7 +34,9 @@ const MIN_GATE_TEST_TIMEOUT_MS = 60_000;
 /** The `job_mobile_rn() { ... }` body, by brace balance, or null when absent. */
 function jobBody(source: string, name: string): string | null {
   const lines = source.split("\n");
-  const start = lines.findIndex((line) => new RegExp(`^\\s*${name}\\(\\)\\s*\\{`).test(line));
+  const start = lines.findIndex((line) =>
+    new RegExp(`^\\s*${name}\\(\\)\\s*\\{`).test(line),
+  );
   if (start === -1) return null;
 
   let depth = 0;
@@ -57,7 +63,9 @@ describe("KIN-MOBILE-001 R1 gate wiring", () => {
       .filter(({ line }) => START_LINE.test(line));
     expect(starts).toHaveLength(1);
 
-    const allOnly = lines.findIndex((line) => line.trim() === "# BEGIN all-only jobs");
+    const allOnly = lines.findIndex(
+      (line) => line.trim() === "# BEGIN all-only jobs",
+    );
     expect(allOnly).toBeGreaterThanOrEqual(0);
     expect(starts[0].index).toBeLessThan(allOnly);
   });
@@ -71,31 +79,50 @@ describe("KIN-MOBILE-001 R1 gate wiring", () => {
     expect(body).toMatch(/npx\s+jest\b/);
   });
 
-  it("KIN-MOBILE-001: job_mobile_rn installs only behind its node_modules stamp", () => {
+  it("KIN-MOBILE-001: job_mobile_rn repairs installs through node-stamp before compiling", () => {
     const body = jobBody(source, "job_mobile_rn");
     expect(body).not.toBeNull();
     if (body === null) return;
 
-    // An unconditional install rewrote node_modules on every gate run, and npm
-    // install's generated package-lock.json then tripped gate.sh's clean-tree
-    // check on the next run. Each install sits inside its own stamp comparison
-    // and the no-lockfile branch must not write one.
-    expect(body).toContain("stamp=node_modules/.kin-lock-sha");
-    expect(body).toContain("stamp=node_modules/.kin-pkg-sha");
+    // Install ownership is shared with prep-worktree instead of copied here:
+    // the helper is the single implementation that refuses symlink write-through,
+    // chooses npm ci for lockfile packages, and keeps RN's lockless install from
+    // writing a package-lock.json that would dirty the gate tree.
+    expect(body).toContain(
+      'source "$ROOT/rsi/runtime/node-stamp.sh" || exit 1',
+    );
+    expect(body).toContain('node_stamp_ensure "$ROOT/mobile-rn" || exit 1');
+    expect(body).not.toMatch(/^\s*npm (ci|install)\b/m);
+
+    // Delegation is only worth anything if the helper behind it still writes
+    // both stamps the old job wrote and installs a manifest-only package
+    // without a lockfile. Read it from disk: a copy that stamps elsewhere, or
+    // runs `npm ci` on mobile-rn (which has no lockfile), is the regression.
+    const stamp = fs.readFileSync(NODE_STAMP_SH, "utf8");
+    expect(stamp).toContain("node_modules/.kin-lock-sha");
+    expect(stamp).toContain("node_modules/.kin-pkg-sha");
+    const modeBody = jobBody(stamp, "node_stamp_mode");
+    expect(modeBody).not.toBeNull();
+    if (modeBody === null) return;
+    expect(modeBody).toMatch(/then echo lock\b/);
+    expect(modeBody).toMatch(/then echo pkg\b/);
+    const ensureBody = jobBody(stamp, "node_stamp_ensure");
+    expect(ensureBody).not.toBeNull();
+    if (ensureBody === null) return;
+    expect(ensureBody).toContain(
+      "else install_args=(install --no-package-lock)",
+    );
+    expect(ensureBody).not.toMatch(/else\s+install_args=\(ci\)/);
 
     const bodyLines = body.split("\n").map((line) => line.trim());
-    const installs = bodyLines
-      .map((line, index) => ({ line, index }))
-      .filter(({ line }) => /^npm (ci|install)\b/.test(line));
-    expect(installs.map(({ line }) => line)).toEqual([
-      "npm ci --no-audit --no-fund || exit 1",
-      "npm install --no-package-lock --no-audit --no-fund || exit 1",
-    ]);
-    for (const { index } of installs) {
-      expect(bodyLines[index - 1]).toMatch(
-        /^if \[\[ "\$\(cat "\$stamp" 2>\/dev\/null\)" != "\$want" \]\]; then$/,
-      );
-    }
+    const ensureIndex = bodyLines.findIndex((line) =>
+      line.includes('node_stamp_ensure "$ROOT/mobile-rn"'),
+    );
+    const tscIndex = bodyLines.findIndex((line) =>
+      /npx\s+tsc\s+--noEmit/.test(line),
+    );
+    expect(ensureIndex).toBeGreaterThanOrEqual(0);
+    expect(tscIndex).toBeGreaterThan(ensureIndex);
   });
 
   it("KIN-MOBILE-001 R1: the gate gives a loaded run more than jest's 5 s default", () => {
