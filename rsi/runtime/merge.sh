@@ -2163,6 +2163,72 @@ print(" ".join(c.get("name","?") for c in checks if c.get("bucket")=="fail"))' 2
   printf '%s\nfailing checks: %s\n' "$out" "$fails" > "$cif"
 }
 
+# The cached-verdict short-circuit (step 3c). A strong review that already ran on THIS head writes
+# <slug>.strong (`<sha> <VERDICT> <model>`, escalate.py --save-strong) and <slug>.strong.txt. When
+# that verdict is FAIL, the rework round's outcome is already on disk; making the verifier take the
+# machine-wide gate lock first buys that round nothing. Measured 2026-11-30: #905's strong FAIL sat
+# at 22:44 while the verifier gated 23:02-23:21, and #917/#919 (review PASS already) queued behind
+# it. Every uncertain input fails open to the gate — malformed stamp, another head, UNSURE, a
+# missing report, or a PASS that already covers this tree (today's reuse paths) — because a wrong
+# sendback costs a rework attempt and 10-20 minutes of lane time.
+REV_EARLY_NOTE=""
+review_early_fail_decision() { # <slug> <sha> <state-dir> [worktree] -> 0 fire / 1 gate; sets REV_EARLY_NOTE
+  local slug="$1" sha="$2" state="$3" wt="${4:-}" sf det vf rf line="" s_sha="" s_ver="" s_model=""
+  local v_sha="" v_ver="" r_diff="" r_ver="" r_sha="" dh=""
+  REV_EARLY_NOTE=""
+  [ -n "$slug" ] && [ -n "$state" ] && oid "$sha" || return 1
+  sf="$state/merge/$slug.strong"
+  [ -s "$sf" ] || return 1
+  # Exactly one line of exactly three fields: anything else is not the stamp --save-strong writes.
+  line="$(awk 'END { if (NR == 1 && NF == 3) print }' "$sf" 2>/dev/null)"
+  [ -n "$line" ] || return 1
+  read -r s_sha s_ver s_model <<< "$line"
+  [ "$s_sha" = "$sha" ] || return 1
+  [ "$s_ver" = FAIL ] || return 1
+  det="$state/merge/$slug.strong.txt"
+  [ -s "$det" ] || return 1
+  # Guard 5: a PASS that already covers this tree keeps today's outcome — the cycle would reuse it,
+  # so firing would turn a legitimate PASS into a sendback. An unreadable cache line names no PASS
+  # and falls through to the same fail-open direction step 4 takes.
+  vf="$state/merge/$slug.verified"
+  if [ -s "$vf" ]; then
+    read -r v_sha v_ver _ < "$vf" || true
+    if [ "$v_sha" = "$sha" ] && [ "$v_ver" = PASS ]; then return 1; fi
+  fi
+  rf="$state/merge/$slug.reviewed"
+  if [ -s "$rf" ]; then
+    # The review cache is keyed by the PR diff, exactly as step 4 keys it. Without a worktree (the
+    # hermetic seam) the diff cannot be read; the stamp's own sha is then the only key on offer,
+    # and a PASS naming this sha still means the review passed, so gate rather than fire.
+    [ -n "$wt" ] && [ -d "$wt" ] && dh="$(pr_diff_hash "$wt" 2>/dev/null)"
+    read -r r_diff r_ver r_sha _ < "$rf" || true
+    if [ "$r_ver" = PASS ]; then
+      if [ -n "$dh" ] && [ "$r_diff" = "$dh" ]; then return 1; fi
+      if [ "$r_sha" = "$sha" ]; then return 1; fi
+    fi
+  fi
+  REV_EARLY_NOTE="independent review FAIL (cached)"
+  return 0
+}
+review_early_fail_step() { # <pr|""> <slug> <sha> <state-dir> <item> [worktree] -> 0 fired / 1 gate
+  local n="$1" slug="$2" sha="$3" state="$4" item="$5" wt="${6:-}" det c
+  review_early_fail_decision "$slug" "$sha" "$state" "$wt" || return 1
+  det="$state/merge/$slug.strong.txt"; c="$state/merge/$slug.combined.txt"
+  # Same combined-report shape and fix list as the post-gate sendback, so the rework lane cannot
+  # tell which path wrote it.
+  {
+    echo "=== INDEPENDENT REVIEW: $REV_EARLY_NOTE ==="
+    tail -c 3500 "$det" | iconv -f UTF-8 -t UTF-8 -c 2>/dev/null
+    echo
+  } > "$c"
+  SB_FIXLIST="$state/merge/$slug.fixlist.md"; rm -f "$SB_FIXLIST"
+  python3 "$RSI_DIR/runtime/fixlist.py" "$det" > "$SB_FIXLIST" 2>/dev/null
+  export SB_FIXLIST
+  [ -n "$n" ] && say "#$n $slug: $REV_EARLY_NOTE on ${sha:0:8} — sending back before the gate runs"
+  sendback "$slug" "$item" "$REV_EARLY_NOTE" "$c" "gate+review" - "bash $RSI_DIR/runtime/gate.sh${wt:+ $wt}"
+  return 0
+}
+
 # ------------------------------------------------------------------ dispatcher
 if [ "${1:-}" != "--one" ]; then
   [ "${1:-}" = "--resolve-generated" ] && { gen_resolve "${2:?worktree required}"; exit $?; }
@@ -2286,6 +2352,22 @@ if [ "${1:-}" != "--one" ]; then
     [ $# -ge 4 ] || { echo "usage: merge.sh --ci-early-red-check <pr> <slug> <ci-txt>" >&2; exit 2; }
     if ci_early_red "$2" "$3" "$4"; then echo "RED"; exit 0; fi
     echo "PROCEED"; exit 1
+  fi
+  # Hermetic seam for rsi/runtime/tests/test-merge-review-early-fail.sh: the same
+  # review_early_fail_decision() + review_early_fail_step() step 3c calls, against a state dir on
+  # disk and with the PR reads stubbed through RSI_GH (a failing stub cannot suppress a sendback).
+  # The optional worktree lets guard 5 key .reviewed by the PR diff exactly as production does;
+  # without it only the stamp's own sha can be checked. No lock, fetch, gate, review or dispatch;
+  # the step's own say/sendback chatter goes to a log inside the state dir so the verdict line is
+  # the seam's only stdout.
+  if [ "${1:-}" = "--review-early-check" ]; then
+    [ $# -ge 4 ] && [ -n "$2" ] && [ -n "$3" ] && [ -n "$4" ] || {
+      echo "usage: merge.sh --review-early-check <slug> <sha> <state-dir> [worktree]" >&2; exit 2; }
+    STATE="$4"; SHA="$3"
+    if review_early_fail_step "" "$2" "$3" "$4" "${RSI_TEST_ITEM:-R-test}" "${5:-}" > "$4/review-early.log" 2>&1; then
+      echo "SENDBACK $REV_EARLY_NOTE"; exit 0
+    fi
+    echo "GATE"; exit 1
   fi
   # Hermetic seam for rsi/runtime/tests/test-gate-lock-timeout.sh: the same mklock() and
   # gate_lock_decision() the gate body calls, against a state dir whose .gate.lock may be held
@@ -2829,6 +2911,11 @@ if ci_early_red "$N" "$SLUG" "$STATE/merge/$SLUG.ci.txt"; then
   sendback "$SLUG" "$ITEM" "CI failed" "$STATE/merge/$SLUG.ci.txt" "ci" - "gh pr checks $N --repo $GH_REPO"
   exit 0
 fi
+# 3c. CI is not the only verdict already decided before the gate: a strong review that FAILed this
+# very head saved its verdict and fix list on disk, so the rework round can start now instead of
+# after 8-19 minutes of serialised gate lock (#905, 2026-11-30). Fails open — the decision function
+# gates on every uncertainty, including a PASS that already covers this tree.
+if review_early_fail_step "$N" "$SLUG" "$SHA" "$STATE" "$ITEM" "$WT"; then exit 0; fi
 
 # 4. gate and review IN PARALLEL. Review is keyed by the PR's own diff (web/dist/index.html and lockfile excluded), the gate by head SHA.
 DH="$(pr_diff_hash "$WT")"
