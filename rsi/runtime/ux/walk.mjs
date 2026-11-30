@@ -22,6 +22,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { awaitOptionalVisible, pressLeftControl } from './optional-grace.mjs';
 import { createStepLog } from './walk-log.mjs';
+import { receivesPointer, stepLocator } from './step-locator.mjs';
+import { waitForTaskRoute } from './spa-nav.mjs';
 const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
@@ -3875,52 +3877,6 @@ async function choosePlace(page, selector) {
   await page.waitForTimeout(500);
   if (!(await clickListedPlace(page))) throw new Error('typing ' + root + ' into the picker offered no directory to choose');
 }
-// A text selector names a control by what it says. Resolve it the way a person
-// reads the page: a VISIBLE text match first, then the accessible name (the
-// phone's icon-only back button says 返回 only to a screen reader). A match that
-// is only hidden text is not the control — J7's `/返回|Back/` otherwise resolves
-// to the collapsed usage note "此任务未返回缓存用量" and every optional step
-// would wait out a click timeout on it.
-// Whether a finger (or a mouse) would actually land on this element.
-//
-// Playwright's `isVisible` only asks for a box: the files panel draws over the
-// page's own header at 390, so the covered header Back is "visible" and a
-// click on it waits out its timeout on an intercepting element. The document
-// is the honest reader of "can this be pressed" — ask what is at the point.
-async function receivesPointer(loc) {
-  return loc.evaluate((el) => {
-    const r = el.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) return false;
-    const x = r.left + r.width / 2;
-    const y = r.top + r.height / 2;
-    if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return false;
-    const hit = document.elementFromPoint(x, y);
-    return !!hit && (hit === el || el.contains(hit));
-  }).catch(() => false);
-}
-async function stepLocator(page, sel, opts = {}) {
-  const usable = async (loc) => (await loc.isVisible().catch(() => false))
-    && (!opts.reachable || await receivesPointer(loc));
-  // `text=` is a literal the way `wait text=` is: the seeded title carries
-  // `[seed]`, which as a regex is a character class and matches nothing.
-  if (sel.startsWith('text=')) {
-    const text = page.getByText(sel.slice('text='.length));
-    const count = await text.count();
-    for (let i = 0; i < count; i++) if (await usable(text.nth(i))) return text.nth(i);
-    return text.first();
-  }
-  if (!sel.startsWith('/')) return page.locator(sel).first();
-  const re = new RegExp(sel.slice(1, sel.lastIndexOf('/')), 'i');
-  const text = page.getByText(re);
-  const count = await text.count();
-  for (let i = 0; i < count; i++) if (await usable(text.nth(i))) return text.nth(i);
-  for (const role of ['button', 'link']) {
-    const named = page.getByRole(role, { name: re });
-    const namedCount = await named.count();
-    for (let i = 0; i < namedCount; i++) if (await usable(named.nth(i))) return named.nth(i);
-  }
-  return text.first();
-}
 /**
  * Press the browser's own Back and report whether the stack actually moved.
  *
@@ -4444,7 +4400,9 @@ for (const j of want) {
           const why = await fakeAgentVerdict();
           if (why) throw skipJourney(why, 'skipped-no-fake-agent');
           await loc.click({ timeout: 3000 });
-          await page.waitForURL(/\/tasks\/[^/?#]+/, { timeout: WAIT_MS });
+          // The console reaches the task route with pushState, so wait on the
+          // address it wrote, not on a document load waitForURL never sees.
+          await waitForTaskRoute(page, WAIT_MS);
           log.push('pressed ' + sel + '; the daemon runs the journey fake agent');
         } else if (op === 'wait') {
           const { optional, value: needle } = optionalOf(a);
