@@ -1,0 +1,16 @@
+[
+  {
+    "label": "the sendback drops the pre-push gate block",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_sendback_names_the_pre_push_gates bash rsi/runtime/tests/test-sendback-provenance.sh",
+    "old": "    echo; echo \"## Before you finish (the lane runs these again; a red one stops the push)\"; echo",
+    "new": ":"
+  },
+  {
+    "label": "a gate is renamed in the block",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_preflight_names_only_gates_that_lane_sh_uses bash rsi/runtime/tests/test-sendback-provenance.sh",
+    "old": "--red-first-check",
+    "new": "--red-first"
+  }
+]
