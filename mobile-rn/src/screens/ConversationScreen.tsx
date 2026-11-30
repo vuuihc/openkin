@@ -10,13 +10,15 @@
  * them to this conversation at render time.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   AppState,
   StyleSheet,
   View,
+  type ViewInstance,
 } from "react-native";
+import { focusNode } from "../a11y/focus";
 import {
   createApprovals,
   entriesForTask,
@@ -39,6 +41,11 @@ import {
   type UsageWindowDays,
 } from "../providers/providersModel";
 import { sharedDraftMemory, type DraftMemory } from "../thread/draftMemory";
+import {
+  createFocusClaims,
+  leadWith,
+  revealFor,
+} from "../thread/focusCard";
 import { sharedQueueMemory, type QueueMemory } from "../thread/queueMemory";
 import {
   sharedReadingMemory,
@@ -78,6 +85,20 @@ function expiredState(taskId: string): ThreadState {
 export type ConversationScreenProps = {
   taskId: string;
   onBack: () => void;
+  /**
+   * The card a push or deep link named (`/thread/<id>?focus=<record-id>`,
+   * KIN-MOBILE-001 §6 离开再回来 / §8). The reveal waits for the first settled
+   * pending read, leads the dock with that card and moves the reader to it
+   * once; an id nothing is waiting on reveals nothing. Absent on a plain open.
+   */
+  focus?: string;
+  /**
+   * The focus id is spent — revealed, or found to name nothing waiting. The
+   * route drops the query parameter so Back and re-entry cannot jump again.
+   */
+  onFocusConsumed?: () => void;
+  /** Tests inject the screen-reader move; production uses `focusNode`. */
+  focusNodeImpl?: typeof focusNode;
   /**
    * A pending decision settled on the server: the sibling list's badges may be
    * stale. The split route raises its focus epoch from here; a phone route
@@ -126,6 +147,9 @@ export default function ConversationScreen({
   taskId,
   onBack,
   onPendingSettled,
+  focus,
+  onFocusConsumed,
+  focusNodeImpl,
   readSessionImpl,
   fetchImpl,
   draftMemory = sharedDraftMemory,
@@ -137,8 +161,14 @@ export default function ConversationScreen({
   const [state, setState] = useState<ThreadState | null>(null);
   // The node-wide pending lists, scoped to this conversation at render time
   // by `entriesForTask`: the model keeps the whole list because decisions
-  // address cards by id.
-  const [approvals, setApprovals] = useState<ApprovalsState | null>(null);
+  // address cards by id. The task the snapshot was read for is kept beside
+  // it: a split route swaps `taskId` in place, and for the commit that swap
+  // renders, the previous task's ready list is still the state — it must not
+  // stand in for the new task's own pending read (AGENTS.md §11).
+  const [approvals, setApprovals] = useState<{
+    taskId: string;
+    state: ApprovalsState;
+  } | null>(null);
   // This conversation's provider/usage view. The model keeps the chosen window
   // for the whole screen, so it survives the sheet closing and reopening; the
   // sheet itself owns no data (AGENTS.md §11).
@@ -153,6 +183,25 @@ export default function ConversationScreen({
   const publishProvidersRef = useRef<
     ((next: ProvidersView) => void) | null
   >(null);
+
+  // The card a `?focus=` id named, once the first settled pending read showed
+  // it. Only the entry key is kept: the dock re-derives its order from the
+  // current list, so a card that arrives later still draws (after the named
+  // one) instead of being frozen out by a snapshot.
+  const [revealed, setRevealed] = useState<{
+    taskId: string;
+    focus: string;
+    key: string;
+  } | null>(null);
+  const revealRef = useRef<ViewInstance | null>(null);
+  // The claim is per visit, not per app run: the route drops the parameter as
+  // soon as it is spent, so a later visit with the same id is a new open.
+  const claims = useMemo(() => createFocusClaims(), []);
+  const moveReader = focusNodeImpl ?? focusNode;
+  // The pair whose reader move already happened: an effect re-run caused by a
+  // repaint, a streamed event or a re-read must not move the reader again
+  // (AGENTS.md §11).
+  const announced = useRef<string | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -238,9 +287,9 @@ export default function ConversationScreen({
         });
         approvalsRef.current = approvalsModel;
         approvalsUnsubscribeRef.current = approvalsModel.subscribe((next) => {
-          if (live) setApprovals(next);
+          if (live) setApprovals({ taskId, state: next });
         });
-        setApprovals(approvalsModel.getState());
+        setApprovals({ taskId, state: approvalsModel.getState() });
         void approvalsModel.load();
 
         // One providers model beside the thread, from the same session. It is
@@ -283,6 +332,66 @@ export default function ConversationScreen({
       threadRef.current = null;
     };
   }, [taskId, readSessionImpl, fetchImpl, source, appState, queueMemory]);
+
+  // KIN-MOBILE-001 §6 离开再回来 / §8 — a push or deep link named the card it
+  // is about. The reveal waits for the first settled pending read (a cold
+  // start has no list before it), then applies once per (task, id). A read in
+  // which one of the two lists failed cannot say the id names nothing, so the
+  // parameter waits for a successful one; an id nothing is waiting on is spent
+  // silently, exactly like one that revealed. A repaint, a streamed event or a
+  // later pending read asks again with the same pair and gets nothing
+  // (AGENTS.md §11/§14).
+  useEffect(() => {
+    if (focus === undefined || focus === "") return;
+    // A split-route swap renders one commit with the previous task's list
+    // still in state: it cannot say whether this task's id is waiting.
+    if (approvals === null || approvals.taskId !== taskId) return;
+    const scoped = entriesForTask(approvals.state, taskId);
+    if (scoped.status !== "ready") return;
+    const found = revealFor(scoped.items, focus);
+    if (found === null && approvals.state.error !== undefined) return;
+    if (!claims.claim(taskId, focus)) return;
+    if (found === null) {
+      onFocusConsumed?.();
+      return;
+    }
+    setRevealed({ taskId, focus, key: found.key });
+  }, [approvals, claims, focus, onFocusConsumed, taskId]);
+
+  // A different focus id in the same mount (the split route rewrites the URL)
+  // is a new reveal, so the old card stops leading. Dropping the parameter at
+  // the end of a visit leaves the reveal where it is: the card the person was
+  // sent to must not move out from under them when the query string goes.
+  useEffect(() => {
+    if (focus === undefined || focus === "") return;
+    setRevealed((current) =>
+      current !== null && current.taskId === taskId && current.focus === focus
+        ? current
+        : null,
+    );
+  }, [focus, taskId]);
+
+  // One reader move, once the named card is in the tree: the ref is attached
+  // in the same commit that drew the dock. The thread's own entry move (its
+  // title) runs first; this is the move the notification promised, and a
+  // repaint or a later list must not repeat it (AGENTS.md §11). The claim is
+  // spent only when the move succeeded: a node that was not there yet leaves
+  // the parameter in place for the next paint.
+  useEffect(() => {
+    if (revealed === null || state === null) return;
+    // The view mounts before the read names the conversation and moves the
+    // reader to that title (`ConversationView.tsx:992`). A pending read that
+    // lands first must not move the reader before that move: the title would
+    // steal it back when the thread answers. Wait for a title or a settled
+    // read, so the view's own move runs first and this one second.
+    const threadSettled = state.status === "ready" || state.status === "error";
+    if (state.title.trim() === "" && !threadSettled) return;
+    const pair = `${revealed.taskId}\u0000${revealed.focus}\u0000${revealed.key}`;
+    if (announced.current === pair) return;
+    if (!moveReader(revealRef)) return;
+    announced.current = pair;
+    onFocusConsumed?.();
+  }, [revealed, state, moveReader, onFocusConsumed]);
 
   const retry = useCallback(() => {
     // A retry after a failed read must also (re)open the subscription: a
@@ -384,17 +493,33 @@ export default function ConversationScreen({
     );
   }
 
+  const scoped =
+    approvals === null ? null : entriesForTask(approvals.state, taskId);
+  const revealedKey =
+    revealed !== null && revealed.taskId === taskId ? revealed.key : null;
+  // The named card leads the dock. The order is re-derived from the current
+  // list on every paint, so a card that arrives after the reveal still draws
+  // (behind the named one) instead of being frozen out by a snapshot.
+  const dockState =
+    scoped === null || revealedKey === null
+      ? scoped
+      : { ...scoped, items: leadWith(scoped.items, revealedKey) };
+
   const approvalsProps =
-    approvals === null
+    dockState === null
       ? undefined
       : {
-          state: entriesForTask(approvals, taskId),
+          state: dockState,
           t,
           onApprove: approve,
           onDeny: deny,
           onAnswer: answer,
           onRetry: refresh,
           onRefresh: refresh,
+          reveal:
+            revealedKey === null
+              ? undefined
+              : { key: revealedKey, ref: revealRef },
         };
 
   // With no model there is no session to read providers with, and the header

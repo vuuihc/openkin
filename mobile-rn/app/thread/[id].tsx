@@ -15,6 +15,13 @@ import ListScreen from "../../src/screens/ListScreen";
  * so the screen never receives an array, and on a phone Back pops the stack to
  * the list, which stayed mounted with its folds and scroll position.
  *
+ * KIN-MOBILE-001 §6/§8 — a push or deep link may also name the waiting card it
+ * is about (`/thread/<id>?focus=<record-id>`, the query
+ * `src/push/route.ts:170` builds and the web console reads). The focus id is
+ * narrowed the same way and handed to the screen; once the screen has spent it
+ * — revealed the card, or found nothing waiting — `setParams` removes it
+ * without pushing a history entry, so Back and a re-entry do not jump again.
+ *
  * KIN-CONTINUE-007 各面差异 — at 768pt and wider this route draws the same
  * 304pt list beside the conversation, so rotating a phone conversation onto an
  * iPad keeps both panes instead of dropping to the list. Picking another row
@@ -23,8 +30,18 @@ import ListScreen from "../../src/screens/ListScreen";
 export default function ThreadRoute() {
   const router = useRouter();
   const width = useListWidth();
-  const { id } = useLocalSearchParams<{ id: string | string[] }>();
+  const { id, focus } = useLocalSearchParams<{
+    id: string | string[];
+    focus?: string | string[];
+  }>();
   const taskId = Array.isArray(id) ? (id[0] ?? "") : (id ?? "");
+  const focusId = Array.isArray(focus) ? (focus[0] ?? "") : (focus ?? "");
+  // The reveal is spent: drop the parameter so the same visit cannot focus
+  // twice and Back/re-entry lands on the plain conversation.
+  const dropFocus = useCallback(() => {
+    if (focusId === "") return;
+    router.setParams({ focus: undefined });
+  }, [focusId, router]);
   const split = splitFor(width).mode === "split";
   // The list stays mounted beside the conversation, so the R5 "Back is a data
   // event" signal is a changed conversation: switching rows re-reads the
@@ -66,14 +83,23 @@ export default function ThreadRoute() {
   if (!split) {
     // No list is mounted on a phone, so a settle callback here would re-read a
     // screen that does not exist. Going back remounts the list, which reads.
-    return <ConversationScreen onBack={leave} taskId={taskId} />;
+    return (
+      <ConversationScreen
+        focus={focusId === "" ? undefined : focusId}
+        onBack={leave}
+        onFocusConsumed={dropFocus}
+        taskId={taskId}
+      />
+    );
   }
 
   return (
     <SplitListLayout
       conversation={
         <ConversationScreen
+          focus={focusId === "" ? undefined : focusId}
           onBack={leave}
+          onFocusConsumed={dropFocus}
           onPendingSettled={settlePending}
           taskId={taskId}
         />
