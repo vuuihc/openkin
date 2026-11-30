@@ -70,16 +70,16 @@
     "new": "    \"scripts/journeys-seed-imported.test.py\",\n"
   },
   {
-    "label": "list flow never opens Project Beta, so the 820 list stays sparse",
+    "label": "list flow loses a guarded Project Beta expansion, leaving one pass",
     "file": "scripts/rn/flows/list.yaml",
-    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_list_flow_expands_every_folded_project_before_the_screenshot",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_list_flow_runs_a_second_guarded_pass",
     "old": "- runFlow:\n    when:\n      notVisible: \".*\\\\[seed\\\\] Phone review.*\"\n    commands:\n      - tapOn: \".*\\\\[seed\\\\] Project Beta.*\"\n      - extendedWaitUntil:\n          visible: \".*\\\\[seed\\\\] Phone review.*\"\n          timeout: 10000\n",
     "new": "# mutant: Project Beta expansion removed\n"
   },
   {
-    "label": "list flow never opens Project Alpha, so the 820 list stops below ten rows",
+    "label": "list flow loses a guarded Project Alpha expansion, leaving one pass",
     "file": "scripts/rn/flows/list.yaml",
-    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_list_flow_expands_every_folded_project_before_the_screenshot",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_list_flow_runs_a_second_guarded_pass",
     "old": "- runFlow:\n    when:\n      notVisible: \".*\\\\[seed\\\\] Morning planning.*\"\n    commands:\n      - tapOn: \".*\\\\[seed\\\\] Project Alpha.*\"\n      - extendedWaitUntil:\n          visible: \".*\\\\[seed\\\\] Morning planning.*\"\n          timeout: 10000\n",
     "new": "# mutant: Project Alpha expansion removed\n"
   },
@@ -89,5 +89,19 @@
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_list_flow_does_not_collapse_an_open_project",
     "old": "- runFlow:\n    when:\n      notVisible: \".*\\\\[seed\\\\] Gamma (planning|review).*\"\n    commands:\n",
     "new": "- runFlow:\n    commands:\n"
+  },
+  {
+    "label": "capture parser hides the second guarded pass",
+    "file": "scripts/rn-capture.test.py",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_list_flow_runs_a_second_guarded_pass",
+    "old": "    return found\n",
+    "new": "    return found[:3]\n"
+  },
+  {
+    "label": "list flow drops the second guarded pass that proves open projects stay open",
+    "file": "scripts/rn/flows/list.yaml",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_list_flow_runs_a_second_guarded_pass",
+    "old": "- runFlow:\n    when:\n      notVisible: \".*Phone review.*\"\n    commands:\n      - tapOn: \".*\\\\[seed\\\\] Project Beta.*\"\n      - extendedWaitUntil:\n          visible: \".*\\\\[seed\\\\] Phone review.*\"\n          timeout: 10000\n",
+    "new": "# mutant: second guarded pass removed for Project Beta\n"
   }
 ]

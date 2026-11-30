@@ -224,6 +224,21 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(unconditional, [],
                          "a project header may only be tapped behind `when: notVisible`")
 
+    def test_list_flow_runs_a_second_guarded_pass(self):
+        expansions = project_expansions(list_flow_steps())
+        counts = {}
+        for _, project, when, _ in expansions:
+            counts[project] = counts.get(project, 0) + 1
+            condition = (when.get("notVisible") or "").replace("\\", "")
+            self.assertTrue(condition,
+                            f"{project}: every pass must stay behind a child-row guard")
+        self.assertEqual(
+            counts,
+            {"Project Alpha": 2, "Project Beta": 2, "Project Gamma": 2},
+            "the flow must expand every project twice: the second pass in the same "
+            "app session is what proves an open project is not folded back",
+        )
+
     def test_every_external_wait_is_bounded(self):
         source = RUNNER.read_text()
         seen = 0

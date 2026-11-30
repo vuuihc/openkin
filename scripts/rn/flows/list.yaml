@@ -68,5 +68,33 @@ appId: host.exp.Exponent
       - extendedWaitUntil:
           visible: ".*\\[seed\\] Morning planning.*"
           timeout: 10000
+# Second guarded pass in the same app session: every project is open now, so
+# each block below sees its child row and taps nothing. The native evidence
+# counts visible rows after this pass against the count after the first; a
+# flow that folded an open project back would show a smaller list here.
+- runFlow:
+    when:
+      notVisible: ".*Phone review.*"
+    commands:
+      - tapOn: ".*\\[seed\\] Project Beta.*"
+      - extendedWaitUntil:
+          visible: ".*\\[seed\\] Phone review.*"
+          timeout: 10000
+- runFlow:
+    when:
+      notVisible: ".*Gamma (planning|review).*"
+    commands:
+      - tapOn: ".*\\[seed\\] Project Gamma.*"
+      - extendedWaitUntil:
+          visible: ".*\\[seed\\] Gamma (planning|review).*"
+          timeout: 10000
+- runFlow:
+    when:
+      notVisible: ".*Morning planning.*"
+    commands:
+      - tapOn: ".*\\[seed\\] Project Alpha.*"
+      - extendedWaitUntil:
+          visible: ".*\\[seed\\] Morning planning.*"
+          timeout: 10000
 - waitForAnimationToEnd:
     timeout: 5000
