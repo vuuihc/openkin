@@ -10,8 +10,6 @@
 # Prints the final result text (last ~6000 chars) and exits non-zero if the run errored.
 set -u
 source "$(cd "$(dirname "$0")" && pwd)/common.sh"
-# Tests point the launcher at a fake; production keeps common.sh's $CLAUDE.
-CLAUDE="${RSI_CLAUDE_BIN:-$CLAUDE}"
 ROLE="$1"; CWD="$2"; PF="$3"; TAG="${4:-$ROLE}"
 mkdir -p "$RUNS" "$STATE/merge"
 LOG="$RUNS/$(date +%F-%H%M%S)-dispatch-$TAG.jsonl"
@@ -21,12 +19,7 @@ READ_TOOLS=(Read Glob Grep Bash WebFetch)
 EFFORT=""
 RSI_ESCALATE_MODEL=; RSI_ESCALATE_FALLBACK=; RSI_ESCALATE_REASON=; RSI_ESCALATE_COST_SOURCE=; RSI_ESCALATE_ID=
 case "$ROLE" in
-  worker|fixer|builder|dogfooder)
-    # Per-brief worker route (ROUTING.md): `Worker route: codex` only while the
-    # ChatGPT allowance lasts; every other brief, and every limit, stays DeepSeek.
-    ROUTE="$(python3 "$RSI_DIR/runtime/worker-route.py" --brief "$PF" --state "$STATE" || true)"
-    if [ "$ROUTE" = codex ]; then MODEL="$M_CODEX"; EFFORT=""; else MODEL="$M_WORKER"; EFFORT="$M_WORKER_EFFORT"; fi
-    TOOLS=("${WRITE_TOOLS[@]}");;
+  worker|fixer|builder|dogfooder) MODEL="$M_WORKER"; EFFORT="$M_WORKER_EFFORT"; TOOLS=("${WRITE_TOOLS[@]}");;
   planner|director)               MODEL="$M_DIRECTOR"; EFFORT="$M_DIRECTOR_EFFORT"; TOOLS=("${WRITE_TOOLS[@]}");;
   reviewer)                       MODEL="$M_DIRECTOR"; EFFORT="$M_DIRECTOR_EFFORT"; TOOLS=("${READ_TOOLS[@]}");;
   reviewer-alt)                   MODEL="$M_CODEX"; TOOLS=("${READ_TOOLS[@]}");;
@@ -121,24 +114,9 @@ PY
 }
 trap note_sol_limit EXIT
 record_model() {
-  local slug=""
   case "$TAG" in
     merge-*-review) slug="${TAG#merge-}"; slug="${slug%-review}"; printf '%s\n' "$MODEL" > "$STATE/merge/$slug.review-model";;
     merge-*-ux)     slug="${TAG#merge-}"; slug="${slug%-ux}";     printf '%s\n' "$MODEL" > "$STATE/merge/$slug.ux-review-model";;
-    lane*-*-worker)
-      # What the worker actually ran, keyed by the same slug the reviewer-alt check
-      # reads. Fail open to the brief's basename when the tag carries no slug.
-      slug="${TAG#lane*-}"; slug="${slug%-worker}"
-      [ -n "$slug" ] || slug="$(basename -- "$PF")"
-      slug="${slug%.md}"
-      [ -n "$slug" ] || return 0
-      mkdir -p "$STATE/lanes"
-      # A rework on DeepSeek must not erase that the PR's code was written by Codex:
-      # reviewer-alt would then pick Codex to review Codex. Keep the Codex record.
-      if [ "$MODEL" != "$M_CODEX" ] && grep -qE 'codex/|gpt-6\.1-sol' "$STATE/lanes/$slug.worker-model" 2>/dev/null; then
-        return 0
-      fi
-      printf '%s\n' "$MODEL" > "$STATE/lanes/$slug.worker-model";;
   esac
 }
 record_model
