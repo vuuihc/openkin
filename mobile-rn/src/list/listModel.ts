@@ -109,6 +109,23 @@ export type ListViewState = {
   tasks?: readonly Task[];
 };
 
+/**
+ * The server search's own view (KIN-MOBILE-001 §2 搜索).
+ *
+ * It is not a `ListViewState`: a search answers "which conversations match
+ * this term anywhere on the node", not "what is the list's page". `query` is
+ * the trimmed term this view answers — `""` means idle, and an empty term is
+ * never a search. One status covers the whole moment (TASTE 15): there is no
+ * separate "searching" flag beside `status`.
+ */
+export type ListSearchView = {
+  query: string;
+  status: "idle" | "loading" | "ready" | "failed" | "offline";
+  /** The server's matches, grouped by the page's device → project rules. */
+  groups: DeviceGroup[];
+  error: ListError | null;
+};
+
 /** The signed status vocabulary, mapped to the catalogue keys the screen reads. */
 const STATUS_KEYS: Record<string, string> = {
   running: "sessions.statusRunning",
@@ -489,6 +506,20 @@ export type ListController = {
    * would answer a different question.
    */
   loadOlder(query?: string): Promise<ListViewState>;
+  /**
+   * The server search view. A blank term is idle; a term is one `GET
+   * /api/tasks?q=` read whose answer never touches the page (KIN-MOBILE-001
+   * §2 搜索).
+   */
+  searchState(): ListSearchView;
+  /**
+   * Ask the node for the conversations matching `term` anywhere on it — not
+   * only the rows this page already loaded. Search is its own flow: a page
+   * read and a search in flight never cancel each other, and a failure is
+   * reported beside the rows the same term already produced, never as the
+   * list failing (AGENTS.md rules 11 and 13).
+   */
+  search(term: string): Promise<ListSearchView>;
   /** Flip one project's fold and remember it. */
   toggleProject(deviceId: string, projectKey: string): ListViewState;
 };
@@ -538,6 +569,16 @@ export function createListController(
 ): ListController {
   const store = options.store ?? createMemoryFoldStore();
   let generation = 0;
+  // Search is a second flow. Its counter is deliberately not `generation`:
+  // a page refresh and a search in flight answer different questions, so
+  // neither may drop the other's answer (AGENTS.md rule 11).
+  let searchFlow = 0;
+  let searchView: ListSearchView = {
+    query: "",
+    status: "idle",
+    groups: [],
+    error: null,
+  };
   let lastCounts: ReadonlyMap<string, number> = new Map();
   // The names the list last learned. A failed or unreadable projects read
   // keeps them, exactly the way `lastCounts` survives a failed pending read.
@@ -560,6 +601,30 @@ export function createListController(
       buildListGroups(tasks, { ...options, pendingByTask, projects }),
       store,
     );
+
+  /**
+   * The server's matches, grouped by the page's own device → project rules.
+   *
+   * Every row here is already a match — the node narrowed them — so the
+   * visible search rule is only "keep the projects that hold a match, open
+   * them, drop headings that kept none", exactly the rule `filterGroups`
+   * applies. The fold store is never read or written: a search is not the
+   * reader's durable state, and clearing the term must hand their folds back
+   * untouched.
+   */
+  const searchGroupsOf = (tasks: readonly Task[]): DeviceGroup[] =>
+    buildListGroups(tasks, {
+      ...options,
+      pendingByTask: lastCounts,
+      projects: lastProjects,
+    })
+      .map((device) => ({
+        ...device,
+        projects: device.projects
+          .filter((project) => project.rows.length > 0)
+          .map((project) => ({ ...project, open: true })),
+      }))
+      .filter((device) => device.projects.length > 0);
 
   return {
     state: () => state,
@@ -719,6 +784,63 @@ export function createListController(
         tasks,
       };
       return state;
+    },
+
+    searchState: () => searchView,
+
+    async search(term: string): Promise<ListSearchView> {
+      const mine = ++searchFlow;
+      const query = term.trim();
+      if (query === "") {
+        // A blank term is not a search. It clears the view, drops any answer
+        // still in flight for the previous term, and sends nothing.
+        searchView = { query: "", status: "idle", groups: [], error: null };
+        return searchView;
+      }
+      // A retry of the term the view already answers keeps its rows, so a
+      // failure reports beside them instead of blanking the screen. A first
+      // read of the term has nothing to keep.
+      const kept = searchView.query === query ? searchView.groups : [];
+      searchView = { query, status: "loading", groups: kept, error: null };
+      // One read for the term. The pending counts and the project records are
+      // node-wide and already held (`lastCounts`, `lastProjects`), so a search
+      // re-reads neither: the rows it draws are named and badged from them.
+      const result = await apiFetch<Task[]>(
+        options.origin,
+        listTasksPath(LIST_PAGE_SIZE, query),
+        {
+          session: options.session,
+          token: options.token,
+          fetchImpl: options.fetchImpl,
+          timeoutMs: options.timeoutMs ?? LIST_TIMEOUT_MS,
+        },
+      );
+      if (mine !== searchFlow) {
+        // A newer term was asked for while this one was out; the reader is
+        // looking at that question now, so this answer is dropped whole.
+        return searchView;
+      }
+      if (!result.ok) {
+        // The search failed; the list did not. Every other transport reason
+        // reads as a refusal; an unreachable node reads as offline.
+        searchView = {
+          query,
+          status: result.reason === "unreachable" ? "offline" : "failed",
+          groups: kept,
+          error: result.reason,
+        };
+        return searchView;
+      }
+      const page = Array.isArray(result.data) ? result.data : [];
+      // An empty answer is `ready` with no groups, not `empty`: the screen
+      // must be able to say "no matches" without saying "no conversations".
+      searchView = {
+        query,
+        status: "ready",
+        groups: searchGroupsOf(page),
+        error: null,
+      };
+      return searchView;
     },
 
     toggleProject(deviceId: string, projectKey: string): ListViewState {

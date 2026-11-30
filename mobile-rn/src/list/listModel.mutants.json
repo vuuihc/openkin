@@ -68,5 +68,33 @@
     "old": "            status: row.status ?? null,",
     "new": "            status: null,",
     "test": "cd mobile-rn && npx jest src/screens/ConversationList.visual.test.tsx -t \"KIN-MOBILE-002 R3: the model carries the raw status the mark decides from\""
+  },
+  {
+    "label": "the search URL drops the q parameter, so the node answers the whole page instead of the term (R-rn-list-search-server-a)",
+    "file": "mobile-rn/src/api/transport.ts",
+    "old": "  const base = `/api/tasks?page=1&limit=${limit}`;\n  const term = query.trim();\n  return term === \"\" ? base : `${base}&q=${encodeURIComponent(term)}`;\n",
+    "new": "  return `/api/tasks?page=1&limit=${limit}`;\n",
+    "test": "cd mobile-rn && npx jest src/api/transport.test.ts -t \"carries an encoded q only when there is a term\""
+  },
+  {
+    "label": "the search keeps a late answer for a replaced term, so the view flickers back to what the reader stopped asking (R-rn-list-search-server-a)",
+    "file": "mobile-rn/src/list/listModel.ts",
+    "old": "      if (mine !== searchFlow) {\n",
+    "new": "      if (false) {\n",
+    "test": "cd mobile-rn && npx jest src/list/listModel.test.ts -t \"the newest term wins\""
+  },
+  {
+    "label": "a failed search writes the page's status, blaming the list for a read the reader asked for (R-rn-list-search-server-a)",
+    "file": "mobile-rn/src/list/listModel.ts",
+    "old": "      if (!result.ok) {\n        // The search failed; the list did not. Every other transport reason\n        // reads as a refusal; an unreachable node reads as offline.\n        searchView = {\n          query,\n",
+    "new": "      if (!result.ok) {\n        state = { ...state, status: \"failed\", error: result.reason };\n        // The search failed; the list did not. Every other transport reason\n        // reads as a refusal; an unreachable node reads as offline.\n        searchView = {\n          query,\n",
+    "test": "cd mobile-rn && npx jest src/list/listModel.test.ts -t \"keeps the rows it already had\""
+  },
+  {
+    "label": "a blank term still calls the fetch, so clearing the search asks the node a question nobody typed (R-rn-list-search-server-a)",
+    "file": "mobile-rn/src/list/listModel.ts",
+    "old": "      if (query === \"\") {\n        // A blank term is not a search. It clears the view, drops any answer\n        // still in flight for the previous term, and sends nothing.\n        searchView = { query: \"\", status: \"idle\", groups: [], error: null };\n        return searchView;\n      }\n",
+    "new": "      if (query === \"\") {\n        // A blank term is not a search. It clears the view, drops any answer\n        // still in flight for the previous term, and sends nothing.\n        searchView = { query: \"\", status: \"idle\", groups: [], error: null };\n      }\n",
+    "test": "cd mobile-rn && npx jest src/list/listModel.test.ts -t \"clears the view and sends no request\""
   }
 ]

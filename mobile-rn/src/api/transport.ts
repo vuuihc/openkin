@@ -65,9 +65,19 @@ export function apiUrl(origin: string, path: string): string {
   return `${base}${path.startsWith("/") ? path : `/${path}`}`;
 }
 
-/** The first list read: the same query the web client's `listTasks` builds. */
-export function listTasksPath(limit = 20): string {
-  return `/api/tasks?page=1&limit=${limit}`;
+/**
+ * The list read: the same query the web client's `listTasks` builds.
+ *
+ * A term adds the node's own `q` filter (KIN-MOBILE-001 §2 搜索), which
+ * matches title / prompt / cwd / agent / id (`internal/store/store.go`). The
+ * node owns the 200-character and LIKE-escaping rules, so the client adds no
+ * second copy of them. A blank term is today's string byte for byte, so every
+ * existing call site and URL assertion is untouched.
+ */
+export function listTasksPath(limit = 20, query = ""): string {
+  const base = `/api/tasks?page=1&limit=${limit}`;
+  const term = query.trim();
+  return term === "" ? base : `${base}&q=${encodeURIComponent(term)}`;
 }
 
 /** The project records that name the list's headings, as the console reads them. */

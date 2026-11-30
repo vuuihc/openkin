@@ -369,19 +369,33 @@ function serverQuestion(taskId: string, id = `question-${taskId}`): UserQuestion
  * One fake node for the controller's four parallel reads, routed by path.
  * Handlers receive their own call number, so a test can make the second
  * pending read fail while the first stays good.
+ *
+ * A server search is its own route: the page's exact URL keeps matching
+ * `listTasksPath()` byte for byte, and only a URL carrying `&q=` reaches
+ * `search`, which is told the decoded term. `urls` records every request.
  */
 function controllerFetch(handlers: {
   tasks: (call: number) => Response | Promise<Response>;
+  search?: (term: string, call: number) => Response | Promise<Response>;
   approvals?: (call: number) => Response | Promise<Response>;
   questions?: (call: number) => Response | Promise<Response>;
   projects?: (call: number) => Response | Promise<Response>;
+  urls?: string[];
 }): typeof fetch {
   let taskCalls = 0;
+  let searchCalls = 0;
   let approvalCalls = 0;
   let questionCalls = 0;
   let projectCalls = 0;
   return ((input: string) => {
     const url = String(input);
+    handlers.urls?.push(url);
+    if (url.includes("/api/tasks?") && url.includes("&q=")) {
+      if (!handlers.search) throw new Error(`unexpected search: ${url}`);
+      searchCalls += 1;
+      const term = decodeURIComponent(url.slice(url.indexOf("&q=") + 3));
+      return Promise.resolve(handlers.search(term, searchCalls));
+    }
     if (url.endsWith(listTasksPath())) {
       taskCalls += 1;
       return Promise.resolve(handlers.tasks(taskCalls));
@@ -405,11 +419,16 @@ function controllerFetch(handlers: {
   }) as unknown as typeof fetch;
 }
 
-/** The loaded page's row ids, in draw order. */
-function rowIds(state: ListViewState): string[] {
-  return state.groups.flatMap((group) =>
+/** One group list's row ids, in draw order. */
+function groupRowIds(groups: readonly DeviceGroup[]): string[] {
+  return groups.flatMap((group) =>
     group.projects.flatMap((project) => project.rows.map((row) => row.id)),
   );
+}
+
+/** The loaded page's row ids, in draw order. */
+function rowIds(state: ListViewState): string[] {
+  return groupRowIds(state.groups);
 }
 
 /** The loaded page as `[taskId, pending]`, in draw order. */
@@ -1136,5 +1155,245 @@ describe("KIN-MOBILE-001 row time production wiring", () => {
     expect(
       screen.getByRole("button", { name: `recent · ${meta}` }),
     ).toBeOnTheScreen();
+  });
+});
+
+/**
+ * KIN-MOBILE-001 §2 — the list search asks the node, not only the loaded page.
+ *
+ * The signed cell reads 「展开项目、滚动、搜索、点一条对话」 with
+ * 「…搜索词保留」. `filterGroups` narrows only the ~20 rows the first page
+ * holds, so a conversation older than the page is invisible to it. The node
+ * already answers `GET /api/tasks?q=` (`internal/api/api.go`,
+ * `internal/store/store.go`): title / prompt / cwd / agent / id, case
+ * insensitive, LIKE-escaped, term capped at 200 characters. These cases pin
+ * the model half — the transport path and the controller's second flow. The
+ * screen wiring is R-rn-list-search-server-b.
+ */
+describe("KIN-MOBILE-001 §2 list model — server search", () => {
+  /** A controller over the fixture machines, wired to the recording fake node. */
+  function searchController(
+    handlers: Parameters<typeof controllerFetch>[0],
+  ) {
+    return createListController({
+      origin: "http://kin.example.com",
+      selfDeviceId: "dev-a",
+      machines: MACHINES,
+      t,
+      formatTime,
+      fetchImpl: controllerFetch(handlers),
+    });
+  }
+
+  it("KIN-MOBILE-001 §2: a search asks the server for the term and draws a match outside the loaded page", async () => {
+    const urls: string[] = [];
+    const controller = searchController({
+      urls,
+      tasks: () => response([pageTask("a1", 1000), pageTask("a2", 900)]),
+      // z9 is yesterday's conversation: it is not on the loaded page, so only
+      // a server read can draw it.
+      search: () => response([pageTask("z9", 50)]),
+    });
+    await controller.load();
+
+    const view = await controller.search("sunrise");
+
+    expect(
+      urls.filter((url) => url.includes("/api/tasks?") && url.includes("&q=")),
+    ).toEqual([
+      "http://kin.example.com/api/tasks?page=1&limit=20&q=sunrise",
+    ]);
+    expect(view.status).toBe("ready");
+    expect(view.query).toBe("sunrise");
+    expect(view.error).toBeNull();
+    expect(groupRowIds(view.groups)).toEqual(["z9"]);
+    // The page the reader was reading never moved.
+    expect(rowIds(controller.state())).toEqual(["a1", "a2"]);
+    expect(controller.state().status).toBe("ready");
+  });
+
+  it("KIN-MOBILE-001 §2: a blank search clears the view and sends no request", async () => {
+    const urls: string[] = [];
+    const controller = searchController({
+      urls,
+      tasks: () => response([pageTask("a1", 1000)]),
+      search: () => response([pageTask("z9", 50)]),
+    });
+    await controller.load();
+    await controller.search("sunrise");
+    const sent = urls.length;
+
+    const view = await controller.search("   ");
+
+    expect(view).toEqual({ query: "", status: "idle", groups: [], error: null });
+    expect(controller.searchState()).toBe(view);
+    expect(urls).toHaveLength(sent);
+  });
+
+  it("KIN-MOBILE-001 §2: the newest term wins and a late answer for the old term is dropped", async () => {
+    const oldAnswer = deferred<Response>();
+    const newAnswer = deferred<Response>();
+    const controller = searchController({
+      tasks: () => response([]),
+      search: (term) => (term === "old" ? oldAnswer.promise : newAnswer.promise),
+    });
+
+    const older = controller.search("old");
+    const newer = controller.search("new");
+    // The view answers the term the reader is on now, not the one still out.
+    expect(controller.searchState().query).toBe("new");
+
+    newAnswer.resolve(response([pageTask("n1", 900)]));
+    await newer;
+    // The old term answers last. Its rows belong to a question the reader has
+    // already replaced, so the answer is dropped whole (AGENTS.md rule 11).
+    oldAnswer.resolve(response([pageTask("o1", 100)]));
+    const late = await older;
+
+    expect(late).toBe(controller.searchState());
+    expect(late.query).toBe("new");
+    expect(late.status).toBe("ready");
+    expect(groupRowIds(late.groups)).toEqual(["n1"]);
+  });
+
+  it("KIN-MOBILE-001 §2: a failed search keeps the rows it already had and never fails the page", async () => {
+    let answer: "ok" | "offline" | "failed" = "ok";
+    const controller = searchController({
+      tasks: () => response([pageTask("a1", 1000)]),
+      search: () => {
+        if (answer === "ok") return response([pageTask("m1", 500)]);
+        // A 5xx is the node unreachable; a 4xx is a refusal.
+        if (answer === "offline") return response({ error: "boom" }, 502);
+        return response({ error: "bad request" }, 422);
+      },
+    });
+    await controller.load();
+    const ready = await controller.search("alpha");
+    expect(groupRowIds(ready.groups)).toEqual(["m1"]);
+
+    answer = "offline";
+    const offline = await controller.search("alpha");
+    expect(offline.status).toBe("offline");
+    expect(offline.error).toBe("unreachable");
+    // A retry of the same term keeps the rows that term already produced.
+    expect(groupRowIds(offline.groups)).toEqual(["m1"]);
+
+    answer = "failed";
+    const failed = await controller.search("alpha");
+    expect(failed.status).toBe("failed");
+    expect(failed.error).toBe("rejected");
+    expect(groupRowIds(failed.groups)).toEqual(["m1"]);
+
+    // None of it touched the page: the list is still the good page it was.
+    const page = controller.state();
+    expect(page.status).toBe("ready");
+    expect(page.error).toBeNull();
+    expect(rowIds(page)).toEqual(["a1"]);
+  });
+
+  it("KIN-MOBILE-001 §2: a page refresh does not cancel a search in flight", async () => {
+    const searchAnswer = deferred<Response>();
+    const controller = searchController({
+      tasks: () => response([pageTask("a1", 1000)]),
+      search: () => searchAnswer.promise,
+    });
+
+    const pending = controller.search("sunrise");
+    // A full page read completes while the search is still out; the two are
+    // separate flows, so neither supersedes the other's answer.
+    const page = await controller.load();
+    expect(page.status).toBe("ready");
+
+    searchAnswer.resolve(response([pageTask("z9", 50)]));
+    const view = await pending;
+
+    expect(view.query).toBe("sunrise");
+    expect(view.status).toBe("ready");
+    expect(groupRowIds(view.groups)).toEqual(["z9"]);
+    expect(rowIds(controller.state())).toEqual(["a1"]);
+  });
+
+  it("KIN-MOBILE-001 §2: a search opens the projects its matches live in and writes no fold", async () => {
+    const store = createMemoryFoldStore({});
+    const controller = createListController({
+      origin: "http://kin.example.com",
+      selfDeviceId: "dev-a",
+      machines: MACHINES,
+      t,
+      formatTime,
+      store,
+      fetchImpl: controllerFetch({
+        tasks: () =>
+          response([
+            pageTask("a1", 1000),
+            task({
+              id: "b1",
+              cwd: "/work/beta",
+              created_at: 700,
+              executing_device_id: "dev-a",
+            }),
+          ]),
+        search: () =>
+          response([
+            task({
+              id: "b9",
+              cwd: "/work/beta",
+              created_at: 600,
+              executing_device_id: "dev-a",
+            }),
+          ]),
+      }),
+    });
+    await controller.load();
+    // The default opens only the newest project, alpha. Beta is folded, so a
+    // search that did not open its matches would hide its own row.
+    expect(
+      controller.state().groups[0]!.projects.map((project) => [
+        project.key,
+        project.open,
+      ]),
+    ).toEqual([
+      ["/work/alpha", true],
+      ["/work/beta", false],
+    ]);
+
+    const view = await controller.search("beta");
+
+    const beta = view.groups
+      .find((group) => group.id === "dev-a")
+      ?.projects.find((project) => project.key === "/work/beta");
+    expect(beta?.open).toBe(true);
+    expect(groupRowIds(view.groups)).toEqual(["b9"]);
+    // A search never writes the reader's folds: clearing the term hands them
+    // back exactly as they were.
+    expect(store.read()).toEqual({});
+
+    // The fold the reader flips afterwards is still the page's own.
+    const toggled = controller.toggleProject("dev-a", "/work/alpha");
+    expect(toggled.groups[0]!.projects[0]!.open).toBe(false);
+    expect(store.read()).toEqual({
+      [foldStateKey("dev-a", "/work/alpha")]: false,
+    });
+  });
+
+  it("KIN-MOBILE-001 §2: an empty answer is ready with no groups, not the empty list", async () => {
+    const controller = searchController({
+      tasks: () => response([pageTask("a1", 1000)]),
+      search: () => response([]),
+    });
+    await controller.load();
+
+    const view = await controller.search("nothing");
+
+    // "No matches" is a ready answer with nothing in it; an empty device
+    // heading would be a list that says the machines have no conversations.
+    expect(view).toEqual({
+      query: "nothing",
+      status: "ready",
+      groups: [],
+      error: null,
+    });
+    expect(controller.state().status).toBe("ready");
+    expect(rowIds(controller.state())).toEqual(["a1"]);
   });
 });
