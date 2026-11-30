@@ -83,7 +83,7 @@ import type { Approval } from "../../../ui/src/api/contract";
 import {
   approvalDecisionTitle,
   ApprovalsSection,
-  type ApprovalsScreenProps,
+  type ApprovalsSectionProps,
 } from "./Approvals";
 import ConversationSkeleton from "./ConversationSkeleton";
 import ProviderUsageSheet from "./ProviderUsageSheet";
@@ -160,9 +160,11 @@ export type ConversationViewProps = {
   onReconnect?: () => void;
   /**
    * This task's pending approvals and questions, already scoped by the
-   * container; absent when there is no session to read them with.
+   * container; absent when there is no session to read them with. It carries
+   * the `?focus=` reveal when a push or deep link named a card: the dock
+   * leads with that card and the container moves the reader to it.
    */
-  approvals?: ApprovalsScreenProps;
+  approvals?: ApprovalsSectionProps;
   /**
    * Hand the composer's text to the model and answer with what the node said
    * (`SendOutcome`). The composer keeps a refused send's words and names the
