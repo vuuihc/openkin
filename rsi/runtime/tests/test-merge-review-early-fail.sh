@@ -35,7 +35,8 @@ FIXLIST:
 VERDICT: FAIL'
 
 pass() { echo "PASS $*"; }
-fail() { echo "FAIL $*" >&2; exit 1; }
+CASE=""
+fail() { echo "FAIL ${CASE:+$CASE: }$*" >&2; exit 1; }
 
 new_state() { ST="$T/state"; rm -rf "$ST"; mkdir -p "$ST/merge" "$ST/sendback"; }
 strong() { printf '%s\n' "$1" > "$ST/merge/t.strong"; }
@@ -163,6 +164,7 @@ test_seam_usage() {
 
 run() {
   if [ -n "$ONLY" ] && [ "$1" != "$ONLY" ]; then return 0; fi
+  CASE="$1"
   "$1" || exit 1
   pass "$1"
 }
