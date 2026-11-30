@@ -1,0 +1,44 @@
+[
+  {
+    "label": "the cached FAIL is read for any head, so a rework's newer head inherits a verdict it never earned",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_cached_fail_other_head_gates bash rsi/runtime/tests/test-merge-review-early-fail.sh",
+    "old": "  [ \"$s_sha\" = \"$sha\" ] || return 1",
+    "new": "  true"
+  },
+  {
+    "label": "any non-PASS verdict (UNSURE, a garbage word) short-circuits the gate as if the reviewer decided",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_unsure_gates bash rsi/runtime/tests/test-merge-review-early-fail.sh",
+    "old": "  [ \"$s_ver\" = FAIL ] || return 1",
+    "new": "  [ \"$s_ver\" != PASS ] || return 1"
+  },
+  {
+    "label": "a verdict with no saved report sends a rework lane an empty fix list instead of gating",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_missing_report_gates bash rsi/runtime/tests/test-merge-review-early-fail.sh",
+    "old": "  det=\"$state/merge/$slug.strong.txt\"\n  [ -s \"$det\" ] || return 1",
+    "new": "  det=\"$state/merge/$slug.strong.txt\"\n  true"
+  },
+  {
+    "label": "the step never fires, so a cached FAIL still waits behind the serialised gate",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_cached_fail_sends_back_before_gate bash rsi/runtime/tests/test-merge-review-early-fail.sh",
+    "old": "  REV_EARLY_NOTE=\"independent review FAIL (cached)\"\n  return 0",
+    "new": "  REV_EARLY_NOTE=\"independent review FAIL (cached)\"\n  return 1"
+  },
+  {
+    "label": "a verified PASS for this head is overridden by the stale strong FAIL, turning a legitimate PASS into a sendback",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_verified_pass_gates bash rsi/runtime/tests/test-merge-review-early-fail.sh",
+    "old": "    if [ \"$v_sha\" = \"$sha\" ] && [ \"$v_ver\" = PASS ]; then return 1; fi",
+    "new": "    if false; then return 1; fi"
+  },
+  {
+    "label": "the gate stops running the new suite, so an unwired guard would only fail by hand",
+    "file": "scripts/check.sh",
+    "test": "bash rsi/runtime/tests/test-wiring.sh",
+    "old": "  bash rsi/runtime/tests/test-merge-review-early-fail.sh || return 1",
+    "new": "  true"
+  }
+]
