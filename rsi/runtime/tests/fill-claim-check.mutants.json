@@ -35,10 +35,10 @@
     "new": "note the highest-priority uncovered row for later"
   },
   {
-    "label": "drop the mobile-parity row-coverage condition, so no-work prose need not account for red rows",
+    "label": "drop the walk-fixture citation rule, so a gap-log brief can again quote a fixture as path:line",
     "file": "rsi/runtime/prompts/fill.md",
-    "test": "bash rsi/runtime/tests/test-fill-claim-check.sh",
-    "old": "only after naming how each red inventory row is covered, or proving the inventory has no red rows",
-    "new": "when the queue looks empty"
+    "test": "bash rsi/runtime/tests/test-fill-claim-check.sh fixture",
+    "old": "**A brief that asks a worker to move a gap-log entry must say how to quote a walk or dogfood fixture:** write it 「`notes.md` 第 N 行」 in prose, never as `name:N`, because every `path:line` in the branch's changed prose is resolved against this tree and the fixture is not in it; the literal form stops the lane at CLAIM_LANE_FAIL after its code and tests are already correct (2026-11-30, `R-gap-coarse-comment-glyph`).",
+    "new": ""
   }
 ]
