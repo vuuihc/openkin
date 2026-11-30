@@ -23,7 +23,7 @@
   {
     "label": "the publish guard stops asking whether this mount still owns the memory (R-rn-list-restore)",
     "file": "mobile-rn/src/screens/ListScreen.tsx",
-    "old": "    if (\n      page &&\n      origin !== undefined &&\n      memoryRef.current.isCurrent(claimRef.current)\n    ) {",
+    "old": "    if (\n      page &&\n      origin !== undefined &&\n      next.loadingOlder !== true &&\n      memoryRef.current.isCurrent(claimRef.current)\n    ) {",
     "new": "    if (page && origin !== undefined) {",
     "test": "cd mobile-rn && npx jest src/screens/ListScreen.test.tsx -t \"KIN-MOBILE-001 R3: a replaced mount's late answer cannot write the page while it is still mounted\""
   },
@@ -40,5 +40,12 @@
     "old": "    if (offset < 0) return;\n    memoryRef.current.write({ offset });",
     "new": "    memoryRef.current.write({ offset });",
     "test": "cd mobile-rn && npx jest src/screens/ListScreen.test.tsx -t \"KIN-MOBILE-001 R3: a negative scroll on the boot frame does not erase the offset a remount restores\""
+  },
+  {
+    "label": "loadOlder never publishes the in-flight state, so the footer keeps offering a duplicate page action",
+    "file": "mobile-rn/src/screens/ListScreen.tsx",
+    "old": "    const before = controller.state();\n    const pending = controller.loadOlder(query);\n    const started = controller.state();\n    if (started !== before) publish(started);\n    void pending.then((next) => {",
+    "new": "    void controller.loadOlder(query).then((next) => {",
+    "test": "cd mobile-rn && npx jest src/screens/ListScreen.test.tsx -t \"KIN-MOBILE-001 R3: an older page shows its in-flight state before the rows append\""
   }
 ]

@@ -143,6 +143,7 @@ export default function ListScreen({
     if (
       page &&
       origin !== undefined &&
+      next.loadingOlder !== true &&
       memoryRef.current.isCurrent(claimRef.current)
     ) {
       memoryRef.current.writeSnapshot(origin, next);
@@ -277,6 +278,26 @@ export default function ListScreen({
     });
   }, [publish]);
 
+  /**
+   * The footer's one action: ask the controller for the page before the
+   * oldest loaded row. The query rides along because a narrowing search must
+   * not page (server-side search is its own story). The answer is mirrored
+   * only while this controller is the one the screen shows, exactly as a
+   * refresh is (rule 11).
+   */
+  const loadOlder = useCallback(() => {
+    const controller = controllerRef.current;
+    if (!controller) return;
+    const before = controller.state();
+    const pending = controller.loadOlder(query);
+    const started = controller.state();
+    if (started !== before) publish(started);
+    void pending.then((next) => {
+      if (controllerRef.current !== controller) return;
+      publish(next);
+    });
+  }, [publish, query]);
+
   const toggleProject = useCallback(
     (deviceId: string, projectKey: string) => {
       const controller = controllerRef.current;
@@ -361,6 +382,7 @@ export default function ListScreen({
       initialOffset={initialOffset}
       returnFocusEpoch={returnFocusEpoch}
       onFocusChange={rememberFocus}
+      onLoadOlder={loadOlder}
       onOpen={open}
       onQueryChange={changeQuery}
       onRefresh={refresh}

@@ -52,8 +52,15 @@
     "label": "treat a cited file that is missing as resolved",
     "file": "rsi/runtime/claim_check.py",
     "test": "RSI_TEST_ONLY=citation-missing-file bash rsi/runtime/tests/test-claim-check.sh",
-    "old": "                    problems.append(\"%s (no such file)\" % cited)",
+    "old": "                    problems.append(\n                        \"%s (no such file; a walk or dogfood fixture is written \"\n                        \"「`name` 第 N 行」 in prose, never as `name:N`)\" % cited\n                    )",
     "new": "                    pass  # mutant: a missing cited file resolves"
+  },
+  {
+    "label": "a missing citation names the token but teaches no repair, so a walk fixture still costs a delivery",
+    "file": "rsi/runtime/claim_check.py",
+    "test": "RSI_TEST_ONLY=citation-fixture-hint bash rsi/runtime/tests/test-claim-check.sh",
+    "old": "                        \"%s (no such file; a walk or dogfood fixture is written \"\n                        \"「`name` 第 N 行」 in prose, never as `name:N`)\" % cited",
+    "new": "                        \"%s (no such file)\" % cited"
   },
   {
     "label": "let a citation range run past the end of the file",

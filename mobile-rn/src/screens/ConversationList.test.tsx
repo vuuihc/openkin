@@ -735,3 +735,72 @@ describe("KIN-MOBILE-001 §2 list keyboard focus", () => {
     expect(ringOf(screen, "a2")).toBe(RING);
   });
 });
+
+/**
+ * KIN-MOBILE-001 R3 — the older-page footer.
+ *
+ * The first page is 20 conversations; the footer is the way past it, for a
+ * thumb that reaches the end and for a keyboard/reader user who never
+ * scrolls (`onEndReached` needs a gesture, a button does not).
+ */
+describe("KIN-MOBILE-001 R3 conversation list — older page footer", () => {
+  function listElement(
+    onLoadOlder: () => void,
+    overrides: Partial<ListViewState>,
+  ) {
+    return (
+      <ConversationList
+        onLoadOlder={onLoadOlder}
+        onOpen={() => {}}
+        onQueryChange={() => {}}
+        onRefresh={() => {}}
+        query=""
+        state={state(overrides)}
+        t={t}
+      />
+    );
+  }
+
+  it("KIN-MOBILE-001 R3: the list footer asks for the older page and shows loading and failure", async () => {
+    const onLoadOlder = jest.fn();
+    const screen = await render(listElement(onLoadOlder, { hasMore: true }));
+
+    // Can load: one real control carrying the catalogue's own sentence.
+    expect(
+      within(screen.getByTestId("list-older")).getByText("sessions.loadOlder"),
+    ).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("list-older"));
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+
+    // In flight: the control gives way to the loading sentence, so a second
+    // tap has nothing to press.
+    await screen.rerender(
+      listElement(onLoadOlder, { hasMore: true, loadingOlder: true }),
+    );
+    expect(screen.getByText("sessions.loadingOlder")).toBeTruthy();
+    expect(screen.queryByTestId("list-older")).toBeNull();
+
+    // Failed: the rows stay and the footer offers the one retry.
+    await screen.rerender(
+      listElement(onLoadOlder, { hasMore: true, olderError: "unreachable" }),
+    );
+    expect(screen.getByText("pairing.unreachable")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("list-older"));
+    expect(onLoadOlder).toHaveBeenCalledTimes(2);
+
+    // Exhausted: the web hides the button, and so does the phone.
+    await screen.rerender(listElement(onLoadOlder, { hasMore: false }));
+    expect(screen.queryByTestId("list-older")).toBeNull();
+  });
+
+  it("KIN-MOBILE-001 R3: the footer is a 44pt accessible button", async () => {
+    const screen = await render(listElement(() => {}, { hasMore: true }));
+    const footer = screen.getByTestId("list-older");
+
+    expect(footer.props.accessibilityRole).toBe("button");
+    const style = StyleSheet.flatten(footer.props.style);
+    expect(
+      Math.max(style.height ?? 0, style.minHeight ?? 0),
+    ).toBeGreaterThanOrEqual(44);
+  });
+});
