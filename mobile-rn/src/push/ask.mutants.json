@@ -1,0 +1,23 @@
+[
+  {
+    "label": "the primary action meets the 44pt floor",
+    "file": "mobile-rn/src/push/ask.tsx",
+    "test": "cd mobile-rn && npx jest src/push/ask.test.tsx -t \"the sheet is modal to assistive tech\"",
+    "old": "      marginTop: spacing.xl,\n      minHeight: 44,",
+    "new": "      marginTop: spacing.xl,\n      minHeight: 32,"
+  },
+  {
+    "label": "a denied permission opens system settings instead of asking again",
+    "file": "mobile-rn/src/push/ask.tsx",
+    "test": "cd mobile-rn && npx jest src/push/ask.test.tsx -t \"a denied permission offers\"",
+    "old": "      ? { label: t(\"settings.push.openSettings\"), action: onOpenSettings }",
+    "new": "      ? { label: t(\"settings.push.openSettings\"), action: onEnable }"
+  },
+  {
+    "label": "the card is modal to assistive tech",
+    "file": "mobile-rn/src/push/ask.tsx",
+    "test": "cd mobile-rn && npx jest src/push/ask.test.tsx -t \"the sheet is modal to assistive tech\"",
+    "old": "          accessibilityViewIsModal\n",
+    "new": "          // mutant: not modal\n"
+  }
+]

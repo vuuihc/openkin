@@ -86,6 +86,18 @@ export const listProjectsPath = "/api/projects";
 /** Turn a daemon QR link's one-time secret into a device token. */
 export const pairingExchangePath = "/api/pairing/exchange";
 
+/**
+ * KIN-MOBILE-001 R7 — the node's push-device registration
+ * (`internal/api/push_devices.go`). `POST` answers `201 {"id":…}`; `DELETE`
+ * answers `204`. The phone adds no endpoint and no payload field.
+ */
+export const pushDevicesPath = "/api/push/devices";
+
+/** One registration row; the id is the node's, not the install id. */
+export function pushDevicePath(id: string): string {
+  return `${pushDevicesPath}/${encodeURIComponent(id)}`;
+}
+
 export async function apiFetch<T>(
   origin: string,
   path: string,

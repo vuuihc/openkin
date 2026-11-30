@@ -18,6 +18,7 @@ import { useListWidth } from "../src/layout/useListWidth";
 import { bootHref } from "../src/screens/pairModel";
 import ConversationScreen from "../src/screens/ConversationScreen";
 import ListScreen from "../src/screens/ListScreen";
+import PushAskGate from "../src/push/askGate";
 
 /** A URL param, narrowed from expo-router's string | string[] to one id. */
 function firstParam(value: string | string[] | undefined): string | null {
@@ -169,24 +170,33 @@ export default function ListRoute() {
   }
 
   return (
-    <SplitListLayout
-      conversation={
-        selected === null ? null : (
-          <ConversationScreen onBack={clearSelection} taskId={selected} />
-        )
-      }
-      emptyLabel={t("sessions.selectConversation")}
-      list={
-        <ListScreen
-          focusEpoch={focusEpoch}
-          returnFocusEpoch={returnFocusEpoch}
-          onNeedsPairing={() => router.replace("/pair")}
-          onOpen={open}
-        />
-      }
-      selectedTaskId={selected}
-      width={width}
-    />
+    <>
+      <SplitListLayout
+        conversation={
+          selected === null ? null : (
+            <ConversationScreen onBack={clearSelection} taskId={selected} />
+          )
+        }
+        emptyLabel={t("sessions.selectConversation")}
+        list={
+          <ListScreen
+            focusEpoch={focusEpoch}
+            returnFocusEpoch={returnFocusEpoch}
+            onNeedsPairing={() => router.replace("/pair")}
+            onOpen={open}
+          />
+        }
+        selectedTaskId={selected}
+        width={width}
+      />
+      {/*
+        KIN-MOBILE-001 §8 / R7 — the one-time notification ask belongs to the
+        paired list surface, outside `ListScreen`: the screen owns the list, the
+        route owns "this phone just became reachable". It reads the permission
+        passively and never prompts until the person taps 开启通知.
+      */}
+      <PushAskGate origin={state.origin} />
+    </>
   );
 }
 
