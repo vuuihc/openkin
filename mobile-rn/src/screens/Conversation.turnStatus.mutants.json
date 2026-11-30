@@ -1,0 +1,23 @@
+[
+  {
+    "label": "the header always says 运行中, so a settled round never reads 已完成 (R-rn-turn-status)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "        {state.running ? (\n          <Text style={styles.running}>{t(\"sessions.statusRunning\")}</Text>\n        ) : statusKey === null ? null : (\n          <Text style={styles.running}>{t(statusKey)}</Text>\n        )}",
+    "new": "        {true ? (\n          <Text style={styles.running}>{t(\"sessions.statusRunning\")}</Text>\n        ) : statusKey === null ? null : (\n          <Text style={styles.running}>{t(statusKey)}</Text>\n        )}",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.turnStatus.test.tsx --maxWorkers=2 -t \"a settled round reads\""
+  },
+  {
+    "label": "the helper never settles, so a finished round leaves the header blank (R-rn-turn-status)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "  return \"sessions.statusSucceeded\";",
+    "new": "  return null;",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.turnStatus.test.tsx --maxWorkers=2 -t \"a settled round reads\""
+  },
+  {
+    "label": "a failed round reads 已完成, so the header lies about how it ended (R-rn-turn-status)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "    return \"sessions.statusFailed\";",
+    "new": "    return \"sessions.statusSucceeded\";",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.turnStatus.test.tsx --maxWorkers=2 -t \"an error round reads\""
+  }
+]
