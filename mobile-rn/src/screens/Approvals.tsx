@@ -37,8 +37,9 @@ import type {
   PendingEntry,
   QuestionEntry,
 } from "../approvals/approvalsModel";
+import type { Approval } from "../../../ui/src/api/contract";
 
-type Translate = (
+export type Translate = (
   key: string,
   params?: Record<string, string | number>,
 ) => string;
@@ -177,8 +178,17 @@ function decidedApproval(entry: ApprovalEntry): ApprovalEntry["approval"]["decis
     : entry.approval.decision;
 }
 
-function approvalTitle(entry: ApprovalEntry, t: Translate): string {
-  switch (decidedApproval(entry)) {
+/**
+ * The one-line title a decision reads as. The settled card and the transcript
+ * line that asked both speak this sentence, so a decision never reads two ways
+ * (AGENTS.md §24): the conversation draws it after a reload, when the pending
+ * list no longer carries the row (KIN-MOBILE-001 §6 离开再回来).
+ */
+export function approvalDecisionTitle(
+  decision: Approval["decision"],
+  t: Translate,
+): string {
+  switch (decision) {
     case "approved":
       return t("approval.approvedTitle");
     case "denied":
@@ -188,6 +198,10 @@ function approvalTitle(entry: ApprovalEntry, t: Translate): string {
     default:
       return t("approval.cardTitle");
   }
+}
+
+function approvalTitle(entry: ApprovalEntry, t: Translate): string {
+  return approvalDecisionTitle(decidedApproval(entry), t);
 }
 
 function FailureRow({
