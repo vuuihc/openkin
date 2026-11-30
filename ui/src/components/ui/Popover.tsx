@@ -114,6 +114,13 @@ function reaches(layer: PopoverLayer, node: Node | null): boolean {
   return false;
 }
 
+function sheetKeyboardReaches(layer: PopoverLayer, node: Node | null): boolean {
+  if (!node) return false;
+  if (!layer.panelRef.current?.hasAttribute("data-sheet-layer")) return false;
+  const sheet = layer.triggerRef.current?.closest("[data-kin-sheet]");
+  return Boolean(sheet?.contains(node));
+}
+
 /**
  * Whether the chain of layers `layer` belongs to holds `node` — its own reach
  * or that of any layer it was opened from.
@@ -126,7 +133,7 @@ function reaches(layer: PopoverLayer, node: Node | null): boolean {
  */
 function chainReaches(layer: PopoverLayer, node: Node | null): boolean {
   for (let cursor: PopoverLayer | null = layer; cursor; cursor = cursor.parent) {
-    if (reaches(cursor, node)) return true;
+    if (reaches(cursor, node) || sheetKeyboardReaches(cursor, node)) return true;
   }
   return false;
 }
