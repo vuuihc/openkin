@@ -77,6 +77,110 @@ gate_lock_decision() { # <acquired|timeout> <slug> <sha> <state-dir> -> 0 SKIP /
   GATE_LOCK_REASON="gate lock timeout on ${sha:0:8}: another verifier holds it; cycle skipped, no sendback"
   return 0
 }
+# A gate that starts on a head which then MOVES is a verdict nobody can use: the eight minutes of
+# check.sh + review are already spent on a dead SHA, and the verdict either gets dropped silently or
+# (worse) turns into a sendback for a branch that already contains the fix. The review-side half of
+# this rule is in sendback(); this is the gate-side half (R-merge-gate-head: 2026-11-27 #812 was
+# gated on a257d605 while the live head was 67460726, eight minutes of gate and review on a SHA whose
+# verdict could not be used). Re-read the head while the gate runs and unwind as a SKIP, the same
+# contract gate_lock_decision uses for loop contention: no sendback, no attempt, no PASS line.
+# Fail closed on READING: a blank head, a non-oid (a gh warning line) or a failing gh keeps today's
+# behaviour, because killing a gate on a bad read is worse than finishing on a head that the
+# post-review suppression still catches.
+GATE_HEAD_POLL_SECS="${RSI_HEAD_POLL_SECS:-20}"
+case "$GATE_HEAD_POLL_SECS" in ''|*[!0-9]*|0) GATE_HEAD_POLL_SECS=20 ;; esac
+# The watcher never extends a gate: after this many seconds it stops polling the head and falls back
+# to the plain wait, so the gate's own duration (its verifier slot) is exactly today's.
+GATE_WATCH_MAX_SECS="${RSI_GATE_WATCH_MAX_SECS:-3600}"
+case "$GATE_WATCH_MAX_SECS" in ''|*[!0-9]*|0) GATE_WATCH_MAX_SECS=3600 ;; esac
+head_moved_live() { # <pr> <sha> -> prints the live head; 0 only when it is an oid and differs from sha
+  local n="$1" sha="$2" live f rc
+  [ -n "$n" ] && [ -n "$sha" ] || return 1
+  # Bounded, and read through a scratch file rather than a command substitution: a stalled gh must
+  # not hold the watcher (and the .gate.lock behind it) forever, and with_timeout's kill cannot
+  # unblock $( ) while a surviving child still holds the pipe open (reproduced with a sleeping
+  # reader: the watcher stayed blocked past 60 s). Either failure reads as unreadable, which fails
+  # open exactly like a failing gh.
+  f="$(mktemp "${TMPDIR:-/tmp}/rsi-head.XXXXXX")" || return 1
+  with_timeout 15 pr_head "$n" > "$f" 2>/dev/null; rc=$?
+  live="$(cat "$f" 2>/dev/null)"; rm -f "$f"
+  [ "$rc" -eq 0 ] || return 1
+  oid "$live" || return 1
+  [ "$live" != "$sha" ] || return 1
+  printf '%s\n' "$live"
+}
+head_moved_skip() { # <pr> <slug> <stale> <live> <state>: one cycles line, at most one operator line per stale head
+  local n="$1" slug="$2" stale="$3" live="$4" state="$5" marker
+  printf '%s #%s %s head_moved_skip stale=%s live=%s\n' \
+    "$(date '+%F %H:%M')" "$n" "$slug" "${stale:0:8}" "${live:0:8}" >> "$state/merge/cycles.log"
+  marker="$state/merge/$slug.head-moved.$stale"   # per stale head: a repeat cycle must not spam needs-ceo
+  [ -e "$marker" ] && return 0
+  : > "$marker"
+  printf -- '- %s PR #%s rsi/%s: head moved %s -> %s during the gate; cycle skipped, no verdict, no sendback (re-gate on the new head)\n' \
+    "$(date '+%F %H:%M')" "$n" "$slug" "${stale:0:8}" "${live:0:8}" >> "$state/needs-ceo.md"
+  return 0
+}
+# The unwind every gate invocation shares: a killed reviewer's half-written output is discarded,
+# never promoted to $PREV; the machine-wide lock is released on every path (a leaked lock costs the
+# next PR up to 30 minutes); the skip is recorded once. The caller exits the cycle immediately after.
+gate_head_unwind() { # <pr> <slug> <state> <live-head>
+  local n="$1" slug="$2" state="$3" live="$4" prev
+  prev="$state/merge/$slug.review.txt"   # separate: bash 3.2's `local` cannot expand a same-line sibling
+  if [ -n "${REVPID:-}" ]; then rsi_kill_tree "$REVPID"; wait "$REVPID" 2>/dev/null || true; REVPID=""; CHILD=""; fi
+  rm -rf "$state/.gate.lock"
+  rm -f "$prev.new"
+  head_moved_skip "$n" "$slug" "${SHA:-}" "$live" "$state"
+  say "#$n $slug: head moved ${SHA:0:8} -> ${live:0:8} during the gate; cycle skipped, no verdict, no sendback"
+  return 0
+}
+# Run the gate while a watcher re-reads the live PR head. 0 = the gate finished (GATE_RC holds its
+# exit code); 2 = the head moved (GATE_LIVE_HEAD holds the new oid, the gate's whole process tree was
+# killed). The watcher writes the live head BEFORE it kills, so a parent that returns from wait()
+# knows the death was a head move and not a gate that finished.
+gate_watched() { # <pr> <sha> <state> <slug> <gate-log> <worktree> <cmd...>
+  local n="$1" sha="$2" state="$3" slug="$4" gl="$5" wt="$6" marker
+  shift 6
+  marker="$state/merge/$slug.gate-live-head"; rm -f "$marker"
+  GATE_LIVE_HEAD=""
+  # The TERM trap keeps a killed gate's exit normal, so bash prints no "Terminated" job line
+  # into the verifier log; rsi_kill_tree has already killed the gate's own children.
+  ( trap 'exit 143' TERM; if [ -n "$wt" ]; then cd "$wt" || exit 1; fi; "$@" ) > "$gl" 2>&1 &
+  local gp=$! wp=""
+  # A signal while we wait must not leave the gate or the watcher behind: the caller's cleanup
+  # only knows $CHILD (the reviewer), and a synchronous gate used to keep the verifier waiting.
+  # Kill both, then restore the script's own exit convention for the rest of the verifier.
+  trap 'rsi_kill_tree "$gp" 2>/dev/null; kill "${wp:-}" 2>/dev/null; exit 143' TERM
+  trap 'rsi_kill_tree "$gp" 2>/dev/null; kill "${wp:-}" 2>/dev/null; exit 129' HUP
+  trap 'rsi_kill_tree "$gp" 2>/dev/null; kill "${wp:-}" 2>/dev/null; exit 130' INT
+  (
+    sp=""; w=0; live=""
+    # A cancelled watcher must not leave its sleep behind for a whole poll interval.
+    trap '[ -n "${sp:-}" ] && kill "$sp" 2>/dev/null; exit 0' TERM INT
+    while kill -0 "$gp" 2>/dev/null; do
+      sleep "$GATE_HEAD_POLL_SECS" & sp=$!; wait "$sp" || exit 0; sp=""
+      kill -0 "$gp" 2>/dev/null || exit 0
+      w=$((w + GATE_HEAD_POLL_SECS)); [ "$w" -le "$GATE_WATCH_MAX_SECS" ] || exit 0
+      live="$(head_moved_live "$n" "$sha")" || continue
+      printf '%s\n' "$live" > "$marker" 2>/dev/null || true
+      rsi_kill_tree "$gp"
+      exit 0
+    done
+  ) &
+  wp=$!
+  wait "$gp"; GATE_RC=$?; gp=""   # reaped: a late signal must not chase a reused pid
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  if [ -s "$marker" ]; then
+    # The watcher is mid-kill (it wrote the marker first): give it its bounded finish, then reap it.
+    local i=0
+    while [ "$i" -lt 30 ] && kill -0 "$wp" 2>/dev/null; do sleep 0.1; i=$((i+1)); done
+  fi
+  kill "$wp" 2>/dev/null; wait "$wp" 2>/dev/null; wp=""
+  local live; live="$(cat "$marker" 2>/dev/null || true)"; rm -f "$marker"
+  if oid "$live" && [ "$live" != "$sha" ]; then GATE_LIVE_HEAD="$live"; return 2; fi
+  return 0
+}
 item_id() { # slug body -> the marker's id, else R-<slug>: the one reader and the one fallback rule
   local id
   id="$(printf '%s\n' "$2" | python3 "$RSI_DIR/runtime/item_marker.py")"
@@ -129,6 +233,16 @@ write_sendback() { # slug item title detail-file attempt-label kind(targeted|mec
     if [ "$kind" = mechanical ]; then echo "This is a MECHANICAL fix (conflict/format/infra), not a quality sendback: resolve it and change nothing else."; fi
     if [ -s "${SB_FIXLIST:-/nonexistent}" ]; then echo; echo "## Fix list (file:line, issue, required change)"; echo; cat "$SB_FIXLIST"; fi
     if [ -s "${SB_GATEFAILS:-/nonexistent}" ]; then echo; echo "## Failing gate lines (exact)"; echo; echo '```'; cat "$SB_GATEFAILS"; echo '```'; fi
+    # The five seams lane.sh runs before it may push, in the sendback that asks for the rework:
+    # one command and one pass token per line, with this sendback's real state and slug. A
+    # 45-minute worker skims this; the contract paragraph is not where it looks. 2026-11-30:
+    # two rework rounds on one PR died at MUTANT_EVIDENCE_MISSING for a file the review never named.
+    echo; echo "## Before you finish (the lane runs these again; a red one stops the push)"; echo
+    echo "- \`bash rsi/runtime/lane.sh --mutant-evidence-check \"\$PWD\"\` → MUTANT_EVIDENCE_OK (or _SKIP when no loop code changed)"
+    echo "- \`bash rsi/runtime/lane.sh --removed-literal-check \"\$PWD\"\` → REMOVED_LITERAL_OK (or _NA)"
+    echo "- \`bash rsi/runtime/lane.sh --renamed-copy-check \"\$PWD\"\` → RENAME_COPY_OK (or _NA)"
+    echo "- \`bash rsi/runtime/lane.sh --claim-check-check \"\$PWD\" \"$STATE/lanes/$slug.pr-body.md\"\` → CLAIM_LANE_OK"
+    echo "- \`bash rsi/runtime/lane.sh --red-first-check \"\$PWD\" \"$STATE/lanes/$slug.pr-body.md\"\` → RED_FIRST_OK"
     echo; echo "## Raw report"; echo '```'; tail -c 6000 "$det" | iconv -f UTF-8 -t UTF-8 -c 2>/dev/null; echo '```'
   } > "$STATE/sendback/$slug.md"
 }
@@ -151,6 +265,183 @@ archive_sendback() { # slug reason sha8 — move state/sendback/<slug>.md under 
   [ -e "$STATE/sendback/$slug.md" ] || return 0
   mkdir -p "$STATE/sendback/done"
   mv "$STATE/sendback/$slug.md" "$STATE/sendback/done/$slug-$reason-$sha8.md"
+}
+# A merged lane retires itself (MANDATE, Ethan 2026-11-28): the squash is in main and the full
+# pre-squash history stays on origin/rsi/<slug>, so the local worktree and branch are 1.2-1.9 GB
+# of dead weight per lane — the tidal disk pressure the outside hourly GC used to reap six hours
+# late. retire-lane.sh re-verifies the merge on its own and refuses a dirty, unmerged or foreign
+# tree, so this call is best-effort: a refusal leaves the lane to the GC and must never change
+# the merge's reported outcome. One function so the success path and its hermetic seam run the
+# same code. It runs after the land lock is released: deletion is slow-io cleanup, not part of
+# the irreversible merge critical section.
+# The retirement runs under a process-tree deadline of its own: its GitHub read is bounded, but a
+# stalled git or filesystem call (a hung NFS handle under the worktree, a lock held by another
+# lane) would otherwise keep the verifier's slot, its cleanup and the follow-up dispatch waiting
+# forever. A timeout is "no verdict", not a merge failure: the lane stays for the hourly GC and
+# the successful merge keeps its reported outcome.
+RETIRE_SECS="${RSI_RETIRE_SECS:-90}"
+case "$RETIRE_SECS" in ''|*[!0-9]*) RETIRE_SECS=90 ;; esac
+retire_merged_lane() { # <slug> — always returns 0
+  local slug="$1" out rc line
+  out="$(bounded_run "$RETIRE_SECS" bash "$RSI_DIR/runtime/retire-lane.sh" "$slug" 2>&1)"; rc=$?
+  if [ "$rc" -eq 124 ]; then
+    say "retire $slug: no verdict (retirement exceeded ${RETIRE_SECS}s; the lane stays for the hourly GC)"
+    return 0
+  fi
+  while IFS= read -r line; do say "retire $slug: $line"; done < <(printf '%s\n' "$out" | head -8)
+  return 0
+}
+# The success tail after a squash merge: one cycle line, the scorecard row, then release the land
+# lock and retire the lane's local residue. The answered sendback stays archived by the
+# merge-success block itself, so test-loop-sendback-stale's source guard still anchors on that
+# block. One function so the success block and the hermetic seam in test-retire-lane.sh run the
+# same code; test-retire-lane.sh also drives the whole `--one` verifier through this block, so
+# deleting the production call reddens the suite instead of leaving only a direct seam green.
+# The success tail's cycle line needs the PR's creation time, a GitHub read taken after the merge
+# already landed. It runs under its own deadline (AGENTS rule 13): a stalled gh must not hold the
+# verifier's slot, and a timeout is "no verdict", never a merge failure (AGENTS rule 23). A failed
+# or empty read is said on stdout and the cycle line is skipped, but the merge's success row is
+# still recorded. RSI_LAND_META_SECS is the hermetic test seam, validated like RETIRE_SECS.
+LAND_META_SECS="${RSI_LAND_META_SECS:-30}"
+case "$LAND_META_SECS" in ''|*[!0-9]*) LAND_META_SECS=30 ;; esac
+land_success_tail() { # <pr> <slug> <item> <url> <sha8> — always returns 0
+  local N="$1" SLUG="$2" ITEM="$3" PRURL="$4" MSHA="$5" CREATED FPY META_RC
+  CREATED="$(bounded_run "$LAND_META_SECS" "$GH" pr view "$N" --repo "$GH_REPO" --json createdAt --jq .createdAt 2>/dev/null)"; META_RC=$?
+  if [ "$META_RC" -eq 124 ]; then
+    say "#$N $SLUG: created-at read no verdict (${LAND_META_SECS}s)"
+    CREATED=""
+  elif [ "$META_RC" -ne 0 ] || [ -z "$CREATED" ]; then
+    say "#$N $SLUG: created-at read failed; cycle line skipped"
+    CREATED=""
+  fi
+  python3 - "$CREATED" "$N" "$SLUG" >> "$STATE/merge/cycles.log" <<'PY'
+import sys, datetime
+c, n, s = sys.argv[1:4]
+try:
+    t = datetime.datetime.fromisoformat(c.replace("Z", "+00:00")); m = (datetime.datetime.now(datetime.timezone.utc) - t).total_seconds() / 60
+    print("%s #%s %s MERGED open_to_merge=%.0fm" % (datetime.datetime.now().strftime("%F %H:%M"), n, s, m))
+except Exception: pass
+PY
+  KICK=1; echo 0 > "$STATE/consec_blocked"; python3 "$LANES_PY" cloud-release "$SLUG" >/dev/null 2>&1
+  FPY=pass; [ "$(attempts "$SLUG")" -gt 0 ] && FPY=patched
+  scorecard_row "$ITEM $SLUG" "$M_WORKER" "${RMODEL:-unknown}" "MERGED $MSHA" "[#$N]($PRURL)" "$FPY" "-" \
+    || say "#$N $SLUG: scorecard row write failed"
+  rm -rf "$STATE/.land.lock"
+  retire_merged_lane "$SLUG"
+  return 0
+}
+# A merge is irreversible; its delivery record must not be lost with it. Two durable records guard
+# it. (1) A pre-merge intent, written and checked BEFORE `gh pr merge`, is the record that still
+# exists when the append and the pending queue both fail on the same full disk. It stays until the
+# row is recorded. (2) `gh pr view` can fail in the seconds right after a merge, and
+# record-merged.sh refuses a row with no commit, so retry the metadata a bounded number of times,
+# then queue the row on disk. The merged PR is closed, so no later open-PR list can bring it back:
+# every dispatcher tick drains both records before reading PRs (2026-11-28 review: a transient SHA
+# failure used to archive, release and report success with no row and no retry path, and a queue
+# write the disk rejected used to report itself as queued). Each metadata attempt runs under a
+# process-tree deadline: three attempts bound the count, not the wait, and a stalled `gh` after the
+# merge must not hold the land lock or block dispatch. RSI_RECORD_RETRY_SLEEP=0 and
+# RSI_RECORD_METADATA_SECS are the hermetic test seams.
+RECORD_RETRY_SLEEP="${RSI_RECORD_RETRY_SLEEP:-2}"
+RECORD_METADATA_SECS="${RSI_RECORD_METADATA_SECS:-20}"
+case "$RECORD_METADATA_SECS" in ''|*[!0-9]*) RECORD_METADATA_SECS=20 ;; esac
+PENDING_DIR() { echo "$STATE/merge/pending-records"; }
+RECORD_INTENT_DIR() { echo "$STATE/merge/merge-intents"; }
+write_record_file() { # <dir> <pr> <slug> <item> <url> — one file per PR, written atomically
+  local d="$1" n="$2" tmp
+  mkdir -p "$d" || return 1
+  # One file per PR, published by mv: the dispatcher drains concurrently and may never rewrite a
+  # row, so a record queued while it works cannot be lost inside a shared-file rewrite.
+  tmp="$d/$n.tsv.$$"
+  printf '%s\t%s\t%s\t%s\n' "$n" "$3" "$4" "$5" > "$tmp" || { rm -f "$tmp"; return 1; }
+  mv "$tmp" "$d/$n.tsv" || { rm -f "$tmp"; return 1; }
+}
+persist_merge_intent() { write_record_file "$(RECORD_INTENT_DIR)" "$@"; }
+clear_merge_intent() { rm -f "$(RECORD_INTENT_DIR)/$1.tsv"; }
+queue_pending_record() { write_record_file "$(PENDING_DIR)" "$@"; }
+merged_commit_sha() { # <pr> -> sha8 on stdout; non-zero when the metadata never arrived
+  local n="$1" try out rc sha
+  for try in 1 2 3; do
+    # A timeout is unavailable metadata, not a verdict: the caller queues the row and a later
+    # tick retries it.
+    out="$(bounded_run "$RECORD_METADATA_SECS" "$GH" pr view "$n" --repo "$GH_REPO" --json mergeCommit --jq .mergeCommit.oid 2>/dev/null)"; rc=$?
+    sha="$(printf '%s' "$out" | cut -c1-8)"
+    if [ "$rc" -eq 0 ] && [ -n "$sha" ]; then printf '%s\n' "$sha"; return 0; fi
+    [ "$try" -lt 3 ] && sleep "$RECORD_RETRY_SLEEP"
+  done
+  return 1
+}
+record_delivery() { # <pr> <slug> <item> <url> -> sha8 on stdout; 0 recorded, 1 queued, 2 no recovery record
+  local n="$1" slug="$2" item="$3" url="$4" sha
+  if sha="$(merged_commit_sha "$n")" && bash "$RSI_DIR/runtime/record-merged.sh" --state "$STATE" \
+    --pr "$n" --slug "$slug" --item "$item" --sha "$sha" --url "$url" >/dev/null; then
+    printf '%s\n' "$sha"
+    return 0
+  fi
+  # A queued row is a recovery promise; an unchecked queue write would report one that does not
+  # exist. 2 is "neither the append nor the queue landed" — the caller keeps the pre-merge intent.
+  queue_pending_record "$n" "$slug" "$item" "$url" || return 2
+  return 1
+}
+# The irreversible half of a landing, one function so the verifier and its hermetic seam run the
+# same code: the pre-merge intent is written and checked BEFORE `gh pr merge`, and a write that
+# cannot land stops the merge instead of leaving a merged PR with no row and no retry path.
+# 0 = merged (the caller records it), 1 = no intent so nothing was merged, 2 = the merge command
+# failed and GitHub's state did not read back as MERGED.
+land_with_intent() { # <pr> <slug> <item> <url>
+  local n="$1" slug="$2" item="$3" url="$4" mstate
+  if ! persist_merge_intent "$n" "$slug" "$item" "$url"; then
+    say "#$n $slug: cannot persist the pre-merge recovery record in $(RECORD_INTENT_DIR); not merging"
+    return 1
+  fi
+  if $GH pr merge "$n" --repo "$GH_REPO" --squash >/dev/null 2>"$STATE/merge/$slug.merge.err"; then
+    return 0
+  fi
+  mstate="$(bounded_run "$RECORD_METADATA_SECS" "$GH" pr view "$n" --repo "$GH_REPO" --json state --jq .state 2>/dev/null || true)"
+  case "$mstate" in
+    MERGED) say "#$n $slug: gh pr merge exited non-zero after GitHub completed merge — recording merge"; return 0 ;;
+    # Positively not merged: the intent is not a delivery record. An unreadable state keeps it,
+    # because the merge may have landed while the read failed.
+    OPEN|CLOSED) clear_merge_intent "$n" ;;
+  esac
+  return 2
+}
+drain_record_dir() { # <dir> — retry every queued record once; a file leaves only when recorded
+  local d="$1" f n slug item url sha
+  [ -d "$d" ] || return 0
+  for f in "$d"/*.tsv; do
+    [ -e "$f" ] || continue
+    # A row the recorder could never accept (empty, or no numeric PR) is dropped instead of being
+    # retried forever; a valid row stays until the append actually lands.
+    IFS=$'\t' read -r n slug item url < "$f" || { rm -f "$f"; continue; }
+    case "${n:-}" in ''|*[!0-9]*) rm -f "$f"; continue ;; esac
+    [ -n "${slug:-}" ] && [ -n "${item:-}" ] || { rm -f "$f"; continue; }
+    case "${url:-}" in https://github.com/*) ;; *) rm -f "$f"; continue ;; esac
+    if sha="$(merged_commit_sha "$n")" && bash "$RSI_DIR/runtime/record-merged.sh" --state "$STATE" \
+      --pr "$n" --slug "$slug" --item "$item" --sha "$sha" --url "$url" >/dev/null; then
+      say "#$n $slug: delivery record recovered"
+      rm -f "$f"
+      clear_merge_intent "$n"
+    fi
+  done
+  rmdir "$d" 2>/dev/null || true
+}
+drain_pending_records() { # the pending queue first, then any pre-merge intent the queue never replaced
+  # The verifier records its merge while holding the land lock; this drain runs in the dispatcher,
+  # which holds only .dispatch.lock. Both could pass record-merged.sh's duplicate check before
+  # either appended, writing two rows for one PR and inflating the delivery count. Recovery takes
+  # the same land lock: a live verifier makes the drain yield, and a lock it cannot take within
+  # RSI_DRAIN_LAND_LOCK_SECS leaves the rows queued for the next tick instead of racing them.
+  # RSI_GATE_LOCK_POLL is the same hermetic poll seam mklock() already exposes to the gate tests.
+  local max="${RSI_DRAIN_LAND_LOCK_SECS:-120}"
+  case "$max" in ''|*[!0-9]*) max=120 ;; esac
+  if ! mklock "$STATE/.land.lock" "$max"; then
+    say "delivery records: land lock held; draining on a later tick"
+    return 0
+  fi
+  drain_record_dir "$(PENDING_DIR)"
+  drain_record_dir "$(RECORD_INTENT_DIR)"
+  rm -rf "$STATE/.land.lock"
 }
 # The live PR state, keyed by slug: sendback_mech() has no PR number. Empty or unrecognised output
 # is unreadable and callers fail open. The override is a test seam, the same shape as lane.sh's.
@@ -558,6 +849,8 @@ GATE_SCRIPTS = {
     "scripts/ui-lint-guard.sh", "scripts/journeys_seed.py", "scripts/journeys_smoke.py",
     "scripts/journeys-smoke.sh", "scripts/journeys_walk_test.py", "scripts/journeys_smoke_test.py",
     "scripts/quality_001_reading_test.py", "scripts/phone-console-startup.mjs",
+    "scripts/journeys-seed-imported.test.py",
+    "scripts/rn-capture.sh", "scripts/rn-capture.test.py",
 }
 # A PR's Go package is internal/<pkg>/: a sibling file in it can change the package's behaviour.
 pr_pkgs = {"/".join(p.split("/")[:2]) + "/" for p in pr_files
@@ -2010,6 +2303,20 @@ if [ "${1:-}" != "--one" ]; then
     [ $GLRC -eq 0 ] && { echo "SKIP $GATE_LOCK_REASON"; exit 0; }
     echo "GATE $GATE_LOCK_REASON"; exit 1
   fi
+  # Hermetic seam for rsi/runtime/tests/test-merge-gate-head.sh: the same gate_watched() and
+  # gate_head_unwind() the gate body runs, over a stub gate command and a stubbed PR head
+  # (RSI_PR_HEAD_CMD), with RSI_HEAD_POLL_SECS shortened. No lock acquisition, fetch, review,
+  # dispatch or real gate.
+  if [ "${1:-}" = "--gate-head-check" ]; then
+    [ $# -ge 7 ] || { echo "usage: merge.sh --gate-head-check <pr> <sha> <state-dir> <slug> <gate-log> <gate-cmd...>" >&2; exit 2; }
+    GHN="$2"; SHA="$3"; GHSTATE="$4"; GHSLUG="$5"; GHGL="$6"; shift 6
+    REVPID="${RSI_TEST_REV_PID:-}"; [ -n "$REVPID" ] && CHILD="$REVPID"
+    if gate_watched "$GHN" "$SHA" "$GHSTATE" "$GHSLUG" "$GHGL" "" "$@"; then
+      echo "GATE $GATE_RC"; exit 0
+    fi
+    gate_head_unwind "$GHN" "$GHSLUG" "$GHSTATE" "$GATE_LIVE_HEAD"
+    echo "SKIP $GATE_LIVE_HEAD"; exit 0
+  fi
   # Hermetic seam for rsi/runtime/tests/test-gate-no-verdict.sh: the same skip decision the
   # verifier applies to a gate log the gate refused to judge. No lock, fetch, gate, gh or review.
   if [ "${1:-}" = "--no-verdict-check" ]; then
@@ -2161,6 +2468,48 @@ if [ "${1:-}" != "--one" ]; then
     [ $# -ge 3 ] || { echo "usage: merge.sh --batch <id> <members-file>" >&2; exit 2; }
     batch_run "$2" "$3"; exit $?
   fi
+  # Hermetic seam for rsi/runtime/tests/test-record-merged.sh: the merge-success delivery record —
+  # bounded metadata attempts under a process-tree deadline, then one durable pending row — with
+  # RSI_GH stubbed. No worktree, gate, lock or dispatch. Exit 2 means neither the append nor the
+  # queue landed, so the caller must keep (or drain) the pre-merge intent instead of promising a
+  # retry that has no file behind it.
+  if [ "${1:-}" = "--record-merged-check" ]; then
+    [ $# -ge 6 ] || { echo "usage: merge.sh --record-merged-check <state> <pr> <slug> <item> <url>" >&2; exit 2; }
+    STATE="$2"
+    MSHA="$(record_delivery "$3" "$4" "$5" "$6")"; rrc=$?
+    case "$rrc" in
+      0) echo "RECORDED $MSHA"; exit 0 ;;
+      1) echo "PENDING"; exit 0 ;;
+      *) echo "UNPERSISTED"; exit 2 ;;
+    esac
+  fi
+  # Hermetic seam for rsi/runtime/tests/test-record-merged.sh: the verifier's own persist-then-merge
+  # step (land_with_intent) with RSI_GH stubbed, so the test proves the recovery record exists when
+  # the merge command runs and that a failed write means no merge — not that the call text is there.
+  # Exit 0 = MERGED (the intent was on disk when gh ran), 2 = NO-INTENT, nothing merged,
+  # 3 = MERGE-FAILED.
+  if [ "${1:-}" = "--merge-intent-check" ]; then
+    [ $# -ge 6 ] || { echo "usage: merge.sh --merge-intent-check <state> <pr> <slug> <item> <url>" >&2; exit 2; }
+    STATE="$2"
+    land_with_intent "$3" "$4" "$5" "$6"; lrc=$?
+    case "$lrc" in
+      0) echo "MERGED"; exit 0 ;;
+      1) echo "NO-INTENT"; exit 2 ;;
+      *) echo "MERGE-FAILED"; exit 3 ;;
+    esac
+  fi
+  # Hermetic seam for rsi/runtime/tests/test-retire-lane.sh: it runs land_success_tail(), the same
+  # function the merge-success block calls after a squash merge, including the retirement. RSI_CTRL
+  # redirected into a temp tree with a stub rsi/runtime/retire-lane.sh proves the wiring by the
+  # stub's own execution record, not by the call text sitting in this file; deleting the
+  # retirement call from the tail reddens the seam.
+  if [ "${1:-}" = "--retire-hook-check" ]; then
+    [ $# -ge 3 ] || { echo "usage: merge.sh --retire-hook-check <state> <slug>" >&2; exit 2; }
+    STATE="$2"
+    land_success_tail "${RSI_HOOK_PR:-1}" "$3" "${RSI_HOOK_ITEM:-KIN-TEST-000}" \
+      "${RSI_HOOK_URL:-https://example.invalid/pr/1}" "${RSI_HOOK_SHA:-deadbeef}"
+    exit 0
+  fi
   DRY=0; [ "${1:-}" = "--dry-run" ] && DRY=1
   [ -e "$STATE/PAUSE" ] && { echo "paused"; exit 0; }
   # legacy single-instance lock (pre-pipeline merge.sh still running): do not double-process
@@ -2169,6 +2518,9 @@ if [ "${1:-}" != "--one" ]; then
   if ! mkdir "$DL" 2>/dev/null; then o="$(cat "$DL/pid" 2>/dev/null || true)"; if [ -n "$o" ] && kill -0 "$o" 2>/dev/null; then exit 0; fi; rm -rf "$DL"; mkdir "$DL" 2>/dev/null || exit 0; fi
   echo $$ > "$DL/pid"; trap 'rm -rf "$DL"' EXIT
   $GIT -C "$RSI_CTRL" fetch -q origin main 2>/dev/null
+  # A delivery record queued by an earlier merge (commit metadata unavailable then) is retried
+  # before the open-PR list: the merged PR is closed, so nothing else in the tick brings it back.
+  drain_pending_records
   # `files` makes the GraphQL query heavy and it occasionally fails/times out: retry once, then fall back to a light query (tier unknown = large).
   # With the batch switch on, the same call also carries the head and CI rollup the formation reads.
   PRFIELDS="number,headRefName,isDraft,labels,title,files,body"
@@ -2443,11 +2795,11 @@ print(" ".join(sorted(set(bad))))') )"
   [ -z "$BAD" ] && HOLD="" || HOLD="package.json change outside the Astryx programme packages: $BAD"
   ;;
 esac
-if [ "$SIZE" -gt 1000 ]; then
+if [ "$SIZE" -gt "$RSI_SIZE_CAP" ]; then
   if [ -f "$STATE/merge/$SLUG.size-ok" ]; then
     say "#$N $SLUG: CEO size waiver ($SIZE lines; $STATE/merge/$SLUG.size-ok)"
   else
-    HOLD="diff is $SIZE changed lines (>1000): split it"
+    HOLD="diff is $SIZE changed lines (>$RSI_SIZE_CAP): split it"
   fi
 fi
 echo "$CH" | grep -qE '^web/dist/assets/' && HOLD="web/dist/assets in diff"
@@ -2457,12 +2809,17 @@ if [ -n "$HOLD" ]; then
   exit 0
 fi
 
-# 3. MANDATE 5 screenshots (cheap, before spending a gate/review): local shots dir, local PR body file, or the PR body itself (cloud PRs)
-if echo "$CH" | grep -qE '^ui/src/.*\.tsx$' && ! echo "$CH" | grep -qE '^ui/src/.*\.(test|spec)\.' ; then
-  if [ -z "$(ls "$STATE/shots/$SLUG" 2>/dev/null)" ] && ! echo "$BODY" | grep -qiE 'screenshots?:.*(none|not visible|https?://|!\[)' ; then
-    echo "UI .tsx changed but no screenshots in $STATE/shots/$SLUG/ and no 'Screenshots:' line with a link/image or 'none: <reason>' in the PR body (MANDATE 5). Capture 390x844, 820x1180 and 1100x760 before/after, or state why nothing is visible." > "$STATE/merge/$SLUG.err"
-    sendback "$SLUG" "$ITEM" "missing screenshots" "$STATE/merge/$SLUG.err" "hold-screenshots" - -; exit 0
-  fi
+# 3. MANDATE 5 screenshots (cheap, before spending a gate/review): one predicate for ui/src and
+# the phone client, fed the changed paths, the PR body and the local shots dir. An RN-only
+# screen change is obliged too, and may not waive itself as "not visible"
+# (rn-approval-dock, 2026-11-28).
+SHOT_PATHS="$STATE/merge/$SLUG.shot-paths"; SHOT_BODY="$STATE/merge/$SLUG.shot-body"
+printf '%s\n' "$CH" > "$SHOT_PATHS"; printf '%s\n' "$BODY" > "$SHOT_BODY"
+SHOT_VERDICT="$(bash "$RSI_DIR/runtime/screenshots-obligation.sh" "$SHOT_PATHS" "$SHOT_BODY" "$STATE/shots/$SLUG" 2>&1)"; SHOT_RC=$?
+rm -f "$SHOT_PATHS" "$SHOT_BODY"
+if [ "$SHOT_RC" -ne 0 ]; then
+  printf '%s\n' "${SHOT_VERDICT#SHOTS_FAIL: }" > "$STATE/merge/$SLUG.err"
+  sendback "$SLUG" "$ITEM" "missing screenshots" "$STATE/merge/$SLUG.err" "hold-screenshots" - -; exit 0
 fi
 # 3b. CI already concluded red on this head: send back before paying for a serialised gate and a
 # strong review — the verdict step 6 reads is already decided. ci_early_red fails open on a
@@ -2586,15 +2943,27 @@ if [ $NEED_GATE -eq 1 ]; then
         SHA="$($GIT -C "$WT" rev-parse HEAD)"
       fi
     fi
-    ( cd "$WT" && RSI_DIST_BUILT_SHA="$BUILT_SHA" bash "$RSI_DIR/runtime/gate.sh" "$WT" ) > "$GL" 2>&1; GRC=$?; rm -rf "$STATE/.gate.lock"
-    $GIT -C "$WT" checkout -q -- . 2>/dev/null   # drop build leftovers (tracked files only) in our own rsi worktree
+    if gate_watched "$N" "$SHA" "$STATE" "$SLUG" "$GL" "$WT" env RSI_DIST_BUILT_SHA="$BUILT_SHA" bash "$RSI_DIR/runtime/gate.sh" "$WT"; then
+      GRC=$GATE_RC; rm -rf "$STATE/.gate.lock"
+      $GIT -C "$WT" checkout -q -- . 2>/dev/null   # drop build leftovers (tracked files only) in our own rsi worktree
+    else
+      # The PR head moved while the gate ran: the gate's verdict would be about a SHA nobody can
+      # merge. Kill the tree (gate_watched did), drop the leftovers, skip the cycle.
+      $GIT -C "$WT" checkout -q -- . 2>/dev/null
+      gate_head_unwind "$N" "$SLUG" "$STATE" "$GATE_LIVE_HEAD"; exit 0
+    fi
     # Mechanical failure (format only): format the changed files, commit, push, re-gate ONCE. Not a sendback, not a rework round.
     if [ $GRC -ne 0 ] && [ "$(grep '^GATE_RESULT' "$GL" | head -1 | sed 's/.*FAIL: *//; s/ *$//')" = prettier ] && [ ! -e "$STATE/merge/$SLUG.autoformatted.$SHA" ]; then
       touch "$STATE/merge/$SLUG.autoformatted.$SHA"; say "#$N $SLUG: gate failed on prettier only -> auto-format, push, re-gate (mechanical)"
       if bash "$RSI_DIR/runtime/format-changed.sh" --write --commit --check "$WT" >> "$GL.fmt" 2>&1 && with_timeout 120 "$GIT" -C "$WT" push -q origin "HEAD:$BR" 2>/dev/null; then
         SHA="$($GIT -C "$WT" rev-parse HEAD)"; GL="$RUNS/gate-merge-$SLUG-$(date +%H%M%S).log"
         if mklock "$STATE/.gate.lock" 1800; then
-          ( cd "$WT" && bash "$RSI_DIR/runtime/gate.sh" "$WT" ) > "$GL" 2>&1; GRC=$?; rm -rf "$STATE/.gate.lock"; $GIT -C "$WT" checkout -q -- . 2>/dev/null
+          if gate_watched "$N" "$SHA" "$STATE" "$SLUG" "$GL" "$WT" bash "$RSI_DIR/runtime/gate.sh" "$WT"; then
+            GRC=$GATE_RC; rm -rf "$STATE/.gate.lock"; $GIT -C "$WT" checkout -q -- . 2>/dev/null
+          else
+            $GIT -C "$WT" checkout -q -- . 2>/dev/null
+            gate_head_unwind "$N" "$SLUG" "$STATE" "$GATE_LIVE_HEAD"; exit 0
+          fi
         else
           gate_lock_decision timeout "$SLUG" "$SHA" "$STATE"
           say "#$N $SLUG: $GATE_LOCK_REASON (re-gate after auto-format); skipping this cycle"
@@ -2610,7 +2979,12 @@ if [ $NEED_GATE -eq 1 ]; then
         if mklock "$STATE/.gate.lock" 1800; then
           # Consumed only when the retry really runs: a lock-timeout skip keeps it for the next cycle.
           touch "$STATE/merge/$SLUG.gate-outside-retry.$SHA"
-          ( cd "$WT" && bash "$RSI_DIR/runtime/gate.sh" "$WT" ) > "$GL" 2>&1; GRC=$?; rm -rf "$STATE/.gate.lock"; $GIT -C "$WT" checkout -q -- . 2>/dev/null
+          if gate_watched "$N" "$SHA" "$STATE" "$SLUG" "$GL" "$WT" bash "$RSI_DIR/runtime/gate.sh" "$WT"; then
+            GRC=$GATE_RC; rm -rf "$STATE/.gate.lock"; $GIT -C "$WT" checkout -q -- . 2>/dev/null
+          else
+            $GIT -C "$WT" checkout -q -- . 2>/dev/null
+            gate_head_unwind "$N" "$SLUG" "$STATE" "$GATE_LIVE_HEAD"; exit 0
+          fi
         else
           gate_lock_decision timeout "$SLUG" "$SHA" "$STATE"
           say "#$N $SLUG: $GATE_LOCK_REASON (outside-footprint re-gate); skipping this cycle"
@@ -2886,30 +3260,34 @@ for round in 1 2 3; do
   $GIT -C "$WT" fetch -q origin main 2>/dev/null
   if $GIT -C "$WT" merge-base --is-ancestor origin/main HEAD; then
     MERGED_OK=0
-    if $GH pr merge "$N" --repo "$GH_REPO" --squash >/dev/null 2>"$STATE/merge/$SLUG.merge.err"; then
-      MERGED_OK=1
-    elif [ "$($GH pr view "$N" --repo "$GH_REPO" --json state --jq .state 2>/dev/null)" = MERGED ]; then
-      say "#$N $SLUG: gh pr merge exited non-zero after GitHub completed merge — recording merge"
-      MERGED_OK=1
+    land_with_intent "$N" "$SLUG" "$ITEM" "$PRURL"; LRC=$?
+    if [ "$LRC" -eq 1 ]; then
+      # No pre-merge recovery record, so nothing was merged: `.land.lock` is released and the PR
+      # stays open for a tick whose intent write can land.
+      rm -rf "$STATE/.land.lock"; exit 0
     fi
+    if [ "$LRC" -eq 0 ]; then
+      MERGED_OK=1
+    else say "#$N $SLUG: merge command failed: $(tail -c 200 "$STATE/merge/$SLUG.merge.err")"; rm -rf "$STATE/.land.lock"; exit 0; fi
     if [ $MERGED_OK -eq 1 ]; then
-      MSHA="$($GH pr view "$N" --repo "$GH_REPO" --json mergeCommit --jq .mergeCommit.oid 2>/dev/null | cut -c1-8)"
-      say "#$N $SLUG: MERGED ($MSHA)"
-      echo "$(date '+%F %H:%M') PR #$N $SLUG $ITEM merged ${MSHA:-?} $PRURL" >> "$STATE/merged.log"
+      # One writer, shared with any path that merges a PR itself (record-merged.sh): it keeps the
+      # exact format this echo wrote, refuses a row with no commit/url, and makes a re-record a no-op.
+      # A refusal cannot un-merge the PR, so the row is queued and retried by the next tick instead;
+      # if the queue write also fails, the pre-merge intent stays and that tick drains it.
+      MSHA="$(record_delivery "$N" "$SLUG" "$ITEM" "$PRURL")"; RRC=$?
+      if [ "$RRC" -eq 0 ]; then
+        say "#$N $SLUG: MERGED ($MSHA)"
+        clear_merge_intent "$N"
+      elif [ "$RRC" -eq 1 ]; then
+        MSHA=""
+        say "#$N $SLUG: MERGED (delivery record pending; the next dispatcher tick retries it)"
+      else
+        MSHA=""
+        say "#$N $SLUG: MERGED (delivery record NOT persisted: neither merged.log nor the pending queue accepted it; the pre-merge intent $(RECORD_INTENT_DIR)/$N.tsv is the recovery record)"
+      fi
       archive_sendback "$SLUG" merged "${MSHA:-unknown}"
-      CREATED="$($GH pr view "$N" --repo "$GH_REPO" --json createdAt --jq .createdAt 2>/dev/null)"
-      python3 - "$CREATED" "$N" "$SLUG" >> "$STATE/merge/cycles.log" <<'PY'
-import sys, datetime
-c, n, s = sys.argv[1:4]
-try:
-    t = datetime.datetime.fromisoformat(c.replace("Z", "+00:00")); m = (datetime.datetime.now(datetime.timezone.utc) - t).total_seconds() / 60
-    print("%s #%s %s MERGED open_to_merge=%.0fm" % (datetime.datetime.now().strftime("%F %H:%M"), n, s, m))
-except Exception: pass
-PY
-      KICK=1; echo 0 > "$STATE/consec_blocked"; python3 "$LANES_PY" cloud-release "$SLUG" >/dev/null 2>&1
-      FPY=pass; [ "$(attempts "$SLUG")" -gt 0 ] && FPY=patched
-      scorecard_row "$ITEM $SLUG" "$M_WORKER" "$RMODEL" "MERGED $MSHA" "[#$N]($PRURL)" "$FPY" "-"
-      rm -rf "$STATE/.land.lock"; break
+      land_success_tail "$N" "$SLUG" "$ITEM" "$PRURL" "${MSHA:-}"
+      break
     else say "#$N $SLUG: merge command failed: $(tail -c 200 "$STATE/merge/$SLUG.merge.err")"; rm -rf "$STATE/.land.lock"; exit 0; fi
   fi
   # main moved: sync under the land lock

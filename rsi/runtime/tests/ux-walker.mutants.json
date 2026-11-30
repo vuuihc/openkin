@@ -70,6 +70,41 @@
     "new": "    if (false) {"
   },
   {
+    "label": "the seed verdict is always green: a selected journey the seed never targeted is walked as a synthetic skip again",
+    "file": "rsi/runtime/ux/walk.mjs",
+    "test": "bash rsi/runtime/tests/test-ux-walker.sh",
+    "old": "  if (skips.length) {",
+    "new": "  if (false) {"
+  },
+  {
+    "label": "the UNAVAILABLE line drops the journey id: a refusal names no journey, so the reader cannot tell which leg was unwalked",
+    "file": "rsi/runtime/ux/walk.mjs",
+    "test": "bash rsi/runtime/tests/test-ux-walker.sh",
+    "old": "    const lines = skips.map((s) => `selected journey ${s.journey} was never walked: ${s.reason}`);",
+    "new": "    const lines = skips.map((s) => `selected journey was never walked: ${s.reason}`);"
+  },
+  {
+    "label": "the selection filter is inverted: an unselected journey's missing target refuses a walk that never asked for it",
+    "file": "rsi/runtime/ux/walk.mjs",
+    "test": "bash rsi/runtime/tests/test-ux-walker.sh",
+    "old": "  for (const j of [...want]) {",
+    "new": "  for (const j of Object.keys(spec.journeys)) {"
+  },
+  {
+    "label": "UNAVAILABLE is written but the walker exits 0: the gate reads a written refusal as a completed walk",
+    "file": "rsi/runtime/ux/walk.mjs",
+    "test": "bash rsi/runtime/tests/test-ux-walker.sh",
+    "old": "    lines.forEach((line) => console.log(line));\n    process.exit(2);",
+    "new": "    lines.forEach((line) => console.log(line));\n    process.exit(0);"
+  },
+  {
+    "label": "the seed verdict moves below the playwright require: an incomplete seed reaches the browser first and prints a launch error instead of the refusal",
+    "file": "rsi/runtime/ux/walk.mjs",
+    "test": "bash rsi/runtime/tests/test-ux-walker.sh",
+    "old": "refuseUnwalkedJourneys(seedSkips);\nlet chromium; try { ({ chromium } = require(process.env.PW_CORE || path.join(process.env.HOME, '.kin/ux-proto-tools/node_modules/playwright-core'))); } catch (e) { console.error('playwright-core missing: ' + e.message); process.exit(2); }",
+    "new": "let chromium; try { ({ chromium } = require(process.env.PW_CORE || path.join(process.env.HOME, '.kin/ux-proto-tools/node_modules/playwright-core'))); } catch (e) { console.error('playwright-core missing: ' + e.message); process.exit(2); }\nrefuseUnwalkedJourneys(seedSkips);"
+  },
+  {
     "label": "mobile-rn/ is not console noise: an RN screen falls through to every journey, and a mixed RN + renderer diff walks the whole console instead of the renderer's row",
     "file": "rsi/runtime/ux/walk.mjs",
     "test": "bash rsi/runtime/tests/test-ux-walker.sh",
@@ -82,5 +117,54 @@
     "test": "bash rsi/runtime/tests/test-ux-walker.sh",
     "old": "    if (!optionalStep(st) || isFoldClick(st)) return;",
     "new": "    if (!optionalStep(st)) return;"
+  },
+  {
+    "label": "J3 restores the retired discard text wait",
+    "file": "rsi/runtime/ux/journeys/J3.json",
+    "test": "bash rsi/runtime/tests/test-ux-walker.sh",
+    "old": "\"css=[role=region][tabindex=\\\"-1\\\"] p:has-text(\\\"已丢弃 1 条排队消息\\\"), [role=region][tabindex=\\\"-1\\\"] p:has-text(\\\"1 queued message discarded with the stopped conversation\\\")\"",
+    "new": "\"text=1 queued prompt(s) discarded with the canceled task\""
+  },
+  {
+    "label": "J3 contract accepts the retired discard text wait",
+    "file": "rsi/runtime/ux/walk.mjs",
+    "test": "bash rsi/runtime/tests/test-ux-walker.sh",
+    "old": "  const discardAt = afterStop(discardWait);",
+    "new": "  const discardAt = afterStop((st) => discardWait(st) || (st[0] === 'wait' && String(st[1]).includes('queued prompt(s) discarded with the canceled task')));"
+  },
+  {
+    "label": "J3 runner skips the localized discard preflight",
+    "file": "rsi/runtime/ux/walk-mutant-test.sh",
+    "test": "bash rsi/runtime/tests/test-walk-mutant.sh",
+    "old": "if not any(st[0] == \"wait\" and str(st[1]).startswith(\"css=\")\n           and \"已丢弃\" in str(st[1]) and \"queued message discarded\" in str(st[1]) for st in steps):",
+    "new": "if False:"
+  },
+  {
+    "label": "J3 discard wait accepts one language: a zh-only wait walks green while the English locale never shows the report",
+    "file": "rsi/runtime/ux/walk.mjs",
+    "test": "bash rsi/runtime/tests/test-ux-walker.sh",
+    "old": "      && DISCARD_COPY.every((copy) => alternatives.some((alt) => alt.includes(copy)));",
+    "new": "      && DISCARD_COPY.some((copy) => alternatives.some((alt) => alt.includes(copy)));"
+  },
+  {
+    "label": "J3 discard wait drops the transcript-paragraph scope: an unscoped region alternative satisfies the discard proof",
+    "file": "rsi/runtime/ux/walk.mjs",
+    "test": "bash rsi/runtime/tests/test-ux-walker.sh",
+    "old": "    return alternatives.every((alt) => transcriptParagraph(alt)\n        && DISCARD_COPY.some((copy) => alt.includes(copy)))",
+    "new": "    return alternatives.every((alt) => DISCARD_COPY.some((copy) => alt.includes(copy)))"
+  },
+  {
+    "label": "J3 discard wait accepts a sibling paragraph: the `+` alternative reads copy outside the transcript and the relationship check is gone",
+    "file": "rsi/runtime/ux/walk.mjs",
+    "test": "bash rsi/runtime/tests/test-ux-walker.sh",
+    "old": "    const para = /^p:has-text\\(\\s*([\"'])(.*?)\\1\\s*\\)$/s.exec(body.slice(head[0].length));",
+    "new": "    const para = /^(?:\\+\\s*)?p:has-text\\(\\s*([\"'])(.*?)\\1\\s*\\)$/s.exec(body.slice(head[0].length));"
+  },
+  {
+    "label": "J3 runner skips reading the localized discard note",
+    "file": "rsi/runtime/ux/walk-mutant-test.sh",
+    "test": "bash rsi/runtime/tests/test-walk-mutant.sh",
+    "old": "    if not any(n.startswith(\"waited for css=\") and \"已丢弃 1 条排队消息\" in n for n in notes):",
+    "new": "    if False:"
   }
 ]

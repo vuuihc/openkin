@@ -625,7 +625,7 @@ import sys
 
 spec = json.loads(subprocess.check_output([sys.executable, sys.argv[2], "--resolve", sys.argv[1]]))
 steps = spec["journeys"]["J3"]["steps"]
-DISCARD = "queued prompt(s) discarded with the canceled task"
+DISCARD = ("已丢弃 1 条排队消息", "1 queued message discarded with the stopped conversation")
 
 def at(pred, start=0):
     for i in range(start, len(steps)):
@@ -645,10 +645,12 @@ assert gone >= 0, "no gone on the Stop control after the click"
 toast = at(lambda st: st[0] == "wait" and str(st[1]).startswith("css=") and "role=status" in str(st[1])
            and ("已停止当前轮次" in str(st[1]) or "Stopped current round" in str(st[1])), click + 1)
 assert toast >= 0, "no wait for the stopped toast"
-discard = at(lambda st: st[0] == "wait" and DISCARD in str(st[1]), click + 1)
-assert discard >= 0, "no wait for the discard report"
-assert "1 queued prompt(s)" in str(steps[discard][1]), \
-    "the discard report wait names no count: %r" % (steps[discard][1],)
+discard = at(lambda st: st[0] == "wait" and any(copy in str(st[1]) for copy in DISCARD), click + 1)
+assert discard >= 0, "no wait for the localized discard report"
+assert all(copy in str(steps[discard][1]) for copy in DISCARD), \
+    "the discard report wait must name both shipped sentences: %r" % (steps[discard][1],)
+assert str(steps[discard][1]).startswith("css=[role=region][tabindex=\"-1\"] p:"), \
+    "the discard report wait must read a paragraph inside the transcript"
 stopped = at(lambda st: st[0] == "shot" and st[1] == "stopped", discard + 1)
 assert stopped >= 0, "no stopped shot after the discard report"
 held = at(lambda st: st[0] == "fill" and "textarea" in str(st[1])
@@ -669,6 +671,80 @@ guide = at(lambda st: st[0] == "wait" and ("已排队：本轮结束后回答" i
 assert guide >= 0 and guide < click, "no queued guide before Stop"
 print("J3 stop ok: held round stopped, Stop gone, toast + discard report read, "
       "and the queued follow-up accounted for")
+PY
+pass "$case_name"
+
+# Execute the runner's actual preflight and walk-note verdict without a browser.
+# A missing discard read must fail even when every screenshot is present.
+case_name="test_walk_once_j3_reads_the_localized_discard_report"
+python3 - "$RUNNER" "$SPEC_INDEX" "$SPECPY" <<'PY' || fail "$case_name: the runner misread localized Stop evidence"
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+runner, index, specpy = sys.argv[1:]
+text = Path(runner).read_text(encoding="utf-8")
+blocks = re.findall(r"^python3 [^\n]*<<'PY'[^\n]*\n(.*?)^PY$", text, re.M | re.S)
+
+def block(mark):
+    found = [body for body in blocks if mark in body]
+    assert len(found) == 1, "expected one production verdict for " + mark
+    return found[0]
+
+preflight = block("no J3 stopped shot")
+verdict = block("J3 screens:")
+
+def run(code, *args):
+    return subprocess.run([sys.executable, "-", *map(str, args)], input=code,
+                          capture_output=True, text=True, timeout=10)
+
+checked = run(preflight, index, specpy)
+assert checked.returncode == 0, checked.stdout + checked.stderr
+spec = json.loads(subprocess.check_output([sys.executable, specpy, "--resolve", index], timeout=10))
+steps = spec["journeys"]["J3"]["steps"]
+wait = next(st[1] for st in steps if st[0] == "wait" and "已丢弃 1 条排队消息" in str(st[1]))
+notes = [
+    "waited for css=[role=status]:has-text(\"已排队：本轮结束后回答\")",
+    "gone button[aria-label='停止']",
+    "waited for css=[role=status]:has-text(\"已停止当前轮次\")",
+    "waited for " + wait,
+    "waited for css=[role=region]:has-text(\"已打断上一轮\")",
+    "waited for css=[role=region]:has-text(\"Interrupt proof: cut this round and answer this message now\")",
+    'waited for css=[role=region] p:has-text("Fake reply from the journey fake agent.") >> nth=2',
+]
+screens = [
+    {"journey": "J3", "name": "J3-%s-%d-%s" % (vp, i, shot), "notes": list(notes)}
+    for vp in ("phone", "mac")
+    for i, shot in enumerate(("sent", "midrun-queued", "replied", "stopped", "interrupted"))
+]
+with tempfile.TemporaryDirectory() as tmp:
+    retired = json.loads(json.dumps(spec))
+    retired_steps = retired["journeys"]["J3"]["steps"]
+    next(st for st in retired_steps if st[0] == "wait" and st[1] == wait)[1] = \
+        "text=1 queued prompt(s) discarded with the canceled task"
+    retired_path = Path(tmp) / "journeys.json"
+    retired_path.write_text(json.dumps(retired), encoding="utf-8")
+    refused = run(preflight, retired_path, specpy)
+    assert refused.returncode != 0 and "no J3 discard report wait" in refused.stderr, \
+        refused.stdout + refused.stderr
+    path = Path(tmp) / "walk.json"
+    def check(items):
+        path.write_text(json.dumps({"screens": items, "hardFail": []}), encoding="utf-8")
+        return run(verdict, path)
+    good = check(screens)
+    assert good.returncode == 0, good.stdout + good.stderr
+    # Keep the other viewport's discard read: evidence must belong to each shot.
+    for vp in ("phone", "mac"):
+        missing = json.loads(json.dumps(screens))
+        stopped = next(s for s in missing if s["name"].startswith("J3-" + vp + "-")
+                       and s["name"].endswith("-stopped"))
+        stopped["notes"].remove("waited for " + wait)
+        bad = check(missing)
+        assert bad.returncode == 1 and vp + " (discard report)" in bad.stdout, bad.stdout + bad.stderr
+print("J3 runner accepts localized discard reads and rejects each viewport's missing read")
 PY
 pass "$case_name"
 
@@ -773,7 +849,7 @@ pass "$case_name"
 # glyphs lazily per rendered line, so a slow walk finds only line 1's glyph
 # and the `nth=4` tap hard-fails while a lucky walk on the same tree passes
 # (#389's first walk lost 11 J8 steps to it; its confirm walk reproduced none).
-# The journey scrolls the diff, waits for the last glyph and counts all six
+# The journey scrolls the diff, waits for the last glyph and counts all five
 # before the tap. Each clause below is a separate way for that proof to be
 # deleted while the rest of the journey still walks.
 case_name="test_j8_spec_rejects_a_glyph_tap_without_the_paint_proof"
@@ -792,21 +868,21 @@ steps = spec["journeys"]["J8"]["steps"]
 
 def glyph_wait(st):
     return (st[0] == "wait" and str(st[1]).startswith("css=")
-            and "kin-diff-comment-glyph" in str(st[1]) and "nth=5" in str(st[1]))
+            and "kin-diff-comment-glyph" in str(st[1]) and "nth=4" in str(st[1]))
 
 def diff_scroll(st):
     return (st[0] == "scroll" and str(st[1]).startswith("css=")
             and "monaco-diff-editor" in str(st[1]))
 
-def six_count(st):
+def five_count(st):
     return (st[0] == "count" and str(st[1]).startswith("css=")
-            and "kin-diff-comment-glyph" in str(st[1]) and str(st[2]) == "6")
+            and "kin-diff-comment-glyph" in str(st[1]) and str(st[2]) == "5")
 
 tap = next((i for i, st in enumerate(steps)
             if st[0] == "click" and "kin-diff-comment-glyph" in str(st[1])), -1)
 assert tap >= 0, "J8 has no glyph tap to guard"
 for label, pred in (("diff scroll", diff_scroll), ("paint wait", glyph_wait),
-                    ("six-glyph count", six_count)):
+                    ("five-glyph count", five_count)):
     assert any(pred(st) for st in steps[:tap]), "J8 has no %s before the tap" % label
 
 def run(mutant):
@@ -823,7 +899,7 @@ assert rc == 0, "the good J8 spec was rejected:\n" + out
 mutants = {
     "missing paint wait": ("no paint proof", glyph_wait),
     "missing diff scroll": ("never scrolls the diff", diff_scroll),
-    "missing six-glyph count": ("never asserts all six glyphs", six_count),
+    "missing five-glyph count": ("never asserts all five glyphs", five_count),
 }
 for label, (needle, drop) in mutants.items():
     mutant = copy.deepcopy(spec)
@@ -847,7 +923,7 @@ rc, out = run(mutant)
 assert rc != 0, "a tap before the paint proof still passed --check-spec"
 assert "paint proof must come before the tap" in out, \
     "a tap before the paint proof was rejected for another reason:\n" + out
-print("J8 paint proof ok: good spec passes; the wait, the scroll, the six-glyph count "
+print("J8 paint proof ok: good spec passes; the wait, the scroll, the five-glyph count "
       "and the pre-tap order are each required")
 PY
 pass "$case_name"
@@ -1339,4 +1415,4 @@ fi
 rm -f "$log" "$spec_tmp"
 pass "$case_name"
 
-echo "walk-mutant contract: 25/25 cases passed"
+echo "walk-mutant contract: 26/26 cases passed"

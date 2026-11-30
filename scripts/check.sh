@@ -320,10 +320,18 @@ job_shell_test() {
   bash rsi/runtime/tests/test-lanes-history.sh || return 1
   bash rsi/runtime/tests/test-lane-spare-pressure.sh || return 1
   bash rsi/runtime/tests/test-claim-merged.sh || return 1
+  # A PR merged outside the merge lane still records exactly one merged.log row.
+  bash rsi/runtime/tests/test-record-merged.sh || return 1
+  # A merged lane retires its own worktree and local branch; everything unproven stays.
+  bash rsi/runtime/tests/test-retire-lane.sh || return 1
   bash rsi/runtime/tests/test-lanes-claim-paths.sh || return 1
   bash rsi/runtime/tests/test-runtime-modes.sh || return 1
+  # An unchanged dry queue skips the paid fill director; every input mutation/probe failure runs it.
+  bash rsi/runtime/tests/test-fill-fingerprint.sh || return 1
   bash rsi/runtime/tests/test-merge-gen-resolve.sh || return 1
   bash rsi/runtime/tests/test-gate-carry.sh || return 1
+  # A gate that starts on a head which then moves unwinds as a skip, not a verdict (R-merge-gate-head).
+  bash rsi/runtime/tests/test-merge-gate-head.sh || return 1
   # The default gate starts only the jobs CI does not run; this pins the split and the
   # premises that make dropping the rest safe (R-gate-ci-dedupe).
   bash rsi/runtime/tests/test-check-job-parity.sh || return 1
@@ -343,6 +351,9 @@ job_shell_test() {
   bash rsi/runtime/tests/test-merge-batch.sh || return 1
   bash rsi/runtime/tests/test-merge-ceo-ok.sh || return 1
   bash rsi/runtime/tests/test-diff-size.sh || return 1
+  # MANDATE 5 covers the phone client too: an RN screen change is obliged to a capture
+  # or an honest capture gap, refused before the merge gate spends a review round.
+  bash rsi/runtime/tests/test-screenshots-obligation.sh || return 1
   bash rsi/runtime/tests/test-ci-early-red.sh || return 1
   bash rsi/runtime/tests/test-ingest-rn-selfcheck.sh || return 1
   bash rsi/runtime/tests/test-gate-lock-timeout.sh || return 1
@@ -361,12 +372,20 @@ job_shell_test() {
   # An optional walk step waits out one bounded paint before it records a skip
   # (Watch 62: J14 logged 展开全部 as skipped while the list was rendering).
   bash rsi/runtime/tests/test-optional-grace.sh || return 1
+  # The walk resolves a selector to the match a person sees: the CSS branch used
+  # to take `.first()`, so F5's approve tap hit the hidden floating card copy
+  # (2026-11-30 05:00 dogfood pass).
+  bash rsi/runtime/tests/test-step-locator.sh || return 1
+  # A route the console pushes is awaited on location.pathname; waitForURL waits
+  # for `load`, which a React Router push never fires (same pass, F4).
+  bash rsi/runtime/tests/test-spa-nav.sh || return 1
   bash rsi/runtime/tests/test-loop-sendback-stale.sh || return 1
   bash rsi/runtime/tests/test-lane-autofill.sh || return 1
   bash rsi/runtime/tests/test-lane-worker-contract.sh || return 1
   bash rsi/runtime/tests/test-lane-sendback-reserve.sh || return 1
   bash rsi/runtime/tests/test-lane-control-tree-guard.sh || return 1
   bash rsi/runtime/tests/test-lane-empty-branch.sh || return 1
+  bash rsi/runtime/tests/test-lane-dogfood-report.sh || return 1
   bash rsi/runtime/tests/test-evidence-widths.sh || return 1
   bash rsi/runtime/tests/test-claim-copies.sh || return 1
   bash rsi/runtime/tests/test-lanes-facts.sh || return 1
@@ -403,6 +422,7 @@ job_shell_test() {
   # is still reaped: cleanup sweeps by worktree cwd and shuts down only the
   # simulators this lane booted (2026-11-25 orphan-simulator incident).
   bash rsi/runtime/tests/test-lane-orphan-reap.sh || return 1
+  bash rsi/runtime/tests/test-reap-orphans.sh || return 1
   # A second lane's `simctl boot` waits on the machine-wide simulator slot
   # instead of booting next to a live lane (2026-11-25 load-~900 incident).
   bash rsi/runtime/tests/test-sim-slot.sh || return 1
@@ -416,9 +436,14 @@ job_shell_test() {
   bash rsi/runtime/tests/test-switch-attribution.sh || return 1
   bash rsi/runtime/tests/test-lane-leftovers.sh || return 1
   bash rsi/runtime/tests/test-lane-partial-handoff.sh || return 1
+  # A squash-merge subject is the round's own sentence, not the first incidental commit.
+  bash rsi/runtime/tests/test-lane-pr-title.sh || return 1
   bash rsi/runtime/tests/test-lane-mutants.sh || return 1
   bash rsi/runtime/tests/test-lane-claim-check.sh || return 1
   bash rsi/runtime/tests/test-removed-literal-check.sh || return 1
+  # The walk's imported-session fixture: the temp-HOME transcript, the import
+  # POST, and the refusals that keep a walk on the real HOME out of ~/.claude.
+  python3 -B scripts/journeys-seed-imported.test.py || return 1
   bash rsi/runtime/tests/test-wiring.sh
 }
 
@@ -431,20 +456,9 @@ job_shell_test() {
 # reproducible path. Either install is stamped inside node_modules and skipped
 # while the manifest's hash is unchanged, so a repeat run does not reinstall.
 job_mobile_rn() {
-  ( cd mobile-rn || exit 1
-    if [[ -f package-lock.json ]]; then
-      stamp=node_modules/.kin-lock-sha; want="$(git hash-object package-lock.json)" || exit 1
-      if [[ "$(cat "$stamp" 2>/dev/null)" != "$want" ]]; then
-        npm ci --no-audit --no-fund || exit 1
-        printf '%s\n' "$want" > "$stamp" || exit 1
-      fi
-    else
-      stamp=node_modules/.kin-pkg-sha; want="$(git hash-object package.json)" || exit 1
-      if [[ "$(cat "$stamp" 2>/dev/null)" != "$want" ]]; then
-        npm install --no-package-lock --no-audit --no-fund || exit 1
-        printf '%s\n' "$want" > "$stamp" || exit 1
-      fi
-    fi
+  ( source "$ROOT/rsi/runtime/node-stamp.sh" || exit 1
+    node_stamp_ensure "$ROOT/mobile-rn" || exit 1
+    cd mobile-rn || exit 1
     npx tsc --noEmit || exit 1
     npx jest --ci )
 }
@@ -525,6 +539,11 @@ job_phone_baseline_contract() {
   node scripts/phone-console-startup.mjs --self-check || return 1
 }
 
+# RN capture planning and lifecycle contracts need no simulator or network.
+job_rn_capture() {
+  python3 -B scripts/rn-capture.test.py
+}
+
 # The smoke summarizer reads the same journeys.json and walk.json, and its
 # fixture cases are hermetic and cheap, so they run beside the walk contract.
 job_journeys_smoke() {
@@ -599,6 +618,7 @@ start phone-baseline-contract job_phone_baseline_contract
 start journeys-smoke job_journeys_smoke
 start quality-reading-contract job_quality_reading_contract
 start mobile-rn job_mobile_rn
+start rn-capture job_rn_capture
 
 # doc-refs exists only inside a docs-scoped run — it reads $KIN_CHECK_CHANGED, which the
 # default and --all runs do not carry — so its start line lives behind the same kind of

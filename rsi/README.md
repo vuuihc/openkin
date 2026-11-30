@@ -4,10 +4,10 @@ A small agent team that moves Kin toward T3-Code-class dogfood quality, unattend
 
 ```
 launchd every 20 min (+ whenever a lane finishes) ─► run.sh pulse = FILL: director (DeepSeek --effort max, ≤20 min, no-op if no lane is idle)
-        │   rework sendbacks → idle lanes automatically; queue → ≤25 min / ≤$5 / ≲400-line slices, each declaring its paths
+        │   rework sendbacks → idle lanes automatically; queue → capability-sized slices (about 45 min / ≤$8 / target ≲1200 lines, hard cap 1800), each declaring its paths
         ▼   lanes.py claim REFUSES overlapping paths between active lanes
- worker lane 1 ┐   lane.sh run N: worktree ~/.kin/worktrees/rsi-<slug> (branch rsi/<slug>) → worker (deepseek flash, 40 min watchdog,
- worker lane 2 ├─►   $6 guard) → format changed UI/Go → push → PR → hand over   (own lock per lane; default RSI_MAX_LANES=2 (3 supported), vitest workers=2)
+ worker lane 1 ┐   lane.sh run N: worktree ~/.kin/worktrees/rsi-<slug> (branch rsi/<slug>) → worker (deepseek flash, 50 min watchdog,
+ worker lane 2 ├─►   $9 guard) → format changed UI/Go → push → PR → hand over   (own lock per lane; default RSI_MAX_LANES=2 (3 supported), vitest workers=2)
  (lane 3 only if RSI_MAX_LANES=3) ┘
         ▼
  launchd every 10 min (+ after each lane) ─► merge.sh = MERGE LANE (one at a time, oldest PR first)
@@ -35,7 +35,7 @@ Operate:
 - `runtime/merge.sh` = dispatcher (every 10 min and after lane/merge events) → up to 2 per-PR verifiers (`merge.sh --one`): sync main → hold rules → screenshots → **review ∥ gate** → CI → land under a lock. `state/merge/cycles.log` has verify/open-to-merge times.
 - Cloud slices (`executor: cloud` in `astryx-slices.json`): `slices.py cloud-pending`, briefs in `state/cloud-briefs/` (+ `INDEX.md`), `lanes.py cloud-list|cloud-release`.
 - Throughput knobs (2026-11-15, see DECISIONS): tiered review `runtime/review-tier.py` (`state/merge/<slug>.tier`), verifier slots `RSI_MERGE_WORKERS=2` + `RSI_MERGE_SMALL_SLOTS=1`, remote overflow off with `touch state/NO_REMOTE_OVERFLOW`, `RSI_BOX_MAX=3`, `RSI_CARBON_ENABLED=0`, sol quota marker `state/sol-limited-until`. Queue wait is logged in `state/merge/cycles.log` (`verifier_started queue_wait=Nm`).
-- Prose claim check (2026-11-20, R-latency-fix): a PR whose diff touches a prose-assertion path (`rsi/GOAL.md`, `rsi/DECISIONS.md`, `rsi/ASTRYX-PLAN.md`, `AGENTS.md`, `PRINCIPLE.md`, `SYSTEM_DESIGN.md`, `docs/adr/`, `docs/plans/`, `docs/product/`) must carry `Claim check:` with one command and `Claim output:` with the output it claims. The merge lane runs the command in the worktree (60 s) **before** launching the reviewer, and a missing or false claim is a mechanical sendback (`source: mech-claim`, no model spend). `Claim check: none: <reason ≥ 20 chars>` waives it and logs `claim_check=waived` in `state/merge/cycles.log`. `runtime/claim_check.py` owns the rule; test: `bash rsi/runtime/tests/test-claim-check.sh`.
+- Prose claim check (2026-11-20, R-latency-fix): a PR whose diff touches a prose-assertion path (`rsi/GOAL.md`, `rsi/DECISIONS.md`, `rsi/ASTRYX-PLAN.md`, `AGENTS.md`, `PRINCIPLE.md`, `SYSTEM_DESIGN.md`, `docs/adr/`, `docs/plans/`, `docs/product/`) must carry `Claim check:` with one command and `Claim output:` with the output it claims. The merge lane runs the command in the worktree (60 s) **before** launching the reviewer, and a missing or false claim is a mechanical sendback (`source: mech-claim`, no model spend). `Claim check: none: <reason ≥ 20 chars>` waives it and logs `claim_check=waived` in `state/merge/cycles.log`. `runtime/claim_check.py` owns the rule; test: `bash rsi/runtime/tests/test-claim-check.sh`. A PR opened outside `lane.sh` (the nightly DREAM consolidation, a CEO session) goes through `bash rsi/runtime/producer-pr.sh <worktree> <body-file> <repo> <base> <head> <title>`, which runs this same rule and refuses with `PRODUCER_PR_REFUSED` before `gh pr create`; the merge gate stays the backstop for producers that do not call it.
 
 ## NAS lanes (2026-11-15)
 

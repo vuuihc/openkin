@@ -237,7 +237,7 @@ export default function ApprovalCard({
             <span className="min-w-0 flex-1 truncate">
               {viaLabel}
               {approval.decided_at ? (
-                <span className="text-caption text-kin-muted">
+                <span className="text-caption text-kin-secondary">
                   {" · "}
                   {formatRelativeTime(approval.decided_at, Date.now())}
                 </span>

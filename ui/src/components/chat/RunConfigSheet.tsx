@@ -527,10 +527,9 @@ function RunConfigBody({
         }
       >
         {/* The menu portals its panel out of the sheet, so the sheet's own
-            Escape check cannot find it inside the panel. This marker is how an
-            open row tells the sheet a layer above it is open; `useSheetLayer`
-            already gives Back the same answer. */}
-        {openRow === "model" ? <div data-sheet-layer /> : null}
+            Escape check cannot find it inside the panel. `sheetLayer` puts the
+            marker on that panel, where the sheet's Tab ring can read the rows
+            it holds; `useSheetLayer` already gives Back the same answer. */}
         <Menu
           open={openRow === "model"}
           onOpenChange={(next) => {
@@ -555,6 +554,7 @@ function RunConfigBody({
           // placement follows the container instead of always opening upward.
           placement={optionPlacement}
           width={320}
+          sheetLayer
           emptyLabel={tr("modelPicker.searchEmpty")}
           search={
             searchable
@@ -626,6 +626,8 @@ function RunConfigBody({
             initialFocusId={mode}
             placement="above"
             width={288}
+            // The portaled permission panel must join the sheet's keyboard ring.
+            sheetLayer
           />
         </RunConfigSheetRow>
       ) : null}

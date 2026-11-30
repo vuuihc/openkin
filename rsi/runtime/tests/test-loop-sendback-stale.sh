@@ -302,8 +302,11 @@ test_archive_leaves_other_slugs() {
 test_merge_success_archives_sendback() {
   local f="$ROOT/rsi/runtime/merge.sh" ln
   [ -f "$f" ] || fail "archive-source-guard: missing $f"
-  ln="$(grep -nF '>> "$STATE/merged.log"' "$f" | head -1 | cut -d: -f1)"
-  [ -n "$ln" ] || fail "archive-source-guard: merge.sh no longer writes \$STATE/merged.log"
+  # The merge-success block is anchored on its executable MERGED report: the delivery record now
+  # goes through record_delivery() above, so the helper's name is not unique in merge.sh and a
+  # grep for it would no longer point at this block.
+  ln="$(grep -nF 'say "#$N $SLUG: MERGED ($MSHA)"' "$f" | head -1 | cut -d: -f1)"
+  [ -n "$ln" ] || fail "archive-source-guard: merge.sh no longer reports the merge success block"
   sed -n "${ln},$((ln + 20))p" "$f" | grep -qF 'archive_sendback' \
     || fail "archive-source-guard: the merge-success block does not call archive_sendback; a merged PR's sendback would outlive it"
 }
@@ -369,7 +372,10 @@ test_open_unchanged() {
   [ "$(att)" = 1 ] || fail "open-unchanged: attempts is $(att), want 1"
   local want="$T/open_unchanged.want" det="$DET"
   cp "$(sf)" "$want"
-  new_case open_unchanged_baseline
+  # The control runs in the SAME control tree: a fresh case resolves a different $STATE, and the
+  # preflight block's body-file paths legitimately name it, so the bytes could never match. Clear
+  # the counter so both sendbacks carry `attempt: 1`.
+  rm -f "$(st)/merge/$SLUG.attempts" "$(sf)"
   DET="$det"
   run_seam_no_state 242 aaaa1111
   [ -s "$(sf)" ] || fail "open-unchanged: the no-state control wrote no sendback"

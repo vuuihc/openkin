@@ -100,12 +100,14 @@ seen: 1
 `RunConfigSheet.dom.test.tsx`）
 
 ## 2026-10-31 · 测试只证明元素在，不证明行为发生
-seen: 3
+seen: 5
 
 发生了什么：① 手机小选择器的测试只断言 `ion-action-sheet` 宿主存在，而 Ionic 关着也挂宿主，
 点击完全没反应测试也是绿的（`d9026cd5`）；② 返回行、覆盖层快捷键也出现同类浅断言，
 复审逐个打回（`d9026cd5`）。
 2026-11-11 再次出现：AGENTS 页复审发现重连测试是空断言，同轮还修掉 `history.back` 串测与“首次额度等待无测试”；那一轮最终以 93 例、38/38 mutant 红收尾，但空断言在复审前一直是绿的（`9f14406c`）。
+2026-11-28 再次出现：#854 复盘当天 7 条返工，4 条是同源——对生产脚本文本的断言在删除文本时会红，但把生产路径做成 no-op 时仍绿；#850 的 intent 持久化断言与 #849 的第一行 safe-area 用例都命中这个洞。修法把“删除或做成 no-op 都必须红”写进 worker/cloud/reviewer 契约（`2aee7464`）。
+2026-11-29 再次出现：#880 初版只直接调用 `land_success_tail` 测退休钩子，删掉 `merge.sh --one` 生产分支里的调用仍绿；补走生产 verifier 的用例并让删除该调用的 mutant 变红后才收敛（`e9964513`）。
 
 为什么没拦住：把"渲染出来了"当成了"发生了"。
 
@@ -286,7 +288,7 @@ orchestration 显式标记的只读轮仍覆盖 yolo。新增任何一种「权�
 证据：`64032786`（2026-11-09）
 
 ## 2026-11-10 · iPad 是桌面宽度、手指和无 Shift 软键盘，三种形态各验证一遍
-seen: 5
+seen: 6
 
 发生了什么：iPad 上连着暴露三处形态错配（`5ff1d874` 记录了前两处）。① 侧栏第一下
 点击被 iOS 的 hover 模拟吃掉，项目行三个只在 hover 出现的按钮根本够不到；触摸形态
@@ -301,6 +303,7 @@ Shift，`Shift+Enter` 换行在 iPad 上不可达，长消息只能一口气写�
 2026-11-22 再次出现：820×1180 的 iPad 竖屏仍是桌面壳层，全局 44px 地板停在 767.98，`/new` 封面 chip 量到 75×27.9、列表列的六个控件 32–36 高、消息操作行 40.5×44（高够宽不够）；`f938f290`（#595）、`76f047fc`（#607）、`f5fa2097`（#608）分别用 `.touch-floor` 与 `useCoarsePointer()` 把粗指针下的控件补到 44×44，细指针与 390 的数字不变，每条 coarse 分支各配 mutant。
 2026-11-24 再次出现：共享 `Menu` 的搜索清除与行把 44px 地板挂在 `max-sm:` 上，820×1180 粗指针下量到行 36px、清除键 28×28（`e26ce2ce`，#685）；同一天 dogfood 又在 820 粗指针下量到 routines 筛选 chip 24 高、设置分区标签 40 高，两者的地板都绑在宽度上（`.touch-lg` 止于 767.98、`sm:min-h-10`），#692 改读 `useCoarsePointer()`，并在随后给单字符 chip 补上 `min-w-11`（`266ea80d`，缺口先由 #691 登记 `1a8a326c`）。
 2026-11-25 再次出现：composer 的用量 chip 在 1600px 侧栏以下的所有宽度都画出来，768–1599 点开的却是 `md:hidden` 的底部 sheet，且断点 effect 在同一提交里把它关掉——820×1180 实点后没有 dialog、`aria-expanded` 回到 false；`bed4f956`（#731）在 md 以上改用 Sheet 的 dialog 形态并 stub `matchMedia` 钉住平板打开态。
+2026-11-29 再次出现：KIN-RESULT-004 草稿漏掉 820×1180 粗指针验收、把原生播放器控件当成当然 44px；同日 cwd copy tag 用 `sm:min-h-0` 在 ≥640px 取消 44px 地板，820 粗指核实测 16.5px，改由 `useCoarsePointer()` 决定（`647dd81b`、`0dbdb7a2`）。
 
 为什么没拦住：宽度断点被当成了输入形态的代理——`touch-*` 和 44pt 地板写在
 `max-width` 里，iPad 宽度 ≥768 同时拿到“桌面样式”和“手指”两个互斥前提；安全区
@@ -380,7 +383,7 @@ seen: 1
 证据：`8f50cd6c`（2026-11-09，修复 `a3b8d5a3`，2026-11-05）
 
 ## 2026-11-09 · 新 gate、测试和守卫先在它该拦的失败上红一次
-seen: 2
+seen: 3
 
 发生了什么：三处绿灯都没有证明它们声称的事。① `6a513336` 的 smoke 重启检查在重启前
 先删掉刚写的 routine，空数据库也能通过；复审指出后改成保留该行、重启后读回。②
@@ -390,6 +393,8 @@ Linux 的自调发送缓冲区装得下，写完成了，测试只在 CI 红；�
 设计守卫用引号配对扫描源码，`Composer.tsx` 里一条含 `"` 的正则让它从那一行起错位，
 一处“抬升卡片又画 hairline”的违规在守卫眼皮下存在了很久，直到无关改动把配对移回
 正轨才被报出来。
+
+2026-11-29 再次出现：#882 的 J3 discard contract 初版先后漏掉单语言片段、未限定 transcript 的 selector 与兄弟段落三种旁路；补上真实 `--check-spec` 负例和对应 mutant 后，这些形态才会变红（`0cc50548`）。
 
 为什么没拦住：三处都把“脚本跑完了/测试是绿的”当成“它验证了”。smoke 的重启检查没有
 在“不持久化”的故障上先红一次；`conn_test` 的前提依赖内核缓冲区大小而不是显式构造；
@@ -605,7 +610,7 @@ seen: 1
 证据：#96（`07e9b3b7`，669 行）对比 #97–#108（0 行），`rsi/state/merged.log` 02:34–07:39
 
 ## 2026-11-16 · 同一份交付只投递一次，认领随落库一起释放
-seen: 6
+seen: 7
 
 发生了什么：`state/cloud/design-system-gallery.json` 在 #96 合入后没有被释放，#97–#108 的重复投递就是这么来的。同一时期还有一类同源错误：`slices.py ready` 在 lane 退出后就把仍有开放 PR 的切片重新列为 ready（15:22 记录：N2/T1/L1/P1/Q3a 同时被列为 ready 而它们都有 live PR）。
 2026-11-19 再次出现：squash merge 不会把分支提交带进 main，`git diff origin/main...rsi/<slug>` 在 PR 合入后仍非空；残留的 `state/sendback/<slug>.md` 让 `lane.sh` autofill 为已经在 main 上的工作认领了一个幽灵 rework lane（lane 3 `cancelled: stale sendback`），损失一个 worker 轮次与一个 merge-lane 槽，merge.sh 也在该文件存在时拒绝已修好的 PR；`6ea5b433` 在合入成功时把 sendback 归档到 `state/sendback/done/`，autofill 先读 PR 状态再决定是否认领。
@@ -613,6 +618,7 @@ seen: 6
 2026-11-20 再次出现（同一形状的另一端）：验证失败可能在 PR 关闭后几分钟才结束，写 sendback 的地方没有重读 PR 状态，已关闭/已合并的 PR 仍被排进 rework——#451 在 06:28Z 关闭，06:29:30Z 的 rework 产出 #453（同一行文档的第三份），吃掉一个 gate 槽与一个 lane 轮次（`83aa0cda`）。`sendback()`/`sendback_mech()` 现在先读 live PR 状态，MERGED/CLOSED 只归档到 `sendback/done/` 并留一行 needs-ceo，不加 attempt，也不再写 phantom scorecard 行。
 2026-11-23 再次出现：#633 的返工已经推成 `1bd56a7d`，但 merge lane 还没归档 sendback；autofill 取到 head、看到 diff 就认领，worker 重改一段已修好的文字（sendback 12:05 写出，lane 在 49 秒时被停）。autofill 现在比较 head 提交时间与 sendback mtime，head 严格更新就把 sendback 归档到 `sendback/done/<slug>-stale-head-*.md` 并继续本轮；不可读输入 fail open，平局不算陈旧（`a158c248`）。
 2026-11-25 再次出现：#727 交付的用量缓存文案改动 main 上已由 `d7df42c3` 做过，复核后第二个提交才把 gap-log 的交付归属改回 `d7df42c3`、本 PR 只保留回归钉（`409c41db`）。
+2026-11-28 再次出现：delivery record 的恢复 drain 只拿 `.dispatch.lock`，live verifier 记录合入时拿 `.land.lock`，两边可同时通过 duplicate check 再重复 append；同一 PR 的 `intent-before-merge` 又只 grep 源码文本，no-op persist 也保持绿色。#850 让 drain 与 verifier 共用 `.land.lock`，并用生产函数证明 intent 在 `gh pr merge` 前已经落盘、写失败绝不合并（`d56de243`）。
 
 为什么没拦住：“已交付”只写在 `merged.log` 里，投递端（cloud/NAS ingest、scheduler）在决定要不要再干一次时不读它；认领的释放挂在合并流程之外，合入成功并不必然触发。
 
@@ -786,11 +792,12 @@ seen: 2
 证据：`9d34c20e`（#254）；`rsi/state/needs-ceo.md` 2026-11-18 03:20
 
 ## 2026-11-18 · 同步/快进失败不得吞掉
-seen: 3
+seen: 4
 
 发生了什么：`sync_control_tree` 把 `merge --ff-only` 的错误送进 `/dev/null`，活动控制树停在 main 之前 5–6 个提交，合并与闸门连续跑了旧脚本；根因是一个未跟踪的旧草稿会被合入覆盖。
 同一天再次出现：`release.sh` 里 `git fetch -q origin main && git rev-parse origin/main` 遇到一次 github SSL 错误，返回空 SHA；脚本仍打印 `releasing  to node=1 hub=1`，用当时的 HEAD 重建并重启了 live 节点，直到 Hub 步骤的 `git archive ""` 才失败，并把没有 SHA 的 `node=` 写进 `state/last_release`。`b8828d55` 在重建任何东西之前拒绝空 SHA 与非十六进制 SHA，并点名失败的 fetch。
 2026-11-20 再次出现：一行未提交的 `rsi/DECISIONS.md` 把控制树钉在 `origin/main` 之后 17 个提交整整六小时（08:20–14:30），期间每个 gate、walker 与 `GOAL.md` 都来自旧树；pulse 只在 stderr 打一行 PINNED，`run.sh --status` 什么也不显示（`12814263`）。修法是同步只采纳“纯 EOF 追加”的 DECISIONS 尾巴到 `state/decisions-pending.md` 再恢复文件（`04fd5718`），并让 `--status` 打印 derived 的 `at origin/main` / `PINNED …` / `unpublished` 行；空的 behind/ahead 对也不能落进“已同步”的假健康。
+2026-11-28 再次出现：`install-nas.sh` 的远端 fetch 以 `|| true; echo HAVE_BARE` 收尾；NAS 到 GitHub 的 fetch 既可以无界卡住，失败后也仍报 `HAVE_BARE`，Mac 侧 bundle fallback 因此不跑，安装会继续用 stale bare repo。#857 给 fetch/clone 加 `bounded_run`，让失败/超时显式非零，打印原因后才走 bundle fallback（`11b2980f`）。
 
 为什么没拦住：失败路径静默，`run.sh --sync-check` 不打印 SHA 也退出 0；「未跟踪文件」被当成无害噪音。
 
@@ -871,9 +878,10 @@ seen: 2
 证据：`83ce5d9a`、`879150d4`、`46af34ad`、`a102ac14`（2026-11-20）、`a8b74835`（2026-11-21）
 
 ## 2026-11-20 · 读取失败不是空结果，不可读必须 fail closed 或显示失败态
-seen: 1
+seen: 2
 
 发生了什么：三处把“读不到”折叠成“没有”：红线路径清单缺失或不可读时 `grep` 退出 2 被当成“没有红线路径”，CORS/依赖/迁移/认证 PR 会被放行（`379a123e`）；`--status` 的 behind/ahead 空对通过合并的十六进制守卫，打印 `at origin/main (<sha>)` 的假健康（`12814263`）；设置页的默认 agent 目录读失败时只渲染一个启用状态的 Auto 单选项并永远停在那里，可能用一个从未到达的目录覆盖已存默认值（`370a20af`）。
+2026-11-29 再次出现：#880 初版只匹配 `gh` 输出里的 `MERGED`，`gh` 非零退出或超时也可能被当成已合并证明；修复把退出码纳入裁决并给读取加独立上限（`e9964513`）。
 
 为什么没拦住：空、缺失、不可读、尚未返回在代码里都变成同一个假值（空字符串、空列表、默认项）；这些路径没有“失败”分支，测试也只覆盖成功读取。
 
@@ -882,10 +890,11 @@ seen: 1
 证据：`379a123e`（2026-11-21）、`12814263`、`370a20af`（2026-11-20）
 
 ## 2026-11-20 · 同一判据只留一份实现，复制出来的副本会各自长洞
-seen: 2
+seen: 3
 
 发生了什么：压缩交接记录的分类规则在实时解析与磁盘导入里各写一份，ACP 修复（#405）只补了一处，另一处仍把 20 KB 的提供方段落当成用户或 Kin 说的话显示在时间线里（`e91065e6`）；红线路径清单在三个调用点各抄一份，新增 `cors.go`/`secure.go` 时哪份都没登记，权限边界 PR 可以被验证并自动合入（`379a123e`）。
 2026-11-23 再次出现：#656 的会话列表 key 表与 `phoneNavigation.ts` 的 `LIST_STATE_KEYS` 各写一份，后者漏掉 `?project=`，返回链接丢掉筛选；修法把 key 表收敛成一份并加一条“清单含全部成员”的断言（`79a77832`）。
+2026-11-29 再次出现：#881 的 Codex worker 家族排除只接在 reviewer-alt，escalation 与 agy-limited UX reviewer 仍可能选同族模型复审同族 worker；修复把同一份排除判据应用到所有强评审入口（`4ce135a8`）。
 
 为什么没拦住：判据按“用得到的地方”复制，修复时只改眼前那份；两份实现没有共享测试，改了一处另一处仍然全绿。
 
@@ -939,9 +948,10 @@ seen: 1
 证据：`b4bc72f7`（#547，2026-11-21）
 
 ## 2026-11-21 · 可能重叠的定时轮次要在动作前拿锁，锁要辨死活主并在每条退出路径释放
-seen: 1
+seen: 2
 
 发生了什么：两个 CEO patrol 可以相隔几十秒都通过 release-check，彼此都没看到锁，于是都可能重启 live 节点并改写 `state/last_release`；2026-11-21 实际观察到重叠（18:10 那轮还在写，18:55 那轮已经开始）。`9868c8a0`（#544）让 `release.sh` 在 gate 之前取 `state/.release.lock`（mkdir + pid）：活着的 pid 直接以 exit 0 拒绝并说明“nothing shipped”；死 pid 视为崩溃残留并清除；EXIT trap 在成功、HOLD 与中止时都删锁，Hub 阶段的 trap 改为链上这个清理而不是替换它；dry run 不取锁。`test-release.sh` 覆盖持锁跳过、陈旧 pid 清除、HOLD、成功与中止都不留锁。
+2026-11-28 再次出现：CEO 手动启动 `ingest-nas.sh` 后 16 秒，20 分钟 pulse 又启动同一 slug 的第二个 ingest；两个进程都 fetch/claim 同一份 NAS 结果并进入 full Vitest + tsc 的自检路径，重复进程组被人手工终止。#853 在第一次远端 fetch 前取 `state/nas/.ingest.lock`，活 pid 跳过、死 pid 原子回收，EXIT trap 同时释放 ingest 与 slug 锁（`051101ac`）。
 
 为什么没拦住：调度按“上一轮应该已经结束”假设串行，没有任何机械互斥；“通过 gate”与“可以动 live 状态”被当成同一件事，而 gate 本身不是原子区。清理只挂在正常路径上时，一次中止就会留下永久锁。
 
@@ -993,7 +1003,7 @@ seen: 1
 | 给用户看的错误只能是提供方自己的话 | 1 | 未升级；已写进 KIN-CONTINUE-001 的 Do not |
 | 一次性焦点标记要在落点消费 | 2 | 未升级；`9567f6ba` 已删掉迟到的重置 effect 并补了绘制/effect 竞争探针，下一次加一次性标记先测“落点后再来一次更新” |
 | 弹出层的焦点要等它真的挂载 | 1 | 未升级；三处已有回归测试 |
-| 测试只证明元素在，不证明行为发生 | 3 | 未升级；第三次出现在 2026-11-11，跨 2 个日期，满 3 个日期再升级；送审前 mutant 不变 |
+| 测试只证明元素在，不证明行为发生 | 5 | AGENTS.md「Agent best practices」第 21 条；2026-10-31、2026-11-11、2026-11-28 三个日期已满；`2aee7464` 已把 no-op 判据写进 worker/cloud/reviewer 契约；仍需一条能复现“生产路径 no-op 时行为测试必须红”的通用回归测试，本轮不改代码 |
 | 验收探针只能把本次受邀回合自己的输出算作证据 | 1 | 未升级；28 个 mutant 在 `probe/kin-probe-w4b/mutants.json` |
 | 改到 iOS 壳层就在合并前编译一次 Release | 1 | 未升级；下次改 `mobile/ios/` 时按此执行 |
 | 新模块要在同一个提交里进 gate 的模块清单 | 4 | AGENTS.md「Agent best practices」第 12 条；`test-wiring.sh` 已能枚举未接线的 `*_test.py`；#651 的新 UX 测试文件与 #635 的 check.sh 接线各补了 mutant manifest 条目；仍需一条能复现“未接线套件必须红”的回归测试，本轮不改代码 |
@@ -1005,11 +1015,11 @@ seen: 1
 | 长任务的 ctx 必须由守护进程持有 | 1 | 未升级；`internal/server/node.go` 已显式命名 `frameCtx`，下一次加长任务回调按此自查 |
 | 浮层按实测视口摆放，390px 下逐个验证 | 1 | 未升级；先修 issue #1/#3，再补一条 390px 的几何测试 |
 | YOLO 会话的首轮不能是只读 plan 轮 | 2 | 未升级；首轮已补 Create→首轮的端到端断言，worker 轮已按同一裁决修好并补红测（`c84d9da0`）；下一次新增权限模式×工作区组合先写这条测试 |
-| iPad 是桌面宽度、手指和无 Shift 软键盘，三种形态各验证一遍 | 5 | AGENTS.md「Agent best practices」第 16 条；`77ede76f` 已改按 `pointer: coarse`，`f938f290`/`76f047fc`/`f5fa2097` 把 820 粗指针下的封面 chip、列表列与消息操作补到 44×44 并各配 mutant；仍需一条能复现“≥768 粗指针控件必须 44×44”的回归测试，本轮不改代码；2026-11-24 `e26ce2ce`（#685 Menu 的 `max-sm:` 地板）与 `266ea80d`（#692 routines chip 与设置标签）已改读 `useCoarsePointer()` 并各配 mutant，同类控件仍要按 820 粗指针逐个量；2026-11-25 `bed4f956`（#731 用量 sheet 在 768–1599 被 `md:hidden` 吃掉）已在 md 以上改用 dialog 形态。 |
+| iPad 是桌面宽度、手指和无 Shift 软键盘，三种形态各验证一遍 | 6 | AGENTS.md「Agent best practices」第 16 条；`77ede76f` 已改按 `pointer: coarse`，`f938f290`/`76f047fc`/`f5fa2097` 把 820 粗指针下的封面 chip、列表列与消息操作补到 44×44 并各配 mutant；仍需一条能复现“≥768 粗指针控件必须 44×44”的回归测试，本轮不改代码；2026-11-24 `e26ce2ce`（#685 Menu 的 `max-sm:` 地板）与 `266ea80d`（#692 routines chip 与设置标签）已改读 `useCoarsePointer()` 并各配 mutant，同类控件仍要按 820 粗指针逐个量；2026-11-25 `bed4f956`（#731 用量 sheet 在 768–1599 被 `md:hidden` 吃掉）已在 md 以上改用 dialog 形态。 |
 | 超时预算按有界输入的上限和链路推算，不按一次本机测量 | 2 | 未升级；`queryTimeout` 已按 provider 实测重算；#647 已把共享面走查上限改成 2700s 并让 ux-walk.sh 与 merge.sh 同步；下一次新增预算先写上限算式与最慢链路 |
 | 两路 feed 合并同一实体时用稳定身份键，不用 cwd 或标题 | 1 | 未升级；`phoneSessionBuckets` 已按 (device, ref) 去重，下一次合并 feed 先找 ADR 身份键 |
 | 同一个到期时间存两处时，续期要在同一响应里重发 | 1 | 未升级；cookie 已随续期重发，下一次加滑动过期先列出所有副本 |
-| 新 gate、测试和守卫先在它该拦的失败上红一次 | 2 | 未升级；smoke 已补重启读回、`conn_test` 已显式持锁，下一次新守卫先用解析器和负向用例；`7f38588e` 已补 RED/OK 桩用例与翻转 mutant，`a3a5ae2d` 已补卸载取消的用例，下一次写有 NA 出口的守卫先让每个裁决分支各执行一次。 |
+| 新 gate、测试和守卫先在它该拦的失败上红一次 | 3 | AGENTS.md「Agent best practices」第 25 条；2026-11-09、2026-11-24、2026-11-29 三个日期已满；仍需一条能复现“新闸门/测试未先在真实失败上变红就必须失败”的回归测试，本轮不改代码；smoke 已补重启读回、`conn_test` 已显式持锁，下一次新守卫先用解析器和负向用例；`7f38588e` 已补 RED/OK 桩用例与翻转 mutant，`a3a5ae2d` 已补卸载取消的用例，下一次写有 NA 出口的守卫先让每个裁决分支各执行一次。 |
 | 读一页历史的成本要在最大的真实目录上按页测量 | 2 | 未升级；`dec1f83b` 已把 125MB 尾页从 6.8s 降到 0.10s，下一次读路径改动先量最大文件与公网链路 |
 | 跨机链路按可达路径选择，不把一个固定 URL 当成唯一入口 | 1 | 未升级；`349a8212` 已把节点改到局域网并记录候选方案，下一次做 Hub 连接轮次先实现有序候选与真实路径测量 |
 | 一个 URL 参数只归一个功能所有，一次性深链按值应用 | 1 | 未升级；`SessionList` 已独占 `search/status/scope`，`/new` 的深链已按值应用；下一次新增 URL 状态先列参数归属 |
@@ -1020,7 +1030,7 @@ seen: 1
 | 串行检查的退出码要逐个传递，不能由最后一条覆盖 | 1 | 未升级；`1f630884` 已执行生产 job 的失败组合 |
 | AST 与 ESLint 守卫要验证语言绑定和真实配置语义 | 2 | 未升级；`568d7117` 已补四条红测，下一次新规则先列旁路；`dda89ae6` 已让 RN 的 DOM 扫描按绑定解析，并配四个 mutant，下一次写标识符扫描先列「同名但非全局」的旁路。 |
 | 合入必须改变树 | 1 | 未升级；`merge.sh` 需补 changedFiles > 0 断言，空 PR 关闭不合 |
-| 同一份交付只投递一次，认领随落库一起释放 | 6 | AGENTS.md「Agent best practices」第 14 条；`43ed7134` 已让 `claim`/`cloud-claim` 先读 `merged.log`，`83aa0cda` 已让写 sendback 前重读 live PR 状态；#633 已让 autofill 归档 head 更新的 stale sendback；2026-11-25 `409c41db` 重做了 `d7df42c3` 已落的文案；仍需一条能复现“已落库条目再次被认领必须拒绝”的回归测试，本轮不改代码 |
+| 同一份交付只投递一次，认领随落库一起释放 | 7 | AGENTS.md「Agent best practices」第 14 条；`43ed7134` 已让 `claim`/`cloud-claim` 先读 `merged.log`，`83aa0cda` 已让写 sendback 前重读 live PR 状态；#633 已让 autofill 归档 head 更新的 stale sendback；2026-11-28 `d56de243` 已补 drain/verifier 共享锁与 intent 写失败不得合并的生产路径回归；仍需一条能复现“已落库条目再次被认领必须拒绝”的端到端回归测试，本轮不改代码 |
 | 循环脚本安装要么整份要么不装 | 2 | 未升级；`node-stamp.sh` 已按整份恢复，`1ff7749b` 已在 `common.sh` 自愈可执行位；下一次安装脚本先断言存在性、语法与可执行位 |
 | gate 日志要留下失败测试的名字 | 1 | 未升级；`gate.sh` `step()` 已保留 FAIL 标识，下一次改日志先验分类器 |
 | 判断证据缺失要列目录，不要猜文件名 | 1 | 未升级；`rsi/roles/reviewer.md` 已写抗体 |
@@ -1033,7 +1043,7 @@ seen: 1
 | 走查选择器静默丢参数时，绿色不是证据 | 1 | 未升级；#429 `70e07458` 已 fail closed，下一次改选择器先跑空选择负例 |
 | 等待面必须有一个说人话的终点 | 2 | 未升级；#423/#424 已补终态页与静态页测试，`10e695fb` 已让手动启动态的中英文都要求 reload；下一次新增等待面先写失败状态 |
 | 忙标志不能顺手拒绝可排队的下一条消息 | 3 | 未升级；#430 `cc3f47aa` 已落地并带「收尾中发送→收尾后投递」测试，`0fd6239b` 已补编排回合的 settle 路径；第三次仍只跨 2 个日期，满 3 个日期再升级 |
-| 类名字符串测试证明不了生成的规则 | 1 | 未升级；#414 `f3a2258d` 已带 390px 断言，下一次改 utility 先在构建产物里数规则 |
+| 类名字符串测试证明不了生成的规则 | 2 | 未升级；#414 `f3a2258d` 已带 390px 断言，下一次改 utility 先在构建产物里数规则 |
 | 测量必须在 `origin/main` 的导出树上做 | 2 | 未升级；DREAM 夜报与 planner 卡已写抗体，下一次测量前先 `git archive` |
 | 只读评审者的搜索要限定在 state 目录 | 6 | AGENTS.md「Agent best practices」第 13 条；`merge.sh` 的 `$RB` 与 codex 看门狗已就位，`4d08ce5f` 给产品侧链接兑换补了命名 deadline；仍需一条能复现“无界等待必然被信号终止”的回归测试，本轮不改代码；`9af7fe20` 已把 lane 推送重试的 push 与 ls-remote 包进 `with_timeout`。 |
 | 同一份共享文件一轮只能有一个写者 | 2 | 未升级；baseline / locale 的单写者规则已进 DECISIONS，第三次时进 AGENTS.md |
@@ -1043,21 +1053,21 @@ seen: 1
 | `--no-build` 走查先校验 `index.html` 与 `assets/` 同源 | 2 | 未升级；`04fa6370` 已让可构建路径在不一致时重建，下一次复用 dist 前先断言入口 chunk 存在 |
 | 仓库自带的冒烟要自己 pin 它需要的环境变量 | 2 | 未升级；`RSI_FAKE_SLOW_SECS` 已进 smoke，下一次加时间窗步骤先补 export 与完整旅程；2026-11-26 `4104bd1b` 再次命中（套件继承了 lane 的环境变量），套件已自行 unset |
 | 新增可执行脚本必须以 100755 进 git | 2 | 未升级；#254 的脚本已修正，下一次新脚本用 `--chmod=+x` 并断言 `ls-files -s`；2026-11-26 `4104bd1b`（xcrun shim）再次命中，已让测试断言 git mode 并按 PATH 调用 |
-| 同步/快进失败不得吞掉 | 3 | 未升级；`b8828d55` 已在 release 重建前拒绝空 SHA，`04fd5718`/`12814263` 已让被钉住的控制树在 `--status` 显式显示；下一次不可逆步骤前先断言目标 SHA 与树状态 |
+| 同步/快进失败不得吞掉 | 4 | AGENTS.md「Agent best practices」第 23 条；2026-11-18、2026-11-20、2026-11-28 三个日期已满；`11b2980f` 已让 NAS fetch/clone 有界并拒绝吞失败；仍需一条能复现“同步失败不得被 `|| true` 吞掉”的回归测试，本轮不改代码 |
 | 把一次失败计进 rework 之前，先在同一棵树上确认它能复现 | 6 | AGENTS.md「Agent best practices」第 15 条；`c8e66893`/`c22dc001`/`359a1a69` 已分别修超时计费、确认证据与绿 journey 证据并集；2026-11-25 `9f2812cf` 把 vitest pool 饥饿判为机械性失败、`7a3f56a1` 给 RN jest 20 s 上限；仍需一条能复现“未复现的失败不得计费”的端到端回归测试，本轮不改代码 |
 | 改到受版本控制的文件或生成物时，恢复要挂满退出与信号路径 | 1 | 未升级；`25dc3d81` 已挂 EXIT/TERM/HUP/INT 并有信号回放用例，下一次写临时改动受控文件的工具先复用 `restore_dist` |
 | 调度与健康判据读瞬时状态，不读累积计数或代理指标 | 1 | 未升级；`1505de69` 已改读 VM pressure 与真实 headroom，下一次加门槛先在“历史高水位、当前正常”的样本上验证不误拒 |
-| 散文承诺要写清它断言的那一行 | 12 | AGENTS.md「Agent best practices」第 17 条；2026-11-19、2026-11-21、2026-11-22、2026-11-23 四个日期已满；`2b78ee75`/`a0bf8ccb` 已分别修正发布行与切换延迟；#636/#640/#661 再次命中；2026-11-25 `7bc11ed6`/`617dde1c`/`8127cf1c` 再次命中；仍需一条能复现“散文声明必须带 path:line + 命令”的回归测试，本轮不改代码；2026-11-26 `388fd107`（#776）再次命中 |
+| 散文承诺要写清它断言的那一行 | 13 | AGENTS.md「Agent best practices」第 17 条；2026-11-19、2026-11-21、2026-11-22、2026-11-23 四个日期已满；`2b78ee75`/`a0bf8ccb` 已分别修正发布行与切换延迟；#636/#640/#661 再次命中；2026-11-25 `7bc11ed6`/`617dde1c`/`8127cf1c` 再次命中；仍需一条能复现“散文声明必须带 path:line + 命令”的回归测试，本轮不改代码；2026-11-26 `388fd107`（#776）再次命中 |
 | 扫描目录要容忍条目在列举与读取之间消失 | 1 | 未升级；`efab74f2` 已逐条 stat 并加 `_sendback-order` stdin seam，下一次写批处理先区分“扫描失败”和“扫描为空” |
 | 变体工具类要在编译产物里断言有规则，安全区用注入值量 | 1 | 未升级；`@utility pt-safe` 已让变体产出规则，`topInset` 套件编译真实样式表覆盖每个 `*pt-safe` token；下一次新增自定义工具类先在构建产物里断言变体选择器 |
 | 测试要等它断言的事件，不用睡眠或读一次赌时序 | 2 | 未升级；`a8b74835` 已把“不用 sleep、`-count=5 -race`”写进 worker/reviewer 契约；下一次改并发测试先指出它等的是哪个信号；2026-11-26 `5988486c` 再次命中（秒表裁决→改读 attempt 记录，看门狗与裁决分离） |
-| 读取失败不是空结果，不可读必须 fail closed 或显示失败态 | 1 | 未升级；`379a123e`/`12814263`/`370a20af` 已分别补 fail-closed、derived 状态行与 loading/ready/failed 三态；下一次新增读路径先写缺失/不可读负例 |
-| 同一判据只留一份实现，复制出来的副本会各自长洞 | 2 | 未升级；`e91065e6` 已把记录分类收敛到 sessioncatalog、`379a123e` 已把红线清单定义一次；#656 已收敛会话列表 key 表并断言成员完整；下一次修判据先 grep 所有副本 |
+| 读取失败不是空结果，不可读必须 fail closed 或显示失败态 | 2 | 未升级；`379a123e`/`12814263`/`370a20af` 已分别补 fail-closed、derived 状态行与 loading/ready/failed 三态；下一次新增读路径先写缺失/不可读负例 |
+| 同一判据只留一份实现，复制出来的副本会各自长洞 | 3 | AGENTS.md「Agent best practices」第 24 条；2026-11-20、2026-11-23、2026-11-29 三个日期已满；仍需一条能复现“调用点绕过共享判据必须失败”的回归测试，本轮不改代码；`e91065e6` 已把记录分类收敛到 sessioncatalog、`379a123e` 已把红线清单定义一次；#656 已收敛会话列表 key 表并断言成员完整；下一次修判据先 grep 所有副本 |
 | 调度意图要在 claim 处机械执行，所有入口回答同一问题 | 2 | 未升级；`1ce227f7`/`0da63a2b` 已让 claim 与 idle 用同一门槛、`2e962351` 已把 debounce 与 autofill 解耦；#643 已让三处共用 `ux_cooldown_skip()`，#635 已收进 `slot_claim()`；下一次加调度规则先写两个入口同答的测试 |
 | 按“第一个”选元素或资源会被新增项打破，按身份选并断言 | 1 | 未升级；`57abd128` 已按入口 chunk 前缀选择、`ed9c707f` 已改为枚举全部 assets；下一次加脚本/资源先查 first-of-type 消费者 |
 | 同一设置有多份发货副本时，守卫要读全部副本并把不一致当失败 | 1 | 未升级；`350f562a` 已让守卫读三个主机五个 pin 并为 NAS 的三份副本各配 mutant；下一次改发货配置先按启动顺序列副本清单 |
 | 删除要有清单闸门，合并会把删掉的东西带回来 | 1 | 未升级；`b4bc72f7` 已建 `removed-surfaces.txt`、fail-closed 检查器与进 gate 的红测；下一次删除面或模块先写清单 |
-| 可能重叠的定时轮次要在动作前拿锁，锁要辨死活主并在每条退出路径释放 | 1 | 未升级；`9868c8a0` 已让 `release.sh` 在 gate 前取 pid 锁并覆盖持锁/陈旧锁/成功/HOLD/中止五条路径；下一次加定时动作先写互斥测试 |
+| 可能重叠的定时轮次要在动作前拿锁，锁要辨死活主并在每条退出路径释放 | 2 | 未升级；`9868c8a0` 已让 `release.sh` 在 gate 前取 pid 锁；2026-11-28 `051101ac` 再次命中（NAS ingest 与 pulse 重叠），已补 ingest 锁和四条并发/陈旧/活锁用例 |
 | 排除项要精确到真正要排除的身份，前缀会连坐同族 | 1 | 未升级；`2d98f69e` 已把排除收窄到两种日期拼法并加三个 mutant；下一次写选择器先补“同族不同身份被选中”的用例 |
 | 可选步骤的“不在”要等一个有界宽限，瞬时零计数只能记未定 | 1 | 未升级；`72d78646` 已给两个可选入口加 1500 ms 宽限并配八个 mutant；下一次写走查/探针先补“延迟出现”的 fixture |
 | 失败判定要把命令的真实输出留在盘上，首次证据不被后来的绿色覆盖 | 1 | 未升级；`44cb4ac9` 已把 claim check 的退出码与有界尾部写入 `state/lanes/<n>.claim.txt` 并有四个负例；下一次写失败 note 先留原始输出 |
@@ -1066,7 +1076,7 @@ seen: 1
 | 滚动位置在滚动事件里保存，卸载时不要回读容器 | 1 | 未升级；#650 已把位置存进 ref，两个 DOM 用例在旧树上红；下一次改列表恢复先列 tab 返回与浏览器 Back 两条路径 |
 | 修好已登记缺陷的 PR 要在同一个 PR 里关闭那条例目 | 2 | 未升级；#638 已把 gap-log 守卫接进 merge.sh（10 用例、8 mutant）；下一次修 gap-log 条目先在同 PR 移动；`deee67da` 补移 #675 的条目，下一次分支早于条目登记时由修复者在同 PR 里补移或写 `Gap-log: none:`。 |
 | 弹层复用仓库已有的层栈与槽位，别自造原生 modal | 1 | 未升级；#646/#630 已用 Sheet 的桌面 dialog 模式与 header 槽，DOM 用例与 mutant 已红；下一次加弹层先查层栈与滚动体 |
-| 改文案或接线时，钉住旧值的断言也属于这次改动 | 7 | AGENTS.md「Agent best practices」第 19 条；2026-11-21、2026-11-23、2026-11-24 三个日期已满；`e18701b0`/`b1902b31`/`25e24186`/`9af7fe20` 再次命中；2026-11-25 `7c5f81f7`/`a61194a8` 再次命中，`9cf7566f` 已在推送前拦截被删字面量的陈旧测试；仍需一条能复现“改值后孤立的旧值断言必须红”的回归测试，本轮不改代码；2026-11-26 `102ad7ce`/`bea7329e` 再次命中（代码移动或改签名后 mutant 锚点失配） |
+| 改文案或接线时，钉住旧值的断言也属于这次改动 | 8 | AGENTS.md「Agent best practices」第 19 条；2026-11-21、2026-11-23、2026-11-24 三个日期已满；`e18701b0`/`b1902b31`/`25e24186`/`9af7fe20` 再次命中；2026-11-25 `7c5f81f7`/`a61194a8` 再次命中，`9cf7566f` 已在推送前拦截被删字面量的陈旧测试；仍需一条能复现“改值后孤立的旧值断言必须红”的回归测试，本轮不改代码；2026-11-26 `102ad7ce`/`bea7329e` 再次命中（代码移动或改签名后 mutant 锚点失配） |
 | 瞬时传输失败不能让已通过的一轮作废 | 1 | 未升级；`9af7fe20` 已让 lane 有界重试、重试前对账远端并把终态记成 `delivered-unpushed`，下一次给不可重放的投递加重试先写“服务端已接受但连接断了”的用例 |
 | 整串参数要拆开或拒绝，不得原样记成一条永不匹配的路径 | 1 | 未升级；`8a901c2f` 已让 claim/cloud-claim 按空白拆分并对非路径词元退出码 2，下一次加声明范围的入口先写“一个带空格的整串”的负例 |
 | 为过行数闸门而拆出的切片，被甩出的部分要按名收回 | 1 | 未升级；`0c0b8c0c`/`b79c0511`/`82409ace` 已把被折掉的证明与模块收回，下一次拆切片先在 followups 里写被甩部分的文件名与收回 PR |
@@ -1075,13 +1085,23 @@ seen: 1
 | 只在「缺陷不会发生的那条路」上写的测试，绿着也证明不了修复 | 2 | 未升级；`93320cd5` 与 `0675704a` 都在 review 后补了失败分支的用例；下一次写修复测试先在未修复的树上看到红 |
 | 会让每次重试都必然失败的判据或残留状态，要自带出路 | 1 | 未升级；`f4c5244e` 已让 docs scope 遇到被测试引用的文档时降级为 full，`01310718` 已复用 0 提交的残留分支；下一次写 fail-closed 判据先写“作者能做什么让它变绿”的用例 |
 | 清理挂在 EXIT trap 上时，成功路径解除 trap 前要先显式清理 | 1 | 未升级；`fac30e62` 已抽出 `lane_release_host` 并在成功路径的 `finish done` 之前调用，case 10 与 mutant 钉住顺序；下一次加 trap 清理先给成功路径写一条用例 |
-| 浮层压住输入控件等于不可达，正文可盖 | 2 | 未升级；gap-log `## Open` 条目由行 35 修复，`UserQuestionCard.tsx:163` 补 `data-kin-hit-row` 标记后按 390/820 真实指针验证；2026-11-26 `fcf23678`（#757）再次命中：只修了 390，820 由 UX gate 才发现 |
+| 浮层压住输入控件等于不可达，正文可盖 | 3 | AGENTS.md「Agent best practices」第 22 条；2026-11-25、2026-11-26、2026-11-28 三个日期已满；`41ee84da` 已让排队控件进入 hit-row 让位并补 390 真实指针/守护顺序用例；仍需一条能复现“浮层不得压住任何可交互控件”的通用回归测试，本轮不改代码 |
 | 工作已验证但 PR 不存在等于没交付 | 2 | 未升级；#738（`28e4326b`）与 #752（`b13c5b1c`）两次；下一次 `gh pr create` 失败写 `state/lanes/<slug>.pr-missing` |
 | 签故事前先量平台的事件载荷，键盘类验收格要带证据 | 2 | 未升级；row 36 改写 KIN-MOBILE-001 §5 的 Enter 格并记一行 DECISIONS；2026-11-26 `c7061e26`/`6437b04d` 再次命中（签入了产品或该面不存在的能力） |
-| 按路径裁剪检查范围时，范围从「谁读这个文件」推导 | 1 | 未升级；`1effe5a3` 已把 `rsi/runtime/ux` 整棵树判为 code，并让 rsi/markdown 与默认分支都询问 `named_by_rn_test`；下一次改分类器先列每个作业的间接输入 |
+| 按路径裁剪检查范围时，范围从「谁读这个文件」推导 | 2 | 未升级；`1effe5a3` 已把 `rsi/runtime/ux` 整棵树判为 code，并让 rsi/markdown 与默认分支都询问 `named_by_rn_test`；下一次改分类器先列每个作业的间接输入 |
 | 行数上限要在产出方量，不要等最后一道门 | 1 | 未升级；PR #788 新增 `rsi/runtime/diff-size.sh` 供 lane/NAS 推送前量（未合入）；下一次加有上限的度量先给产出方同一份实现 |
 | 带秘密的流程里不加调试日志，临时日志不得进提交 | 1 | 未升级；`314a5830` 已撤掉 `PAIR_DEBUG`；下一次兜底提交前先逐文件看 diff |
 | 同步工作树后验证下一步要用的分支 | 1 | 未升级；`63142f50` 的 NAS 同步用例同时断言 HEAD、分支指向和旧提交仍可达 |
+| 稀缺不可逆资产默认冻结，单次动用要逐项批准 | 1 | 未升级；#855 已把冻结红线写进四份 CEO 控制副本并加复制漂移检查；下一次涉及外部稀缺资产先写书面边界与单次批准 |
+| 合同写出的格式就是闸门必须吃的格式 | 1 | 未升级；#852 已让 screenshots 门读取合同写出的标题段；下一次改合同格式先把它原样加进解析器夹具 |
+| 共享文案 key 要按每个客户端的真实 catalog 扫一遍 | 1 | 未升级；#851 已新增 RN 全量 key/catalog 扫描；下一次新增 t key 先跑真实 adapter 与双语言解析 |
+| 浮层不能吞掉穿过它的滚动手势 | 1 | 未升级；#861 已让等待处理 strip 转发 pan/wheel 并覆盖 tap/横向/嵌套滚动链；下一次加固定 chrome 先测从 chrome 上起步的滚动 |
+| 版本控制路径分类要用机器格式，重命名和引用路径都要进夹具 | 1 | 未升级；#865 已补 `--no-renames` 与非引用路径夹具；下一次写 git 路径分类器先加 rename/Unicode/删除边界 |
+| 删除前先完成全部保留证明 | 1 | 未升级；#880 已把 remote-ancestry 证明移到删除前，并让拒绝保留 worktree 与 branch；下一次写清理/删除路径先列不可逆点 |
+| 新开关要接入唯一生产者 | 1 | 未升级；#886 已把 `Worker route: codex` 写进 fill prompt 并配 mutant；下一次新增 marker/flag 先找谁负责发出它 |
+| 正式 backlog 合完不等于产品主路径可用 | 1 | 未升级；#889 已把 mobile parity inventory 接成 fill 输入；下一次报“无工作可派”先核红色体验行 |
+| 离开屏幕的播放器要随可见性暂停或卸载 | 1 | 未升级；#879 已让 WorkspacePanel 按 active 卸载媒体并释放 blob URL；下一次在缓存宿主里加媒体/订阅先测 active=false |
+| 复审独立性的来源记录只能按最强来源保留 | 1 | 未升级；#881 已保留已有 Codex worker 记录并把家族排除扩到所有强评审；下一次写 provenance 先测 fallback 覆盖 |
 
 ## 2026-11-19 · 走查步骤没有契约，就能在全绿时被删掉
 seen: 3
@@ -1099,7 +1119,7 @@ seen: 3
 证据：`2a6eaa9e`、`3c2d4a5c`
 
 ## 2026-11-19 · 散文承诺要写清它断言的那一行
-seen: 12
+seen: 13
 
 发生了什么：一天里三次：GOAL 说「打开 PR 面板不花 GitHub 调用」而测试钉着首看查询；`PLAN.md`
 手写「4 covered / 10 approved」而注册表是 2/14；ADR 把 `migrate()` 的盖章顺序和 node→Hub 载体
@@ -1111,6 +1131,7 @@ seen: 12
 2026-11-23 再次出现：#636 的第一版正文把一条没有已发货生产者的兜底写成“修复了上报的点击”，复核后改记为 latent hardening 并保留 followup（`c7a37b2a`）；#640 的 claim 行号被 lane 自己的 format 提交整体移位（240/256/277→235/251/272），契约改为先 `format-changed.sh --write --commit` 再写正文（`69f07489`）；#661 的返工报告用 364/360 描述 768 几何，真实走查量到行 x96–332、pill x360–744，第三次提交按实测改正（`4bb92c19`）。
 2026-11-25 再次出现：#725 的模拟器文档暗示 App Store 与 `run:ios` 两条兜底都跑过，实际模拟器里已有缓存的 Expo Go、两条都没执行，第二个提交才改成如实写“未执行”（`7bc11ed6`）；KIN-AGENTS-002 的草稿合同仍写评审页与 Figma 帧“由 part b 交付、尚不存在”，而它们已在 #629 `b0d46372` 落地（`617dde1c`，#710）；#726 的结算记录先声称六条验收行全部有证据，820「展开另一个项目」一句其实没有任何来源，第二个提交才改为五条完整、一条带缺口（`8127cf1c`）。
 2026-11-26 再次出现：KIN-NOTIFY-001 的契约仍承诺 R0b-3 已删掉的通知设置面板、点名一个不可能存在的测试文件，返工时评审又找出四处引用错位（IA.md:77、notify.go:525、登出删除登记的测试名、locales.test.ts），第二个提交才逐条改正（`388fd107`，#776）。
+2026-11-29 再次出现：#876 的 GOAL/IA 仍把已交付工作写成待派、把未写的后续当成草稿；#878 草稿也一度承诺远端工作区可重试/下载，而真实 raw/download 路径恒 501（`f2936c9b`、`647dd81b`）。
 
 为什么没拦住：brief 和 PR 体只要求「写清楚」，没要求指出这句话对应的 `path:line` 与今天的证据。
 
@@ -1260,11 +1281,12 @@ seen: 3
 （写作时在合并门返工）。
 
 ## 2026-11-20 · 类名字符串测试证明不了生成的规则
-seen: 1
+seen: 2
 
 发生了什么：`max-md:pt-safe` 写在三个页面上，`pt-safe` 却是 `@layer utilities` 里的普通类，
 Tailwind 从不生成 `md:`/`max-md:` 变体；构建出的 CSS 里 `.pt-safe` 只有 1 条，两个变体 0 条。
 手机面板顶部安全区一直没生效，而 `topInset.test.ts` 是绿的。
+2026-11-29 再次出现：#879 的 820 粗指针 44px 地板初版只用 class token 证明；补上真实 Chrome + Tailwind 编译产物测量后，删掉有效地板的 mutant 才以 41.03px 变红（`99df43f8`）。
 
 为什么没拦住：测试断言的是 className 字符串存在，没有断言产物里存在对应规则；「变体能不能
 生成」是构建器行为，不是源码字符串能证明的。
@@ -1276,7 +1298,7 @@ Tailwind 从不生成 `md:`/`max-md:` 变体；构建出的 CSS 里 `.pt-safe` �
 `ui/src/components/layout/topInset.test.ts`。
 
 ## 2026-11-21 · 改文案或接线时，钉住旧值的断言也属于这次改动
-seen: 7
+seen: 8
 
 发生了什么：一夜两次同一形状。① #504 改了 `FloatingApproval.tsx` 的 `stripOnly` 组合，
 却把 `ui/src/pages/floatingApprovalWiring.test.ts:72` 的旧正则留在原地，gate 先红在
@@ -1288,6 +1310,7 @@ PR 改的 8 个文件里，CI `build` 在 head `1849750d` 上 1 failed / 3713 pa
 2026-11-25 再次出现：KIN-CONTINUE-007 把工作方式面板换成一行折叠披露后，两个项目封面 mutant 锚点仍指向已不存在的 clamp 预览与标题 span，只能另起提交改钉（`7c5f81f7`，#705）；粗指针地板已改到 1023.98px，`.touch-floor` 注释、SheetSelect 测试注释、TASTE 规则 21 与故事现状仍写着 767.98px，靠一个后续 PR 统一改正（`a61194a8`，#712）。
 2026-11-26 再次出现：#773 把表格判据抽进共享 `ui/src/lib/markdownTable.ts` 后，三个 R-rn-table-block mutant 仍锚在被删的 `tableBlock.ts` 行上，最后一个提交才改指（`102ad7ce`）；#778 给 projects 的 `apiFetch` 加了 `session` 参数，manifest 的旧文本不再匹配 `listModel.ts`，`mutate()` 无法应用，也要单独补一个提交重新锚定（`bea7329e`）。
 2026-11-27 再次出现：设置页把导入入口拆到独立分组后，导入 mutant 仍指向旧分组；RN 用量表新增 R6 验收文件后，跨端签名测试仍钉住旧文件清单，两处都在同一 PR 的后续提交才补齐（`61ba5ef6`、`a5508fd4`）。
+2026-11-29 再次出现：#871 把丢弃提示改成本地化文案后，J3 的 stop proof 仍等 retired English sentence，走到 Stop 的走查必然假红；#882 才把 walker、preflight 与 contract 一起改读 shipped copy（`0cc50548`）。
 
 为什么没拦住：两条 lane 的验收与独立复核都没有把「旧字符串/旧接线的每一处字面断言」
 当成本次 diff 的一部分（#506 的复核给了 PASS）。gate 的 outside-footprint 分类按目录
@@ -1691,10 +1714,11 @@ seen: 1
 证据：`47261f5f`（#724）→ `fac30e62`（#745）（2026-11-25）
 
 ## 2026-11-26 · 浮层压住输入控件等于不可达——正文可盖，输入不可盖
-seen: 2
+seen: 3
 
 发生了什么：2026-11-25-22 的 390 dogfood 里，回答问题的「其他」自定义输入框被浮动批准条压住：预设选项 44px、点中心命中自己，输入框却点不到；同一个 820 下输入框可点。`01c7ceb4`（#737）把它登记进 `docs/plans/gap-log.md`，行 35 修复中（`rsi/state/briefs/phone-question-field.md`）。
 2026-11-26 再次出现：#757 第一版只在 768 以下让浮动批准条让位，并给问题卡打了一次性的 `phone` 标记；UX gate 的 820 iPad 读数显示展开的决策卡仍盖住第二张问题卡的输入框焦点环并截掉「提交」按钮底部，最后一个提交才让它在所有宽度对每个 hit row 让位（`fcf23678`）。
+2026-11-28 再次出现：390 下浮动「等待处理」条与「需要权限」卡盖住排队消息的「上移」按钮；按钮中心与上下四分位的 `elementFromPoint` 都不命中按钮，真实 CDP 触摸也不改变 daemon 的队列顺序。#859 给排队 pill 补 `data-kin-hit-row`，并让 transcript 在手机宽度付出浮动面高度的 clearance（`41ee84da`）。
 
 为什么没拦住：让位判据的锚点是 `data-kin-hit-row`（列表行）与 `data-kin-reading`（正文），输入框两个都没有（`ui/src/components/cards/FloatingApproval.tsx:262` 的 `covers(...)`）；既有回归用例只证明行和正文可点。2026-11-22 的取舍（`rsi/DECISIONS.md:166`）只说了「正文可被覆盖」，没有区分输入框。
 
@@ -1726,9 +1750,10 @@ seen: 2
 证据：`docs/product/stories/KIN-MOBILE-001.md:102`、`mobile-rn/package.json:21`、`TextInput.flow.js:99-105` / `TextInput.js:449-469`（RN 0.88.1 安装树）、`rsi/state/STATUS.md` 行 36。
 
 ## 2026-11-26 · 按路径裁剪检查范围时，范围从「谁读这个文件」推导，不从文件所在目录推导
-seen: 1
+seen: 2
 
 发生了什么：#763 给 CI 加了按 diff 裁剪的 changes 分类器，首版有两处把会被测试读到的文件判成了「无需检查」：`rsi/runtime/ux/journeys/*.json` 由 `scripts/journeys_seed_test.py` 经 `rsi/runtime/ux/spec.py` 读取，却没有任何套件写出它的路径，于是改旅程被当成文档、跳过了它唯一的执行者 journeys 作业；`docs/adr/0036-*.md` 和 `scripts/check.sh` 分别被 `mobile-rn` 的 `importContract.test.ts`、`checkJob.test.ts` 点名，但对应分支从不问 mobile-rn 的套件，新的 mobile-rn 作业恰好在它钉住的那些 diff 上被跳过。评审返工的第二个提交才补上（`1effe5a3`）。
+2026-11-29 再次出现：#879 改到共享 api client 与 media helper 时最初没有正确映射到受影响 journeys，stop/cancel 红行无法归因或被迫全数定罪；修复把共享 client 保守映射到所有受影响 journey（`99df43f8`）。
 
 为什么没拦住：分类器的 10 个用例都按「目录 → 作业」举例，没有一例是「文件在 docs/rsi 目录里，但被某个测试间接读取」；判据只匹配测试源码里写出的路径或文件名，经由加载器间接读取的文件不在其中。
 
@@ -1802,3 +1827,179 @@ seen: 1
 规则：同步交付提交后，同时断言 HEAD 的提交和所附着的分支，并验证旧提交仍可达。后续会继续在该工作树提交时，验收至少覆盖一次按分支推送的路径。
 
 证据：`63142f50`（#804，正文记录两轮修复及分支附着断言）
+
+## 2026-11-28 · 换皮要覆盖「不是屏幕的容器」，暗色要有一张空态证据
+seen: 1
+
+发生了什么：#821 `8fc29211` 把 RN 各屏改成通过主题 token 上色，但分栏容器 `mobile-rn/src/layout/SplitListLayout.tsx` 不画自己的底色——820 暗色下左边列表是暗的、右边空阅读栏还是白底配深色文字，切一次亮暗可复现，不是旧帧。它不在 #821 的验收里，直到 #842 的证据刷新拍到 820 暗色空栏才记成 D4；#845 `c853ac1f` 在分栏根上补 `colors.bg`（`SplitListLayout.tsx:113`），加 `SplitListLayout.dark.test.tsx` 三个暗/亮用例与 `splitPane.mutants.json` 4/4 红。
+
+为什么没拦住：#821 的验收按「屏幕」清单逐屏走，布局容器不是屏幕，没有一条测试或截图覆盖「暗色 + 空态」；当时的暗色截图只拍了有内容的阅读态。
+
+规则：换皮类改动要枚举所有可见容器（屏幕、分栏、根容器），并在暗色下对每个面拍一次空态；验收清单按目录树列，不按已知屏幕列表列。
+
+证据：`8fc29211`（#821）、`e9ad0423`（#842 的 D4）、`c853ac1f`（#845）；`rsi/state/sendback/done/rn-dark-split-pane-071715.md:15`
+
+## 2026-11-28 · 守卫的可见面清单按目录树枚举，未列出的目录默认算可见
+seen: 1
+
+发生了什么：#843 `55a2837c` 把「手机可见改动必须带当前头截图或写诚实缺口」写进合并门，但 `rsi/runtime/screenshots-obligation.sh:31` 的 `RN_VIS` 只列 `mobile-rn/(src/screens|src/native|app)/**/*.tsx`；#845 `c853ac1f` 只改 `src/layout/` 与 `EVIDENCE.md`，正好是清单不问的一类可见改动，最后是独立评审在 `rn-dark-split-pane-071715.md:15` 退回要求补当前头截图，不是机械义务行拦下的。
+
+为什么没拦住：清单是手写目录的枚举，缺一个目录就等于缺一类面；门只问「有没有截图或豁免」，不问「这个文件该不该被问」。新增目录时没有人会被提醒去改守卫。
+
+规则：守卫的可见面清单按目录树枚举（`mobile-rn/(src|app)/**/*.tsx` 去掉 tests/specs/mutants），未列出的目录默认算可见（fail closed）；新增目录不需要再改守卫。
+
+证据：`55a2837c`（#843）、`c853ac1f`（#845）；修复 row 97（`rsi/runtime/screenshots-obligation.sh` + 其测试与 mutant，NAS 在跑）
+
+## 2026-11-28 · 稀缺不可逆资产默认冻结，单次动用要逐项批准
+seen: 1
+
+发生了什么：Codex Full reset 是能把周用量归零的稀缺资产。2026-11-27 自动巡检把 4 张全部用完：只有 11/30 那张在周用量 97% 时合规；12/1 那张在周用量仍有 53% 时因为 5h 窗口满被用掉，12/12 与最后一张又在周用量 13%/31% 时消耗，并越过用户所说的 12/2 到期边界。用户指出后复盘，#855 把冻结规则写进 MANDATE、director、fill 与 pulse-serial（`f5ebe630`）。
+
+为什么没拦住：授权只停在散文里，「快用尽」「最早到期」没有机器可检查的截止日与数值阈值；执行者把可自然恢复的 5h 压力误当成需要重置周用量的理由，也没有单次批准、收益重验与最后一张保护。
+
+规则：reset、付费替换、抽奖、点数、credits 等稀缺不可逆资产默认冻结；每一次动用都要有用户对该次的明确批准、书面边界、执行前实时余量/到期日/用量/未完成任务的重验，并记录前后读数；最后一份永不自动动用；到期不制造需求，短窗口额度不足时优先等待、排期、降级或换模型。
+
+证据：`f5ebe630`（#855；事故复盘 `rsi/state/INCIDENT-20261127-codex-full-reset.md`）
+
+## 2026-11-28 · 合同写出的格式就是闸门必须吃的格式
+seen: 1
+
+发生了什么：worker 合同要求写 `## Screenshots` 段，`rsi/rn-usage-i18n` 也按这个格式诚实地写了 `none: <内存/交换不足的原因>`；截图义务门却只识别同一行里的 `Screenshots:`，完全读不到标题下面的段落，把一条按合同写好的 PR 打回，白烧一轮 sendback。#852 让闸门读取该标题段，并补 empty/short/link/invisibility 五个正反夹具（`bdd26c56`）。
+
+为什么没拦住：合同与解析器各自演进，测试喂的是解析器方便的 inline 形式，不是合同真正要求作者写出的标题段；两边都“看起来有 Screenshots”，但字节形态不同。
+
+规则：合同、模板或 worker brief 里写出的每种输入格式，都必须原样变成闸门夹具；改合同格式与改解析器必须在同一个 PR，正反例各一条。作者按合同写出来却被机器拒收，先修机器，不让作者猜第二套格式。
+
+证据：`bdd26c56`（#852）
+
+## 2026-11-28 · 共享文案 key 要按每个客户端的真实 catalog 扫一遍
+seen: 1
+
+发生了什么：RN 用量页的 caption 打成 `progress.input 1.0k · progress.output 500`，因为共享 catalog 里的真实 key 是 `chat.progress.input` / `chat.progress.output`；RN adapter 在 miss 时原样返回 key，用户看到的就是程序内部路径。扫描全量字面量 `t("…")` 后发现整个手机客户端正好有两个 missing key。#851 把调用改到正确 key，并新增扫描 `mobile-rn/src` 与 `mobile-rn/app`、同时解析 zh/en 的 `i18n.keys.test.ts`（`5f8a8331`）。
+
+为什么没拦住：相关组件测试用 identity `t`，key 错了也原样通过；两个客户端共享文案但没有一条检查把“代码里引用的 key”与“每个 catalog 里存在的 key”对齐。
+
+规则：新增或改文案 key 时，在同一个改动里扫描该客户端全部字面量 `t("…")`，证明它在 zh/en 两份 catalog 都能解析；至少一条用户可见文本穿过真实 adapter，禁止用 identity mock 证明文案正确。key fallback 能画到屏幕上时，missing key 必须按用户可见缺陷处理。
+
+证据：`5f8a8331`（#851）
+
+## 2026-11-28 · 浮层不能吞掉穿过它的滚动手势
+seen: 1
+
+发生了什么：390 手机控制台的「等待处理」strip 是 `position: fixed`；手指或 wheel 从 strip 上起步时，浏览器把手势命中给它，底下的对话或设置滚动体收不到 pan，条带所在位置变成一条滚动死区。#861 让垂直 pan 越过 8px slop 后转发给 `elementsFromPoint` 找到的底层滚动链，wheel 按 pixel/line/page 归一化，子滚动器到底后把余量交给祖先，sub-slop 仍是 tap、横向手势不受影响（`907fe28a`）。
+
+为什么没拦住：既有测试只证明 strip 能点、能打开任务，没有人在 strip 本身上发起一次滚动；`touch-action` 与浏览器取消 pointer stream 的行为也没有进入验收。
+
+规则：固定浮层覆盖可滚动内容时，验收必须包含“从浮层上起步的垂直 pan/wheel 会滚动底层内容”；同时证明轻点仍是轻点、横向手势不被改造、嵌套滚动器到底后余量继续上传递。只测浮层自己的点击，不算证明它可共存。
+
+证据：`907fe28a`（#861）
+
+## 2026-11-28 · 版本控制路径分类要用机器格式，重命名和引用路径都要进夹具
+seen: 1
+
+发生了什么：#865 第一版让 release gate 按路径判断“是否用户可见”，独立复审抓到两个边界：git 默认的 rename detection 会把“ shipped 文件移动进 docs/”显示成只有 docs 目的地，删掉 shipped 路径这件事被隐藏；Unicode 路径又被 git C-quote 成八进制转义字符串，绕过 `docs/` 与 `.md` 后缀排除，纯文档也会触发节点重启。同一 PR 返工后用 `--no-renames` 与非引用路径格式补上两类夹具（`3304278b`）。
+
+为什么没拦住：分类器把 git 给人看的输出当成稳定机器格式；夹具只有普通 ASCII 路径，没有 rename、删除、Unicode、空格或引号路径。
+
+规则：任何按 git 路径分类的判据都使用机器格式（如 `--no-renames`、NUL 分隔或显式 decode），并把 rename、Unicode/空格/引号、删除与“shipped → docs”移动写进夹具；解析不了或身份不明时 fail closed/按可见处理，不能让编码形式改变发布或放行结论。
+
+证据：`3304278b`（#865）
+
+## 2026-11-29 · 发送时被禁用的输入框，重新可用后要把焦点还给读者
+seen: 1
+
+发生了什么：820×1180 触屏（iPad 竖屏）上，在回答末尾用 composer 发出一条追问后消息入流、composer 清空，但焦点落在 `BODY`：一次真实键盘 Meta+Enter 的轨迹是 t=1379 textarea → t=1387 `disabled` → t=1449 `blur` 到 `BODY` → t=1466 重新可用，此后到 t=2666 每 100 ms 采样都是 `BODY`；在 44×44 发送按钮中心做真实 CDP 触摸发送，1.5 s 后同样停在 `BODY`。原因是发送期间 textarea 被 `disabled={disabled || busy || stopping}` 禁用（`ui/src/components/chat/Composer.tsx:1212`），浏览器在禁用时把焦点移走，发送结束重新启用后没有任何代码放回（`submit()` 只清空草稿）；而 P16 的 done-means 3 要求「composer 清空并保持焦点」（`rsi/GOAL.md:47`）。
+
+为什么没拦住：DOM 测试断言的是消息入流与草稿清空，没有一条读 `document.activeElement`；这条路径只有走查能看见。
+
+规则：发送期间会被禁用的输入控件，必须在重新启用的下一帧把焦点还给读者——且只在这次发送由 composer 自己发起、读者没有在发送期间移开焦点时；触摸按钮与键盘两条发送路径各一条断言，另加一条「读者已移开则不抢回」。
+
+证据：`rsi/state/shots/dogfood-20261129-01/probe-820-focus.json`（不入库）；修复 #870 `8138bd4c`，测试 `ui/src/components/chat/Composer.focus.dom.test.tsx`。
+
+## 2026-11-29 · daemon 拼好的句子经投影层直接渲染，就会绕开本地化
+seen: 1
+
+发生了什么：390×844 中文界面里，运行中排队一条追问后按「停止」，任务确实在 363 ms 离开 running，排队消息被有意丢弃（`/api/tasks/:id/prompts` 从 1 条变 `[]`），但转录用红色错误块显示英文原句 `1 queued prompt(s) discarded with the canceled task`；这句由 daemon 拼好（`internal/store/pending_prompts.go:460-463`），投影层只保留整句（`ui/src/components/chat/transcriptProjection.ts:1278`），中文界面没有副本，还把对话叫 task（TASTE 2）。
+
+为什么没拦住：已有测试钉住的是「排队消息不能静默消失」（`ui/src/components/chat/transcriptProjection.test.ts:3921`），只断言错误事件存在，不断言读者看到的语言与样式；错误通道的本地化映射 `friendlyErrorLabel` 只认取消噪声与超时（`ui/src/lib/friendlyError.ts:17-27`）。
+
+规则：daemon 发来的句子要在投影层被当作数据（计数/类型），用带计数的 i18n 键渲染成普通说明行；测试必须钉住中文与英文两种读者可见文案，并断言英文原句不出现——只断言「有报告」不算。
+
+证据：`rsi/state/shots/dogfood-20261129-01/probe-f2.json`（不入库）；修复 #871 `95d1625a`，新键 `chat.discardedPrompt` / `chat.discardedPrompts`。
+
+## 2026-11-29 · 删除前先完成全部保留证明
+seen: 1
+
+发生了什么：#880 的 lane 退休第一版先删 worktree，再检查本地 branch tip 是否已经推到远端；如果 lane 有未推送提交，worktree 已没、branch 还在，恢复成本全部由人承担。复审发现后才把 remote-ancestry 证明移到任何删除之前，并要求拒绝时两个对象都保留。
+
+为什么没拦住：删除被写成了收尾清理，而不是不可逆点；第一组测试证明的是“能退休”，没有证明“拒绝时什么都不删”。
+
+规则：删除 worktree、branch、数据或外部资源前，先完成全部“必须保留”的证明（已合并、已推送、树干净、身份匹配）；任一证明失败或不可读，两个对象都原样保留。测试必须有一条 refusal 路径断言删除没有发生，不能只测成功清理。
+
+证据：`e9964513`（#880）
+
+## 2026-11-29 · 新开关要接入唯一生产者
+seen: 1
+
+发生了什么：#881 已实现 `Worker route: codex` 的 resolver、dispatch 和评审排除，但 fill prompt 从没告诉 director 什么时候写这个 marker；清晰实现 brief 仍全部落在 DeepSeek。#886 只补了一行 prompt 契约和一个删除该指令会变红的 mutant，路由才真正可用。
+
+为什么没拦住：resolver 和 dispatch 的测试都证明“输入有 marker 时会走对”，没有任何测试问“唯一负责产出 brief 的 prompt 会不会发出 marker”。在 prompt 驱动的系统里，prompt 也是生产接线。
+
+规则：新增 flag、marker、路由或协议字段时，在同一个改动里接入唯一生产者；如果生产者是 prompt，就把 prompt 原句钉进测试并配 mutant。只证明消费者能识别，不证明系统会使用。
+
+证据：`76ee84f3`（#886；被补接的实现 `4ce135a8`）
+
+## 2026-11-29 · 正式 backlog 合完不等于产品主路径可用
+seen: 1
+
+发生了什么：Astryx 62/62 和测试文件存在让 fill 多次判断“无工作可派”，但 Ethan 的真机反馈显示 RN 主路径仍低于旧 web/T3：连续工具卡刷屏、相同标题难以区分。#889 新增 mobile parity inventory，把红色体验行作为 fill 输入，并禁止在未说明覆盖情况时报告 `nothing dispatchable`。
+
+为什么没拦住：fill 把正式切片、story 文件和测试文件的存在当成完成；没有一个长期清单回答“用户主路径是否已经达到旧 web 底线、离 T3 还差什么”。
+
+规则：报“无工作可派”前，先对照正式 story、长期 parity inventory 和最近真机反馈；红色体验行未被 open PR、active claim 或 main 上证据覆盖就必须派工。测试文件存在、backlog 计数完成或某行过去派过，都不是用户体验合格的证据。
+
+证据：`1eb1b8bf`（#889；inventory `docs/plans/2026-11-29-mobile-parity-inventory.md`）
+
+## 2026-11-29 · 离开屏幕的播放器要随可见性暂停或卸载
+seen: 1
+
+发生了什么：#879 的媒体播放器已经能播放，但会话宿主会把访问过的会话隐藏而不是卸载；读者切走后，隐藏面板里的 video/audio 继续播放，屏幕上却没有任何可暂停的控件。修复让 WorkspacePanel 接收会话 `active`，离场时卸载 MediaPreview，清源、暂停并 revoke blob URL。
+
+为什么没拦住：打开、切换、深链和返回都有测试，唯独没有摆出仓库真实的“隐藏但保持挂载”宿主；组件看起来已卸载，实际仍在后台活着。
+
+规则：任何会发声、播放、持续订阅或持有昂贵资源的组件，只要放在 hide-not-unmount 的宿主里，就必须随可见性暂停、断开或卸载；测试覆盖 `active=false`/离屏路径，并证明资源被释放。只在当前页里测播放，不算证明离场安全。
+
+证据：`99df43f8`（#879）
+
+## 2026-11-29 · 复审独立性的来源记录只能按最强来源保留
+seen: 1
+
+发生了什么：#881 记录每条 lane 的 `worker-model` 用来避免同族模型复审同族 worker，但一次 DeepSeek rework 会覆盖原有的 Codex 记录；随后 reviewer-alt 以为作者是 DeepSeek，反而可能选 Codex 复审一份 Codex 写出的 PR。修复让已有 Codex 记录不被后续 DeepSeek worker 覆盖。
+
+为什么没拦住：状态文件被理解成“最近一次 worker 是谁”，而它实际是评审独立性所依赖的 provenance；覆盖看起来更新、更准确，却把最关键的源头信息抹掉。
+
+规则：凡是用于回避、审计或独立性判断的来源记录，只能追加或按最强/最高风险来源保留；后续 fallback、rework 或低成本路径不得覆盖它。测试必须包含“先 Codex 后 DeepSeek，仍不得选 Codex 复审”的顺序。
+
+证据：`4ce135a8`（#881）
+
+## 2026-11-30 · 返工单没写 pre-push 门，lane 会在同一个 manifest 检查上反复死
+seen: 1
+
+发生了什么：#905 的 lane 在 05:22 与 06:18 两次以同一个 `MUTANT_EVIDENCE_MISSING` 失败：分支新增了 `scripts/rn-capture-local.sh`（210 行、除 `.git` 外零引用），而 `scripts/rn-capture.mutants.json` 没有它的条目。`rsi/runtime/lane.sh` 的证据检查对任何没有 manifest 的 loop 代码 fail closed，所以无论 flow 修得多对都推不上去；诊断花掉两轮 worker 之后才写进 sendback。
+
+为什么没拦住：sendback 只列 fix list，lane 的五道 pre-push 门与它们的通过 token 没有写进单子；worker 无法从修复内容推出“新增 loop 代码要配 manifest”。
+
+规则：每份 sendback 的头部列出该 lane 的五道 pre-push 门与通过 token；若修复会新增、重命名或删除 loop 代码，单子必须点名 manifest 文件与一条会变红的 mutant。现有的守护只覆盖指令生成：`test_sendback_names_the_pre_push_gates` 断言生成的 sendback 逐行带五条 `lane.sh` 命令与各自的通过 token（整块位于 Raw report 之上），`test_preflight_names_only_gates_that_lane_sh_uses` 断言单子点到的每个门都是 `lane.sh` 真实使用的（改名不会留下过期建议）。它们不创建未登记脚本来拒绝派工——派工前拒绝尚无实现。
+
+证据：#912（`rsi/loop-rework-preflight`，**仍在返工、未合入**；`rsi/runtime/merge.sh` 的 `write_sendback` + `rsi/runtime/tests/test-sendback-provenance.sh` 的上述两个用例）；#905 的两次失败见 `rsi/state/sendback/rn-capture-dense-list.md:100`。
+
+## 2026-11-30 · 产品判断要先点名支撑它的代码
+seen: 1
+
+发生了什么：11-29 19:42 的决定说「搜索压平层级、行失去项目上下文」，据此排队了 `R-rn-list-search-project`；21:46 在 `d74122eb` 实测 `filterGroups` 保留每个有命中的项目展开（`mobile-rn/src/list/listModel.ts:237-268`），`ConversationList.tsx:280-293` 仍渲染项目标题，前提为假，行被撤回。
+
+为什么没拦住：决定行只写结论，没有点 `path:line`；fill 直接采信并写了队列行，直到下一轮按代码复核才发现。这是 AGENTS 规则 17 在决定行上的同形缺口。
+
+规则：任何以「代码现在是 X」为前提的产品或队列决定，必须在同一行写出 `文件:行号` 与让它成立的测试；点不出来就不立行。撤回时保留原行并注明前提为假，不静默改写。
+
+证据：`rsi/state/archive/2026-11-30-decisions-pending.md:110`（19:42 原决定）与 `:127`（21:46 反转）；`mobile-rn/src/list/listModel.ts:237-268`、`mobile-rn/src/screens/ConversationList.tsx:280-293`。

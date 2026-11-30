@@ -88,7 +88,7 @@ worker_contract() { # <item> <mode> <worktree> <branch> — the text every worke
   cat <<HD
 # Lane worker contract (read first)
 You are the WORKER for RSI item $item in worktree \`$wt\` on branch \`$br\`. Mode: $mode.
-- Budget: finish in about 45 minutes and at most about \$8. Size: target ≤800 changed lines, hard cap 1000 — the merge lane holds anything bigger, and this lane stops an oversize branch before the push. Measure yours with \`bash rsi/runtime/diff-size.sh .\` (same count the merge lane uses: excludes web/dist/index.html and lockfiles). If the slice is bigger than that, deliver the smallest green first slice, commit it, and list what remains in \`$STATE/followups.md\` (append).
+- Budget: finish in about 45 minutes and at most about \$8. Size: target ≤$RSI_SIZE_TARGET changed lines, hard cap $RSI_SIZE_CAP — the merge lane holds anything bigger, and this lane stops an oversize branch before the push. Measure yours with \`bash rsi/runtime/diff-size.sh .\` (same count the merge lane uses: excludes web/dist/index.html and lockfiles). Within the cap, deliver one coherent capability PR: implementation, tests, evidence and generated docs travel together; do not split merely to make the diff small. If the slice is over the hard cap, deliver the smallest green first slice, commit it, and list what remains in \`$STATE/followups.md\` (append).
 - Stay inside your declared paths; do not touch files other lanes may be editing. Declared paths: $paths
 - Test first. Run FOCUSED checks only (typecheck, lint on changed files, the tests you wrote/touched, \`go test\` for touched packages). The merge lane runs the full gate (\`gate.sh\`) and an independent review afterwards. Use \`VITEST_MAX_WORKERS=2\` for vitest; other lanes are running on the same machine.
 - Concurrency test ordering: set the shared state (the flag, channel or map the goroutine reads) before you start the goroutine. Never start the goroutine and then write the flag it reads — that order is the race the gate and the reviewer are looking for.
@@ -98,6 +98,7 @@ You are the WORKER for RSI item $item in worktree \`$wt\` on branch \`$br\`. Mod
 - If \`ui/\` changed and you added or changed any user-visible string: put it in **both** \`ui/src/i18n/locales/en.ts\` and \`ui/src/i18n/locales/zh.ts\` in the same commit, and run \`cd ui && npx vitest run src/i18n/locales.test.ts\` (same keys, no blank values, same placeholders). When you replace existing copy, \`grep -rn\` the old sentence in \`ui/src/\` including \`*.test.*\`: an assertion on the old English is red CI that the gate charges to this PR.
 - Run \`bash rsi/runtime/lane.sh --renamed-copy-check "\$PWD"\` before you finish: only \`RENAME_COPY_OK\` or \`RENAME_COPY_NA\` proves the hand-off. \`RENAME_COPY_RED\` names the removed value, the untouched test still quoting it and the failing test line; the lane runs the same seam before pushing and a RED stops the push.
 - Loop code (\`rsi/runtime/**\` or \`scripts/**\` ending \`.sh\`, \`.bash\`, \`.py\`, \`.mjs\`, \`.js\` or \`.ts\`; not \`rsi/runtime/{tests,runs,prompts}/**\`, \`rsi/runtime/ux/journeys/**\`, \`rsi/state/**\` or a deleted file): add or update an entry in a \`*.mutants.json\` manifest this branch adds or modifies for every changed file, with \`file\` set to that path, and that entry's test must fail while its mutant is applied. A manifest already on main does not cover your edit, so an already-covered file still needs a new entry. Make the mutant break the behaviour you changed, not an unrelated line. Run \`bash rsi/runtime/lane.sh --mutant-evidence-check "\$PWD"\` from your worktree before you finish: only \`MUTANT_EVIDENCE_OK\` (or \`MUTANT_EVIDENCE_SKIP\` when no loop code changed) proves the hand-off; a missing entry prints \`MUTANT_EVIDENCE_MISSING\` and a surviving mutant prints \`MUTANT_EVIDENCE_RED\`. The lane runs the same seam before pushing, and either verdict there fails the lane.
+- An assertion on a production file's text (grep/cat over rsi/runtime/*.sh, a .py or a scripts/*.sh) is not behaviour evidence: the named test must execute the production path (bash, source, python3, the real function), or a mutant must turn the behaviour into a no-op and redden it. A test that stays green when the code becomes a no-op is a rework round, not a claim.
 - If you remove a quoted value, backticked span, \`--flag\` or UPPER_SNAKE constant of 8+ characters from loop code, untouched tests and \`*.mutants.json\` anchors that still assert it are stale. Run \`bash rsi/runtime/lane.sh --removed-literal-check "\$PWD"\` before you finish: only \`REMOVED_LITERAL_OK\` (or \`REMOVED_LITERAL_NA\` with a reason) proves the hand-off; a \`REMOVED_LITERAL_RED\` names the literal, the file it left and the \`path:line\` that still asserts it. The lane runs the same seam before pushing, and a RED there fails the lane.
 - UI ratchet: \`python3 scripts/check-ui-inventory.py\` must not grow. If your change IS the sanctioned primitive/facade (its own raw \`<button>\`, \`createPortal\`, \`role="dialog"\`, \`useAnchoredPanel\` use is the point), run \`python3 scripts/check-ui-inventory.py --update\`, commit the baseline, and say so in the PR body (Risk section). Also run the focused UI suites your change touches plus the design-token test: \`cd ui && npx vitest run <the suites you touched> src/design/tokens.test.ts\` (e.g. focus ring must use \`outline-kin-focus-ring\`). The merge gate owns the full suite; a worker does not run it.
 - Commit everything with Conventional Commits and explicit paths. Do NOT push, do NOT open the PR, do NOT touch other worktrees.
@@ -670,14 +671,14 @@ PY
   return 1
 }
 
-# The merge lane's 1000-line cap, applied before the push: merge.sh sends an oversize PR back as
+# The merge lane's 1800-line cap, applied before the push: merge.sh sends an oversize PR back as
 # hold-size anyway, so stopping the lane here saves a gate slot and a rework round. The waiver is
 # the same file merge.sh honours, so a CEO-waived slice is never stopped twice.
 oversize_verdict() { # <worktree> <waiver-file> -> prints "OK <n>" | "OVERSIZE <n>" (rc 1)
   local n
   n="$(GIT="$GIT" bash "$RSI_DIR/runtime/diff-size.sh" "$1" 2>/dev/null || echo 0)"
   case "$n" in ''|*[!0-9]*) n=0 ;; esac
-  if [ "$n" -gt 1000 ] && [ ! -f "$2" ]; then echo "OVERSIZE $n"; return 1; fi
+  if [ "$n" -gt "$RSI_SIZE_CAP" ] && [ ! -f "$2" ]; then echo "OVERSIZE $n"; return 1; fi
   echo "OK $n"
 }
 
@@ -719,6 +720,10 @@ if [ "$CMD" = --worker-contract-check ]; then
   [ "$#" -eq 5 ] || { echo "usage: lane.sh --worker-contract-check <item> <mode> <worktree> <branch>" >&2; exit 2; }
   worker_contract "$2" "$3" "$4" "$5"
   exit 0
+fi
+if [ "$CMD" = --pr-title ]; then
+  [ "$#" -eq 6 ] || { echo "usage: lane.sh --pr-title <item> <slug> <body-file> <brief-file> <fallback-subject>" >&2; exit 2; }
+  derive_pr_title "$2" "$3" "$4" "$5" "$6"; exit 0
 fi
 if [ "$CMD" = _worker-brief ]; then
   [ -n "$N" ] || { echo "usage: lane.sh _worker-brief <n>" >&2; exit 2; }
@@ -765,6 +770,17 @@ if [ "$CMD" = autofill ]; then
     [ "$SCOPE" = rest ] && [ "$is_astryx" = 1 ] && continue
     # skip if some lane already works on it
     python3 "$LANES_PY" slugs | grep -qx "$slug" && continue
+    # An owner-held sendback belongs to the CEO, not the queue: `lanes.py finish --status
+    # cancelled --hold-sendback "<reason>"` wrote sendback/<slug>.held so the next fill would not
+    # re-claim the item and commit a working-tree fix that is already there (2026-11-28 19:46,
+    # release-visible). Skip it like the size waiver — continue, never break, so the pass still
+    # reaches the next sendback — and name the reason. The sendback file stays in place; the hold
+    # is released with `lanes.py release-sendback <slug>`.
+    if [ -f "$STATE/sendback/$slug.held" ]; then
+      held_reason="$(sed -n 's/^held: *//p' "$STATE/sendback/$slug.held" | head -1)"
+      echo "autofill: $slug: owner-held (${held_reason:-unreadable marker}), not opening a rework lane"
+      continue
+    fi
     # Terminal PR, no rework: after a squash merge the branch commits stay out of main, so the
     # fetch/diff below still finds a diff and would claim a lane for a PR that is already done
     # (2026-11-19, lane 3: "cancelled: stale sendback"). MERGED/CLOSED archive the file; OPEN
@@ -861,6 +877,8 @@ lane_release_host() {
   # trap is armed, so guard for the early-exit path. Failures print "no verdict"
   # inside rsi_reap_cwd and never turn the lane red.
   if [ -n "${WT:-}" ]; then rsi_reap_cwd "$WT" || true; fi
+  # A bounded host sweep with no verdict must not fail an otherwise finished lane.
+  bash "${RSI_REAP_ORPHANS:-$RSI_DIR/runtime/reap-orphans.sh}" --apply >>"$STATE/reap-orphans.log" 2>&1 || true
   # Simulators a worker booted are launchd-owned, never our children either.
   # Shut down only the ones that were not booted when this lane launched — and
   # only when no other live lane could still be using them.
@@ -984,6 +1002,18 @@ if [ -n "$SWEPT" ]; then
 fi
 AHEAD="$($GIT -C "$WT" rev-list --count origin/main..HEAD 2>/dev/null || echo 0)"
 if [ "$MODE" != rework ] && [ "$AHEAD" -eq 0 ]; then
+  if [[ "$ITEM" == R-dogfood-* ]] && [ -d "$STATE/dogfood" ]; then
+    # BSD find cannot parse @epoch; UTC calendar time preserves the worker-start boundary.
+    if DOGFOOD_SINCE="$(python3 -c 'import sys,time; print(time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(int(sys.argv[1]))))' "$W_START")" \
+      && DOGFOOD_REPORT="$(find "$STATE/dogfood" -maxdepth 1 -type f -name '*.md' -newermt "$DOGFOOD_SINCE" -size +199c -print -quit)" \
+      && [ -n "$DOGFOOD_REPORT" ]; then
+      DOGFOOD_NAME="${DOGFOOD_REPORT##*/}"
+      count_ok
+      scorecard_row "$ITEM $SLUG (lane $N)" "$M_WORKER" "-" "done" "-" "-" "dogfood report $DOGFOOD_NAME"
+      finish done "" "dogfood report $DOGFOOD_NAME; no product change"
+      exit 0
+    fi
+  fi
   [ $TIMEDOUT -eq 1 ] && count_timeout "lane $N ($SLUG)" "no commits; log ${LASTLOG##*/}" || count_fail "lane $N ($SLUG)" "no commits; ${LASTLOG##*/}"
   scorecard_row "$ITEM $SLUG (lane $N)" "$M_WORKER" "-" "no commits (rc=$WRC, ${W_MIN}m)" "-" "failed" "slice smaller"
   finish failed "" "worker produced no commits rc=$WRC after ${W_MIN}m"; exit 1
@@ -1148,14 +1178,14 @@ if ! RENAME_EV="$(bash "$SELF" --renamed-copy-check "$WT" 2>&1)"; then
 fi
 [ -n "$RENAME_EV" ] && printf '%s\n' "$RENAME_EV"
 
-# The merge lane's 1000-line cap at the producer: an oversize PR is sent back as hold-size anyway
+# The merge lane's 1800-line cap at the producer: an oversize PR is sent back as hold-size anyway
 # (44 done sendbacks say "split it"), so failing the lane here saves a gate slot and a rework
 # round. The branch stays committed and unpushed; the followups line is the next slice's brief.
 SIZE_EV="$(bash "$SELF" --diff-size-check "$WT" "$STATE/merge/$SLUG.size-ok" 2>&1)" || {
   printf '%s\n' "$SIZE_EV"
-  printf -- '- %s %s rsi/%s: oversize (%s changed lines >1000). Split it: deliver the smallest green first slice, then re-queue the rest. CEO waiver: touch %s.\n' \
-    "$(date '+%F %H:%M')" "$ITEM" "$SLUG" "$(printf '%s' "$SIZE_EV" | awk '{print $2}')" "$STATE/merge/$SLUG.size-ok" >> "$STATE/followups.md"
-  finish failed "" "oversize $(printf '%s' "$SIZE_EV" | awk '{print $2}')>1000: split"
+  printf -- '- %s %s rsi/%s: oversize (%s changed lines, cap %s). Split it: deliver the smallest green first slice, then re-queue the rest. CEO waiver: touch %s.\n' \
+    "$(date '+%F %H:%M')" "$ITEM" "$SLUG" "$(printf '%s' "$SIZE_EV" | awk '{print $2}')" "$RSI_SIZE_CAP" "$STATE/merge/$SLUG.size-ok" >> "$STATE/followups.md"
+  finish failed "" "oversize $(printf '%s' "$SIZE_EV" | awk '{print $2}')>${RSI_SIZE_CAP}: split"
   exit 1
 }
 [ -n "$SIZE_EV" ] && printf '%s\n' "$SIZE_EV"
@@ -1187,8 +1217,12 @@ if ! git_push_retry "$GIT" "$WT" "$BR" "$STATE/lanes/$N.push.err"; then
 fi
 PRN="$($GH pr list --repo "$GH_REPO" --head "$BR" --state open --json number --jq '.[0].number' 2>/dev/null)"
 if [ -z "$PRN" ]; then
-  TITLE="$WORKER_TITLE"; [ -n "$TITLE" ] || TITLE="$($GIT -C "$WT" log -1 --format=%s origin/main..HEAD 2>/dev/null | head -1)"; TITLE="${TITLE:-chore(rsi): $ITEM $SLUG}"
   BODY="$STATUS_NOTE_FILE"; [ -s "$BODY" ] || { BODY="$STATE/lanes/$N.pr-body.fallback.md"; printf 'RSI lane %s, item %s.\n\nWorker summary:\n\n%s\n\nRSI item: %s\n' "$N" "$ITEM" "$(tail -c 3000 "$STATE/lanes/$N.worker.txt")" "$ITEM" > "$BODY"; }
+  # Title from the round's own sentence (body H1 → brief H1 → worker subject), never the first
+  # incidental commit; derive_pr_title keeps the item/slug in the title. BODY must be assigned
+  # first: this runs under `set -u` and TITLE reads it.
+  TITLE="$(bash "$SELF" --pr-title "$ITEM" "$SLUG" "$BODY" "${BRIEF:-}" "$WORKER_TITLE")"
+  [ -n "$TITLE" ] || TITLE="chore(rsi): $ITEM $SLUG"
   # The PR body must be the bytes the claim seam hashed. The generated fallback is only legitimate
   # when the seam had no body to read (a code-only PR whose worker died before writing one); a
   # switched path or a snapshot changed since the seam is the body-it-uploads gap and must not

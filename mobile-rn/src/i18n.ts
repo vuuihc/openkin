@@ -2,23 +2,68 @@
  * KIN-MOBILE-001 R2b — the RN i18n adapter from ADR 0036 §2.
  *
  * Same signatures as `ui/src/i18n/index.ts` (`t`, `getLocale`, `setLocale`,
- * `subscribeLocale`) over the same signed catalogs. It adds no strings and
- * touches no browser global: the web module persists the locale in
+ * `subscribeLocale`) over shared catalogs plus phone-only labels. It touches
+ * no browser global: the web module persists the locale in
  * `localStorage` and syncs tabs through `window`, which the RN bundle may not
  * reference. The catalogs are imported in place; the default locale is `zh`,
  * exactly as on the web.
  *
  * The catalogs are reached by relative path rather than the `@ui/*` alias so
  * the same module resolves under tsconfig, Metro and the jest-expo preset
- * (which does not read tsconfig `paths`).
+ * (which does not read tsconfig `paths`). Phone-only disclosure labels extend
+ * both catalogs here, without changing the shared console catalogue.
  */
 
-import en from "../../ui/src/i18n/locales/en";
-import zh, { type MessageTree } from "../../ui/src/i18n/locales/zh";
+import sharedEn from "../../ui/src/i18n/locales/en";
+import sharedZh from "../../ui/src/i18n/locales/zh";
 
 export type Locale = "zh" | "en";
 
-const catalogs: Record<Locale, MessageTree> = { zh, en };
+const zh = {
+  ...sharedZh,
+  time: {
+    justNow: "刚刚",
+    minuteAgo: "{count} 分钟前",
+    minutesAgo: "{count} 分钟前",
+    hourAgo: "{count} 小时前",
+    hoursAgo: "{count} 小时前",
+    dayAgo: "{count} 天前",
+    daysAgo: "{count} 天前",
+  },
+  chat: {
+    ...sharedZh.chat,
+    progress: {
+      ...sharedZh.chat.progress,
+      toolCalls: "{count} 个工具调用",
+      allCompleted: "全部完成",
+      runningCalls: "{count} 个运行中",
+      failedCalls: "{count} 个失败",
+    },
+  },
+};
+const en: typeof zh = {
+  ...sharedEn,
+  time: {
+    justNow: "just now",
+    minuteAgo: "{count} minute ago",
+    minutesAgo: "{count} minutes ago",
+    hourAgo: "{count} hour ago",
+    hoursAgo: "{count} hours ago",
+    dayAgo: "{count} day ago",
+    daysAgo: "{count} days ago",
+  },
+  chat: {
+    ...sharedEn.chat,
+    progress: {
+      ...sharedEn.chat.progress,
+      toolCalls: "{count} tool calls",
+      allCompleted: "All completed",
+      runningCalls: "{count} running",
+      failedCalls: "{count} failed",
+    },
+  },
+};
+const catalogs: Record<Locale, typeof zh> = { zh, en };
 
 export const DEFAULT_LOCALE: Locale = "zh";
 
@@ -55,7 +100,7 @@ export function t(path: string, params?: Params): string {
   });
 }
 
-function lookup(tree: MessageTree, path: string): string | undefined {
+function lookup(tree: typeof zh, path: string): string | undefined {
   const parts = path.split(".");
   let current: unknown = tree;
   for (const part of parts) {

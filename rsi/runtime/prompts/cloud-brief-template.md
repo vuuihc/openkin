@@ -26,11 +26,12 @@ AGENTS.md, docs/product/TASTE.md, docs/product/IA.md, docs/plans/2026-11-14-ux-u
 <test names / behaviours>
 
 ## Constraints
-- Target ≤800 changed lines, hard cap 1000 — measure with `bash rsi/runtime/diff-size.sh .` (the same count the merge lane enforces: excludes lockfiles and web/dist/index.html). Split rather than exceed; say what remains in the PR body.
+- Target ≤1200 changed lines, hard cap 1800 — measure with `bash rsi/runtime/diff-size.sh .` (the same count the merge lane enforces: excludes lockfiles and web/dist/index.html). Within the cap, keep implementation, tests, evidence and generated docs in one capability PR; split only over the hard cap or at a real technical dependency, and say what remains in the PR body.
 - **Format only the files you changed**: `./rsi/runtime/format-changed.sh --write` (then `--check`). That script exists on `main`; there is no `scripts/format-changed.sh`. Never run a repo-wide `prettier --write .` or `gofmt -w ./...`: it turns a 600-line slice into a 1,500-line diff and the PR is sent back for churn, not for scope. Check `git diff --numstat origin/main | awk '$1+$2>0'` before pushing — the file count should match the slice's footprint.
 - No new dependencies, no ui/package.json / go.mod / migrations / auth changes (unless the item id is F1-F3). No secrets, no personal paths/emails in code, tests, docs or the PR (public repo).
 - UI inventory ratchet: `python3 scripts/check-ui-inventory.py` must not grow; a facade/primitive slice that must add its own raw `<button>`/portal/dialog runs `--update` and says so in the PR body. Migration slices should lower the baseline in the same PR.
 - Run before pushing: the focused suites that exist on the machine you are on — `cd ui && npx vitest run <your tests> src/design/tokens.test.ts`, plus `cd ui && npm run build` (commit the regenerated web/dist/index.html only) when `ui/` changed; add `go test` for the packages you touched only where a Go toolchain exists. The Mac merge gate runs the full `check.sh` and an independent review after you push; the NAS worker container has no Go toolchain, so `go test` and `check.sh` are not expected there. Say in the PR body which commands you ran.
+- An assertion that only reads a production file's text (grep/cat on a script or module) is not behaviour evidence. The test you name must execute the production path, or a mutant must make the behaviour a no-op and redden it; a test that stays green when the code does nothing is a rework round.
 - Conventional Commits. Match existing style; follow TASTE rules (one-line list rows, no cards-in-cards, focus ring via the design token).
 
 ## Done means

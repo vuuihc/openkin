@@ -57,6 +57,7 @@ import {
   type ReanchoredComment,
 } from "./diffCommentAnchor";
 import FileTree from "./FileTree";
+import MediaPreview from "./MediaPreview";
 
 import {
   effectiveCurrentWorkspaceID,
@@ -92,6 +93,16 @@ const CodeViewer = lazy(() => import("./CodeViewer"));
 type Props = {
   taskId: string;
   cwd: string;
+  /**
+   * Whether this panel's conversation is the one on screen.
+   *
+   * The host keeps recently visited conversations mounted and hides the rest,
+   * so a player left mounted in a background conversation would keep playing
+   * its audio with nothing on screen to pause it. Everything else in the panel
+   * is inert while hidden; media is the one thing that keeps running, so only
+   * media is unmounted.
+   */
+  active?: boolean;
   openPath?: string | null;
   /** Bumps each time the user re-opens a path (even the same one). */
   openNonce?: number;
@@ -250,6 +261,7 @@ function clampSidebarWidth(value: number, containerWidth?: number): number {
 export default function WorkspacePanel({
   taskId,
   cwd,
+  active = true,
   openPath,
   openNonce,
   onSelectPath,
@@ -663,11 +675,12 @@ export default function WorkspacePanel({
       setLoading(true);
       setError(null);
       const kind = previewKind(readPath);
-      if (kind === "image" || kind === "binary") {
+      if (kind === "image" || kind === "binary" || kind === "media") {
         // These are not read as text: an image is not UTF-8 and the daemon
-        // refuses it, and a binary has nothing to show in an editor. Their
-        // bytes are fetched by the viewer itself, which is also what keeps a
-        // large file out of memory until it is drawn — or saved.
+        // refuses it, a binary has nothing to show in an editor, and a
+        // recording is played from its bytes. The viewer fetches them itself,
+        // which is also what keeps a large file out of memory until it is
+        // drawn — or saved.
         setFile(null);
         setLoading(false);
         setPreviewNonce((nonce) => nonce + 1);
@@ -859,7 +872,11 @@ export default function WorkspacePanel({
     if (!onSendFollowUp) throw new Error("follow-up send is not wired");
     // One ordinary message: the page's own follow-up path builds the pending
     // bubble, applies queue-vs-interrupt, and reports a failure.
-    const message = formatDiffCommentsMessage(diffComments, t("workspace.comments.messageIntro"));
+    const message = formatDiffCommentsMessage(
+      diffComments,
+      t("workspace.comments.messageIntro"),
+      t("workspace.comments.blankLine"),
+    );
     await onSendFollowUp(message);
     // Only after the send resolved: a rejection leaves every comment in place.
     setDiffComments([]);
@@ -929,7 +946,8 @@ export default function WorkspacePanel({
   // The path is workspace-relative, the same form `loadFile` reads with.
   const preview = selectedPath ? previewKind(selectedPath) : "text";
   const fileBytes = useMemo(() => {
-    if (!selectedPath || (preview !== "image" && preview !== "binary")) return null;
+    if (!selectedPath || (preview !== "image" && preview !== "binary" && preview !== "media"))
+      return null;
     const rel = toWorkspaceRelativePath(cwd, selectedPath);
     if (!rel) return null;
     return {
@@ -991,11 +1009,12 @@ export default function WorkspacePanel({
   // Focus after the file pane yields to the list: the row that opened the file
   // when the list still knows it, otherwise the lens tab, so focus lands inside
   // the list rather than on <body>.
-  const focusFileList = useCallback(() => {
+  const focusFileList = useCallback((preferredRow?: HTMLElement | null) => {
     requestAnimationFrame(() => {
       const aside = asideRef.current;
       if (!aside) return;
       const target =
+        (preferredRow?.isConnected && aside.contains(preferredRow) ? preferredRow : null) ??
         aside.querySelector<HTMLElement>('[data-selected="true"]') ??
         aside.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
       target?.focus();
@@ -1015,8 +1034,10 @@ export default function WorkspacePanel({
   // `selectFile` is deliberately not used: the reader is not picking the root.
   const goBackToFiles = () => {
     setPhoneView("list");
+    // The page's list-address arrival clears selection before the next frame.
+    const preferredRow = asideRef.current?.querySelector<HTMLElement>('[data-selected="true"]');
     onSelectPath?.(cwd);
-    focusFileList();
+    focusFileList(preferredRow);
   };
 
   // Close means close and hand the keyboard back. The header's close button
@@ -1482,6 +1503,24 @@ export default function WorkspacePanel({
                 previewURL={fileBytes.preview}
                 downloadURL={fileBytes.download}
               />
+            ) : selectedPath && preview === "media" && fileBytes ? (
+              // A player is the one thing in this panel that keeps running
+              // while its conversation is off screen: the host hides a visited
+              // conversation rather than unmounting it, so the panel stops the
+              // playback here. Coming back mounts a fresh player, paused at
+              // zero on the same bytes.
+              active ? (
+                <MediaPreview
+                  key={`${selectedPath}:${previewNonce}`}
+                  name={selectedPath}
+                  previewURL={fileBytes.preview}
+                  downloadURL={fileBytes.download}
+                  openIn={binaryOpenIn ?? undefined}
+                  // A path this panel cannot ask for has no honest retry; the
+                  // refusal happened before any request.
+                  canRetry={Boolean(toWorkspaceRelativePath(cwd, selectedPath))}
+                />
+              ) : null
             ) : selectedPath && preview === "binary" && fileBytes ? (
               <DownloadPreview
                 key={`${selectedPath}:${previewNonce}`}

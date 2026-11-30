@@ -102,6 +102,12 @@ export type MenuProps = {
    * not filter, so it cannot write this copy itself.
    */
   emptyLabel?: string;
+  /**
+   * Mark the menu's panel as the layer over an open phone sheet. The sheet
+   * reads the marker to keep Tab inside the modal and to leave the layer's
+   * Escape alone; the marker belongs on the panel that holds the rows.
+   */
+  sheetLayer?: boolean;
 };
 
 /** How long a typeahead buffer survives between keystrokes. */
@@ -145,6 +151,7 @@ export default function Menu({
   search,
   footer,
   emptyLabel,
+  sheetLayer,
 }: MenuProps) {
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
   // The floor follows the pointer, not the viewport: an iPad in portrait is
@@ -344,6 +351,7 @@ export default function Menu({
       // truncate every row, and wider than this overhangs the page edge.
       width={width}
       maxHeight={360}
+      sheetLayer={sheetLayer}
     >
       {search ? (
         // Above the rows and outside the menu role: a text field is not a

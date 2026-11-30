@@ -221,6 +221,8 @@ case_wired() {
     || fail "wired: fill.md has no rule tying a mechanism row to the ledger"
   grep -q 'Mechanism work has its own budget' "$RSI/runtime/prompts/fill.md" \
     || fail "wired: fill.md has no budget rule for a guardrail row"
+  grep -q 'mechanism work never displaces a dispatchable product row' "$RSI/runtime/prompts/fill.md" \
+    || fail "wired: fill.md lets mechanism work displace a product row"
   grep -q 'test-rework-attrib.sh' "$RSI/../scripts/check.sh" || fail "wired: scripts/check.sh does not run this suite"
   # And it actually renders: a throwaway control tree (its own runtime copy + state) prints the line.
   local ctrl="$T/ctrl"

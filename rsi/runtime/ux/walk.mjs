@@ -8,6 +8,7 @@
 //   node walk.mjs --resolve-j15 DIR/seed.log [--spec path/to/journeys.json]  (print the J15 URL or skip; no browser)
 //   node walk.mjs --resolve-j15-plan DIR/seed.log [--spec path/to/journeys.json] (print the resolved J15 steps as JSON; no browser)
 //   node walk.mjs --check-spec [--seed DIR/seed.log] [--spec path/to/journeys.json] (J1's phone search/approve/deny leg, J2/J8's review loop, J3's send + mid-run follow-up, J5's row menu, J6's default-agent change/reload/restore, J7's landing contract, J9's Mac switch, J11's phone switch, J12's thumb gestures and J15's question card; no browser)
+//   node walk.mjs --seed-verdict --out DIR [--journeys J1,J15] [--files changed.txt] [--spec path/to/journeys.json] (refuse a selected journey the seed did not target: writes DIR/UNAVAILABLE, exit 2; no browser, no daemon)
 // Needs playwright-core (PW_CORE or ~/.kin/ux-proto-tools) and Google Chrome. Writes DIR/<journey>-<vp>-<step>.png (+ .aria.txt), DIR/walk.json, and DIR/walk.steps.log — the step log is appended as each step begins, so a walk killed mid-step still names the step it died on (walk.json itself is only written after browser.close()).
 // Ops are documented in journeys.json `_doc`. One op is not listed there
 // because it belongs to one story: `history-back` is the browser's own Back
@@ -21,6 +22,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { awaitOptionalVisible, pressLeftControl } from './optional-grace.mjs';
 import { createStepLog } from './walk-log.mjs';
+import { receivesPointer, stepLocator } from './step-locator.mjs';
+import { waitForTaskRoute } from './spa-nav.mjs';
 const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
@@ -436,9 +439,57 @@ function checkJ3Contract(spec) {
   if (stopClickAt >= 0 && afterStop(([op, needle]) => op === 'wait' && /^css=/.test(String(needle)) && /role=status/.test(String(needle)) && /已停止当前轮次|Stopped current round/.test(String(needle))) < 0) {
     errs.push('J3 never waits for the stopped toast (task.stopped)');
   }
-  const discardAt = afterStop(([op, needle]) => op === 'wait' && String(needle).includes('queued prompt(s) discarded with the canceled task'));
+  // The discard report is the transcript's own note (chat.discardedPrompt), not
+  // the daemon event's retired English sentence: a wait for that sentence can
+  // never match, and every walk that reached Stop hard-failed on it. A bare
+  // fragment ("已丢弃") or an alternative scoped only to [role=region] would
+  // accept unrelated copy in any region, and one language's selector would
+  // leave the other locale unwalked. Both complete shipped sentences are
+  // required (ui/src/i18n/locales/{zh,en}.ts chat.discardedPrompt), each in
+  // its own paragraph inside the transcript scroller.
+  const DISCARD_COPY = [
+    '已丢弃 1 条排队消息',
+    '1 queued message discarded with the stopped conversation',
+  ];
+  const cssAlternatives = (text) => {
+    const body = String(text).slice('css='.length);
+    const parts = [];
+    let depth = 0;
+    let quote = '';
+    let start = 0;
+    for (let i = 0; i < body.length; i++) {
+      const ch = body[i];
+      if (quote) { if (ch === quote && body[i - 1] !== '\\') quote = ''; }
+      else if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === '(' || ch === '[') depth++;
+      else if (ch === ')' || ch === ']') depth--;
+      else if (ch === ',' && depth === 0) { parts.push(body.slice(start, i)); start = i + 1; }
+    }
+    parts.push(body.slice(start));
+    return parts.map((part) => part.trim()).filter(Boolean);
+  };
+  // The paragraph must be that scroller's *descendant*, and the complete
+  // sentence must sit inside its own :has-text(...). Checking the tokens
+  // independently accepts `[role=region][tabindex="-1"] + p:has-text(...)`:
+  // a sibling paragraph outside the transcript, which waitVisible would hand
+  // to Playwright and any unrelated copy could satisfy.
+  const transcriptParagraph = (alt) => {
+    const body = String(alt).trim();
+    const head = /^\[role=region\]\[tabindex=(?:"-1"|'-1'|-1)\](?:\s*>\s*|\s+)/.exec(body);
+    if (!head) return false;
+    const para = /^p:has-text\(\s*(["'])(.*?)\1\s*\)$/s.exec(body.slice(head[0].length));
+    return Boolean(para) && DISCARD_COPY.includes(para[2]);
+  };
+  const discardWait = ([op, needle]) => {
+    if (op !== 'wait' || !/^css=/.test(String(needle))) return false;
+    const alternatives = cssAlternatives(String(needle));
+    return alternatives.every((alt) => transcriptParagraph(alt)
+        && DISCARD_COPY.some((copy) => alt.includes(copy)))
+      && DISCARD_COPY.every((copy) => alternatives.some((alt) => alt.includes(copy)));
+  };
+  const discardAt = afterStop(discardWait);
   if (stopClickAt >= 0 && discardAt < 0) {
-    errs.push("J3 never waits for the daemon's discard report (queued prompt(s) discarded with the canceled task)");
+    errs.push('J3 never waits for the discard report as a transcript paragraph in both languages (已丢弃 1 条排队消息 / 1 queued message discarded with the stopped conversation)');
   }
   const stoppedAt = shotAt('stopped');
   if (stopClickAt >= 0 && stoppedAt < 0) errs.push('J3 takes no `stopped` shot after Stop');
@@ -784,32 +835,34 @@ function checkJ8Contract(spec) {
   // glyphs lazily per rendered line, so a slow walk has only line 1's glyph and
   // the `nth=` tap hard-fails while a lucky walk on the same tree passes
   // (#389's first walk lost 11 J8 steps this way, its confirm walk none). The
-  // diff is scrolled, the last glyph is waited for, and all six are counted
+  // diff is scrolled, the last glyph is waited for, and all five are counted
   // before the tap, so the tap cannot race the painter. The count is instant,
-  // so it must follow the wait rather than stand alone.
+  // so it must follow the wait rather than stand alone. Five, not six: the
+  // empty model line after the file's final newline is not a place in the
+  // file, so the viewer draws no glyph there (KIN-RESULT-003).
   if (glyphAt >= 0) {
     const scrollAt = idx((st) => st[0] === 'scroll' && /^css=/.test(sel(st, 1)) && /monaco-diff-editor/.test(sel(st, 1)));
     const paintAt = idx((st) => st[0] === 'wait' && /^css=/.test(sel(st, 1))
-      && /kin-diff-comment-glyph/.test(sel(st, 1)) && />>\s*nth=5\b/.test(sel(st, 1)));
-    const sixAt = idx((st) => st[0] === 'count' && /^css=/.test(sel(st, 1))
-      && /kin-diff-comment-glyph/.test(sel(st, 1)) && String(st[2]) === '6');
+      && /kin-diff-comment-glyph/.test(sel(st, 1)) && />>\s*nth=4\b/.test(sel(st, 1)));
+    const fiveAt = idx((st) => st[0] === 'count' && /^css=/.test(sel(st, 1))
+      && /kin-diff-comment-glyph/.test(sel(st, 1)) && String(st[2]) === '5');
     if (scrollAt < 0) {
       errs.push('J8 never scrolls the diff before the glyph tap (scroll css=.monaco-diff-editor …); Monaco paints glyphs per rendered line, so the nth= tap can find only line 1 painted');
     } else if (scrollAt > glyphAt) {
       errs.push('J8 scrolls the diff after the glyph tap; the paint proof must come before the tap');
     }
     if (paintAt < 0) {
-      errs.push('J8 taps the glyph with no paint proof (wait css=.kin-diff-comment-glyph >> nth=5 before the tap); the tap otherwise races Monaco\'s per-line glyph paint');
+      errs.push('J8 taps the glyph with no paint proof (wait css=.kin-diff-comment-glyph >> nth=4 before the tap); the tap otherwise races Monaco\'s per-line glyph paint');
     } else if (paintAt > glyphAt) {
       errs.push('J8 waits for the painted glyphs after the tap; the paint proof must come before the tap');
     } else if (scrollAt >= 0 && paintAt < scrollAt) {
       errs.push('J8 waits for painted glyphs before it scrolls the diff; the scroll is what paints them');
     }
-    if (sixAt < 0) {
-      errs.push('J8 never asserts all six glyphs are painted (count css=.kin-diff-comment-glyph 6) before the tap');
-    } else if (sixAt > glyphAt) {
+    if (fiveAt < 0) {
+      errs.push('J8 never asserts all five glyphs are painted (count css=.kin-diff-comment-glyph 5) before the tap');
+    } else if (fiveAt > glyphAt) {
       errs.push('J8 counts the painted glyphs after the tap; the count must prove the whole set first');
-    } else if (paintAt >= 0 && sixAt < paintAt) {
+    } else if (paintAt >= 0 && fiveAt < paintAt) {
       errs.push('J8 counts the glyphs before its paint wait; the count is instant and would race the painter');
     }
   }
@@ -3685,13 +3738,60 @@ function selectJourneys(spec, journeysArg, filesArg) {
   }
   return known; // no selection: every journey, in spec order (unchanged)
 }
+// A selected journey that has no seeded target cannot be walked. The seeded-
+// target branches below used to record a synthetic `viewport: 'n/a'` screen and
+// continue, so walk.json's hardFail stayed empty while the gate read a UX pass
+// whose evidence named journeys nobody walked (2026-11-28). The decision is
+// hoisted here, above the browser: each selected journey goes through the same
+// reader the walk uses, and a missing target refuses the verdict, never skips
+// the leg. J10/J13 answer the same notification card as J7, and J4 needs a
+// target only when its spec carries `{project}` — the same per-journey
+// conditions the walk itself applies.
+function unwalkableJourneys(want, seedPath) {
+  const seed = fs.existsSync(seedPath) ? fs.readFileSync(seedPath, 'utf8') : '';
+  const skips = [];
+  for (const j of [...want]) {
+    let target = null;
+    if (j === 'J1') target = readJ1Target(seed);
+    else if (j === 'J4' && ((spec.journeys.J4 || {}).steps || []).some((st) => Array.isArray(st) && st.some((part) => typeof part === 'string' && part.includes('{project}')))) target = readJ4Target(seed);
+    else if (j === 'J5') target = readJ5Target(seed);
+    else if (j === 'J7' || j === 'J10' || j === 'J13') target = readJ7Target(seed);
+    else if (j === 'J15') target = readJ15Target(seed);
+    if (target && target.skip) skips.push({ journey: j, reason: target.skip });
+  }
+  return skips;
+}
+// One line per unwalked journey, in the order the selection named them. The
+// file is what ux-gate.sh reads: an UNAVAILABLE file turns the walk into "no
+// verdict" (the PR stays verified and is not merged, and a needs-ceo note names
+// the reason). The same lines go to stdout for the local reader.
+function refuseUnwalkedJourneys(skips) {
+  if (skips.length) {
+    const lines = skips.map((s) => `selected journey ${s.journey} was never walked: ${s.reason}`);
+    fs.mkdirSync(out, { recursive: true });
+    fs.writeFileSync(path.join(out, 'UNAVAILABLE'), lines.join('\n') + '\n');
+    lines.forEach((line) => console.log(line));
+    process.exit(2);
+  }
+}
 let want;
 try { want = selectJourneys(spec, arg('journeys', ''), arg('files')); }
 catch (e) { console.error(e.message); process.exit(2); }
 // `--select` prints the resolved ids and exits before --base, playwright and
 // Chrome (the build-free seam the walker suite proves the refusal through).
 if (process.argv.includes('--select')) { want.forEach((id) => console.log(id)); process.exit(0); }
+// `--seed-verdict` runs the same refusal with no token, no base URL, no daemon
+// and no playwright, so the suite proves the verdict through the real function
+// the walk uses. `--out` holds the `seed.log` ux-walk.sh wrote before the walk.
+if (process.argv.includes('--seed-verdict')) {
+  const skips = unwalkableJourneys(want, path.join(out, 'seed.log'));
+  if (skips.length) refuseUnwalkedJourneys(skips);
+  console.log('seed-verdict: every selected journey target is present');
+  process.exit(0);
+}
 if (!base) { console.error('--base required'); process.exit(2); }
+const seedSkips = unwalkableJourneys(want, path.join(out, 'seed.log'));
+refuseUnwalkedJourneys(seedSkips);
 let chromium; try { ({ chromium } = require(process.env.PW_CORE || path.join(process.env.HOME, '.kin/ux-proto-tools/node_modules/playwright-core'))); } catch (e) { console.error('playwright-core missing: ' + e.message); process.exit(2); }
 fs.mkdirSync(out, { recursive: true });
 let browser; try { browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-gpu'] }); } catch (e) { console.error('chrome launch failed: ' + e.message); process.exit(2); }
@@ -3776,52 +3876,6 @@ async function choosePlace(page, selector) {
   await search.fill(root);
   await page.waitForTimeout(500);
   if (!(await clickListedPlace(page))) throw new Error('typing ' + root + ' into the picker offered no directory to choose');
-}
-// A text selector names a control by what it says. Resolve it the way a person
-// reads the page: a VISIBLE text match first, then the accessible name (the
-// phone's icon-only back button says 返回 only to a screen reader). A match that
-// is only hidden text is not the control — J7's `/返回|Back/` otherwise resolves
-// to the collapsed usage note "此任务未返回缓存用量" and every optional step
-// would wait out a click timeout on it.
-// Whether a finger (or a mouse) would actually land on this element.
-//
-// Playwright's `isVisible` only asks for a box: the files panel draws over the
-// page's own header at 390, so the covered header Back is "visible" and a
-// click on it waits out its timeout on an intercepting element. The document
-// is the honest reader of "can this be pressed" — ask what is at the point.
-async function receivesPointer(loc) {
-  return loc.evaluate((el) => {
-    const r = el.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) return false;
-    const x = r.left + r.width / 2;
-    const y = r.top + r.height / 2;
-    if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return false;
-    const hit = document.elementFromPoint(x, y);
-    return !!hit && (hit === el || el.contains(hit));
-  }).catch(() => false);
-}
-async function stepLocator(page, sel, opts = {}) {
-  const usable = async (loc) => (await loc.isVisible().catch(() => false))
-    && (!opts.reachable || await receivesPointer(loc));
-  // `text=` is a literal the way `wait text=` is: the seeded title carries
-  // `[seed]`, which as a regex is a character class and matches nothing.
-  if (sel.startsWith('text=')) {
-    const text = page.getByText(sel.slice('text='.length));
-    const count = await text.count();
-    for (let i = 0; i < count; i++) if (await usable(text.nth(i))) return text.nth(i);
-    return text.first();
-  }
-  if (!sel.startsWith('/')) return page.locator(sel).first();
-  const re = new RegExp(sel.slice(1, sel.lastIndexOf('/')), 'i');
-  const text = page.getByText(re);
-  const count = await text.count();
-  for (let i = 0; i < count; i++) if (await usable(text.nth(i))) return text.nth(i);
-  for (const role of ['button', 'link']) {
-    const named = page.getByRole(role, { name: re });
-    const namedCount = await named.count();
-    for (let i = 0; i < namedCount; i++) if (await usable(named.nth(i))) return named.nth(i);
-  }
-  return text.first();
 }
 /**
  * Press the browser's own Back and report whether the stack actually moved.
@@ -4098,11 +4152,6 @@ for (const j of want) {
   // J15's held turn asked a question; the seed names the conversation and the
   // first card only when both pending questions really exist.
   const j15 = j === 'J15' ? readJ15Target(seed) : null;
-  if (j1 && j1.skip) { screens.push({ journey: j, viewport: 'n/a', name: 'J1-skipped-no-approval-target', url: '', lint: {}, notes: ['skipped J1: ' + j1.skip] }); continue; }
-  if (j4 && j4.skip) { screens.push({ journey: j, viewport: 'n/a', name: 'J4-skipped-no-project-target', url: '', lint: {}, notes: ['skipped J4: ' + j4.skip] }); continue; }
-  if (j5 && j5.skip) { screens.push({ journey: j, viewport: 'n/a', name: 'J5-skipped-no-running-conversation', url: '', lint: {}, notes: ['skipped J5: ' + j5.skip] }); continue; }
-  if (j7 && j7.skip) { screens.push({ journey: j, viewport: 'n/a', name: j + '-skipped-no-fixtures', url: '', lint: {}, notes: ['skipped ' + j + ': no seeded notification target'] }); continue; }
-  if (j15 && j15.skip) { screens.push({ journey: j, viewport: 'n/a', name: 'J15-skipped-no-question-target', url: '', lint: {}, notes: ['skipped J15: ' + j15.skip] }); continue; }
   const J = spec.journeys[j];
   for (const vpName of J.viewports) {
     const ctxOptions = viewportContext(spec, vpName);
@@ -4351,7 +4400,9 @@ for (const j of want) {
           const why = await fakeAgentVerdict();
           if (why) throw skipJourney(why, 'skipped-no-fake-agent');
           await loc.click({ timeout: 3000 });
-          await page.waitForURL(/\/tasks\/[^/?#]+/, { timeout: WAIT_MS });
+          // The console reaches the task route with pushState, so wait on the
+          // address it wrote, not on a document load waitForURL never sees.
+          await waitForTaskRoute(page, WAIT_MS);
           log.push('pressed ' + sel + '; the daemon runs the journey fake agent');
         } else if (op === 'wait') {
           const { optional, value: needle } = optionalOf(a);

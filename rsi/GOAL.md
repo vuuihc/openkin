@@ -24,7 +24,9 @@ the five flows below closer to "passes without a human noticing".
 
 ## Rules of the game
 
-- One item per pulse, one reviewable PR (≤ ~800 changed lines), merged only when gates are green (MANDATE).
+- **完成的单位是一块冻结的用户故事/界面**：设计与验收先冻结再落地，同一故事一次做完、一次独立验收；PR 数是辅助指标，不是目标。
+- 技术拆分仍是一 item per pulse、一个可评审 PR（目标 ≲1200、硬上限 1800 changed lines），这是拆分上限而不是「完成」的定义；同一用户表面的相邻修复应合并成交付块，不为小而拆；每个 PR 仍只在 gates 全绿时合并（MANDATE）。
+- 产品故事优先占车道；循环自维护除非真故障否则让路，新增护栏要写明它降低的指标并在落地后复查。
 - A UI change is not done without 390px and 1100px before/after screenshots (TASTE 9) and a one-line "what the user sees now".
 - Prefer deleting/merging UI over adding it (TASTE 7). Prompt before product machinery (PRINCIPLE 5.5).
 - Escaped defects → `docs/product/LESSONS.md` (see `LESSONS-HOOK.md`).
@@ -48,7 +50,7 @@ Closed 2026-11-22，五条 done-means 全绿收口：#542 `a007626f` 交付 820 
 4. 820 接进验收：`journeys.json` 的 `tablet: 820x1180`、J16 走查、`rsi/MANDATE.md` 的合并门写 390/820/1100；390/820/1100 三张截图在 PR body。
 5. 走查自己证明它真的在跑：J16 的 hardFail 为 `[]`，且一条变异体能把它打红。
 
-**Parked after this**：`R-list-scan`（820 列表一屏 ≥10 条、一行标题 + 一行元数据、设备/项目层级默认折叠）——保持停着，直到它自己的 story 存在；本相只把它列为 Out of scope，不进 P17 种子。
+**Parked after this**：`R-list-scan`（820 列表一屏 ≥10 条、一行标题 + 一行元数据、设备/项目层级默认折叠）——随后作为 `KIN-CONTINUE-007` 独立 story 交付并翻 `covered`；本相只把它列为 Out of scope，不进 P17 种子。
 
 **Out of scope** — 列表重排/折叠（`R-list-scan`）；把用量/改动文件整块删掉；用新增 bar/badge/banner 解决「状态看不见」；`mac-wide: 1280` 冒充平板。
 
@@ -65,7 +67,7 @@ Closed 2026-11-22，五条 done-means 全绿收口：#542 `a007626f` 交付 820 
 3. 最小契约 story（`KIN-CONTRACT-001`）按 owner 2026-11-22 原话写完并**受托签字**（`DECISIONS.md` 同日两条）；机器规则要求 `approved` 至少一条点名 story id 的测试，所以签字这一条同时落了退场表数据与逐行一致测试；**路由清单测试随 `R-delete-pages` 落地**，那是它第一次能诚实地绿的时候。
 4. `R-dead-paths` 已落地（1,090 行无引用死代码 + `removed-surfaces` 守卫在 `scripts/check.sh` 里被点名执行）——`b4bc72f7`。
 
-**Queue seeds（一次一行，按序）**：`R-dead-paths`（死代码 + 守卫，已落地 #547）→ `R-contract`（按面切，每条约 ≤ 800 行：① 运行搬进列表、`/routines` 不再拉运行；② 路由清单测试 + `/projects`、`/projects/:id`、`/agent-sessions/:id`、`/machines/:device/tasks/:id` 退役，并按退役后的面改 `NAVIGATION.md`/`IA.md` 与 `navigationContract.test.ts`；设置这一轮六个 tab 原样、安装检测不动）→ `R-agents-detect`（独立 story：看着屏分清探测与导入/角色的边界，再删半成品）→ `R-rn-spike`（独立 story/ADR：抽共享 TS + RN 壳）。**不做**：隐藏 `/routines`、把 routine 改成卡片、删 `agents` tab 或把导入/角色搬走、Settings 收缩到 2 个 tab、搬走 provider 凭据。
+**Queue seeds（一次一行，按序）**：`R-dead-paths`（死代码 + 守卫，已落地 #547）→ `R-contract`（按面切成能力交付块，目标 ≲1200 / 硬上限 1800 行：① 运行搬进列表、`/routines` 不再拉运行；② 路由清单测试 + `/projects`、`/projects/:id`、`/agent-sessions/:id`、`/machines/:device/tasks/:id` 退役，并按退役后的面改 `NAVIGATION.md`/`IA.md` 与 `navigationContract.test.ts`；设置这一轮六个 tab 原样、安装检测不动）→ `R-agents-detect`（独立 story：看着屏分清探测与导入/角色的边界，再删半成品）→ `R-rn-spike`（独立 story/ADR：抽共享 TS + RN 壳）。**不做**：隐藏 `/routines`、把 routine 改成卡片、删 `agents` tab 或把导入/角色搬走、Settings 收缩到 2 个 tab、搬走 provider 凭据。
 
 **门要补的**：`removed-surfaces` 始终运行（计划说删掉的路径必须在 main 上不存在）；路由清单测试（只允许契约里的路由，新增路由必须有 story）；替换先行（被删页面的能力仍有 tool/card 测试且已绿）。
 

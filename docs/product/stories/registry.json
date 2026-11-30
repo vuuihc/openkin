@@ -819,6 +819,35 @@
         "ui/src/lib/surfacesContract.KIN-MOBILE-002.test.ts"
       ],
       "blockedReason": null
+    },
+    {
+      "id": "KIN-RESULT-004",
+      "state": "covered",
+      "priority": "P0",
+      "journeys": [
+        "J4"
+      ],
+      "surfaces": [
+        "mac",
+        "phone"
+      ],
+      "title": "在工作区里播放生成的音频与视频",
+      "file": "docs/product/stories/KIN-RESULT-004.md",
+      "surface": "对话详情 → 文件工作区",
+      "ownerPaths": [
+        "ui/src/lib/mediaPreview.ts",
+        "ui/src/components/workspace/MediaPreview.tsx",
+        "ui/src/components/workspace/WorkspacePanel.tsx",
+        "ui/src/components/workspace/workspacePreview.ts",
+        "ui/src/components/workspace/FilePreview.tsx",
+        "ui/src/api/client.ts"
+      ],
+      "tests": [
+        "ui/src/lib/mediaPreview.test.ts",
+        "ui/src/components/workspace/MediaPreview.dom.test.tsx",
+        "ui/src/components/workspace/WorkspacePanel.media.dom.test.tsx"
+      ],
+      "blockedReason": null
     }
   ]
 }

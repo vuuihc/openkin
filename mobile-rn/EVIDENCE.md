@@ -1,32 +1,272 @@
 # KIN-MOBILE-001 证据：RN 客户端的代码复核与历史模拟器画面
 
-**结论：本轮有两张 390 截图（列表 10:55、对话 11:08，文件时间均晚于基线
-`6cd5f5cd` 的 10:11），显示项目记录标题与 GFM 表格已按修复后的样子绘制；820 未
-重拍，完整四面对走查按内存门槛跳过。`6cd5f5cd` 已包含 D1 表格、D2 用量降级、
-项目标题和键盘避让的修复；对应回归与类型检查通过。下方八张历史图仍是
-`14918d30` 的记录，不能证明当前 820 画面或真机表现。**
+**结论：2026-11-28 补齐轮有 7 张当前画面（提交 `c853ac1f`）：390 暗色三张
+（列表、审批、用量）与 820 审批 / 用量明暗四张。列表暗色行带待批橙色三角与红
+`1` pill；审批卡是「批准」实心 +「拒绝」描边；用量 sheet 在两种宽度与两种外观下
+都完整（provider 行、占比条、四格数字与降级说明）。同日复拍轮另有 8 张
+（`3156ad74`）：390 与 820 的列表、对话各明暗一张；D4 由其中 820 暗色列表关闭。
+配对 / 连接页（帧 01）的视觉仍未拍，它的验收归 #825（owner 持有），本文件不认领。
+下方 2026-11-26 与 `14918d30` 的表仍是历史，不证明当前画面或真机表现。**
+
+## 2026-11-30 列表扫描证据（R-rn-list-capture-evidence）
+
+**结论：P0 `R-rn-list-scan-parity` 的截图证据已补齐。** 四张当前画面（390×844 与
+820×1180，明暗各一张）拍自 `origin/main` `df11d2b8` 的代码树；每张都能读到设备分区、
+三个项目标题、两行式行的「标题 · agent · 相对时间 · 状态」，待批行带橙色三角与红色
+计数 pill；820 分栏左列表一屏 11 条完整行（≥10），全部 11 行的相对时间非空。列表
+模型/渲染测试已随 #896（`60a5ae40`）合入，本行只产证据，不改产品代码一行。
+
+### 环境读数
+
+| 项 | 值 |
+|---|---|
+| 日期 | 2026-11-30（主机日期；模拟器时钟为 11-29 11:09–11:24） |
+| 复核提交 | `df11d2b8`（拍摄时的 `origin/main`；其后 main 前进到 `760fcad5`，只新增 #899 的 `scripts/rn-capture*` 与测试，未改 `mobile-rn` 产品代码） |
+| 方式 | Expo Go 58.0.7 + Metro 离线（8081）；一次性 `kin serve --port 64575`（`mktemp -d` 状态目录，绑 `127.0.0.1`）；`scripts/journeys_fake_agent` 在 `PATH` 首位并设 `KIN_CLAUDE_BIN`；`scripts/journeys_seed.py`（`created 24, existing 0, skipped 2`）；另经 `POST /api/tasks` 建 `[seed] reading`（201，`succeeded`）。未启动或读取 `:7777`、`~/.kin` |
+| 内存门槛 | iPhone 启动前 free+speculative+inactive = 4784 MiB、swap free = 1702.31 MiB；iPad 启动前（iPhone 已关机）= 7233 MiB、2288.88 MiB；`rsi/state/.land.lock` 不存在；均满足 ≥4096 MB / ≥512 MB |
+| 设备 | iPhone 17e（390×844 逻辑，截图 1170×2532）与 iPad Air 11-inch (M4)（820×1180 逻辑，截图 1640×2360），iOS 27.2；一次只启动一台 |
+| Expo Go | 58.0.7（`~/.expo/ios-simulator-app-cache/Expo-Go-58.0.7.tar.app`）；两台模拟器都先 `erase`，再安装并由本树 Metro 现打包，不用 Expo Go 的旧缓存会话 |
+| 配对 | `POST /api/pairing/sessions` 铸一次性 secret；链接 `http://127.0.0.1:64575/pair?pairing=1&token=<secret>` 由 Maestro 输入并 Enter；secret 不入图、不入库 |
+| 截图与层级 | `rsi/state/shots/rn-list-capture-evidence/`（本地，不入库；4 张 PNG + 3 份 `.aria.json`） |
+
+### 四张画面
+
+| 设备 | 外观 | 文件 | 像素 | 模拟器时钟 |
+|---|---|---|---|---|
+| 390×844 | 亮 | `390-list-light.png` | 1170×2532 | 11:09 |
+| 390×844 | 暗 | `390-list-dark.png` | 1170×2532 | 11:11 |
+| 820×1180 | 亮 | `820-list-light.png` | 1640×2360 | 11:23 |
+| 820×1180 | 暗 | `820-list-dark.png` | 1640×2360 | 11:24 |
+
+### 读数
+
+| 读数 | 390×844 | 820×1180 |
+|---|---|---|
+| 设备分区 | `此设备` + 计数 `11` | `此设备` + 计数 `11` |
+| 项目标题 | 3 个（Alpha / Beta / Gamma），全部展开 | 3 个（Alpha / Beta / Gamma），全部展开 |
+| 一屏完整行 | 10（Alpha 3 + Beta 5 + Gamma 2；第 11 条在折叠线下未渲染） | 11（Alpha 3 + Beta 5 + Gamma 3，全部在 1180 内） |
+| 行高（bounds） | 56 pt | 56–57 pt |
+| 相对时间 | 已渲染 10/10 行非空（`8 分钟前`、`18 分钟前`） | 11/11 行非空（`21 分钟前`、`31 分钟前`） |
+| 待批标记 | 橙色三角 + 红 `1` / `2` pill（`1 项待你处理`、`2 项待你处理`） | 同左 |
+| 分栏 | 单列 | 左列表 304 pt + 右阅读栏；`conversation:md:table:4` 位于 `[331,577][804,829]`，5 行表格与末句可见 |
+
+两张 820 图是 `[seed] reading` 的阅读态分栏：右侧是长回答正文、5 行 GFM 表格与
+「Final row」末句，不是空栏或占位页。Expo Go 的开发齿轮浮在右上角空白区，没有压住
+任何行或控件。
+
+**关于 #899 的 `scripts/rn-capture.sh`：** 它在本轮拍摄完成后才随 #899 合入
+`origin/main`。它的 `list` 流只等待 `list-root` 与 `[seed] reading` 行，不展开
+Project Beta / Gamma，因此一屏只有 Alpha 的 3 条行；本行要求 820 一屏 ≥10 条完整行，
+所以四张图仍按上一节记录的手工步骤（展开三个项目组后再截图）拍摄，未修改 #899 的
+脚本。要让 harness 的 list 流覆盖本行的密度要求，需要在该 flow 里展开其余项目组，
+留给 harness 的后续行。
+
+### 这组证据证明什么
+
+- KIN-MOBILE-001 §2 的列表行：标题、agent、相对时间、状态同处一行，设备 → 项目 →
+  对话三层在 390 与 820 都成立；相对时间由 #896 恢复后确实是非空字符串。
+- KIN-MOBILE-002 R3 的密度要求：820 一屏 11 条完整行（≥10），行高 56–57 pt；待批、
+  失败与运行状态用三角、方块与红色计数 pill 在折叠态直接可读。
+- 2026-11-29 主路径轮的返回/恢复证据不由本组重复认领；这里只补列表扫描的截图与读数。
+
+**已知观察（非本轮引入）：** 820 阅读栏的 5 行表格在 `[804]` 处裁掉右侧 `After` /
+`Owner` 列，与 2026-11-28 `3156ad74` 的 `820-conversation-light.png` 相同；本行只
+认领列表扫描证据，未据此另开修复行。
+
+## 2026-11-30 工具摘要证据（R-rn-tool-noise-evidence）
+
+**结论：P0 `R-rn-tool-noise-collapse` 的截图证据已补齐。** 四张当前画面（390×844 亮 / 暗
+折叠与亮展开各一张、820×1180 亮折叠一张）拍自 `origin/main` `30896500` 的代码树。390 与
+820 的折叠态都只有一条 `6 个工具调用 · 全部完成` 摘要，层级里没有单条工具行；对摘要做一次
+真实点击后，同一轮展开为 6 条 `Bash · 完成` 行，右侧按钮由 `详情` 变为 `收起`；回答的 6 行
+GFM 表格在摘要下方可见。390 暗色跟随系统外观，820 分栏左侧列表与右侧阅读栏同时成立。折叠
+摘要的渲染与可访问名由 `mobile-rn/src/screens/Conversation.toolNoise.test.tsx` 钉住（#890，
+`965c45d3`），本行只产截图证据，不改产品代码一行。
+
+### 环境读数
+
+| 项 | 值 |
+|---|---|
+| 日期 | 2026-11-30（主机日期；模拟器时钟 iPhone 13:07–13:22、iPad 13:27，iPad 状态栏日期读作 Sun Nov 29） |
+| 复核提交 | `30896500`（拍摄时的 `origin/main`，也是本分支基点） |
+| 方式 | Expo Go 58.0.7 + Metro 离线（8081）；一次性 `kin serve --port 64575`（`/tmp` 下一次性状态目录，绑 `127.0.0.1`）；`scripts/journeys_seed.py` 以 fake agent 在 `PATH` 首位运行（`created 7, existing 0, skipped 13`）；另经 `POST /api/tasks` 建 `[seed] tool summary`（201，`succeeded`）。该任务的 prompt 由一个只在 `/tmp` 下运行的临时 fake agent 包装器回答：按仓库 fake agent 的 stream-json 形状输出 6 个 `Bash` `tool_use`、6 个配对 `tool_result` 与含 6 行 GFM 表格的回答；非本夹具的种子 prompt 仍交给 `scripts/journeys_fake_agent/claude`。包装器不入库。未启动或读取 `:7777`、`~/.kin` |
+| 内存门槛 | iPhone 启动前 free+speculative+inactive = 4325 MiB、swap free = 1568.62 MiB；iPad 启动前（iPhone 已关机）= 7157 MiB、632.50 MiB；`rsi/state/.land.lock` 不存在；均满足 ≥4096 MB / ≥512 MB |
+| 设备 | iPhone 17e（390×844 逻辑，截图 1170×2532）与 iPad Air 11-inch (M4)（820×1180 逻辑，截图 1640×2360），iOS 27.2；一次只启动一台 |
+| Expo Go | 58.0.7（`~/.expo/ios-simulator-app-cache/Expo-Go-58.0.7.tar.app`）；两台模拟器都先 `erase`，再由本树 Metro 现打包，不用旧缓存会话 |
+| 配对 | `POST /api/pairing/sessions` 每次运行铸一次性 secret；链接 `http://127.0.0.1:64575/pair?pairing=1&token=<secret>` 由 Maestro 先清空输入框再一次输入；secret 不入图、不入库 |
+| 截图与层级 | `rsi/state/shots/rn-evidence-closeout/`（本地，不入库；4 张 PNG + 4 份 `*.aria.txt`） |
+
+### 四张画面
+
+| 设备 | 外观 | 状态 | 文件 | 像素 | 模拟器时钟 |
+|---|---|---|---|---|---|
+| 390×844 | 亮 | 折叠 | `390-tool-collapsed-light.png` | 1170×2532 | 13:07 |
+| 390×844 | 暗 | 折叠 | `390-tool-collapsed-dark.png` | 1170×2532 | 13:19 |
+| 390×844 | 亮 | 展开（真实点击摘要后） | `390-tool-expanded-light.png` | 1170×2532 | 13:22 |
+| 820×1180 | 亮 | 折叠（右阅读栏） | `820-tool-collapsed-light.png` | 1640×2360 | 13:27 |
+
+### 读数
+
+| 读数 | 390 亮折叠 | 390 暗折叠 | 390 亮展开 | 820 亮折叠 |
+|---|---|---|---|---|
+| 摘要文本（可访问名） | `6 个工具调用 · 全部完成` | 同左 | 同左，右侧按钮为 `收起` | 同左 |
+| 折叠摘要数（层级） | 1 | 1 | 1 | 1 |
+| 单条工具行数（层级） | 0 | 0 | 6（`toolu_check_0…5`，各 `Bash · 完成`） | 0 |
+| 回答表格 | `conversation:md:table:1`；`Check 0–5 / Passed` 六行全可见 | 同左 | 表格在六条工具行下方，首屏见 `Check 0–3`，层级含完整表格 | 同左，六行全在右阅读栏内 |
+| 分栏 | 单列 | 单列 | 单列 | 左列表（`此设备` → `state` → `[seed] tool summary`，行内有 agent 与相对时间）+ 右阅读栏 |
+
+### 这组证据证明什么
+
+- 「阅读一轮工作」的默认形态：六条连续已完成的 `Bash` 调用在 390 与 820 都收成一条摘要，
+  不是六张工具卡；回答（含表格）是首屏主角，符合主路径门槛的「已完成工具调用不逐张卡刷屏」。
+- 渐进披露确实可操作：对摘要做一次真实点击后出现 6 条单调用行，摘要按钮变 `收起`；再收起
+  的行为由渲染测试钉住，不在本组原生截图里重复认领。
+- 暗色跟随系统：390 暗色与亮色是同一状态、同一层级读数，摘要、表格与 composer 都取暗色 token。
+- 820 分栏：左侧列表仍可选中同一行，右侧阅读栏同时显示折叠摘要与完整 6 行表格。
+
+### 不证明什么
+
+- 只有一对模拟器（iPhone 17e / iPad Air 11-inch (M4)）和一个 fake agent 夹具；不是真机，
+  也不是真实模型回合。
+- 折叠态的 `运行中` / `失败` 由 `mobile-rn/src/screens/Conversation.toolNoise.test.tsx:84-85,169`
+  钉住（`6 个工具调用 · 1 个运行中`、`6 个工具调用 · 1 个失败`），本组没有对应的原生截图。
+- 未做 VoiceOver 朗读走查；这里的可访问名是 `maestro hierarchy` 读到的文本，不等于朗读顺序、
+  焦点移动或真机手感。
+- 未拍摄单条工具详情展开后的 input / output 画面；该行为由同一测试文件内的断言覆盖。
+
+## 2026-11-29 主路径走查（R-rn-mainpath-continuity-proof)
+
+**结论：五步全部 PASS，主路径在 iPhone 17e 上没有断点。** 一次性节点 + 种子后，列表出现
+设备 → 项目 → 对话三层且 `[seed]` 行可见；`[seed] reading` 打开后标题、正文与底部 composer
+都在；follow-up 的用户气泡立刻出现，header 进入「运行中」并显示「思考中…」与「停止」；
+返回后同一行仍在、滚动位置与离开前一致；`Home` 送后台再前台是同一个进程（PID 62145 未变），
+正文、已读位置与 composer 都在，没有骨架，follow-up 回合只出现一次。本轮不改产品代码，
+未发现需要另立修复行的主路径缺陷。
+
+### 环境读数
+
+| 项 | 值 |
+|---|---|
+| 日期 | 2026-11-29（主机日期；模拟器时钟 07:42–07:52） |
+| 方式 | Expo Go + Metro 离线（8081）；一次性 `kin serve --port 57178`（`mktemp -d` 状态目录，绑 `127.0.0.1`）；`scripts/journeys_fake_agent` 在 `PATH` 首位并设 `KIN_CLAUDE_BIN`；`scripts/journeys_seed.py` 种子（`created 24, existing 0, skipped 2`：imported 与 routine-failed 两项跳过）；另经 `POST /api/tasks` 建 `[seed] reading`（201，`succeeded`，id `01M8KN5Y37P90BEV0B1EF7XTGP`）。未启动或读取 `:7777`、`~/.kin` |
+| 内存门槛 | 启动前 `vm_stat` 的 free + speculative + inactive = 4249 MiB，`vm.swapusage` free = 1351.56 MiB，`rsi/state/.land.lock` 不存在；满足本文件 4096 MB / 512 MB 的门槛 |
+| 设备 | iPhone 17e（390×844 逻辑，截图 1170×2532），iOS 27.2；一次只启动这一台 |
+| Expo Go | 58.0.7（`~/.expo/ios-simulator-app-cache/Expo-Go-58.0.7.tar.app`；`simctl listapps` 读回 `CFBundleShortVersionString = "58.0.7"`） |
+| 配对 | `POST /api/pairing/sessions` 铸一次性 secret；链接 `http://127.0.0.1:57178/pair?pairing=1&token=<secret>` 由 Maestro 一次 `inputText` + Enter 输入；secret 不入图、不入库。`pairing=1` 是必需的：少了它，一次性 secret 会被当成设备令牌（`mobile-rn/src/auth/pairingLink.ts:82`），屏幕报「链接已过期」 |
+| 截图与层级 | `rsi/state/shots/rn-mainpath-continuity-proof/`（本地，不入库；12 张 PNG + 9 份 `*.aria.txt`，共 21 个文件） |
+
+### 五步账
+
+| 步 | 用户动作 | 断言（`maestro hierarchy` 可见文本） | 截图 | 判定 |
+|---|---|---|---|---|
+| 1 列表 | 配对后停在列表 | `此设备` + `11`；`▾ [seed] Project Alpha`、`[seed] Project Beta`、`[seed] Project Gamma`；`row:… :: [seed] reading · claude-code · 已完成` 等 `[seed]` 行 | `01-list.png`、`01b-list-scrolled.png` | PASS |
+| 2 打开 | 点 `[seed] reading` | `conversation:title :: [seed] reading`；正文 `Tablet reading fixture: a long answer for the 820x1180 reading pane.`；底部 `conversation:composer :: 跟 Kin 说…` 与 `conversation:send :: 发送`（控件见 `mobile-rn/src/screens/ConversationView.tsx:1163`、`:746`、`:762`） | `02-open.png` | PASS |
+| 3 继续问 | composer 输入并发送 `mainpath follow-up 2026-11-29 [seed] slow` | 用户气泡 `mainpath follow-up 2026-11-29 [seed] slow` 立刻出现；header `运行中`；正文区 `思考中…`；发送键变为 `停止` | `03-sent-running.png`；回合结束后 `03b-sent-answered.png` | PASS |
+| 4 返回 | 按 `返回`（`conversation:back`，`ConversationView.tsx:1150`） | `row:01M8KN5Y37P90BEV0B1EF7XTGP :: [seed] reading · claude-code · 已完成` 仍在；滚动条 `100%`；reading 行 bounds 离开前 `[0,196][390,252]`、返回后 `[0,196][390,252]`（同一列表滚到顶部时为 `[0,249][390,305]` / `0%`） | `04-back-list.png` | PASS |
+| 5 恢复 | Maestro `pressKey: Home` → `xcrun simctl launch <udid> host.exp.Exponent` | 前台前后 `launchctl list` 的 PID 都是 `62145`；`conversation:title`、`conversation:md:p:0`、`conversation:md:p:1`、`conversation:md:table:4` 的 bounds 与后台前逐项相同；无 `conversation-skeleton`；`conversation:turn:1/2/3` 且 follow-up 只出现一次；composer 仍为空 | `05a-before-background.png`、`05b-backgrounded-home.png`、`05c-foreground-immediate.png`、`05d-foreground-settled.png`、`05e-foreground-bottom.png`、`05f-foreground-followup.png` | PASS |
+
+**第 3 步的句子为什么带 `[seed] slow`：** fake agent 的默认分支回复在一秒内结束，第一版走查
+（裸句子）只来得及看到已完成的回合；`[seed] slow` 是 fake agent 的保持分支
+（`scripts/journeys_fake_agent/claude:210`，保持 `RSI_FAKE_SLOW_SECS`，本机默认 3 秒），追加它
+才稳定拍到「运行中」。用户可见的句子仍是 `mainpath follow-up 2026-11-29`，`[seed] slow` 是给
+夹具的标记。
+
+**第 4 步的读法：** 先把 Beta / Gamma 展开让列表超过一屏（2 页），再滚到 `100%`，记录 reading
+行 bounds；打开、返回后再读一次。返回后 bounds 与滚动条百分比都与离开前相同，说明列表没有
+回到顶部（顶部是 `0%`，reading 行在 `[0,249][390,305]`）。
+
+**第 5 步的读法：** `pressKey: Home` 把 Expo Go 送后台（`05b` 是主屏），`xcrun simctl launch`
+把它调回前台；`launchctl list` 前后都是 `62145 UIKitApplication:host.exp.Exponent`，所以这是
+挂起/恢复而不是冷启动。前台后立刻截图（`05c`）没有骨架，层级里的正文节点与 `05a` 同 bounds；
+再滚动到 follow-up 回合（`05f`），`turn:1`、`turn:2`、`turn:3` 各一次，用户那条
+`mainpath follow-up 2026-11-29 [seed] slow` 只出现一次。步骤 3 的草稿已随发送清空，前台后
+composer 仍是空占位，没有「草稿还在」的情况要记。
+
+### 证据原文
+
+```
+# 01-list.aria.txt
+此设备
+11
+▾ [seed] Project Alpha
+row:01M8KN5Y37P90BEV0B1EF7XTGP :: [seed] reading · claude-code · 已完成
+
+# 02-open.aria.txt
+conversation:title :: [seed] reading
+conversation:md:p:0 :: Tablet reading fixture: a long answer for the 820x1180 reading pane.
+conversation:composer :: 跟 Kin 说… 跟 Kin 说…
+conversation:send :: 发送
+
+# 03-sent-running.png（运行态；Maestro 断言 `.*运行中.*` COMPLETED）
+mainpath follow-up 2026-11-29 [seed] slow
+运行中
+思考中…
+停止
+
+# 04-back-list.aria.txt
+Vertical scroll bar, 2 pages · 100%
+row:01M8KN5Y37P90BEV0B1EF7XTGP :: [seed] reading · claude-code · 已完成 · bounds [0,196][390,252]
+
+# 05c-foreground.aria.txt（与 05a 逐项同 bounds）
+conversation:title :: [seed] reading
+conversation:md:p:0 :: Tablet reading fixture: a long answer for the 820x1180 reading pane. · bounds [27,-6][374,32]
+conversation:md:table:4 · bounds [27,427][374,678]
+
+# 05f-foreground-followup.aria.txt
+conversation:turn:1
+conversation:turn:2
+mainpath follow-up 2026-11-29 [seed] slow
+conversation:turn:3
+```
 
 ## 这次运行
 
 | 项 | 值 |
 |---|---|
-| 日期 | 2026-11-26（证据刷新；历史截图也在同日拍摄） |
-| 复核提交 | `6cd5f5cd`（本轮开始时的 `origin/main`，也是分支基线） |
-| 方式 | Phase B：复核代码与测试，并保存两张 390 截图；未启动 Metro 或节点，未操作 `:7777` 或节点状态目录 |
-| 内存门槛 | `vm_stat`：每页 16384 bytes，`Pages free: 4421`，约 69 MiB，低于 4 GB；`vm.swapusage`：total 8192.00M / used 7200.50M / free 991.50M |
-| 模拟器条件 | `xcrun simctl list devices available` 有 iOS 27.2；内存门槛已触发，未进行完整四面对走查；390 的两张当前画面见 §截图 |
-| 新截图 | 390 列表（10:55）与 390 对话（11:08）各一张；820 未拍，不以测试通过代替视觉验收 |
-| 本轮截图目录 | `rsi/state/shots/rn-evidence-refresh/`（本地，不入库；`390-list.png`、`390-conversation.png`） |
-| 历史截图提交 | `14918d30`；此后 main 已合入下方「已修」的改动 |
-| 历史设备 | iPhone 17e，390×844 逻辑，截图 1170×2532；iPad Air 11-inch (M4)，820×1180 逻辑，截图 1640×2360 |
-| 历史环境 | iOS 27.2 (24B8117)，Expo Go 58.0.7，Expo 58.0.26；Metro 离线运行在 8081 |
-| 历史节点与种子 | 一次性 `kin serve --port 50346`，临时状态目录；`scripts/journeys_seed.py` 记录 `created 24, existing 0, skipped 1`；非本轮重跑结果 |
-| 历史阅读夹具 | `[seed] reading`：长回答 + 5 行 GFM 表格，来源 `scripts/journeys_fake_agent/claude:308` |
-| 历史配对 | 一次性 secret 链接 `http://127.0.0.1:50346/pair?token=<secret>&pairing=1`；`src/auth/pairingLink.ts:82` 区分 secret 与 device token |
-| 历史截图目录 | `rsi/state/shots/rn-sim-evidence/`（本地，不入库；本轮未复查这些历史图像文件） |
+| 日期 | 2026-11-28（主机日期；模拟器系统时钟为美东 2026-11-27 16:17–16:56） |
+| 复核提交 | `cc9c2d78`（`rsi/rn-evidence-capture` 分支 HEAD；本文件是紧随其后的仅文档提交） |
+| 方式 | Expo Go + Metro 离线（8081）；一次性 `kin serve --port 58028`（`mktemp -d` 状态目录）；`scripts/journeys_seed.py` 以 fake agent 在 `PATH` 首位运行；Maestro 驱动配对与点击；未启动或读取 `:7777`、`~/.kin` |
+| 内存门槛 | 可用约 6367 MiB（`vm_stat` 的 free + speculative + inactive），swap free 1261.81 MiB，`rsi/state/.land.lock` 不存在；满足 ≥4096 MB 与 ≥512 MB |
+| 设备 | iPhone 17e（390×844 逻辑，截图 1170×2532）与 iPad Air 11-inch (M4)（820×1180 逻辑，截图 1640×2360），iOS 27.2；一次只启动一台 |
+| Expo Go | 58.0.7（`~/.expo/ios-simulator-app-cache/Expo-Go-58.0.7.tar.app`），Expo SDK 58 |
+| 一次性节点与种子 | `kin serve --port 58028`；种子记录 `created 24, existing 0, skipped 1`；另经 `POST /api/tasks` 建了一条 `[seed] reading`（201，`succeeded`），因为标准种子脚本不建这条阅读夹具 |
+| 配对 | `POST /api/pairing/sessions` 铸一次性 secret；链接 `http://127.0.0.1:58028/pair?token=<secret>` 由 Maestro 输入，secret 不入图、不入库 |
+| 本轮截图目录 | `rsi/state/shots/rn-evidence-capture/`（本地，不入库；9 张 PNG） |
+| 390 五张的来源 | 同日早些时候的上一次尝试（模拟器时钟 16:17–16:24）；本次逐张复看像素、外观与画面 |
+| 历史截图 | 2026-11-26 两张在 `rsi/state/shots/rn-evidence-refresh/`；`14918d30` 八张在 `rsi/state/shots/rn-sim-evidence/`，均不作当前证据 |
 
-以下命令在本分支 `mobile-rn/` 执行，均退出 0。`--no-install` 使用已有依赖，Jest
-串行运行，避免与其他 lane 争抢 worker。测试名称与代码锚点见「已修」和「已知」。
+### 2026-11-28 复拍（D4 修复后）
+
+| 项 | 值 |
+|---|---|
+| 日期 | 2026-11-28（主机日期；模拟器时钟 07:08–07:13） |
+| 复拍提交 | `3156ad74`（`rsi/rn-dark-split-pane` 分支 HEAD；产品修复 `b1770fad`，本文件是紧随其后的仅文档提交） |
+| 方式 | Expo Go 58.0.7 + Metro 离线（8081）；一次性 `kin serve --port 58029`（`mktemp` 状态目录）；`scripts/journeys_seed.py` 以 fake agent 在 `PATH` 首位运行（`created 24, existing 0, skipped 1`）；另经 `POST /api/tasks` 建 `[seed] reading`（`succeeded`）。Maestro 驱动配对、`exp://127.0.0.1:8081/--/thread/<id>` 深链与滚动；未启动或读取 `:7777`、`~/.kin` |
+| 配对 | `POST /api/pairing/sessions` 铸一次性 secret，换设备令牌后以 `http://127.0.0.1:58030/pair?token=<device token>` 输入；令牌不入图、不入库 |
+| 设备 | iPad Air 11-inch (M4)（820×1180 逻辑，1640×2360）；iPhone 17e（390×844 逻辑，1170×2532）；iOS 27.2；一次只启动一台 |
+| 内存 | 复拍前 `mem_avail_mb=4907–6157`、`swap_free_mb=1198–1439`；低于本行 brief 的 6144 / 2048 门槛，按 review 要求复拍并逐张复看像素与外观，模拟器未崩溃 |
+| 本轮截图目录 | `rsi/state/shots/rn-dark-split-pane/`（本地，不入库；8 张 PNG） |
+
+### 2026-11-28 补齐（视觉验收剩余格）
+
+| 项 | 值 |
+|---|---|
+| 日期 | 2026-11-28（主机日期；模拟器时钟为美东 2026-11-27 18:28–18:57） |
+| 拍摄提交 | `c853ac1f`（`rsi/rn-evidence-cells` 分支 HEAD；本文件是紧随其后的仅文档提交） |
+| 方式 | Expo Go 58.0.7 + Metro 离线（8081）；一次性 `kin serve`（`mktemp -d` 状态目录，绑 `127.0.0.1:0` 选端口）；`scripts/journeys_seed.py` 以 fake agent 在 `PATH` 首位运行（`created 24, existing 0, skipped 1`）；另经 `POST /api/tasks` 建 `[seed] reading` 与两条审批夹具，审批行走 loopback 的 `POST /internal/approvals`。Maestro 驱动配对与点击；未启动或读取 `:7777`、`~/.kin` |
+| 配对 | `POST /api/pairing/sessions` 铸一次性 secret；链接带 `pairing=1` 与 token，由 Maestro 一次 `inputText` + Enter 输入；secret 不入图、不入库。第一张链接漏了 `pairing=1`，被当成设备令牌，界面报「链接已过期」；补上后两台设备一次配上 |
+| 设备 | iPhone 17e（390×844 逻辑，截图 1170×2532）与 iPad Air 11-inch (M4)（820×1180 逻辑，1640×2360），iOS 27.2；一次只启动一台 |
+| 内存门槛 | 启动前 `vm_stat` 的 free + speculative + inactive ≈ 6040 MiB，swap free 1266.62 MiB；满足 ≥4096 MB 与 ≥512 MB |
+| 本轮截图目录 | `rsi/state/shots/rn-evidence-cells/`（本地，不入库；7 张 PNG） |
+
+审批夹具的有效期是本轮的新经验：`/internal/approvals` 造的卡在 fake agent 的保持
+超时（约 12 分钟）后变为 `expired`（`decided_via: interrupt`），卡片从对话里消失。
+390 与 820 的审批画面各用一张新铸的卡拍摄；拍完未再回答它。列表在深链进入对话后
+不会立刻刷新，820 的第二张卡是先返回列表、下拉刷新后再点行才对齐选中行与阅读栏。
+
+以下命令来自 2026-11-26 的基线复核，不是本次 820 走查的重跑结果；本行不改产品
+代码，只更新证据文档与截图。`--no-install` 使用已有依赖，Jest 串行运行，避免与
+其他 lane 争抢 worker。测试名称与代码锚点见「已修」和「已知」。
 
 ```bash
 npx --no-install jest src/screens/ConversationView.table.test.tsx --ci --runInBand
@@ -49,21 +289,92 @@ npx --no-install jest --ci --runInBand
 ```
 
 全量 Jest 在断言通过后打印 `Jest did not exit one second after the test run has completed.`，
-随后自行退出 0；本轮未定位未停止的异步操作，不把它记作已解决。
+随后自行退出 0；那一轮未定位未停止的异步操作，不把它记作已解决。
 
 ## 截图
 
-### 本轮 390 画面（2026-11-26，基线 `6cd5f5cd` 之后）
+### 复拍画面（2026-11-28，`3156ad74`）
+
+| 面 | 设备 | 外观 | 提交 | 文件（仓库相对路径） | 像素 宽×高 | 当前判定 |
+|---|---|---|---|---|---|---|
+| 列表 | 820 | 亮 | `3156ad74` | `rsi/state/shots/rn-dark-split-pane/820-list-light.png` | 1640×2360 | 左列设备 → 项目 → 对话，右侧空阅读栏为亮色主题页背景（暗色的对照） |
+| 列表 | 820 | 暗 | `3156ad74` | `rsi/state/shots/rn-dark-split-pane/820-list-dark.png` | 1640×2360 | 左右两栏同为暗色；「在左侧选一条对话，在这里阅读。」为浅色字——D4 修复后的复核画面 |
+| 对话 | 820 | 亮 | `3156ad74` | `rsi/state/shots/rn-dark-split-pane/820-conversation-light.png` | 1640×2360 | `[seed] reading` 长回答、五行 GFM 表格；末行句子 `Final row: … must be fully readable at the bottom of the pane.` 可见 |
+| 对话 | 820 | 暗 | `3156ad74` | `rsi/state/shots/rn-dark-split-pane/820-conversation-dark.png` | 1640×2360 | 同一条长回答与五行表格，暗色主题，末行句子可见 |
+| 列表 | 390 | 亮 | `3156ad74` | `rsi/state/shots/rn-dark-split-pane/390-list-light.png` | 1170×2532 | 手机栈列表；设备 → 项目 → 对话行与待输入 / 失败 / 已完成状态 |
+| 列表 | 390 | 暗 | `3156ad74` | `rsi/state/shots/rn-dark-split-pane/390-list-dark.png` | 1170×2532 | 同上，暗色主题 |
+| 对话 | 390 | 亮 | `3156ad74` | `rsi/state/shots/rn-dark-split-pane/390-conversation-light.png` | 1170×2532 | `[seed] reading` 长回答；表格首行在首屏底部（390 是滚动阅读，表格完整画面见 820 两图） |
+| 对话 | 390 | 暗 | `3156ad74` | `rsi/state/shots/rn-dark-split-pane/390-conversation-dark.png` | 1170×2532 | 同上，暗色主题 |
+
+**宽度说明：** 1100×760 是 Web 控制台的宽度，RN 客户端没有该宽度的画面；
+分栏边界在 768（`mobile-rn/src/layout/split.ts`），所以本轮用 820 覆盖分栏两侧、
+390 覆盖手机栈。复拍未拍 820 的审批与用量、390 的审批与用量，原因与同日早先一轮
+相同（时间优先给 D4 的空阅读栏与阅读态表格）；这些缺口已由下一节的补齐轮覆盖。
+
+### 补齐画面（2026-11-28，`c853ac1f`）
+
+| 面 | 设备 | 外观 | 提交 | 文件（本地，不入库） | 像素 宽×高 | 当前判定 |
+|---|---|---|---|---|---|---|
+| 列表 | 390 | 暗 | `c853ac1f` | `rsi/state/shots/rn-evidence-cells/390-list-dark.png` | 1170×2532 | 设备 → 项目 → 对话行；`[seed] Approve the migration` 有待批橙色三角与红 `1` pill，已完成行是灰点；暗色底、浅色字，无亮色缝隙。大标题压住状态栏时钟——缺陷 D5 |
+| 审批 | 390 | 暗 | `c853ac1f` | `rsi/state/shots/rn-evidence-cells/390-approvals-dark.png` | 1170×2532 | 待批卡：`需要权限` / `Bash` / `git status --short`；`批准` 是唯一实心蓝按钮，`拒绝` 描边；卡片与对话都是暗色，无文字裁切 |
+| 用量 | 390 | 暗 | `c853ac1f` | `rsi/state/shots/rn-evidence-cells/390-usage-dark.png` | 1170×2532 | 用量 sheet：本周 / 30 天 / 90 天，30 天选中；claude-code 身份色圆点与占比条、`$0.0029`；费用 / TOKEN / 缓存命中率（`—`，夹具无缓存数）/ 对话四格；provider 降级说明完整 |
+| 审批 | 820 | 亮 | `c853ac1f` | `rsi/state/shots/rn-evidence-cells/820-approvals-light.png` | 1640×2360 | 分栏；左列选中待批行，右侧阅读栏是同一张待批卡（批准实心 / 拒绝描边）；亮色 |
+| 审批 | 820 | 暗 | `c853ac1f` | `rsi/state/shots/rn-evidence-cells/820-approvals-dark.png` | 1640×2360 | 暗色；`批准` 二字在实心蓝按钮上可见，`拒绝` 为描边红字；左右两栏、卡片与 composer 都是暗色，D4 的修复保持 |
+| 用量 | 820 | 亮 | `c853ac1f` | `rsi/state/shots/rn-evidence-cells/820-usage-light.png` | 1640×2360 | 用量 sheet 浮在分栏上，背后是 `[seed] reading` 的读取态（标题与用户气泡可见）；亮色玻璃底 |
+| 用量 | 820 | 暗 | `c853ac1f` | `rsi/state/shots/rn-evidence-cells/820-usage-dark.png` | 1640×2360 | 同上，暗色；sheet、分段控件、provider 行与占比条都取暗色 token |
+
+**用量取证（2026-11-28 补拍四张）：** 拍摄提交 b7211158（即拍摄时的分支 HEAD；每次启动模拟器前的主机读数：iPhone 17e `mem_avail_mb=5179`、`swap_free_mb=1342`，iPad Air 11-inch (M4) `mem_avail_mb=6910`、`swap_free_mb=1713`，均满足本文件 4096/512 的取图下限）。四张都是用量 sheet（iOS 27.2，Expo Go 58.0.7 + Metro 离线 8081；一次性节点绑 `127.0.0.1:0`，种子 `created 17, existing 7, skipped 1`，共 24 条；一次只启动一台模拟器；未启动或读取 `:7777`、`~/.kin`），文件在 `rsi/state/shots/rn-usage-shots/`（本地，不入库）：
+
+| 面 | 设备 | 外观 | 提交 | 文件 | 像素 宽×高 | 判定（用量 sheet） |
+|---|---|---|---|---|---|---|
+| 用量 | iPhone 17e | 亮 | `b7211158` | `390-usage-light.png` | 1170×2532 | 本周 / 30 天 / 90 天分段，30 天选中；claude-code 身份圆点与整条占比条、右对齐 `$0.0025`；caption 读作 `100% · 输入 252 · 输出 42`；四格为费用 `$0.0025` / TOKEN 294 / 缓存命中率 `—` / 对话 11 |
+| 用量 | iPhone 17e | 暗 | `b7211158` | `390-usage-dark.png` | 1170×2532 | 同上的分段与数字；sheet、分段、圆点、占比条与四格都取暗色 token，caption 仍读作 `100% · 输入 252 · 输出 42` |
+| 用量 | iPad Air 11-inch (M4) | 亮 | `b7211158` | `820-usage-light.png` | 1640×2360 | sheet 浮在分栏上，背后是 `[seed] Morning planning`；本周 / 30 天 / 90 天，30 天选中；claude-code 圆点 + 右对齐 `$0.0025` + 占比条；caption 读作 `100% · 输入 252 · 输出 42` |
+| 用量 | iPad Air 11-inch (M4) | 暗 | `b7211158` | `820-usage-dark.png` | 1640×2360 | 同上，暗色；sheet、分段、圆点、占比条、四格与背景分栏都取暗色 token，caption 仍读作 `100% · 输入 252 · 输出 42` |
+
+答案：在拍摄提交 `b7211158` 上，390 与 820、亮与暗四张的 provider 行 caption 都读作 `100% · 输入 252 · 输出 42`，中文字样「输入」「输出」可见，不再是未翻译的用量键；#851 的 caption 修复在像素上成立。
+
+**判定锚点：** 列表 `mobile-rn/src/screens/ConversationList.visual.test.tsx:187`
+（状态点形状 + 颜色）、`:212`（待批三角与计数）、`:308`（行与分区头按明暗取 token），
+`mobile-rn/src/theme/theme.test.ts:222` / `:233`（列表暗 / 亮）；审批
+`mobile-rn/src/screens/Approvals.visual.test.tsx:172`（批准是唯一实心主按钮，拒绝
+描边）；用量 `mobile-rn/src/screens/ProviderUsage.visual.test.tsx:130`（身份圆点、
+右对齐金额、占比条）、`:254`（明暗两套取自 token）。判定是像素结论，不是这些测试
+的通过记录。
+
+### 同日早先的 390 / 820 画面（2026-11-28，`cc9c2d78`；历史）
+
+| 面 | 设备 | 外观 | 提交 | 文件（仓库相对路径） | 像素 宽×高 | 当前判定 |
+|---|---|---|---|---|---|---|
+| 列表 | 390 | 亮 | `cc9c2d78` | `rsi/state/shots/rn-evidence-capture/390-list-light.png` | 1170×2532 | 设备 → 项目 → 对话行；`[seed] Project Beta/Alpha/Gamma` 记录名与待输入 / 失败 / 已完成状态可见 |
+| 对话 | 390 | 亮 | `cc9c2d78` | `rsi/state/shots/rn-evidence-capture/390-conversation-light.png` | 1170×2532 | `[seed] Phone review`：用户气泡、工具行与 `[seed] reading` 长回答；表格在首屏下方，本图未含表格 |
+| 审批 | 390 | 亮 | `cc9c2d78` | `rsi/state/shots/rn-evidence-capture/390-approvals-light.png` | 1170×2532 | 需要权限 · Bash · `git status --short` · 批准 / 拒绝；同屏有 fake agent 的 `process exited without result` 失败行 |
+| 用量 | 390 | 亮 | `cc9c2d78` | `rsi/state/shots/rn-evidence-capture/390-usage-light.png` | 1170×2532 | 本周 / 30 天 / 90 天；`$0.0029`、Token 343、对话 11；provider 列表降级为一行说明，数字保留 |
+| 对话 | 390 | 暗 | `cc9c2d78` | `rsi/state/shots/rn-evidence-capture/390-conversation-dark.png` | 1170×2532 | 暗色主题；`[seed] Phone review` 与同一条 `[seed] reading` 长回答；表格在首屏下方 |
+| 列表 | 820 | 亮 | `cc9c2d78` | `rsi/state/shots/rn-evidence-capture/820-list-light.png` | 1640×2360 | 左侧设备 → 项目 → 对话列表，右侧「在左侧选一条对话，在这里阅读。」 |
+| 对话 | 820 | 亮 | `cc9c2d78` | `rsi/state/shots/rn-evidence-capture/820-conversation-light.png` | 1640×2360 | `[seed] reading` 长回答与五行 GFM 表格；末行句子 `Final row: … must be fully readable at the bottom of the pane.` 可见 |
+| 列表 | 820 | 暗 | `cc9c2d78` | `rsi/state/shots/rn-evidence-capture/820-list-dark.png` | 1640×2360 | 左侧列表暗色；右侧空阅读栏仍是亮色（缺陷 D4 的修复前证据，见 §已知） |
+| 对话 | 820 | 暗 | `cc9c2d78` | `rsi/state/shots/rn-evidence-capture/820-conversation-dark.png` | 1640×2360 | 暗色主题；同一条 `[seed] reading` 长回答与五行表格，末行句子可见 |
+
+**未拍与原因（已更新）：** 820 的审批与用量、390 的列表 / 审批 / 用量暗色已由
+2026-11-28 补齐轮（`c853ac1f`）覆盖，见上一节的补齐画面表。仍未拍的只有配对 /
+连接页（帧 01）：它的视觉验收归 #825（owner 持有），本文件不认领。1100 宽度属于
+Web 控制台，不在 RN 客户端此行范围。820 配对沿用模拟器里已有的设备会话（旧节点
+已失效，列表先报「对话列表读不出来」），本轮用 `exp://127.0.0.1:8081/--/pair`
+深链回到配对页后重新配对；这是方法，不是缺口。补齐轮的两台设备都先清 Keychain，
+再用带 `pairing=1` 的一次性链接配对。
+
+### 上一轮 390 画面（2026-11-26，基线 `6cd5f5cd` 之后；历史）
 
 | 面 | 设备 | 文件 | 文件时间 | 当前判定 |
 |---|---|---|---|---|
 | 列表 | 390 | `rsi/state/shots/rn-evidence-refresh/390-list.png` | 10:55 | D3 的修复可见：标题为 `[seed] Project Beta` / `[seed] Project Alpha` / `[seed] Project Gamma`，不再是目录名；未认领的 `reading-cwd` 仍按目录名回退 |
 | 对话 | 390 | `rsi/state/shots/rn-evidence-refresh/390-conversation.png` | 11:08 | D1 的修复可见：`Surface` / `Before` 表头与行边框按单元格绘制，右侧列在 390 下横向滚动；长回答与 5 行表格仍是同一条 `[seed] reading` 夹具 |
 
-这两张只覆盖 390 的列表与对话，不是完整四面对走查：820 未重拍，审批与用量本轮
+这两张只覆盖 390 的列表与对话，不是完整四面对走查：820 未重拍，审批与用量那一轮
 没有新画面。它们证明 390 上 D1/D3 的渲染，不证明 820、真机表现或玻璃体感。
 
-**历史截图表：以下均拍摄于 `14918d30`（目录 `rsi/state/shots/rn-sim-evidence/`，与本轮两张同名不同目录），判定仅描述当时记录；不是 `6cd5f5cd` 的视觉验收。**
+**历史截图表：以下均拍摄于 `14918d30`（目录 `rsi/state/shots/rn-sim-evidence/`，与 2026-11-26 的两张同名不同目录），判定仅描述当时记录；不是 `6cd5f5cd` 的视觉验收。**
 
 | 面 | 设备 | 文件 | 当时判定 | 当时画面 |
 |---|---|---|---|---|
@@ -76,10 +387,18 @@ npx --no-install jest --ci --runInBand
 | 审批 | 820 | `820-approvals.png` | 历史通过 | 左侧列表 + 右侧待批卡片（批准 · 拒绝） |
 | 用量 | 820 | `820-usage.png` | 历史缺陷 D2 | 左侧列表 + 右侧用量 sheet，同样「链接无效或已被拒绝」 |
 
-原记录里的 820 会话图是长回答与 5 行表格的阅读态。820 下一次重拍仍须使用这条夹具，
-不能用空白分栏或占位页代替；本轮只对 390 的表格布局作了视觉判断，820 未拍。
+原记录里的 820 会话图是长回答与 5 行表格的阅读态，不能用空白分栏或占位页代替；
+2026-11-28 的 820 亮色对话已按这条夹具重拍（见上表），那一轮（2026-11-26）只对
+390 的表格布局作了视觉判断，820 未拍。
 
 ## 缺陷
+
+### 2026-11-29 主路径走查：无新增缺陷
+
+五步都 PASS，不需要另立修复行。走查中看到的两件事按既有记录处理，不是产品缺陷：
+Expo Go 的悬浮 dev 按钮会压住 composer 右下角，先把它拖到屏幕中部再发送（§运行经验）；
+种子的审批卡在 fake agent 的保持超时后由「待审批」变成「失败」，这是夹具行为（见
+2026-11-28 补齐轮的经验），不在主路径上。
 
 ### 已修
 
@@ -92,21 +411,25 @@ npx --no-install jest --ci --runInBand
   都由它绘制），`:433` 将消息交给它；不是复制 DOM 侧 markdown 组件。
 - 回归：`mobile-rn/src/screens/ConversationView.table.test.tsx:89`，
   `KIN-MOBILE-001 R4: an agent answer draws its table and the paragraphs around it`。
-  本轮该套件 3 项通过，覆盖消息表格、邻接工具/meta 行及含竖线的错误文本。
-- 边界：代码与回归已核对；390 已重拍（`390-conversation.png`，11:08，表格按
-  单元格绘制，右侧列横向滚动），820 当前画面未重拍。
+  那一轮该套件 3 项通过，覆盖消息表格、邻接工具/meta 行及含竖线的错误文本。
+- 边界：代码与回归已核对；390 与 820 都已重拍（2026-11-28），820 亮色图显示
+  同一条长回答与五行表格按单元格绘制、`Owner` 列在横向滚动区；仍是模拟器，不是
+  真机。
 
 #### D2 用量 sheet 在配对设备上整张失败
 
 - 历史症状：两张用量图都显示「链接无效或已被拒绝 · 重试」。原走查记录是 device
-  请求 providers 为 403、usage 为 200，master 两项均为 200；本轮未重新请求这些端点。
+  请求 providers 为 403、usage 为 200，master 两项均为 200；那一轮未重新请求这些端点。
 - 已合入：#746，`5bee6ad6`。`mobile-rn/src/providers/providersModel.ts:229`
   在用量成功、provider 列表失败且不是 token 过期时，只降级 provider 区块，保留数字。
   `/api/providers` 仍是 operator-only（`internal/api/api.go:528`），没有放宽权限。
 - 回归：`mobile-rn/src/providers/providersModel.test.ts:493`，
   `KIN-MOBILE-001 R6: a rejected provider list keeps the usage numbers (device token)`。
-  本轮该用例通过；断言 ready、保留用量、没有整张错误，并带 provider 局部错误。
-- 边界：本轮证明的是模型的 403/200 降级行为，没有新的设备配对或 sheet 截图。
+  那一轮该用例通过；断言 ready、保留用量、没有整张错误，并带 provider 局部错误。
+- 边界：模型层的 403/200 降级由回归证明；390 与 820、亮与暗的用量图摄于
+  `b7211158`（2026-11-28，见 §截图 的「用量取证」表），820 亮色图显示数字保留，
+  只多一行「这台设备读不到 provider 列表；用量数字不受影响」；仍是模拟器，不是
+  真机。
 
 #### D3 列表项目标题只取工作目录名
 
@@ -116,19 +439,88 @@ npx --no-install jest --ci --runInBand
   交给共享分组；有记录的项目按记录命名，多 root 归一组，未认领目录仍显示目录名。
 - 回归：`mobile-rn/src/list/listModel.test.ts:716`，
   `KIN-MOBILE-001 R3: a project record names the heading and all its roots file under it`。
-  本轮该用例通过；390 列表已重拍（`390-list.png`，10:55，标题为 `[seed] Project …`
-  记录名），820 列表当前画面未重拍。
+  该用例在 2026-11-26 通过；2026-11-28 的 390 与 820 列表图都显示记录名
+  `[seed] Project …`（820 列表见 §截图 的 `820-list-light.png`）。
 
 ## 已知（不要再报）
 
+- **D5 · 列表头部绘制在 iOS 状态栏下方（2026-11-28 发现；本轮修复）。**
+  原证据：`rsi/state/shots/rn-evidence-cells/390-list-dark.png`（390 暗色）与 PR #848
+  的两张 820 亮色分栏图。状态栏的时钟与电池压在「会话」大标题上；820 分栏的左列和
+  冷启动骨架也从屏幕 y=0 起画。对话页没有这个缺陷——它早已读设备顶部 inset
+  （`mobile-rn/src/screens/ConversationView.tsx:776` 读 provider，`:1077` 把
+  `headerTopInset(insets.top)` 叠加到头部样式），所以只有列表错。
+- 读法与修复：列表的 `navBar` 只有 `paddingVertical: 6`，从未读 inset。现在
+  `mobile-rn/src/screens/ConversationList.tsx:328` 以
+  `useContext(SafeAreaInsetsContext) ?? NO_INSETS` 读设备 insets（无 provider 回落为
+  0，不抛），`:448` 把同一个 `headerTopInset(insets.top)` 叠加到 nav 的样式数组。
+  inset 由列表自己读，`ListScreen` 与 `SplitListLayout` 渲染的是同一个组件，所以 390
+  栈、820 左列、骨架与空/错状态共用一套算术，分栏不再加第二个 inset；没有新公式、
+  颜色字面量或依赖，搜索框与行不变。
+- 回归：`mobile-rn/src/screens/ConversationList.safearea.test.tsx:102`（top 59 →
+  paddingTop 67）、`:110`（top 0 → 12，控制组）、`:118`（无 provider → 12，不抛）、
+  `:126`（nav 先于 scroller，nav 起于 inset，且 nav 与 scroller 均为普通流、非
+  absolute）、`:158`（冷启动骨架同为 67）、
+  `:168`（820 分栏同为 67，分栏根 paddingTop 0）；六个用例名都含
+  `KIN-MOBILE-001 R3`。首轮该套件 6/6 通过，`npx jest --ci --runInBand` 全套
+  75 套件 604 项通过，`npx tsc --noEmit` 无输出；rework 轮（评审要求把「首行在
+  inset 头部之下」从 padding 求和改为普通流不变量）重跑该套件 6/6、
+  `npx tsc --noEmit` 无输出，全套留给合并门。
+- 变异：`mobile-rn/src/screens/ConversationList.safearea.mutants.json` 五个（nav 去
+  inset、helper 丢 8pt 空气、去无 provider 兜底、强制 top=0、nav 改 absolute 漂浮在
+  scroller 之上）；
+  `python3 scripts/mutants.py mobile-rn/src/screens/ConversationList.safearea.mutants.json`
+  本轮输出 `5/5 mutants red; 0 problem(s)`。
+- 取图：2026-11-28 补拍四张（拍摄提交 `41ee84da`，即拍摄时的分支 HEAD；每次启动
+  模拟器前的主机读数：iPhone 17e `mem_avail_mb=4350`、`swap_free_mb=995`，iPad Air
+  11-inch (M4) `mem_avail_mb=6699`、`swap_free_mb=1518`，均满足本文件 4096/512 的取图
+  下限）。四张都是列表根画面（iOS 27.2，Expo Go 58.0.7 + Metro 离线 8081；一次性节点
+  绑 `127.0.0.1:0`，种子 `created 24, existing 0, skipped 1`；一次只启动一台模拟器；
+  未启动或读取 `:7777`、`~/.kin`），文件在 `rsi/state/shots/rn-d5-shots/`（本地，不入库）：
+
+  | 面 | 设备 | 外观 | 提交 | 文件 | 像素 宽×高 | 判定（标题顶 / 状态栏底） |
+  |---|---|---|---|---|---|---|
+  | 列表（390 栈） | iPhone 17e | 暗 | `41ee84da` | `390-list-dark.png` | 1170×2532 | 标题顶 196px / 65.3pt；时钟与电池底 98px / 32.7pt；相距 98px / 32.7pt，无重叠 |
+  | 列表（390 栈） | iPhone 17e | 亮 | `41ee84da` | `390-list-light.png` | 1170×2532 | 标题顶 196px / 65.3pt；时钟与电池底 98px / 32.7pt；相距 98px / 32.7pt，无重叠 |
+  | 列表（820 分栏左列） | iPad Air 11-inch (M4) | 暗 | `41ee84da` | `820-list-dark.png` | 1640×2360 | 左列标题顶 101px / 50.5pt；状态栏文字底 47px / 23.5pt；相距 54px / 27pt，nav 内容起于 inset 之下 |
+  | 列表（820 分栏左列） | iPad Air 11-inch (M4) | 亮 | `41ee84da` | `820-list-light.png` | 1640×2360 | 左列标题顶 101px / 50.5pt；状态栏文字底 47px / 23.5pt；相距 54px / 27pt，nav 内容起于 inset 之下 |
+
+  答案：在拍摄提交 `41ee84da` 上，390 与 820、亮与暗四张里，列表大标题都从状态栏下方
+  开始，状态栏的时钟/电池与标题不重叠；暗色列表行带待批橙色三角与红 `1` pill。D5 的
+  修复在像素上成立。
+- **D4 · 820 空阅读栏在暗色下仍是亮色（2026-11-28 发现；同日复拍复核为已修复）。**
+  原证据：`rsi/state/shots/rn-evidence-capture/820-list-dark.png`（iPad Air 11-inch
+  (M4)，暗色，修复前）。左侧列表已暗，右侧「在左侧选一条对话，在这里阅读。」的空栏
+  保持亮色背景与深色文字；亮 → 暗切换后复现，排除单次重绘。选中一条对话后右侧阅读栏
+  在暗色下正常（`820-conversation-dark.png`），因为 `ConversationView` 自己画了容器
+  （`mobile-rn/src/screens/ConversationView.tsx:1358` 的 `container`，在 `:1071` 使用）。
+- 读法与修复：`SplitListLayout` 的根节点原本只有 `flex: 1`，空栏没有任何一层画背景，
+  于是露出导航屏的白色。现在根节点用调色板画主题页背景
+  （`mobile-rn/src/layout/SplitListLayout.tsx:113` 的 `backgroundColor: colors.bg`），
+  亮暗两套外观都由 `useTheme()` 决定，没有颜色字面量。
+- 回归：`mobile-rn/src/layout/SplitListLayout.dark.test.tsx:67`
+  （暗色空栏；同时钉住空栏与对话容器不自画背景）、`:88`（亮色跟随）、
+  `:96`（选中对话仍暗 + 767 手机栈几何不变），
+  三个用例名都含 `KIN-MOBILE-001 R3`；对应的四个变体在
+  `mobile-rn/src/layout/splitPane.mutants.json`（暗色空栏两个，亮色与选中对话各一个）。
+  本轮结果：`npx --no-install jest src/layout/SplitListLayout.dark.test.tsx` 3 项通过；
+  `python3 scripts/mutants.py mobile-rn/src/layout/splitPane.mutants.json`
+  `4/4 mutants red; 0 problem(s)`。
+- 复拍与观察结果：`rsi/state/shots/rn-dark-split-pane/820-list-dark.png`（iPad Air
+  11-inch (M4)，暗色，1640×2360，提交 `3156ad74`）里左右两栏同为暗色，空阅读栏
+  的句子为浅色；同目录 `820-list-light.png` 是亮色对照，两栏同为亮色；
+  `820-conversation-{light,dark}.png` 是选中 `[seed] reading` 后的阅读态。之前那台
+  主机 `mem_avail_mb=5088–5554`、`swap_free_mb=885` 未启动模拟器；本轮读数
+  `4907–6157` / `1198–1439` 仍低于本行 brief 的 6144 / 2048，改为按 review 要求
+  复拍并逐张复看，未出现内存压力崩溃。D4 由此关闭。
 - **键盘避让代码已落地，真机未验。** #733，`445dffab`；
   `mobile-rn/src/screens/ConversationView.tsx:772` 用 `KeyboardAvoidingView` 包住正文与
   composer。`mobile-rn/src/screens/Conversation.safearea.test.tsx:98` 的
-  `KIN-MOBILE-001 R4: the composer sits above the keyboard` 本轮通过，所在套件 3 项通过。
+  `KIN-MOBILE-001 R4: the composer sits above the keyboard` 复核时通过，所在套件 3 项通过。
   这证明组件配置，不证明真机键盘动画、遮挡或玻璃 blur 体感；这些仍需人验，不记作 done。
 - 推送注册尚未接入；`mobile-rn/package.json` 没有 `expo-notifications`，
   `mobile-rn/src/push/route.ts` 是点开通知后的路由逻辑，不是注册与投递的真机证据。
-- **玻璃层已接入本轮基线之后。** `mobile-rn/package.json:15` 有 `"expo-blur": "58.0.6"`；
+- **玻璃层已接入 2026-11-26 基线之后。** `mobile-rn/package.json:15` 有 `"expo-blur": "58.0.6"`；
   `mobile-rn/src/native/GlassSurface.tsx:26` 从 `expo-blur` 引入 `BlurView`，`:77-90` 渲染该面
   （`glass.test.ts:16` 钉住普通手机走 blur，不是平白卡片）。两处调用点都用它：
   用量 **sheet** 在 `mobile-rn/src/screens/ProviderUsageSheet.tsx:176`（#768，`f80acc50`），
@@ -136,13 +528,13 @@ npx --no-install jest --ci --runInBand
   `ProviderUsageSheet.glass.test.tsx:159`、`Conversation.glass.test.tsx:162`。
   这证明代码与测试，不证明真机玻璃 blur 的手感——真机体感仍未验，不记作 done。
 - `2026-11-27 · 复核：玻璃层已落地（#768 用量 sheet、#785 对话头部）；真机体感仍未验。`
-- 扫码未实现；`mobile-rn/app/pair.tsx` 当前配对表单只有链接输入与提交，本轮没有扫码验收。
+- 扫码未实现；`mobile-rn/app/pair.tsx` 当前配对表单只有链接输入与提交，当时没有扫码验收。
 - 手机上还没有「新建对话」入口；`docs/product/stories/KIN-MOBILE-001.md` §2
-  的空态行与 §「变更记录」将该入口留给另立的 start 故事，不把本轮列表图当入口交付。
+  的空态行与 §「变更记录」将该入口留给另立的 start 故事，不把列表图当入口交付。
 
 ## 运行经验（给下一个人）
 
-- **先量内存再决定是否启动模拟器。** 本轮空闲约 69 MiB，swap 已用 7200.50M，
+- **先量内存再决定是否启动模拟器。** 2026-11-26 那一轮空闲约 69 MiB，swap 已用 7200.50M，
   完整四面对走查跳过，只保存了 390 的两张当前画面；820 未重拍，保留历史日期、
   提交和判定，测试通过不改写旧图。
 - 按 `README.md` 一次只走一个设备：先 iPhone 17e 390×844，关闭后再走
@@ -156,4 +548,31 @@ npx --no-install jest --ci --runInBand
   单行框会横向滚动，尾部可见不表示整串缺失；用 `maestro hierarchy` 的 `value` 核对。
   Enter 的代码入口是 `mobile-rn/app/pair.tsx` 的 `onSubmitEditing`。
 - 「用量」的可访问名是「打开用量详情」，文本选择器匹配完整串，或用
-  testID `conversation:usage`。本轮没有新的交互经验。
+  testID `conversation:usage`。
+- 2026-11-28 的新经验：配对框上方的提示文字与输入框共享可访问名
+  「粘贴节点打印的链接」，按文本点会点到提示而不是输入框；用只属于输入框的占位符
+  「粘贴配对链接」定位。已有设备会话指向已删的一次性节点时，列表只显示
+  「对话列表读不出来 · 重试」，不会自动回配对页；用
+  `xcrun simctl openurl booted "exp://127.0.0.1:8081/--/pair"` 深链过去。
+  820 空阅读栏的暗色缺陷见 §已知 D4（复拍后已关闭），不是截图错误。
+- 2026-11-28 复拍的新经验：**别用兄弟 worktree 的 `node_modules` 软链跑 Metro。**
+  软链下 Expo 的动态 `import("expo-secure-store")` 生成的分包 URL 会变成
+  `http://127.0.0.1:8081/../../<别的-worktree>/...`，Expo Go 取不到，配对在写
+  Keychain 时抛错、界面停在「链接无效或已被拒绝」。在 `mobile-rn/` 里做一次真目录
+  `npm install --no-package-lock --no-audit --no-fund` 后同一操作成功。另一个坑：
+  配对输入框会保留上一次文本，重试前先 `simctl terminate` 再打开，或
+  `xcrun simctl keychain <udid> reset` 清掉旧会话；本轮的干净配对是重置 Keychain
+  后一次输入设备令牌链接完成的。
+- 2026-11-29 主路径走查的新经验：**fake agent 的默认分支立即回复**，要拍「运行中」就在句子
+  里带 `[seed] slow`（`scripts/journeys_fake_agent/claude:210`），并让 Maestro 先断言
+  `.*运行中.*`、紧接着 `xcrun simctl io booted screenshot`；`maestro hierarchy` 比截图慢，
+  运行态以截图 + Maestro 断言为准，层级留给回合结束后的结构证据。
+- Expo Go 的悬浮 dev 按钮会盖住 composer 的发送区；先 `swipe` 从 `91%,87%` 拖到屏幕中部，
+  再点输入框与 `发送`。
+- 后台 → 前台用 `pressKey: Home` + `xcrun simctl launch <udid> host.exp.Exponent`：
+  `launchctl list` 里的 PID 不变就是挂起/恢复，不是冷启动。`simctl terminate` 才是冷启动，
+  不要混用来证明第 5 步。
+- 列表位置要可测：先展开折叠的项目让列表超过一屏，记录 `Vertical scroll bar` 百分比与目标
+  行的 bounds，再打开、返回对比；只证明「行还在」不足以证明列表没有回到顶部。
+- 配对链接必须带 `pairing=1`；少了它，一次性 secret 会被当成设备令牌
+  （`mobile-rn/src/auth/pairingLink.ts:82`），屏幕报「链接已过期」。

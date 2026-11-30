@@ -17,10 +17,10 @@ Ethan's directive (2026-11-15): this programme is the top priority; bug-fix paci
 2. **Facade first, then call sites.** Kin owns the component API; Astryx is the implementation behind it (the plan forbids a parallel hand-built system).
 3. **Decompose the giants while the foundation lands.** T*/L*/R*/P1/E4a are pure extractions with no Astryx dependency, so lanes are never idle during the serial F1→F2→F3 chain. Slices that touch the same file are chained by `deps`, and every slice declares its paths; `lanes.py claim` refuses overlap.
 4. **Navigation logic is independent of Astryx** (N1–N4: area table, routes/redirects, phone stacks, `operations` settings tab) and runs next to the foundation.
-5. Gates unchanged (gate.sh, review by a different model, CI, ratchet). Ratchet counts may only go down; a facade slice that must add its own raw element updates the baseline deliberately. Size per slice ~45 min, ≲ 800 changed lines (cap 1000).
+5. Gates unchanged (gate.sh, review by a different model, CI, ratchet). Ratchet counts may only go down; a facade slice that must add its own raw element updates the baseline deliberately. Size per slice was ~45 min, ≲ 800 changed lines (cap 1000) during the completed Astryx programme; current RSI policy is target ≲1200 / hard cap 1800 with same-surface capability batching.
 
 ## Phases, slices, dependencies
-Sizes: M ≈ 30 min / ≤ 500 lines, L ≈ 45 min / ≤ 800 lines.
+Historical Astryx sizes: M ≈ 30 min / ≤ 500 lines, L ≈ 45 min / ≤ 800 lines. Do not use these completed-programme numbers to size new R-* rows.
 
 | Phase | Slices (deps) | Notes |
 |---|---|---|

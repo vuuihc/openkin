@@ -1,4 +1,7 @@
-import { describe, expect, it } from "@jest/globals";
+import { afterEach, describe, expect, it } from "@jest/globals";
+import { createElement } from "react";
+import { render } from "@testing-library/react-native";
+import ConversationList from "../screens/ConversationList";
 import type {
   Approval,
   Task,
@@ -10,7 +13,7 @@ import {
   pendingQuestionsPath,
 } from "../approvals/approvalsModel";
 import { listProjectsPath, listTasksPath } from "../api/transport";
-import { t as realT } from "../i18n";
+import { setLocale, t as realT } from "../i18n";
 import {
   applyFolds,
   buildListGroups,
@@ -821,5 +824,48 @@ describe("KIN-MOBILE-001 R3 list model — project names", () => {
     const first = await fresh.load();
     expect(first.status).toBe("ready");
     expect(first.groups[0]!.projects[0]!.label).toBe("alpha");
+  });
+});
+
+describe("KIN-MOBILE-001 row time production wiring", () => {
+  afterEach(() => setLocale("zh"));
+
+  it("KIN-MOBILE-001 row time: with no injected formatter the row still carries a relative time", async () => {
+    setLocale("zh");
+    const at = Date.now() - 2 * 60_000;
+    const controller = createListController({
+      origin: "http://kin.example.com",
+      selfDeviceId: "dev-a",
+      t: realT,
+      fetchImpl: ((input: string) =>
+        Promise.resolve(
+          response(
+            String(input).endsWith(listTasksPath())
+              ? [task({ id: "recent", cwd: "/work/alpha", created_at: at })]
+              : [],
+          ),
+        )) as unknown as typeof fetch,
+    });
+
+    await controller.load();
+
+    const row = controller.state().groups[0]!.projects[0]!.rows[0]!;
+    expect(row.timeLabel).toBe(realT("time.minutesAgo", { count: 2 }));
+    expect(row.timeLabel).toBe("2 分钟前");
+    const screen = await render(
+      createElement(ConversationList, {
+        state: controller.state(),
+        t: realT,
+        query: "",
+        onOpen: () => {},
+        onQueryChange: () => {},
+        onRefresh: () => {},
+      }),
+    );
+    const meta = `kin · 2 分钟前 · ${realT("sessions.statusSucceeded")}`;
+    expect(screen.getByText(meta)).toBeOnTheScreen();
+    expect(
+      screen.getByRole("button", { name: `recent · ${meta}` }),
+    ).toBeOnTheScreen();
   });
 });

@@ -188,14 +188,17 @@
   - 折叠切片自己的复测（`rsi/state/shots/list-scan-a/measure.json`）：820 / 1100 / 390 都是 `completeRows = 10`、`rowsInDom = 10`，Alpha 展开、Beta / Gamma 收起、工作方式收起。
 - 视觉：逐张对过 `KIN-CONTINUE-007.figma/frames/` 的 5 张帧。
   - `820x1180.png` ↔ `01-820-list-default.svg`：设备标题 + 计数、只有一个项目展开、工作方式一行披露、每行标题 + 元数据、一屏 10 行。实拍里 agent 名在 304px 下先省略（`Claude…`），元数据行的时间与状态完整——这是 #716 记录的选择，帧上画的是完整 agent 名。
-  - `820x1180.png` ↔ `02-820-project-expanded.svg`：一个项目展开、其余折叠、行仍然扫得动的组成一致；02 独有的「工作方式展开成两句正文」没有实拍。
+  - `820x1180-beta-expanded.png` ↔ `02-820-project-expanded.svg`：一个项目展开、其余折叠、行仍然扫得动的组成一致；02 独有的「工作方式展开成两句正文」由 2026-11-29 补拍 `820x1180-working-style-two-sentences.png` 对上（正文是种子写入的两句，在 240px 宽的正文框里排 6 行，无 `line-clamp`）。
   - `1100x760.png` ↔ `03-mac-1100-list.svg`：同一个 304px 左栏、同一条两行行式、工作方式收成一行；实测行高 46.4px（不低于 44px），帧底部的 Beta / Gamma 折叠条在 760 高度下落到折叠线以下。
   - `390x844.png` ↔ `04-phone-390-list.svg`：同一行式、工作方式默认收起，放大镜 / 每设备新建 / 底栏都保持 KIN-CONTINUE-004 / 005 的样子；帧上的「此设备 · 在线」在实拍里是「此设备」+ 计数。
   - `820x1180-failed.png` ↔ `05-row-states.svg`：第二行固定 agent · 时间 · 一个状态，状态不只靠颜色；失败态是 05 板子四态之外的第五个词，规则一致。
-- `unverified: 真浏览器一行差两处 —（a）820 的「展开另一个项目」：capture.mjs 不点项目折叠，measure.json 与 820 截图只有 Alpha 默认展开态；折叠交互由 J11 手机走查第 49 步点「展开项目 [seed] Project Beta」守住（rsi/state/shots/list-scan-b/journeys/walk.json 的 step 49；同目录 J11-phone-01-list.aria.txt 显示 Beta「收起项目 … [expanded]」且 Alpha「展开项目」），DOM 层另有 SessionList.projectFace.dom.test.tsx:296 的 Expand project Project Beta 与 Sidebar.dom.test.tsx:496 的 remembers a project fold by machine and project。（b）02-820-project-expanded 的「工作方式展开成两句正文」实拍 — 抓图只有收起态；展开、收起与按项目记忆由 SessionList.listScan.dom.test.tsx 的 folds the project's working style to one disclosure line 在 DOM 层守住，但没有 820 展开态截图。`
+- 真浏览器补拍（`rsi/state/shots/continue-007-820-shots/`，2026-11-29 抓取；同一 throwaway daemon + `scripts/journeys_seed.py` 种子，Beta 的工作方式经 `PUT /api/projects/{id}/one-pager` 写入两句正文；无点击代码时的红先失败记录在 `red-first.log`，打印 `EXPANDED_STATES_MISSING` 并非零退出）：
+  - `820x1180-beta-expanded.png` ↔ `02-820-project-expanded.svg`：820×1180 粗指针（`measure.json` 的 `viewport` 为 820×1180、`hasTouch: true`、`coarse: true`）先收起 Alpha，再点 `[seed] Project Beta` 的 chevron；Beta 的 `aria-expanded` 由 `"false"` 变 `"true"`（`states.initial` → `states.afterProjectExpand`），其分区内 5 条对话行全部可见（`projectRows = 5`、`projectRowsVisible = 5`，含 `[seed] Phone review`）。
+  - `820x1180-working-style-two-sentences.png` ↔ 同一帧：再点开该项目的「工作方式」，`aria-expanded` 由 `"false"` 变 `"true"`（`states.expanded.disclosureExpanded`），正文是种子写入的两句（`The project keeps …` / `Read these two sentences …`），正文框 240px 宽、`line-height 19.5px`，两句话排 6 行（高 117px），`scrollHeight = clientHeight = 117`，无 `line-clamp` 类；「工作方式」披露行仍为 44px 高（`min-h-11`）。
 
 ## 变更记录
 
 - 2026-11-24 创建（draft）。把 `KIN-CONTINUE-004` 的「下一条故事」与 `ui/src/index.css:273-276` 的待决交给本页；CEO 签字前不改产品代码。
 - 2026-11-24 · CEO 代签 `approved`（D4–D6 按审阅页推荐；记录见 `rsi/DECISIONS.md`）。实现这条故事的 PR 建三份测试、跑 820/1100/390 截图，并把本条翻 `covered`。
 - 2026-11-25 · 结算：三片（#705 / #712 / #716）已落 `main`，五行验收逐行对上证据、真浏览器一行带着写明的缺口（820 的「展开另一个项目」折叠交互只有手机走查与 DOM 层证据），`registry.json` 补四个实现测试文件，状态翻 `covered`（docs-only）。
+- 2026-11-29 · 真浏览器补拍：820×1180 粗指针点开 `[seed] Project Beta` 并展开其「工作方式」，两处原 `unverified` 缺口由此带上截图与读数；本页状态仍为 `covered`。

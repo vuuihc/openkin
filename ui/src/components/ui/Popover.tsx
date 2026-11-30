@@ -114,6 +114,13 @@ function reaches(layer: PopoverLayer, node: Node | null): boolean {
   return false;
 }
 
+function sheetKeyboardReaches(layer: PopoverLayer, node: Node | null): boolean {
+  if (!node) return false;
+  if (!layer.panelRef.current?.hasAttribute("data-sheet-layer")) return false;
+  const sheet = layer.triggerRef.current?.closest("[data-kin-sheet]");
+  return Boolean(sheet?.contains(node));
+}
+
 /**
  * Whether the chain of layers `layer` belongs to holds `node` — its own reach
  * or that of any layer it was opened from.
@@ -126,7 +133,7 @@ function reaches(layer: PopoverLayer, node: Node | null): boolean {
  */
 function chainReaches(layer: PopoverLayer, node: Node | null): boolean {
   for (let cursor: PopoverLayer | null = layer; cursor; cursor = cursor.parent) {
-    if (reaches(cursor, node)) return true;
+    if (reaches(cursor, node) || sheetKeyboardReaches(cursor, node)) return true;
   }
   return false;
 }
@@ -183,6 +190,13 @@ export type PopoverProps = {
    */
   padded?: boolean;
   /**
+   * Mark this panel as the layer above an open phone sheet. The sheet finds
+   * the layer by `data-sheet-layer` and reads the marker's own controls as
+   * part of its Tab ring, so the marker belongs on the panel that holds them.
+   * Off by default: a desktop popover is nobody's sheet layer.
+   */
+  sheetLayer?: boolean;
+  /**
    * Extra DOM this layer treats as its own for the outside-pointer test: a
    * selector matched against the target's ancestors. A caller whose content
    * opens layers the primitive does not build (a picker in `extraRows`) passes
@@ -238,6 +252,7 @@ export default function Popover({
   maxHeight,
   className,
   padded = true,
+  sheetLayer = false,
   pointerReach,
 }: PopoverProps) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -359,6 +374,10 @@ export default function Popover({
         ref={panelRef}
         id={panelId}
         role="dialog"
+        // `data-sheet-layer` is set only when the caller says this panel is a
+        // layer over a phone sheet: the sheet then counts the panel's controls
+        // in its Tab ring and leaves the layer's Escape to it.
+        data-sheet-layer={sheetLayer ? "" : undefined}
         aria-label={label}
         tabIndex={-1}
         onKeyDown={onPanelKeyDown}

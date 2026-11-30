@@ -21,6 +21,7 @@
 | `KIN-QUALITY-001` | covered | P0 | J1、J2 | Mac/手机 | 读完整条回答，再接着问（820 优先） | 4 |
 | `KIN-RESULT-002` | covered | P0 | J4 | Mac/手机 | 读懂文件、预览并返回原对话 | 10 |
 | `KIN-RESULT-003` | covered | P0 | J2、J1 | Mac/手机 | 对改动逐行评论并发回对话 | 5 |
+| `KIN-RESULT-004` | covered | P0 | J4 | Mac/手机 | 在工作区里播放生成的音频与视频 | 3 |
 | `KIN-AGENTS-001` | covered | P1 | J6 | Mac/手机 | 机器上的 agent：装了什么、能不能用、用掉多少 | 7 |
 | `KIN-MANAGE-001` | covered | P1 | J5 | Mac/手机 | 整理一段对话 | 4 |
 | `KIN-PROJECT-001` | covered | P1 | J4 | Mac/手机 | 一个项目的封面：看清这里发生过什么，并从这里继续 | 4 |
@@ -33,4 +34,4 @@
 
 ## 汇总
 
-approved 5 · blocked 1 · covered 19
+approved 5 · blocked 1 · covered 20

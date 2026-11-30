@@ -26,6 +26,32 @@ npx tsc --noEmit
 npx jest --ci --runInBand
 ```
 
+## Captures
+
+From the repository root, capture a seeded list or a long reading thread:
+
+```bash
+bash scripts/rn-capture.sh --slug my-surface --journey list --scheme both --device "iPhone 17e"
+bash scripts/rn-capture.sh --slug my-surface --journey thread --scheme both --device "iPad Air 11-inch (M4)"
+```
+
+Add `--dry-run` to inspect the plan without booting anything. Run each journey
+on each device for the full evidence matrix. `--out DIR` overrides the default
+`rsi/state/shots/<slug>/rn/`; files are named `<width>-<journey>-<scheme>.png`.
+The runner prints each path and its pixel size. Shots are local evidence and
+must never be committed.
+
+Live capture requires installed `mobile-rn/node_modules`, Xcode simulators,
+Maestro, `timeout`, and cached Expo Go 58.0.7 under
+`~/.expo/ios-simulator-app-cache/`. Set
+`JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home`
+when Java is not on PATH. Available memory must be at least 4096 MiB
+and free swap at least 512 MiB. The command prints both readings and refuses
+below either floor. It installs nothing and refuses an already booted simulator.
+It uses the lane simulator shim, a temporary daemon and offline Metro, and
+cleans up its processes and temporary state on exit. See the hermetic contracts
+in `scripts/rn-capture.test.py`, run by the `rn-capture` check job.
+
 ## Ship to TestFlight
 
 The RN build is the TestFlight "Kin". It ships under the same
