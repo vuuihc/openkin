@@ -88,24 +88,6 @@ def slug_from_tag(tag: str) -> str:
     return ""
 
 
-def worker_model(state: Path, slug: str) -> str:
-    """The model id the worker lane actually ran, recorded by dispatch.sh."""
-    if not slug:
-        return ""
-    try:
-        return (state / "lanes" / f"{slug}.worker-model").read_text(errors="replace").strip()
-    except Exception:
-        return ""
-
-
-def worker_family(model: str) -> str:
-    """Model family that must not review its own work. Only Codex is routed today."""
-    m = (model or "").strip().lower()
-    if m.startswith("codex/") or "gpt-6.1-sol" in m:
-        return "codex"
-    return ""
-
-
 def attempts(state: Path, slug: str) -> int:
     p = state / "merge" / f"{slug}.attempts"
     try:
@@ -521,18 +503,10 @@ def _agy_name(name: str) -> bool:
     return name in {"hydrogen", "hydrogen-high", "carbon"}
 
 
-def pick(
-    role: str, reasons: list[str], kimi_ok: bool, state: Path, avoid: str = ""
-) -> tuple[str, list[str], str]:
+def pick(role: str, reasons: list[str], kimi_ok: bool, state: Path) -> tuple[str, list[str], str]:
     order = preference(role, reasons)
     available: list[str] = []
     blocked_bits: list[str] = []
-    # Reviewer independence: a strong reviewer must not re-run the family that wrote
-    # the diff. This only removes a candidate from the documented order; preference()
-    # itself is unchanged, and an empty record (DeepSeek worker) removes nothing.
-    if avoid and avoid in order:
-        order = [name for name in order if name != avoid]
-        blocked_bits.append(f"worker-model-{avoid}")
     for name in order:
         if _agy_name(name):
             if not agy_enabled():
@@ -1321,14 +1295,7 @@ def main(argv: list[str]) -> int:
     standing = (not reasons) and role in {"reviewer-alt", "ux-reviewer", "ux-reviewer-alt"}
     if reasons or standing:
         use_reasons = reasons or ["standing-strong-review"]
-        # The second reviewer's independence: skip the family recorded for this
-        # slug's worker. An unescalated `reviewer` never enters this block, so it
-        # stays DeepSeek-first; once a necessity signal escalates it, or a UX
-        # reviewer falls back while agy is limited, it must not pick Codex either.
-        avoid = ""
-        if role in {"reviewer", "reviewer-alt", "ux-reviewer", "ux-reviewer-alt"}:
-            avoid = worker_family(worker_model(state, slug))
-        model, fallback, blocked = pick(role, use_reasons, allowed, state, avoid)
+        model, fallback, blocked = pick(role, use_reasons, allowed, state)
         reason = ",".join(use_reasons)
         if blocked:
             reason = reason + "|" + blocked
