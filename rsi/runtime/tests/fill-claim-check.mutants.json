@@ -35,6 +35,13 @@
     "new": "note the highest-priority uncovered row for later"
   },
   {
+    "label": "drop the mobile-parity row-coverage condition, so no-work prose need not account for red rows",
+    "file": "rsi/runtime/prompts/fill.md",
+    "test": "bash rsi/runtime/tests/test-fill-claim-check.sh",
+    "old": "only after naming how each red inventory row is covered, or proving the inventory has no red rows",
+    "new": "when the queue looks empty"
+  },
+  {
     "label": "drop the walk-fixture citation rule, so a gap-log brief can again quote a fixture as path:line",
     "file": "rsi/runtime/prompts/fill.md",
     "test": "bash rsi/runtime/tests/test-fill-claim-check.sh fixture",

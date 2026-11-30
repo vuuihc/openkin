@@ -430,7 +430,7 @@ test_citation_missing_file() {
   pass "$CASE"
 }
 
-# --- 10c. a changed prose file the diff deleted is skipped, not failed closed --------------------
+# --- 10b. a changed prose file the diff deleted is skipped, not failed closed --------------------
 # A deletion-only prose path is in the changed list but cannot be read in the tree; the scan skips
 # it (claim_check.py's `not os.path.exists(source): continue`), so a PR that retires a plan page
 # is not sent back for a citation the deletion removed.
@@ -445,7 +445,7 @@ test_citation_deleted_prose_is_skipped() {
   pass "$CASE"
 }
 
-# --- 10b. a missing citation teaches the walk-fixture repair ------------------------------------
+# --- 10c. a missing citation teaches the walk-fixture repair ------------------------------------
 # R-gap-coarse-comment-glyph (2026-11-30): a gap-log entry quoted the dogfood walk's `notes.md`
 # fixture as `notes.md:1`; the fixture is not in the tree, so lane.sh ended with CLAIM_LANE_FAIL
 # after the source change and its test already existed. The token and the missing-file reason stay

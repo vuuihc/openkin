@@ -37,7 +37,7 @@ PULSE="$ROOT/rsi/runtime/prompts/pulse-serial.md"
 DIRECTOR="$ROOT/rsi/roles/director.md"
 MANDATE_FILE="$ROOT/rsi/MANDATE.md"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-# Optional case group (`priority` / `audit`): every base case still runs, and one new
+# Optional case group (`priority` / `audit` / `fixture`): every base case still runs, and one new
 # passage's case is added. The red-first lane seam reverts fill.md and runs ONE command,
 # and this script stops at the first failure, so each new passage needs a command whose
 # first red names its own case.
