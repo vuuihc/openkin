@@ -16,9 +16,9 @@ WALK="$REPO/rsi/runtime/ux/walk.mjs"
 node "$REPO/rsi/runtime/ux/spa-nav.test.mjs" || exit 1
 
 calls="$(grep -c 'waitForTaskRoute(page, WAIT_MS)' "$WALK")"
-[ "$calls" -eq 1 ] || { echo "FAIL walk.mjs has $calls waitForTaskRoute(page, WAIT_MS) call(s), want 1 (the send step)" >&2; exit 1; }
+[ "$calls" -eq 1 ] || { echo "FAIL test_spa_nav_waits_on_the_pushed_pathname_and_never_on_wait_for_url: walk.mjs has $calls waitForTaskRoute(page, WAIT_MS) call(s), want 1 (the send step)" >&2; exit 1; }
 loads="$(grep -c 'page.waitForURL(' "$WALK")"
-[ "$loads" -eq 0 ] || { echo "FAIL walk.mjs still calls page.waitForURL $loads time(s); a pushed route never fires load" >&2; exit 1; }
+[ "$loads" -eq 0 ] || { echo "FAIL test_spa_nav_waits_on_the_pushed_pathname_and_never_on_wait_for_url: walk.mjs still calls page.waitForURL $loads time(s); a pushed route never fires load" >&2; exit 1; }
 
 node "$WALK" --check-spec >/dev/null || { echo "FAIL walk.mjs --check-spec failed with the SPA route wait" >&2; exit 1; }
 echo "PASS the send step waits on the pushed address, not on waitForURL"

@@ -19,9 +19,9 @@ node "$REPO/rsi/runtime/ux/step-locator.test.mjs" || exit 1
 
 # walk.mjs imports the shared implementation and defines no second one.
 imports="$(grep -c "from './step-locator.mjs'" "$WALK")"
-[ "$imports" -eq 1 ] || { echo "FAIL walk.mjs has $imports step-locator import(s), want 1" >&2; exit 1; }
+[ "$imports" -eq 1 ] || { echo "FAIL test_step_locator_prefers_the_visible_match: walk.mjs has $imports step-locator import(s), want 1" >&2; exit 1; }
 forks="$(grep -cE '^(async )?function (stepLocator|receivesPointer)\(' "$WALK")"
-[ "$forks" -eq 0 ] || { echo "FAIL walk.mjs still defines $forks local selector helper(s), want 0" >&2; exit 1; }
+[ "$forks" -eq 0 ] || { echo "FAIL test_step_locator_prefers_the_visible_match: walk.mjs still defines $forks local selector helper(s), want 0" >&2; exit 1; }
 
 # The module the import names is loadable and the walker's own spec path still
 # runs with it (--check-spec parses every journey, no browser, no daemon).
