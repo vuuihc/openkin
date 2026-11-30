@@ -1989,9 +1989,9 @@ seen: 1
 
 为什么没拦住：sendback 只列 fix list，lane 的五道 pre-push 门与它们的通过 token 没有写进单子；worker 无法从修复内容推出“新增 loop 代码要配 manifest”。
 
-规则：每份 sendback 的头部列出该 lane 的五道 pre-push 门与通过 token；若修复会新增、重命名或删除 loop 代码，单子必须点名 manifest 文件与一条会变红的 mutant。测试用一个“新增未登记脚本”的分支证明 sendback 在派工前就被拒绝。
+规则：每份 sendback 的头部列出该 lane 的五道 pre-push 门与通过 token；若修复会新增、重命名或删除 loop 代码，单子必须点名 manifest 文件与一条会变红的 mutant。现有的守护只覆盖指令生成：`test_sendback_names_the_pre_push_gates` 断言生成的 sendback 逐行带五条 `lane.sh` 命令与各自的通过 token（整块位于 Raw report 之上），`test_preflight_names_only_gates_that_lane_sh_uses` 断言单子点到的每个门都是 `lane.sh` 真实使用的（改名不会留下过期建议）。它们不创建未登记脚本来拒绝派工——派工前拒绝尚无实现。
 
-证据：#912（`rsi/loop-rework-preflight`，`rsi/runtime/merge.sh` 的 `write_sendback` + `test-sendback-provenance.sh`）；#905 的两次失败见 `rsi/state/sendback/rn-capture-dense-list.md:100`。
+证据：#912（`rsi/loop-rework-preflight`，**仍在返工、未合入**；`rsi/runtime/merge.sh` 的 `write_sendback` + `rsi/runtime/tests/test-sendback-provenance.sh` 的上述两个用例）；#905 的两次失败见 `rsi/state/sendback/rn-capture-dense-list.md:100`。
 
 ## 2026-11-30 · 产品判断要先点名支撑它的代码
 seen: 1
@@ -2002,4 +2002,4 @@ seen: 1
 
 规则：任何以「代码现在是 X」为前提的产品或队列决定，必须在同一行写出 `文件:行号` 与让它成立的测试；点不出来就不立行。撤回时保留原行并注明前提为假，不静默改写。
 
-证据：`rsi/DECISIONS.md` 2026-11-29 19:42 与 21:46 两行；`mobile-rn/src/list/listModel.ts:237-268`、`mobile-rn/src/screens/ConversationList.tsx:280-293`。
+证据：`rsi/state/archive/2026-11-30-decisions-pending.md:110`（19:42 原决定）与 `:127`（21:46 反转）；`mobile-rn/src/list/listModel.ts:237-268`、`mobile-rn/src/screens/ConversationList.tsx:280-293`。
