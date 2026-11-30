@@ -15,6 +15,105 @@ RUNNER = ROOT / "scripts/rn-capture.sh"
 DEVICES = (("iPhone 17e", "390"), ("iPad Air 11-inch (M4)", "820"))
 
 
+def parse_flow(path):
+    """Parse the subset of YAML a Maestro flow uses, without a YAML library.
+
+    The capture contracts must run on a host with only the standard library,
+    and a flow is a list of single-key mappings nested by indentation. Quoted
+    scalars are returned verbatim (escapes are not interpreted), which is what
+    the assertions below compare.
+    """
+    lines = path.read_text().splitlines()
+    # Maestro's header (`appId: …`) is a separate YAML document; the commands
+    # start after the `---` separator.
+    if "---" in lines:
+        lines = lines[lines.index("---") + 1:]
+    root = []
+    stack = [(0, root)]
+    index = 0
+
+    def next_content(start):
+        while start < len(lines) and (
+            not lines[start].strip() or lines[start].lstrip().startswith("#")
+        ):
+            start += 1
+        return start
+
+    while index < len(lines):
+        raw = lines[index]
+        index += 1
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        body = raw.strip()
+        while len(stack) > 1 and indent < stack[-1][0]:
+            stack.pop()
+        container = stack[-1][1]
+        if body.startswith("- "):
+            entry = {}
+            assert isinstance(container, list), f"sequence item outside a list: {raw!r}"
+            container.append(entry)
+            stack.append((indent + 1, entry))
+            container = entry
+            body = body[2:].strip()
+            if not body:
+                continue
+        key, separator, value = body.partition(":")
+        assert separator, f"unsupported flow line: {raw!r}"
+        key, value = key.strip(), value.strip()
+        if value:
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            container[key] = value
+            continue
+        following = next_content(index)
+        child = []
+        if following < len(lines) and lines[following].strip().startswith("- "):
+            pass
+        else:
+            child = {}
+        container[key] = child
+        stack.append((indent + 1, child))
+    return root
+
+
+def list_flow_steps():
+    return parse_flow(ROOT / "scripts/rn/flows/list.yaml")
+
+
+def project_expansions(steps):
+    """Every runFlow step that taps a project header: (index, project, when, commands)."""
+    found = []
+    for index, step in enumerate(steps):
+        spec = step.get("runFlow")
+        if not isinstance(spec, dict):
+            continue
+        commands = spec.get("commands")
+        if not isinstance(commands, list):
+            continue
+        taps = [entry.get("tapOn") for entry in commands if isinstance(entry.get("tapOn"), str)]
+        project = next(
+            (name for name in ("Project Alpha", "Project Beta", "Project Gamma")
+             if any(name in tap for tap in taps)),
+            None,
+        )
+        if project is not None:
+            found.append((index, project, spec.get("when") or {}, commands))
+    return found
+
+
+def seen_text(commands, command):
+    """The text each `command:` wait in a runFlow block waits for."""
+    out = []
+    for entry in commands:
+        spec = entry.get(command)
+        if isinstance(spec, dict):
+            visible = spec.get("visible")
+            if isinstance(visible, str):
+                out.append(visible.replace("\\", ""))
+    return out
+
+
 class CaptureTests(unittest.TestCase):
     def run_capture(self, *args, env=None):
         return subprocess.run(
@@ -73,6 +172,72 @@ class CaptureTests(unittest.TestCase):
             self.assertIn("${PAIR_URL}", flow)
             self.assertIn("timeout:", flow)
             self.assertIn("assertVisible:", flow)
+
+    def test_list_flow_expands_every_folded_project_before_the_screenshot(self):
+        steps = list_flow_steps()
+        expansions = {project: (index, when, commands)
+                      for index, project, when, commands in project_expansions(steps)}
+        self.assertEqual(set(expansions),
+                         {"Project Alpha", "Project Beta", "Project Gamma"},
+                         "the list flow must open Alpha, Beta and Gamma before the screenshot")
+        for project, titles in (("Project Alpha", ("Morning planning",)),
+                                ("Project Beta", ("Phone review",)),
+                                ("Project Gamma", ("planning", "review"))):
+            index, when, commands = expansions[project]
+            condition = (when.get("notVisible") or "").replace("\\", "")
+            for title in titles:
+                self.assertIn(title, condition,
+                              f"{project}: the guard must watch its child rows")
+            waits = seen_text(commands, "extendedWaitUntil")
+            self.assertTrue(
+                any(all(title in wait for title in titles) for wait in waits),
+                f"{project}: the expansion must wait for its child row, saw {waits}",
+            )
+            root = next(
+                position for position, step in enumerate(steps)
+                if isinstance(step.get("assertVisible"), dict)
+                and step["assertVisible"].get("id") == "list-root"
+            )
+            self.assertGreater(index, root, f"{project}: expand only after the list is up")
+
+    def test_list_flow_does_not_collapse_an_open_project(self):
+        steps = list_flow_steps()
+        expansions = project_expansions(steps)
+        self.assertGreaterEqual(len(expansions), 2,
+                                "the list flow must actually open the folded projects")
+        for _, project, when, _ in expansions:
+            condition = (when.get("notVisible") or "").replace("\\", "")
+            self.assertTrue(condition,
+                            f"{project}: an unconditional tap folds an open project back")
+        unconditional = []
+
+        def walk(entries, guarded):
+            for step in entries:
+                spec = step.get("runFlow")
+                if isinstance(spec, dict):
+                    walk(spec.get("commands") or [], guarded or bool(spec.get("when")))
+                tap = step.get("tapOn")
+                if isinstance(tap, str) and "Project " in tap and not guarded:
+                    unconditional.append(tap)
+
+        walk(steps, False)
+        self.assertEqual(unconditional, [],
+                         "a project header may only be tapped behind `when: notVisible`")
+
+    def test_list_flow_runs_a_second_guarded_pass(self):
+        expansions = project_expansions(list_flow_steps())
+        counts = {}
+        for _, project, when, _ in expansions:
+            counts[project] = counts.get(project, 0) + 1
+            condition = (when.get("notVisible") or "").replace("\\", "")
+            self.assertTrue(condition,
+                            f"{project}: every pass must stay behind a child-row guard")
+        self.assertEqual(
+            counts,
+            {"Project Alpha": 2, "Project Beta": 2, "Project Gamma": 2},
+            "the flow must expand every project twice: the second pass in the same "
+            "app session is what proves an open project is not folded back",
+        )
 
     def test_every_external_wait_is_bounded(self):
         source = RUNNER.read_text()
