@@ -26,6 +26,10 @@ ONLY="${RSI_TEST_ONLY:-}"
 RC=0; OUT=""; ST=""; HEAD=0123456789abcdef0123456789abcdef01234567
 OTHER=89abcdef0123456789abcdef0123456789abcdef
 mkdir -p "$T/ctrl/rsi/state"; : > "$T/ctrl/rsi/state/PAUSE"
+# The step resolves fixlist.py through RSI_DIR (= RSI_CTRL/rsi), so the temp control tree carries
+# the real runtime dir: the fixture report must go through the production fix-list builder, not
+# merely appear in the raw report tail the sendback also embeds.
+ln -s "$(cd "$HERE/.." && pwd)" "$T/ctrl/rsi/runtime"
 printf '#!/bin/sh\nexit 1\n' > "$T/gh"; chmod +x "$T/gh"
 REPORT='Reviewed the delta.
 
@@ -74,8 +78,10 @@ test_cached_fail_sends_back_before_gate() {
   [ -s "$ST/sendback/t.md" ] || fail "cached-fail-sends-back: no sendback/t.md"
   grep -qx 'attempt: 1' "$ST/sendback/t.md" \
     || fail "cached-fail-sends-back: sendback does not carry attempt: 1 ($(head -3 "$ST/sendback/t.md" | tr '\n' ' '))"
-  grep -q 'rsi/runtime/merge.sh:2823' "$ST/sendback/t.md" \
-    || fail "cached-fail-sends-back: the review's fix list was not embedded"
+  grep -qx '## Fix list (file:line, issue, required change)' "$ST/sendback/t.md" \
+    || fail "cached-fail-sends-back: no fix list section (fixlist.py did not run)"
+  awk '/^## Fix list/{f=1} /^## Raw report/{f=0} f' "$ST/sendback/t.md" | grep -q 'rsi/runtime/merge.sh:2823' \
+    || fail "cached-fail-sends-back: the review's FIXLIST row is not in the fix list"
   [ ! -e "$ST/.gate.lock" ] || fail "cached-fail-sends-back: the gate lock was taken"
 }
 
