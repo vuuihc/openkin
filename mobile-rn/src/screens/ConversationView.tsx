@@ -106,6 +106,47 @@ const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
  */
 const NO_INSETS: EdgeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 
+/** The settled word the header may wear; `null` leaves the slot empty. */
+export type HeaderStatusKey =
+  | "sessions.statusSucceeded"
+  | "sessions.statusFailed"
+  | null;
+
+/**
+ * KIN-MOBILE-001 §4 立刻看到 — how the newest round ended, as a catalogue key.
+ *
+ * The header keeps saying 「运行中」 while `state.running`; once the round's
+ * `result` arrives the model publishes `running: false` and this decides the
+ * one word that replaces it. A waiting approval owns its own dock above the
+ * composer (TASTE 15), the skeleton and error page own their transcript, and a
+ * stopped round already explains itself in the transcript, so none of those
+ * wear a settled label. This reads only state the view already has: no extra
+ * field, no model change.
+ */
+export function headerStatusKey(
+  state: ThreadState,
+  stoppedNote: string,
+  awaitingApproval: boolean,
+): HeaderStatusKey {
+  if (awaitingApproval) return null;
+  if (state.status !== "ready") return null;
+  const last = lastAgentTurnIndex(state.turns);
+  if (last < 0) return null;
+  const turn = state.turns[last];
+  if (turn.kind !== "agent") return null;
+  if (turn.items.some((item) => item.kind === "error")) {
+    return "sessions.statusFailed";
+  }
+  if (
+    turn.items.some(
+      (item) => item.kind === "meta" && item.label === stoppedNote,
+    )
+  ) {
+    return null;
+  }
+  return "sessions.statusSucceeded";
+}
+
 export type ConversationViewProps = {
   state: ThreadState;
   t: (key: string, params?: Record<string, string | number>) => string;
@@ -1171,9 +1212,18 @@ export default function ConversationView({
       ) : null}
     </>
   );
+  // A waiting approval owns the round's one cue; the settled word below must
+  // not claim the same moment (TASTE 15).
+  const awaitingApproval = (approvals?.state.pendingCount ?? 0) > 0;
   // DESIGN.md:47 — a pending 批准 already owns the screen's one filled
   // primary, so Send must not paint a second one. The prop is optional.
-  const primaryTaken = (approvals?.state.pendingCount ?? 0) > 0;
+  const primaryTaken = awaitingApproval;
+  // The round's settled word, replacing 「运行中」 the moment it stops running.
+  const statusKey = headerStatusKey(
+    state,
+    t("chat.stoppedNote"),
+    awaitingApproval,
+  );
   return (
     // The keyboard-avoiding box wraps the transcript and the composer: on iOS
     // its padding moves the composer above the keyboard and shrinks the
@@ -1221,7 +1271,9 @@ export default function ConversationView({
         </Text>
         {state.running ? (
           <Text style={styles.running}>{t("sessions.statusRunning")}</Text>
-        ) : null}
+        ) : statusKey === null ? null : (
+          <Text style={styles.running}>{t(statusKey)}</Text>
+        )}
         {usage !== undefined ? (
           // The sheet's entry: no overflow menu exists yet, so the signed
           // "用量" control stands on its own at the header's trailing edge.
