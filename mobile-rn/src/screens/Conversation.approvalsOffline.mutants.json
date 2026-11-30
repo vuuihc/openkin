@@ -1,0 +1,30 @@
+[
+  {
+    "label": "the card never learns the node died, so 批准 stays live on a dead connection (R-rn-approvals-offline)",
+    "file": "mobile-rn/src/screens/ConversationScreen.tsx",
+    "old": "approvalsRef.current?.setOnline(next.banner !== \"offline\");",
+    "new": "approvalsRef.current?.setOnline(true);",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.approvalsOffline.test.tsx -t \"an offline stream disables the approval card\""
+  },
+  {
+    "label": "a resume already in flight is treated as a dead node, so the card closes during the reconnect (R-rn-approvals-offline)",
+    "file": "mobile-rn/src/screens/ConversationScreen.tsx",
+    "old": "next.banner !== \"offline\"",
+    "new": "next.banner === null",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.approvalsOffline.test.tsx -t \"a resuming stream keeps the card actionable\""
+  },
+  {
+    "label": "the card follows the thread's load status instead of its network banner, so a refused prompt leaves it live (R-rn-approvals-offline)",
+    "file": "mobile-rn/src/screens/ConversationScreen.tsx",
+    "old": "approvalsRef.current?.setOnline(next.banner !== \"offline\");",
+    "new": "approvalsRef.current?.setOnline(next.status !== \"error\");",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.approvalsOffline.test.tsx -t \"an offline stream disables the approval card\""
+  },
+  {
+    "label": "the card latches offline, so a recovered stream never reopens the same card (R-rn-approvals-offline)",
+    "file": "mobile-rn/src/screens/ConversationScreen.tsx",
+    "old": "approvalsRef.current?.setOnline(next.banner !== \"offline\");",
+    "new": "if (approvalsRef.current?.getState().online) approvalsRef.current.setOnline(next.banner !== \"offline\");",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.approvalsOffline.test.tsx -t \"a recovered stream re-enables the same card\""
+  }
+]
