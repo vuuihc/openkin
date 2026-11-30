@@ -217,7 +217,15 @@ def citation_problem(worktree, prose):
                 try:
                     target_text = read_text(target)
                 except FileNotFoundError:
-                    problems.append("%s (no such file)" % cited)
+                    # A walk/dogfood fixture (`notes.md`) lives in the throwaway state dir, not in
+                    # the tree, so naming it `path:line` always fails this scan. Say the repair in
+                    # the same line: 2026-11-30 a lane died at CLAIM_LANE_FAIL here after its code
+                    # and test were already written, because the detail named the token but not
+                    # what to write instead.
+                    problems.append(
+                        "%s (no such file; a walk or dogfood fixture is written "
+                        "「`name` 第 N 行」 in prose, never as `name:N`)" % cited
+                    )
                     continue
                 except OSError as exc:
                     problems.append("%s (cannot read: %s)" % (cited, exc))

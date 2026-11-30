@@ -37,7 +37,7 @@ PULSE="$ROOT/rsi/runtime/prompts/pulse-serial.md"
 DIRECTOR="$ROOT/rsi/roles/director.md"
 MANDATE_FILE="$ROOT/rsi/MANDATE.md"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-# Optional case group (`priority` / `audit`): every base case still runs, and one new
+# Optional case group (`priority` / `audit` / `fixture`): every base case still runs, and one new
 # passage's case is added. The red-first lane seam reverts fill.md and runs ONE command,
 # and this script stops at the first failure, so each new passage needs a command whose
 # first red names its own case.
@@ -239,5 +239,33 @@ if missing "$T/fill-no-parity-coverage.md" "parity-coverage-negative-fixture-is-
   fail "parity-coverage-negative-fixture-is-refused: the copy without the row-coverage condition still passed"
 fi
 pass "parity-coverage-negative-fixture-is-refused"
+
+# --- 17. §3's gap-log brief carries the walk-fixture citation rule ------------------------------
+# 2026-11-30: R-gap-coarse-comment-glyph moved a gap-log entry whose text quoted the dogfood
+# walk's `notes.md` fixture as `notes.md:1`. Every `path:line` in the branch's changed prose is
+# resolved against the tree, so the delivery died at CLAIM_LANE_FAIL after its source change and
+# its test were already written. Without this sentence the fill writes the same brief again.
+if case_wanted fixture; then
+  FIXTURE_MARKERS=('notes.md' '第 N 行' 'never as `name:N`' 'CLAIM_LANE_FAIL' 'R-gap-coarse-comment-glyph')
+  if ! missing "$FILL" "fill-prompt-carries-fixture-citation-rule" "${FIXTURE_MARKERS[@]}"; then
+    fail "fill-prompt-carries-fixture-citation-rule"
+  fi
+  pass "fill-prompt-carries-fixture-citation-rule"
+
+  # --- 18. the check can go red: a fill.md copy without the fixture sentence is refused ---------
+  python3 - "$FILL" "$T/fill-no-fixture-rule.md" <<'PYFIX'
+import sys
+from pathlib import Path
+src, dst = map(Path, sys.argv[1:])
+text = src.read_text()
+old = "**A brief that asks a worker to move a gap-log entry must say how to quote a walk or dogfood fixture:** write it 「`notes.md` 第 N 行」 in prose, never as `name:N`, because every `path:line` in the branch's changed prose is resolved against this tree and the fixture is not in it; the literal form stops the lane at CLAIM_LANE_FAIL after its code and tests are already correct (2026-11-30, `R-gap-coarse-comment-glyph`)."
+text = text.replace(old, "Quote the fixture however the entry already does.", 1)
+dst.write_text(text)
+PYFIX
+  if missing "$T/fill-no-fixture-rule.md" "fixture-rule-negative-fixture-is-refused" "${FIXTURE_MARKERS[@]}"; then
+    fail "fixture-rule-negative-fixture-is-refused: the copy without the fixture rule still passed"
+  fi
+  pass "fixture-rule-negative-fixture-is-refused"
+fi
 
 echo "test-fill-claim-check: ALL-PASS"
