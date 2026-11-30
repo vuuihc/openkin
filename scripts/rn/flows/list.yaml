@@ -7,6 +7,21 @@ appId: host.exp.Exponent
 - extendedWaitUntil:
     visible: "改用节点配对链接|Pair with a node link instead"
     timeout: 60000
+# Expo Go shows its developer-menu sheet on the first launch of an install,
+# with a one-time introduction card inside it. Both cover the pairing screen
+# and swallow the next tap, while the accessibility tree behind them still
+# answers the wait above, so dismiss the card and then the sheet. The card
+# animates in after that tree is already readable, so let it settle before the
+# taps: measured on a first install, tapping Continue while the card is still
+# sliding up leaves it covering the pairing link and the paste field.
+- waitForAnimationToEnd:
+    timeout: 8000
+- tapOn:
+    text: "Continue"
+    optional: true
+- tapOn:
+    text: "Close"
+    optional: true
 - tapOn: "改用节点配对链接|Pair with a node link instead"
 # The hint precedes the input with the same accessibility name. Select the input.
 - tapOn:
@@ -22,5 +37,64 @@ appId: host.exp.Exponent
     id: "list-root"
 - assertVisible:
     text: ".*\\[seed\\] reading.*"
+# Only the newest project starts open, and a folded project renders no child
+# rows at all, so a bare screenshot would judge a sparse list. Open the other
+# two before the screenshot; the child-row guard keeps the step idempotent —
+# a project already open (a previous appearance, a persisted fold) is never
+# tapped and folded back.
+- runFlow:
+    when:
+      notVisible: ".*\\[seed\\] Phone review.*"
+    commands:
+      - tapOn: ".*\\[seed\\] Project Beta.*"
+      - extendedWaitUntil:
+          visible: ".*\\[seed\\] Phone review.*"
+          timeout: 10000
+- runFlow:
+    when:
+      notVisible: ".*\\[seed\\] Gamma (planning|review).*"
+    commands:
+      - tapOn: ".*\\[seed\\] Project Gamma.*"
+      - extendedWaitUntil:
+          visible: ".*\\[seed\\] Gamma (planning|review).*"
+          timeout: 10000
+# Alpha is the second bucket, so it stays above the fold while Beta and Gamma
+# open; expanding it last cannot push a later tap off screen at 390.
+- runFlow:
+    when:
+      notVisible: ".*\\[seed\\] Morning planning.*"
+    commands:
+      - tapOn: ".*\\[seed\\] Project Alpha.*"
+      - extendedWaitUntil:
+          visible: ".*\\[seed\\] Morning planning.*"
+          timeout: 10000
+# Second guarded pass in the same app session: every project is open now, so
+# each block below sees its child row and taps nothing. The native evidence
+# counts visible rows after this pass against the count after the first; a
+# flow that folded an open project back would show a smaller list here.
+- runFlow:
+    when:
+      notVisible: ".*Phone review.*"
+    commands:
+      - tapOn: ".*\\[seed\\] Project Beta.*"
+      - extendedWaitUntil:
+          visible: ".*\\[seed\\] Phone review.*"
+          timeout: 10000
+- runFlow:
+    when:
+      notVisible: ".*Gamma (planning|review).*"
+    commands:
+      - tapOn: ".*\\[seed\\] Project Gamma.*"
+      - extendedWaitUntil:
+          visible: ".*\\[seed\\] Gamma (planning|review).*"
+          timeout: 10000
+- runFlow:
+    when:
+      notVisible: ".*Morning planning.*"
+    commands:
+      - tapOn: ".*\\[seed\\] Project Alpha.*"
+      - extendedWaitUntil:
+          visible: ".*\\[seed\\] Morning planning.*"
+          timeout: 10000
 - waitForAnimationToEnd:
     timeout: 5000
