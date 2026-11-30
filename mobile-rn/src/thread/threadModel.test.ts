@@ -1740,3 +1740,175 @@ describe("KIN-MOBILE-001 §8 resume band", () => {
     model.close();
   });
 });
+
+/**
+ * KIN-MOBILE-001 §8 慢 — an *automatic* reconnect says it is retrying.
+ *
+ * The band already covered the manual resume; a Wi-Fi flap or a node restart
+ * used to freeze the transcript with no sentence at all until the retry budget
+ * ran out. `stream.ts` reports `connecting` on every run after the first
+ * successful connect (and calls `onReconnect` only then), so the model can tell
+ * a retry from a first connect. The band is a sentence, not a reload: the turns
+ * already read stay exactly as they were, and the queue a band held back is
+ * sent the moment the connection is back.
+ */
+describe("KIN-MOBILE-001 §8 慢 auto reconnect band", () => {
+  /** The catch-up route a reconnect calls; RUNNING's high-water mark is seq 3. */
+  function reconnectFetch(
+    extra: (url: string) => Reply | Promise<Reply> | null = () => null,
+  ): typeof fetch {
+    return routedFetch((url) => {
+      const reply = extra(url);
+      if (reply) return reply;
+      if (url.includes("since_seq=")) return { body: [] };
+      return url.includes("/events") ? { body: RUNNING } : { body: task() };
+    });
+  }
+
+  it("KIN-MOBILE-001 §8 慢: the first connect paints no reconnecting band", async () => {
+    const fake = fakeStream();
+    const model = liveThread(reconnectFetch(), fake.source);
+    const painted: Array<ThreadState["banner"]> = [];
+    model.subscribe((next) => painted.push(next.banner));
+
+    await model.start();
+    await settle();
+
+    expect(fake.connections).toHaveLength(1);
+    expect(model.getState().banner).toBeNull();
+    // A first connect is not a reconnect: the stream's first `connecting`
+    // (everConnected false) must never paint the retry sentence.
+    expect(painted).not.toContain("resuming");
+    model.close();
+  });
+
+  it("KIN-MOBILE-001 §8 慢: an automatic reconnect paints the reconnecting band", async () => {
+    const fake = fakeStream();
+    const catchUp = deferred<Reply>();
+    const fetchImpl = reconnectFetch((url) =>
+      url.includes("since_seq=") ? catchUp.promise : null,
+    );
+    const model = liveThread(fetchImpl, fake.source);
+
+    await model.start();
+    await settle();
+    const before = model.getState().turns;
+    expect(userTexts(before)).toEqual(["do it"]);
+
+    // The node goes away: the stream drops and its retry starts, but the new
+    // connection stays in flight, so the band is the only thing that moves.
+    fake.holdOpen();
+    fake.connections[0].end();
+    await settle();
+
+    expect(model.getState().banner).toBe("resuming");
+    // A sentence, not a reload: the turns read before the drop are the same
+    // objects, not a re-projection that could flash or lose a row.
+    expect(model.getState().turns).toBe(before);
+
+    catchUp.resolve({ body: [] });
+    await settle();
+    model.close();
+  });
+
+  it("KIN-MOBILE-001 §8 慢: the band drops when the retry connects", async () => {
+    const fake = fakeStream();
+    const model = liveThread(reconnectFetch(), fake.source);
+
+    await model.start();
+    await settle();
+    const painted: Array<ThreadState["banner"]> = [];
+    model.subscribe((next) => painted.push(next.banner));
+
+    fake.connections[0].end();
+    await settle();
+
+    // The retry did open a second connection, and the band was up before it:
+    // `connected` is what takes the pending sentence down.
+    expect(fake.connections).toHaveLength(2);
+    expect(painted).toContain("resuming");
+    expect(model.getState().banner).toBeNull();
+    model.close();
+  });
+
+  it("KIN-MOBILE-001 §8 慢: a reconnect that gives up goes offline, not stuck on resuming", async () => {
+    const fake = fakeStream();
+    const model = liveThread(reconnectFetch(), fake.source, {
+      backoff: { baseMs: 1, maxMs: 1, maxAttempts: 1 },
+    });
+
+    await model.start();
+    await settle();
+    const painted: Array<ThreadState["banner"]> = [];
+    model.subscribe((next) => painted.push(next.banner));
+
+    fake.failOpen();
+    fake.connections[0].end();
+    await settle();
+
+    // The retry painted the pending line first; the give-up is the newer,
+    // stronger fact and must be the last word rather than leaving `resuming`.
+    expect(painted).toContain("resuming");
+    expect(model.getState().banner).toBe("offline");
+    model.close();
+  });
+
+  it("KIN-MOBILE-001 §8 慢: a queue stranded by the reconnect band flushes when the band clears", async () => {
+    const fake = fakeStream();
+    // A retry this test fires by hand, so the band and the catch-up can be
+    // observed between attempts instead of racing the immediate scheduler.
+    const retries: Array<() => void> = [];
+    const manual = (run: () => void): (() => void) => {
+      retries.push(run);
+      return () => undefined;
+    };
+    const prompts: string[] = [];
+    const fetchImpl = reconnectFetch((url) => {
+      if (url.endsWith("/prompt")) {
+        prompts.push(url);
+        return { body: task({ status: "running" }) };
+      }
+      if (url.includes("since_seq=")) {
+        // The daemon finished the round while the stream was dead: only the
+        // reconnect's catch-up can deliver its `result`.
+        return { body: [event(4, "result", { is_error: false })] };
+      }
+      return null;
+    });
+    const model = liveThread(fetchImpl, fake.source, { schedule: manual });
+
+    await model.start();
+    await settle();
+    expect(model.getState().running).toBe(true);
+    // One prompt per round: a send during the open round waits in the queue.
+    expect(await model.send("held while offline")).toEqual({ ok: true, queued: true });
+    expect(prompts).toEqual([]);
+
+    fake.failOpen();
+    fake.connections[0].end();
+    await settle();
+    expect(retries).toHaveLength(1);
+
+    // The first retry starts: the band is up before the catch-up, and the
+    // catch-up's recovered result ends the round. `flushQueue` refuses to post
+    // while a banner is up, so the queue row must survive the reconnect.
+    retries[0]();
+    await settle();
+    expect(model.getState().banner).toBe("resuming");
+    expect(model.getState().running).toBe(false);
+    expect(model.getState().sendQueue).toHaveLength(1);
+    expect(prompts).toEqual([]);
+
+    // The next attempt connects: the band clears and the waiting item goes out
+    // exactly once, its row leaving in the same update that draws the words.
+    fake.allowOpen();
+    retries[1]();
+    await settle();
+
+    expect(model.getState().banner).toBeNull();
+    expect(prompts).toHaveLength(1);
+    expect(model.getState().sendQueue).toEqual([]);
+    expect(userTexts(model.getState().turns)).toContain("held while offline");
+    model.close();
+  });
+});

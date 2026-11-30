@@ -75,5 +75,26 @@
     "old": "          source,\n          queueMemory,\n        });",
     "new": "          source,\n        });",
     "test": "cd mobile-rn && npx jest src/screens/Conversation.queueReturn.test.tsx -t \"KIN-MOBILE-001 §5 离开再回来: the queued rows are still drawn after the conversation remounts\""
+  },
+  {
+    "label": "an automatic reconnect paints no band, so the transcript just freezes until the retry budget runs out (R-rn-reconnect-band)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "        if (state.banner !== \"offline\") publish({ banner: \"resuming\" });",
+    "new": "        /* the retry paints no band */",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"paints the reconnecting band\""
+  },
+  {
+    "label": "a connected stream no longer clears the pending line, so the band sticks after the retry lands (R-rn-reconnect-band)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "      (state.banner === \"offline\" || state.banner === \"resuming\")",
+    "new": "      (state.banner === \"offline\")",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"the band drops when the retry connects\""
+  },
+  {
+    "label": "the queue a reconnect band stranded is never sent, so an idle conversation's words wait forever (R-rn-reconnect-band)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "      // would come to flush it. Mirror `start()`: the reconnected stream is the\n      // send. A running round already gets its flush from its own `result`.\n      if (!state.running && state.sendQueue.length > 0) void flushQueue();",
+    "new": "      // would come to flush it. Mirror `start()`: the reconnected stream is the\n      // send. A running round already gets its flush from its own `result`.\n      if (!state.running && state.sendQueue.length < 0) void flushQueue();",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"stranded by the reconnect band\""
   }
 ]
