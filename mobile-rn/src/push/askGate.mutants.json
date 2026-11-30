@@ -19,5 +19,12 @@
     "test": "cd mobile-rn && npx jest src/push/ask.test.tsx -t \"dismissing the sheet keeps it away\"",
     "old": "      void dismissPushAsk(current.store).catch(() => undefined);",
     "new": "      // mutant: the dismissal is not persisted"
+  },
+  {
+    "label": "the dismissal is read before probing, so a dismissed ask never flashes open",
+    "file": "mobile-rn/src/push/askGate.tsx",
+    "test": "cd mobile-rn && npx jest src/push/ask.test.tsx -t \"a dismissed ask never flashes open while the record is still being read\"",
+    "old": "      const record = await readPushRecord(store);\n      if (!live) return;\n      dismissed.current = record?.askDismissed ?? false;\n\n      const state = await registration.probe({ session });",
+    "new": "      const state = await registration.probe({ session });\n      if (!live) return;\n      const record = await readPushRecord(store);\n      if (!live) return;\n      dismissed.current = record?.askDismissed ?? false;"
   }
 ]

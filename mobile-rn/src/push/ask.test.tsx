@@ -89,6 +89,36 @@ function stored(store: MemoryStore): PushRecord | null {
   return raw === undefined ? null : (JSON.parse(raw) as PushRecord);
 }
 
+/**
+ * A store whose record read stays pending until `release()`, so the mount
+ * order (dismissal before permission) is observable.
+ */
+function deferredRecordStore(record: Partial<PushRecord>): {
+  store: MemoryStore;
+  release: () => void;
+} {
+  const inner = memoryStore(record);
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const store: MemoryStore = {
+    ...inner,
+    getItemAsync: async (key) => {
+      if (key === PUSH_KEY) await gate;
+      return inner.getItemAsync(key);
+    },
+  };
+  return { store, release: () => release() };
+}
+
+/** Let queued reads and their state updates settle. */
+async function flush(times = 4): Promise<void> {
+  for (let i = 0; i < times; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
 /** Let the gate's mount reads settle. */
 async function mountGate(
   deps: Parameters<typeof PushAskGate>[0]["deps"],
@@ -211,6 +241,35 @@ describe("KIN-MOBILE-001 R7 push ask sheet", () => {
       expect(style.minHeight ?? 0).toBeGreaterThanOrEqual(44);
       expect(style.minWidth ?? 0).toBeGreaterThanOrEqual(44);
     }
+  });
+
+  it("KIN-MOBILE-001 R7: a dismissed ask never flashes open while the record is still being read", async () => {
+    const { store, release } = deferredRecordStore({ askDismissed: true });
+    const platform = notifications(false, "undetermined");
+    const recorder = recordingApi();
+    const screen = await render(
+      <PushAskGate
+        deps={{ store, notifications: platform, api: recorder.api }}
+        origin={ORIGIN}
+      />,
+    );
+
+    // The dismissal has not been read yet: the permission is not read and the
+    // sheet is not drawn. A dismissed phone sees nothing on launch, never a
+    // sheet that opens and closes again.
+    await flush();
+    expect(platform.getPermissionsAsync).not.toHaveBeenCalled();
+    expect(screen.queryByText(t("settings.push.heading"))).toBeNull();
+
+    release();
+    await waitFor(() =>
+      expect(platform.getPermissionsAsync).toHaveBeenCalled(),
+    );
+    await flush();
+    expect(screen.queryByText(t("settings.push.heading"))).toBeNull();
+    expect(platform.requestPermissionsAsync).not.toHaveBeenCalled();
+    expect(recorder.register).not.toHaveBeenCalled();
+    await screen.unmount();
   });
 
   it("KIN-MOBILE-001 R7: a granted permission re-registers on launch without showing the sheet", async () => {

@@ -302,6 +302,42 @@ describe("KIN-MOBILE-001 R7 push registration", () => {
     expect(recorder.register).toHaveBeenCalledTimes(2);
   });
 
+  it("KIN-MOBILE-001 R7: returning from system settings after a denial re-checks and registers", async () => {
+    const store = memoryStore();
+    const platform = notifications();
+    platform.getPermissionsAsync.mockImplementation(async () => ({
+      granted: false,
+      status: "denied",
+    }));
+    const recorder = recordingApi();
+    const fake = appStateFake();
+    const registration = createPushRegistration({
+      store,
+      notifications: platform,
+      api: recorder.api,
+      appState: fake.appState,
+    });
+
+    // A launch with a denied permission only probes; the sheet offers system
+    // settings and never prompts or registers.
+    const probed = await registration.probe({ session: SESSION });
+    expect(probed.status).toBe("denied");
+    expect(platform.requestPermissionsAsync).not.toHaveBeenCalled();
+    expect(recorder.register).not.toHaveBeenCalled();
+
+    // Back from Settings, where the person just turned notifications on.
+    platform.getPermissionsAsync.mockImplementation(async () => ({
+      granted: true,
+      status: "granted",
+    }));
+    fake.emit("active");
+    await flush();
+
+    expect(registration.status()).toBe("registered");
+    expect(platform.requestPermissionsAsync).not.toHaveBeenCalled();
+    expect(recorder.register).toHaveBeenCalledTimes(1);
+  });
+
   it("KIN-MOBILE-001 R7: a different node deletes the old registration before the new one", async () => {
     const store = memoryStore({
       [PUSH_KEY]: JSON.stringify({

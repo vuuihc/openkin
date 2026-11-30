@@ -146,8 +146,12 @@ export type PushRegistrationOptions = {
 export type PushRegistration = {
   status(): PushStatus;
   state(): PushPublicState;
-  /** Read the permission without asking. Never prompts. */
-  probe(): Promise<PushPublicState>;
+  /**
+   * Read the permission without asking. Never prompts. The session is what a
+   * later foreground needs to register after the person grants the permission
+   * in system settings.
+   */
+  probe(input?: { session: Session }): Promise<PushPublicState>;
   /** Silent re-registration; a missing permission is reported, not asked. */
   register(input: { session: Session }): Promise<PushStatus>;
   /**
@@ -389,8 +393,11 @@ export function createPushRegistration(
     return { ...record, origin: null, rowId: null };
   }
 
-  async function probe(): Promise<PushPublicState> {
+  async function probe(input?: {
+    session: Session;
+  }): Promise<PushPublicState> {
     const myFlow = ++flowId;
+    if (input !== undefined) lastSession = input.session;
     const permission = await readPermission();
     if (stale(myFlow)) return current;
     report({
@@ -526,10 +533,19 @@ export function createPushRegistration(
       if (lastSession === null) return;
       const session = lastSession;
       // Every foreground re-registers (an upsert) or retries the last failure.
+      // A denied phone re-checks too: the person may have granted the
+      // permission in system settings between two foregrounds, and `register`
+      // reads the permission without asking again.
       // `register` starts a new flow, so two `active` events in flight leave
       // exactly one effective attempt: the older answer is dropped
       // (AGENTS.md §11).
-      if (current.status !== "registered" && current.status !== "failed") return;
+      if (
+        current.status !== "registered" &&
+        current.status !== "failed" &&
+        current.status !== "denied"
+      ) {
+        return;
+      }
       void register({ session });
     });
   }

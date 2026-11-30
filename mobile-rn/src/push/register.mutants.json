@@ -40,5 +40,19 @@
     "test": "cd mobile-rn && npx jest src/push/register.test.ts -t \"a denied permission is reported without a registration\"",
     "old": "        status: permission === \"denied\" ? \"denied\" : \"undetermined\",",
     "new": "        status: \"undetermined\","
+  },
+  {
+    "label": "a probe hands the session a later foreground needs",
+    "file": "mobile-rn/src/push/register.ts",
+    "test": "cd mobile-rn && npx jest src/push/register.test.ts -t \"returning from system settings after a denial re-checks and registers\"",
+    "old": "    if (input !== undefined) lastSession = input.session;",
+    "new": "    // mutant: probe forgets the session a foreground needs"
+  },
+  {
+    "label": "a denied phone re-checks the permission on the next foreground",
+    "file": "mobile-rn/src/push/register.ts",
+    "test": "cd mobile-rn && npx jest src/push/register.test.ts -t \"returning from system settings after a denial re-checks and registers\"",
+    "old": "      if (\n        current.status !== \"registered\" &&\n        current.status !== \"failed\" &&\n        current.status !== \"denied\"\n      ) {\n        return;\n      }",
+    "new": "      if (current.status !== \"registered\" && current.status !== \"failed\") return;"
   }
 ]

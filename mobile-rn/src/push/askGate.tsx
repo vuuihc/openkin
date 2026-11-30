@@ -114,11 +114,15 @@ export default function PushAskGate({ origin, deps }: PushAskGateProps) {
       const session = await readSession(store);
       if (!live || session === null) return;
 
-      const state = await registration.probe();
-      if (!live) return;
+      // The dismissal is read before probing: `probe` reports through
+      // `onChange`, so a later read would draw the sheet open for a dismissed
+      // phone until the Keychain answered.
       const record = await readPushRecord(store);
       if (!live) return;
       dismissed.current = record?.askDismissed ?? false;
+
+      const state = await registration.probe({ session });
+      if (!live) return;
       apply(state);
 
       // A phone that already granted is re-registered on every launch without
