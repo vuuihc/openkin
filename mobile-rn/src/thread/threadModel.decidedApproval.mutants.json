@@ -12,5 +12,12 @@
     "old": "    const decidedChanged =\n      replacedTimeline || event.type === \"approval_decided\";",
     "new": "    const decidedChanged = replacedTimeline;",
     "test": "cd mobile-rn && npx jest src/thread/threadModel.decidedApproval.test.ts -t \"a decision on the live stream lands without a reload\""
+  },
+  {
+    "label": "a replaced timeline keeps the old decided set, so a retry's decisions survive the events that carried them (R-rn-approval-decided)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "      replacedTimeline || event.type === \"approval_decided\";",
+    "new": "      event.type === \"approval_decided\";",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.decidedApproval.test.ts -t \"a replaced timeline drops the decided set\""
   }
 ]
