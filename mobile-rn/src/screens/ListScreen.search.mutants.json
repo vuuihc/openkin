@@ -1,0 +1,37 @@
+[
+  {
+    "label": "every keystroke searches at once, so three characters cost three reads (R-rn-list-search-server-b)",
+    "file": "mobile-rn/src/screens/ListScreen.tsx",
+    "old": "      searchTimer.current = setTimeout(() => {\n        searchTimer.current = null;\n        askSearch(term);\n      }, SEARCH_DEBOUNCE_MS);",
+    "new": "      askSearch(term);",
+    "test": "cd mobile-rn && npx jest src/screens/ListScreen.search.test.tsx -t \"one read per settled term\" --runInBand"
+  },
+  {
+    "label": "a settled term never reaches the node, so the screen only ever narrows the loaded page (R-rn-list-search-server-b)",
+    "file": "mobile-rn/src/screens/ListScreen.tsx",
+    "old": "      const trimmed = term.trim();\n      if (trimmed === \"\") return;\n      void controller\n        .search(trimmed)\n        .then((view) => paintSearch(controller, view));",
+    "new": "      const trimmed = term.trim();\n      if (trimmed === \"\") return;\n      void trimmed;",
+    "test": "cd mobile-rn && npx jest src/screens/ListScreen.search.test.tsx -t \"a term reaches the node and draws a match outside the loaded page\" --runInBand"
+  },
+  {
+    "label": "a failed search drops the matches it already painted, blanking the screen (R-rn-list-search-server-b)",
+    "file": "mobile-rn/src/screens/ListScreen.tsx",
+    "old": "  if (view.groups.length > 0 || kept.length === 0) return view;\n  return { ...view, groups: [...kept] };",
+    "new": "  return view;",
+    "test": "cd mobile-rn && npx jest src/screens/ListScreen.search.test.tsx -t \"a failed search keeps the matches it had and one retry asks again\" --runInBand"
+  },
+  {
+    "label": "an answer paints without checking which term the field holds, so an older term's rows land under a newer one (R-rn-list-search-server-b)",
+    "file": "mobile-rn/src/screens/ListScreen.tsx",
+    "old": "      if (queryRef.current.trim() !== view.query) return;",
+    "new": "      // (dropped: any answer paints)",
+    "test": "cd mobile-rn && npx jest src/screens/ListScreen.search.test.tsx -t \"a late answer for an older term never paints\" --runInBand"
+  },
+  {
+    "label": "a remembered term is never re-asked, so leaving and coming back leaves the row area empty (R-rn-list-search-server-b)",
+    "file": "mobile-rn/src/screens/ListScreen.tsx",
+    "old": "        const remembered = queryRef.current.trim();",
+    "new": "        const remembered = \"\";",
+    "test": "cd mobile-rn && npx jest src/screens/ListScreen.search.test.tsx -t \"leaving the list and coming back keeps the term and asks the node again\" --runInBand"
+  }
+]
