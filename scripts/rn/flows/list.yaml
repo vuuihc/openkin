@@ -10,7 +10,12 @@ appId: host.exp.Exponent
 # Expo Go shows its developer-menu sheet on the first launch of an install,
 # with a one-time introduction card inside it. Both cover the pairing screen
 # and swallow the next tap, while the accessibility tree behind them still
-# answers the wait above, so dismiss the card and then the sheet.
+# answers the wait above, so dismiss the card and then the sheet. The card
+# animates in after that tree is already readable, so let it settle before the
+# taps: measured on a first install, tapping Continue while the card is still
+# sliding up leaves it covering the pairing link and the paste field.
+- waitForAnimationToEnd:
+    timeout: 8000
 - tapOn:
     text: "Continue"
     optional: true
