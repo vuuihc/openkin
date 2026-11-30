@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # node-stamp.sh — one answer to whether this package owns an install matching its inputs.
-# Lockfile packages keep their SHA256 stamps; manifest-only packages use the gate's Git blob
-# hash. A symlink is never ours to read or write through, including when its donor disappears.
+# Lockfile packages are stamped node_modules/.kin-lock-sha with their lockfile's SHA256;
+# manifest-only packages are stamped node_modules/.kin-pkg-sha with the gate's Git blob hash.
+# A symlink is never ours to read or write through, including when its donor disappears.
 # Sourced, never executed. No common.sh dependency, no side effects at source time.
 #
 #   node_stamp_state  <pkg-dir>   absent | symlink | stale | fresh
