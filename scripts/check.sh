@@ -319,8 +319,6 @@ job_shell_test() {
   bash rsi/runtime/tests/test-throughput.sh || return 1
   bash rsi/runtime/tests/test-lanes-history.sh || return 1
   bash rsi/runtime/tests/test-lane-spare-pressure.sh || return 1
-  # Per-brief worker route and the reviewer-alt family exclusion it records.
-  bash rsi/runtime/tests/test-worker-route.sh || return 1
   bash rsi/runtime/tests/test-claim-merged.sh || return 1
   # A PR merged outside the merge lane still records exactly one merged.log row.
   bash rsi/runtime/tests/test-record-merged.sh || return 1
@@ -374,6 +372,13 @@ job_shell_test() {
   # An optional walk step waits out one bounded paint before it records a skip
   # (Watch 62: J14 logged 展开全部 as skipped while the list was rendering).
   bash rsi/runtime/tests/test-optional-grace.sh || return 1
+  # The walk resolves a selector to the match a person sees: the CSS branch used
+  # to take `.first()`, so F5's approve tap hit the hidden floating card copy
+  # (2026-11-30 05:00 dogfood pass).
+  bash rsi/runtime/tests/test-step-locator.sh || return 1
+  # A route the console pushes is awaited on location.pathname; waitForURL waits
+  # for `load`, which a React Router push never fires (same pass, F4).
+  bash rsi/runtime/tests/test-spa-nav.sh || return 1
   bash rsi/runtime/tests/test-loop-sendback-stale.sh || return 1
   bash rsi/runtime/tests/test-lane-autofill.sh || return 1
   bash rsi/runtime/tests/test-lane-worker-contract.sh || return 1

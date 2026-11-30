@@ -17,14 +17,6 @@ This file is the policy. `runtime/escalate.py` enforces it and logs every decisi
 
 Do not start from Kimi or Carbon. DeepSeek at `--effort max` is the first lever for harder control-plane work. The ordinary standing strong review starts on `gpt-6.1-sol` while its allowance is available and falls back to Hydrogen-medium when `state/sol-limited-until` is set; UX vision and the high-stakes class still start on Hydrogen (see below).
 
-### Per-brief worker route
-
-The Default table's Worker row stays DeepSeek. A brief may opt into Codex with one line `Worker route: codex`, and only when it is a **clear-acceptance implementation brief**: the exact files are named, the failing tests are named, and there is a sibling to copy. The route is chosen per brief, never per lane or per item — batch, ambiguous, diagnosis and **every rework** brief stay DeepSeek. The director sets the marker only while the ChatGPT allowance is available (`state/sol-limited-until` absent or past).
-
-`runtime/worker-route.py` resolves the marker: absent, empty or any value other than `codex` (case-insensitive) is `deepseek`; a future `state/sol-limited-until` always falls back to DeepSeek and says `sol-limited` on stderr. `dispatch.sh` applies it to worker roles only and records the model actually run in `state/lanes/<slug>.worker-model`; a DeepSeek rework keeps an existing Codex record, so it still describes the code under review. Every strong review role reads that record and never picks the worker's family: a Codex worker's independent review starts on Hydrogen-medium (Hydrogen-high for F/S/architecture or disagreement), then Carbon, then Kimi. A DeepSeek worker record changes nothing, and an unescalated first reviewer (`reviewer`) is unchanged — it stays DeepSeek unless a necessity signal fires, and skips Codex once one does.
-
-Revert: restore `runtime/dispatch.sh`, `runtime/escalate.py` and `scripts/check.sh`, then delete `runtime/worker-route.py`, `runtime/tests/test-worker-route.sh` and `runtime/tests/worker-route.mutants.json`.
-
 ## When escalation is necessary
 
 Escalate only when at least one concrete signal is present, and spend at most **one strong-model review per PR per new head SHA**. If the head has not changed since the last strong review, reuse that verdict and fix-list; never re-run. Vague “this seems hard” is not a signal. A build, test, format, inventory, or merge-conflict failure is **not** a signal by itself — those go to the mechanical auto-fix path, then a DeepSeek-max diagnosis.
