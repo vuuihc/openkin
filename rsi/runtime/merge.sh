@@ -2356,13 +2356,15 @@ if [ "${1:-}" != "--one" ]; then
   # Hermetic seam for rsi/runtime/tests/test-merge-review-early-fail.sh: the same
   # review_early_fail_decision() + review_early_fail_step() step 3c calls, against a state dir on
   # disk and with the PR reads stubbed through RSI_GH (a failing stub cannot suppress a sendback).
-  # No worktree, lock, fetch, gate, review or dispatch; the step's own say/sendback chatter goes to
-  # a log inside the state dir so the verdict line is the seam's only stdout.
+  # The optional worktree lets guard 5 key .reviewed by the PR diff exactly as production does;
+  # without it only the stamp's own sha can be checked. No lock, fetch, gate, review or dispatch;
+  # the step's own say/sendback chatter goes to a log inside the state dir so the verdict line is
+  # the seam's only stdout.
   if [ "${1:-}" = "--review-early-check" ]; then
     [ $# -ge 4 ] && [ -n "$2" ] && [ -n "$3" ] && [ -n "$4" ] || {
-      echo "usage: merge.sh --review-early-check <slug> <sha> <state-dir>" >&2; exit 2; }
+      echo "usage: merge.sh --review-early-check <slug> <sha> <state-dir> [worktree]" >&2; exit 2; }
     STATE="$4"; SHA="$3"
-    if review_early_fail_step "" "$2" "$3" "$4" "${RSI_TEST_ITEM:-R-test}" > "$4/review-early.log" 2>&1; then
+    if review_early_fail_step "" "$2" "$3" "$4" "${RSI_TEST_ITEM:-R-test}" "${5:-}" > "$4/review-early.log" 2>&1; then
       echo "SENDBACK $REV_EARLY_NOTE"; exit 0
     fi
     echo "GATE"; exit 1

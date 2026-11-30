@@ -46,8 +46,8 @@ new_state() { ST="$T/state"; rm -rf "$ST"; mkdir -p "$ST/merge" "$ST/sendback"; 
 strong() { printf '%s\n' "$1" > "$ST/merge/t.strong"; }
 report() { printf '%s\n' "$REPORT" > "$ST/merge/t.strong.txt"; }
 
-seam() { # <sha> [state] -> RC, OUT
-  RSI_CTRL="$T/ctrl" RSI_GH="$T/gh" bash "$MERGE" --review-early-check t "$1" "${2:-$ST}" > "$T/out" 2>&1
+seam() { # <sha> [state] [worktree] -> RC, OUT
+  RSI_CTRL="$T/ctrl" RSI_GH="$T/gh" bash "$MERGE" --review-early-check t "$1" "${2:-$ST}" "${3:-}" > "$T/out" 2>&1
   RC=$?; OUT="$(cat "$T/out")"
 }
 
@@ -140,6 +140,27 @@ test_verified_pass_gates() {
   expect_gate reviewed-pass-gates
 }
 
+# A review PASS is keyed by the PR diff, not the head: a main move or a format-only rebuild can
+# change HEAD without changing the diff the reviewer read. With a worktree in hand the decision
+# keys .reviewed with the same pr_diff_hash step 4 uses, so that PASS still gates.
+test_reviewed_pass_diff_gates() {
+  local repo dh
+  repo="$T/repo"; rm -rf "$repo"; mkdir -p "$repo"
+  git -C "$repo" init -q
+  printf 'a\n' > "$repo/f.txt"
+  git -C "$repo" add f.txt
+  git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q -m base
+  git -C "$repo" update-ref refs/remotes/origin/main HEAD
+  printf 'b\n' >> "$repo/f.txt"
+  git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q -am head
+  dh="$(git -C "$repo" diff origin/main...HEAD -- . ':!web/dist/index.html' ':!*package-lock.json' | shasum | cut -c1-16)"
+  [ -n "$dh" ] || fail "reviewed-pass-diff: cannot key the temp repo's diff"
+  new_state; strong "$HEAD FAIL agy/gemini-4-hydrogen-medium"; report
+  printf '%s PASS %s reviewer-alt\n' "$dh" "$OTHER" > "$ST/merge/t.reviewed"
+  seam "$HEAD" "$ST" "$repo"
+  expect_gate reviewed-pass-diff
+}
+
 # Production wiring, not just the seam: the 3c call sits between the CI short-circuit and the
 # gate lock, so a cached FAIL cannot reach the gate it was meant to skip.
 test_verifier_calls_step_before_gate() {
@@ -147,7 +168,7 @@ test_verifier_calls_step_before_gate() {
   region="$(sed -n '/^# 3b\. CI already concluded red/,/^  if mklock "\$STATE\/\.gate\.lock" 1800; then$/p' "$MERGE")"
   [ -n "$region" ] || fail "wiring: cannot delimit the region from the CI short-circuit to the gate lock"
   cline="$(grep -nF 'ci_early_red "$N" "$SLUG" "$STATE/merge/$SLUG.ci.txt"' <<<"$region" | head -1 | cut -d: -f1)"
-  sline="$(grep -nF 'review_early_fail_step "$N" "$SLUG"' <<<"$region" | head -1 | cut -d: -f1)"
+  sline="$(grep -nF 'review_early_fail_step "$N" "$SLUG" "$SHA" "$STATE" "$ITEM" "$WT"' <<<"$region" | head -1 | cut -d: -f1)"
   mline="$(grep -nF 'mklock "$STATE/.gate.lock" 1800' <<<"$region" | head -1 | cut -d: -f1)"
   [ -n "$cline" ] || fail "wiring: the CI short-circuit is not in the region"
   [ -n "$sline" ] || fail "wiring: the verifier never calls review_early_fail_step()"
@@ -182,6 +203,7 @@ run test_unreadable_strong_gates
 run test_missing_report_gates
 run test_unsure_gates
 run test_verified_pass_gates
+run test_reviewed_pass_diff_gates
 run test_verifier_calls_step_before_gate
 run test_seam_usage
 echo ALL-PASS

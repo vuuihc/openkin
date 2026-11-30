@@ -35,6 +35,13 @@
     "new": "    if false; then return 1; fi"
   },
   {
+    "label": "a review PASS for the same PR diff under another head is ignored, so a main move sends back a tree that passed review",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_reviewed_pass_diff_gates bash rsi/runtime/tests/test-merge-review-early-fail.sh",
+    "old": "      if [ -n \"$dh\" ] && [ \"$r_diff\" = \"$dh\" ]; then return 1; fi",
+    "new": "      if false; then return 1; fi"
+  },
+  {
     "label": "the gate stops running the new suite, so an unwired guard would only fail by hand",
     "file": "scripts/check.sh",
     "test": "bash rsi/runtime/tests/test-wiring.sh",
