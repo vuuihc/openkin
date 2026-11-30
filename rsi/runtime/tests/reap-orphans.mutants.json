@@ -1,0 +1,37 @@
+[
+  {
+    "label": "the ppid guard is dropped, so a live process's child is killed",
+    "file": "rsi/runtime/reap-orphans.sh",
+    "old": "[ \"$ppid\" -eq 1 ]",
+    "new": ":",
+    "test": "RSI_TEST_ONLY=test_keeps_a_young_or_parented_process bash rsi/runtime/tests/test-reap-orphans.sh"
+  },
+  {
+    "label": "the live node's state root is no longer excluded",
+    "file": "rsi/runtime/reap-orphans.sh",
+    "old": "under \"$1\" \"$node_root\"",
+    "new": "false",
+    "test": "RSI_TEST_ONLY=test_keeps_the_live_nodes_inhibitor bash rsi/runtime/tests/test-reap-orphans.sh"
+  },
+  {
+    "label": "the lane no longer sweeps host orphans on release",
+    "file": "rsi/runtime/lane.sh",
+    "old": "  bash \"${RSI_REAP_ORPHANS:-$RSI_DIR/runtime/reap-orphans.sh}\" --apply >>\"$STATE/reap-orphans.log\" 2>&1 || true",
+    "new": "  :",
+    "test": "RSI_TEST_ONLY=test_lane_release_host_runs_the_sweep bash rsi/runtime/tests/test-reap-orphans.sh"
+  },
+  {
+    "label": "the gate stops running the reap-orphans suite",
+    "file": "scripts/check.sh",
+    "old": "  bash rsi/runtime/tests/test-reap-orphans.sh || return 1",
+    "new": "",
+    "test": "bash rsi/runtime/tests/test-wiring.sh"
+  },
+  {
+    "label": "the tree kill reaches a protected descendant",
+    "file": "rsi/runtime/reap-orphans.sh",
+    "old": "[ -n \"${protected[$pid]:-}\" ]",
+    "new": "false",
+    "test": "RSI_TEST_ONLY=test_keeps_a_root_with_a_protected_descendant bash rsi/runtime/tests/test-reap-orphans.sh"
+  }
+]
