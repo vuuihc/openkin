@@ -532,6 +532,67 @@ describe("RunConfigControl", () => {
     expect(document.activeElement).toBe(trigger);
   });
 
+  it("R-gap-sheet-layer-permission: the permission layer marks its own portaled panel", async () => {
+    setup();
+    await openSheet();
+    await userEvent.click(screen.getByRole("button", { name: /^Permissions/ }));
+    const menu = screen.getByRole("menu", { name: "Permissions" });
+
+    const markers = document.querySelectorAll("[data-sheet-layer]");
+    expect(markers).toHaveLength(1);
+    expect(markers[0]!.contains(menu)).toBe(true);
+    expect(markers[0]!.getAttribute("role")).toBe("dialog");
+  });
+
+  it("R-gap-sheet-layer-permission: Tab from the permission layer's only stop returns to the sheet", async () => {
+    setup();
+    const dialog = await openSheet();
+    const trigger = screen.getByRole("button", { name: /^Permissions/ });
+    await userEvent.click(trigger);
+    const menu = screen.getByRole("menu", { name: "Permissions" });
+    const current = within(menu).getByRole("menuitemradio", { checked: true });
+    expect(document.activeElement).toBe(current);
+
+    fireEvent.keyDown(current, { key: "Tab" });
+
+    expect(menu.contains(document.activeElement)).toBe(false);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    // The last stop wraps to the sheet's first control, the Model row.
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Model/ }));
+  });
+
+  it("R-gap-sheet-layer-permission: closing the permission layer removes the marker", async () => {
+    setup();
+    const dialog = await openSheet();
+    const trigger = screen.getByRole("button", { name: /^Permissions/ });
+    await userEvent.click(trigger);
+    expect(document.querySelectorAll("[data-sheet-layer]")).toHaveLength(1);
+
+    await userEvent.keyboard("{Escape}");
+
+    expect(screen.queryByRole("menu", { name: "Permissions" })).toBeNull();
+    expect(document.querySelector("[data-sheet-layer]")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Run settings" })).toBe(dialog);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("R-gap-sheet-layer-permission: Escape after Tab closes the layer before the sheet", async () => {
+    setup();
+    const dialog = await openSheet();
+    const trigger = screen.getByRole("button", { name: /^Permissions/ });
+    await userEvent.click(trigger);
+    const menu = screen.getByRole("menu", { name: "Permissions" });
+    const current = within(menu).getByRole("menuitemradio", { checked: true });
+
+    fireEvent.keyDown(current, { key: "Tab" });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await userEvent.keyboard("{Escape}");
+
+    expect(screen.queryByRole("menu", { name: "Permissions" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Run settings" })).toBe(dialog);
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it("R-gap-sheet-layer-marker: an ordinary popover does not claim the sheet layer", async () => {
     // The agent row opens the same shared menu without opting into the sheet
     // layer, so its panel must stay unmarked: the marker says "this layer is
