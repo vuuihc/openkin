@@ -195,6 +195,56 @@ test_mech_sendback_forwards_provenance() {
   header_check mech_defaults mechanical mech - -
 }
 
+# A worker is sent back to learn the lane's pre-push gates from the sendback itself: the five
+# seams, each with the command to run and the token that proves it, so a rework brief is a
+# complete work order. 2026-11-30: attempts 1 and 2 both died at MUTANT_EVIDENCE_MISSING for a
+# file the reviewer's Fix list never mentioned; the finding was right and the branch still could
+# not push because the contract was in a separate paragraph.
+test_sendback_names_the_pre_push_gates() {
+  new_case preflight
+  run_sb "gate failed" 1 targeted gate+review
+  [ "$RC" -eq 0 ] || fail "preflight: seam exited $RC ($(tr '\n' ' ' < "$T/$CASE.out"))"
+  local heading="## Before you finish (the lane runs these again; a red one stops the push)"
+  local body h r line
+  body="$(sf)"
+  [ -n "$(line_of "$heading")" ] || fail "preflight: no '$heading' heading"
+  # Every gate is one command line carrying its own pass token, so a skimming worker sees both.
+  gate_line() { # <flag> <token>
+    line="$(grep -F -- "bash rsi/runtime/lane.sh --$1 " "$body" | head -1)"
+    [ -n "$line" ] || fail "preflight: no command line for --$1"
+    printf '%s\n' "$line" | grep -qF -- "$2" || fail "preflight: --$1 line does not carry $2"
+  }
+  gate_line mutant-evidence-check MUTANT_EVIDENCE_OK
+  gate_line removed-literal-check REMOVED_LITERAL_OK
+  gate_line renamed-copy-check RENAME_COPY_OK
+  gate_line claim-check-check CLAIM_LANE_OK
+  gate_line red-first-check RED_FIRST_OK
+  # The two body-file seams name the function's real state and slug, not a placeholder.
+  grep -qF -- "\"$(st)/lanes/$SLUG.pr-body.md\"" "$body" \
+    || fail "preflight: body-file gate does not name $(st)/lanes/$SLUG.pr-body.md"
+  h="$(line_of "$heading")"; r="$(line_of '## Raw report')"
+  [ -n "$r" ] || fail "preflight: no '## Raw report' line"
+  [ "$h" -lt "$r" ] || fail "preflight: gate block (line $h) must sit above Raw report (line $r)"
+  header_check preflight targeted gate+review - -
+}
+
+# Anti-drift half: a sendback may only name gates lane.sh actually runs. A renamed seam in
+# lane.sh cannot leave stale advice in every sendback, and a sendback cannot invent a gate.
+test_preflight_names_only_gates_that_lane_sh_uses() {
+  new_case preflight_drift
+  run_sb "gate failed" 1 targeted
+  [ "$RC" -eq 0 ] || fail "preflight-drift: seam exited $RC ($(tr '\n' ' ' < "$T/$CASE.out"))"
+  local lane flags f
+  lane="$(cd "$HERE/.." && pwd)/lane.sh"
+  [ -f "$lane" ] || fail "preflight-drift: missing $lane"
+  flags="$(grep -oE -- 'lane\.sh --[A-Za-z0-9-]+' "$(sf)" | sed 's/^lane\.sh //' | sort -u)"
+  [ -n "$flags" ] || fail "preflight-drift: the sendback names no lane.sh gate at all"
+  for f in $flags; do
+    grep -qE -- 'bash "\$SELF" '"$f"'([[:space:]]|$)' "$lane" \
+      || fail "preflight-drift: sendback names $f but lane.sh has no 'bash \"\$SELF\" $f' invocation"
+  done
+}
+
 # The ordinary stale seam is unchanged behaviour, and this also proves sendback() forwards the
 # provenance it was given rather than only write_sendback() accepting it.
 test_stale_seam_still_writes_a_real_sendback() {
@@ -227,6 +277,8 @@ run test_spec_rev_reads_the_journeys_blob
 run test_spec_rev_missing_file_is_dash
 run test_every_sendback_site_names_its_source
 run test_mech_sendback_forwards_provenance
+run test_sendback_names_the_pre_push_gates
+run test_preflight_names_only_gates_that_lane_sh_uses
 run test_stale_seam_still_writes_a_real_sendback
 [ "$RAN" -gt 0 ] || fail "RSI_TEST_ONLY='$ONLY' matched no case"
 echo ALL-PASS
