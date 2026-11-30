@@ -16,8 +16,8 @@
   {
     "label": "an empty-device group builds a section, suppressing the empty and offline words (R-rn-list-2)",
     "file": "mobile-rn/src/screens/ConversationList.tsx",
-    "old": "  const hasRows = state.groups.some((device) => device.count > 0);\n  const sections = hasRows ? sectionsOf(state.groups) : [];",
-    "new": "  const hasRows = state.groups.some((device) => device.count > 0);\n  const sections = sectionsOf(state.groups);",
+    "old": "  const hasRows = shownGroups.some((device) => device.count > 0);\n  const sections = hasRows ? sectionsOf(shownGroups) : [];",
+    "new": "  const hasRows = shownGroups.some((device) => device.count > 0);\n  const sections = sectionsOf(shownGroups);",
     "test": "cd mobile-rn && npx jest src/screens/ConversationList.test.tsx -t \"KIN-MOBILE-001 R3: an empty-device group does not hide the empty or offline state\""
   },
   {
@@ -65,8 +65,8 @@
   {
     "label": "a refresh draws the first-load skeleton over the rows it already has (R-rn-list-press-skeleton)",
     "file": "mobile-rn/src/screens/ConversationList.tsx",
-    "old": "  const firstLoad = state.status === \"loading\" && !hasRows;",
-    "new": "  const firstLoad = state.status === \"loading\";",
+    "old": "  const firstLoad =\n    (!searchActive && state.status === \"loading\" && !hasRows) ||\n    (searchPending && !hasRows);",
+    "new": "  const firstLoad =\n    (!searchActive && state.status === \"loading\") ||\n    (searchPending && !hasRows);",
     "test": "cd mobile-rn && npx jest src/screens/ConversationList.test.tsx -t \"KIN-MOBILE-001 \u00a72: a refresh with rows keeps them and draws no skeleton\""
   },
   {
