@@ -19,6 +19,14 @@
       }
     },
     "android": {},
-    "plugins": ["expo-router"]
+    "plugins": [
+      "expo-router",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Kin uses the camera only to scan the pairing code your node prints. / Kin 仅使用相机扫描节点打印的配对二维码。"
+        }
+      ]
+    ]
   }
 }

@@ -98,7 +98,7 @@ describe("KIN-MOBILE-001 signature", () => {
 
   it("pins every dependency exactly and at least seven days old", () => {
     const rows = dependencyRows(adr);
-    expect(rows.length, "the ADR dependency table is missing or unparsed").toBe(19);
+    expect(rows.length, "the ADR dependency table is missing or unparsed").toBe(20);
     expect(new Set(rows.map((r) => r.pkg))).toEqual(
       new Set([
         "expo",
@@ -116,6 +116,7 @@ describe("KIN-MOBILE-001 signature", () => {
         "expo-haptics",
         "expo-symbols",
         "expo-glass-effect",
+        "expo-camera",
         "jest-expo",
         "typescript",
         "@types/react",
