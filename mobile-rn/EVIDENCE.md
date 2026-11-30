@@ -26,7 +26,7 @@
 | 日期 | 2026-11-30（主机日期；模拟器时钟 03:04–03:24） |
 | 复核提交 | `ff3ea4f3`（拍摄时的 `origin/main`，也是本分支基点） |
 | 方式 | Expo Go 58.0.7 + Metro 离线（8081）；两个一次性 `kin serve`（`mktemp -d` 状态目录，绑 `127.0.0.1` 的临时端口）：A 是全新状态、不跑种子；B 跑 `scripts/journeys_seed.py`（`created 24, existing 0, skipped 2`）并经 `POST /api/tasks` 建 `[seed] reading`（201，`succeeded`）。两个 daemon 都把 `scripts/journeys_fake_agent` 放在 `PATH` 首位并设 `KIN_CLAUDE_BIN`，B 另设 `RSI_FAKE_SLOW_SECS=10`。未启动或读取 `:7777`、`~/.kin` |
-| 慢传输与拒绝 | 每个 daemon 前挂一个临时 Python 代理，模式写在 `<tmp>/mode`：`pass` 正常转发；`slow:9` 只对 `/api/tasks` 延迟 9 秒再转发，低于 `LIST_TIMEOUT_MS = 10_000`（`mobile-rn/src/list/listModel.ts:395`），所以读在骨架之后仍会成功；`refuse` 立即回 502。代理只在 `/tmp` 下运行，不入库 |
+| 慢传输与拒绝 | 每个 daemon 前挂一个临时 Python 代理，模式写在 `<tmp>/mode`：`pass` 正常转发；`slow:9` 只对 `/api/tasks` 延迟 9 秒再转发，低于 `LIST_TIMEOUT_MS = 10_000`（`mobile-rn/src/list/listModel.ts:414`），所以读在骨架之后仍会成功；`refuse` 立即回 502。代理只在 `/tmp` 下运行，不入库 |
 | 内存门槛 | iPhone 启动前 free+speculative+inactive = 4522 MiB、swap free = 1421.25 MiB；`rsi/state/.land.lock` 不存在；满足本文件的 ≥4096 MB / ≥512 MB |
 | 设备 | iPhone 17e（390×844 逻辑，截图 1170×2532），iOS 27.2；亮色；一次只启动这一台 |
 | Expo Go | 58.0.7（`~/.expo/ios-simulator-app-cache/Expo-Go-58.0.7.tar.app`），装在同一台模拟器上；每次配对都用 `POST /api/pairing/sessions` 现铸的一次性 secret，链接 `http://127.0.0.1:<proxy>/pair?pairing=1&token=<secret>` 由 Maestro 输入；secret 不入图、不入库 |
@@ -46,7 +46,7 @@
 | 读数 | 值 |
 |---|---|
 | 空列表 | `还没有对话` bounds `[155,129][234,148]`；`这台机器上还没有对话` `[125,156][264,173]`；层级里 `新建` 出现 0 次（`grep -c 新建` = 0）；导航头 `对话` 与搜索框 `[93,55][374,99]` 仍在，不是整页空白 |
-| 加载骨架 | 冷进程打开项目根后，Maestro 在 21.9 s 读到 `id: list-skeleton`（含打包加载与 9 s 代理延迟），随后 `正在载入对话…`（+143 ms）与 `id: list-skeleton-heading`（+112 ms）；画面是一条标题条 + 三行条，条本身不是可访问停靠点，读屏只读容器标签（`mobile-rn/src/screens/ConversationList.tsx:255`） |
+| 加载骨架 | 冷进程打开项目根后，Maestro 在 21.9 s 读到 `id: list-skeleton`（含打包加载与 9 s 代理延迟），随后 `正在载入对话…`（+143 ms）与 `id: list-skeleton-heading`（+112 ms）；画面是一条标题条 + 三行条，条本身不是可访问停靠点，读屏只读容器标签（`mobile-rn/src/screens/ConversationList.tsx:314`） |
 | 断线（重连中） | `list-resume-band` `[0,105][390,149]`；`正在重连…` `[16,118][374,135]`；这一阶段没有重试按钮 |
 | 断线（offline） | 同一条 `list-resume-band`；`手机没有网络，或节点已离线，请恢复连接后再试` `[16,110][308,144]`；`重试` `[320,105][374,149]`（54×44 pt）；`此设备` 计数 `11`；Beta 五条行仍在，首行 `[0,237][390,293]`、行高 56 pt、末行到 `[390,517]` |
 | 排队 | 头部 `运行中`；队列卡 `排队中` + `排队证据第二条 2026-11-30` + `撤回消息`；composer 的 `跟 Kin 说…`、`发送`、`停止` 同屏。设备断言在行被冲走前读到了 `排队中` 与原文；`撤回消息` 是画面文本，按钮的可访问名由 `chat.withdrawNamed` 给出（`mobile-rn/src/screens/ConversationView.tsx:706`） |
