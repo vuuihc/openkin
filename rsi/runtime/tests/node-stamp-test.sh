@@ -90,7 +90,14 @@ cat > "$STUB" <<'STUB'
 #!/bin/bash
 printf '%s\n' "$*" >> "$NODE_STAMP_STUB_LOG"
 mkdir -p node_modules/.bin
-shasum -a 256 package-lock.json | cut -d' ' -f1 > node_modules/.kin-lock-sha
+if [ -f package-lock.json ]; then
+  : # node_stamp_mark, not npm, records a successful install
+else
+  mkdir -p node_modules/jest/bin
+  printf '#!/bin/sh\nexit 0\n' > node_modules/jest/bin/jest.js
+  chmod +x node_modules/jest/bin/jest.js
+  ln -sf ../jest/bin/jest.js node_modules/.bin/jest
+fi
 STUB
 chmod +x "$STUB"
 
@@ -190,6 +197,225 @@ if [ $rc10 -eq 0 ] && [ "$calls10" = 1 ] && [ "$(node_stamp_state "$WT10/ui")" =
   ok "prep skips a stale lock-identical donor and installs in the target"
 else
   bad "prep skips a stale lock-identical donor and installs in the target (rc=$rc10 npm-calls=$calls10 state=$(node_stamp_state "$WT10/ui") donor-intact=$([ "$(listing "$D10/ui")" = "$donor10_listing" ] && echo yes || echo no))"
+fi
+
+# --- manifest-mode RN installs (cases 11–15) -------------------------------------------------
+manifest_fixture() {
+  mkdir -p "$1/node_modules/.bin"
+  printf '{"name":"rn-fixture","private":true}\n' > "$1/package.json"
+}
+pkg_sha() { git hash-object "$1/package.json"; }
+tree_sha() { ( cd "$1" && find node_modules -type f -exec shasum -a 256 {} \; | sort | shasum -a 256 | cut -d' ' -f1 ); }
+
+# 11: the existing gate's git-blob stamp must be accepted, then invalidated by a manifest edit.
+manifest_fixture "$T/manifest11"
+pkg_sha "$T/manifest11" > "$T/manifest11/node_modules/.kin-pkg-sha"
+before11="$(node_stamp_state "$T/manifest11")"
+printf '{"name":"rn-fixture","private":true,"version":"2.0.0"}\n' > "$T/manifest11/package.json"
+after11="$(node_stamp_state "$T/manifest11")"
+if [ "$before11" = fresh ] && [ "$after11" = stale ]; then
+  ok "case 11 manifest stamp is fresh until package.json changes"
+else
+  bad "case 11 manifest stamp is fresh until package.json changes (before=$before11 after=$after11)"
+fi
+
+for marker in '' garbage; do
+  printf '%s\n' "$marker" > "$T/manifest11/node_modules/.kin-pkg-sha"
+  if [ "$(node_stamp_state "$T/manifest11")" = stale ]; then
+    ok "manifest marker '${marker:-empty}' is stale"
+  else
+    bad "manifest marker '${marker:-empty}' is stale"
+  fi
+done
+printf '{"name":"ignored-until-lock-changes"}\n' > "$T/fresh5/package.json"
+if [ "$(node_stamp_state "$T/fresh5")" = fresh ]; then
+  ok "a lockfile still takes precedence over package.json"
+else
+  bad "a lockfile still takes precedence over package.json"
+fi
+
+# 12–14: fresh, linked and dangling RN lanes all end with an install they own.
+for case_id in 12 13 14; do
+  hn="$T/home$case_id"; cn="$T/ctrl$case_id"; wn="$hn/.kin/worktrees/rsi-t"
+  pn="$wn/mobile-rn"; dn="$T/donor$case_id"; logn="$T/npm$case_id.log"
+  mkdir -p "$pn" "$cn/rsi"
+  printf '{"name":"rn-fixture","private":true}\n' > "$pn/package.json"
+  if [ "$case_id" != 12 ]; then
+    manifest_fixture "$dn"
+    pkg_sha "$dn" > "$dn/node_modules/.kin-pkg-sha"
+    printf 'donor stays untouched\n' > "$dn/node_modules/sentinel"
+    ln -s "$dn/node_modules" "$pn/node_modules"
+    donor_list="$(listing "$dn")"; donor_hash="$(tree_sha "$dn")"; donor_pkg="$(pkg_sha "$dn")"
+    [ "$case_id" = 14 ] && rm -rf "$dn"
+  fi
+  HOME="$hn" RSI_CTRL="$cn" RSI_NPM="$STUB" NODE_STAMP_STUB_LOG="$logn" \
+    bash "$RT/prep-worktree.sh" "$wn" > "$T/prep$case_id.out" 2>&1
+  rcn=$?; callsn=0
+  [ -f "$logn" ] && callsn="$(wc -l < "$logn" | tr -d ' ')"
+  case "$case_id" in
+    12) label="case 12 prep installs mobile-rn without a lockfile" ;;
+    13) label="case 13 prep replaces an RN symlink without changing its donor" ;;
+    14) label="case 14 prep repairs a dangling RN link with a local jest" ;;
+  esac
+  intact=yes
+  if [ "$case_id" = 14 ] && [ -e "$dn" ]; then intact=no; fi
+  if [ "$case_id" = 13 ]; then
+    [ "$(listing "$dn")" = "$donor_list" ] && [ "$(tree_sha "$dn")" = "$donor_hash" ] &&
+      [ "$(pkg_sha "$dn")" = "$donor_pkg" ] || intact=no
+  fi
+  if [ "$rcn" -eq 0 ] && [ "$callsn" = 1 ] &&
+    grep -q '^install --no-package-lock ' "$logn" 2>/dev/null &&
+    [ ! -L "$pn/node_modules" ] && [ -d "$pn/node_modules" ] &&
+    [ "$(node_stamp_state "$pn")" = fresh ] && [ "$intact" = yes ] &&
+    [ -x "$pn/node_modules/.bin/jest" ] &&
+    [ "$(cd "$pn/node_modules/.bin/.." && pwd -P)" = "$(cd "$pn" && pwd -P)/node_modules" ] &&
+    [ "$(readlink "$pn/node_modules/.bin/jest")" = ../jest/bin/jest.js ]; then
+    ok "$label"
+  else
+    bad "$label (rc=$rcn npm-calls=$callsn state=$(node_stamp_state "$pn") donor-intact=$intact)"
+  fi
+done
+
+# 15: execute the real gate job, not a text assertion about its helper call.
+G15="$T/gate15"; P15="$G15/mobile-rn"; D15="$T/donor15"
+mkdir -p "$G15/rsi/runtime" "$T/bin15"
+cp "$RT/node-stamp.sh" "$G15/rsi/runtime/"
+manifest_fixture "$D15"
+pkg_sha "$D15" > "$D15/node_modules/.kin-pkg-sha"
+printf 'gate must leave this alone\n' > "$D15/node_modules/sentinel"
+mkdir -p "$P15"
+cp "$D15/package.json" "$P15/package.json"
+ln -s "$D15/node_modules" "$P15/node_modules"
+donor15_list="$(listing "$D15")"; donor15_hash="$(tree_sha "$D15")"
+ln -s "$STUB" "$T/bin15/npm"
+cat > "$T/bin15/npx" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$*" >> "$NODE_STAMP_NPX_LOG"
+STUB
+chmod +x "$T/bin15/npx"
+job_body="$(awk '/^job_mobile_rn\(\)/,/^}/' "$RT/../../scripts/check.sh")"
+run_gate15() {
+  PATH="$T/bin15:$PATH" RSI_NPM="$STUB" NODE_STAMP_STUB_LOG="$T/npm15.log" NODE_STAMP_NPX_LOG="$T/npx15.log" \
+    bash -c 'set -uo pipefail; cd "$1" || exit 1; ROOT="$PWD"; eval "$2"; job_mobile_rn' _ "$G15" "$job_body"
+}
+run_gate15 > "$T/gate15.out" 2>&1
+rc15=$?
+if [ "$rc15" -eq 0 ] && [ ! -L "$P15/node_modules" ] && [ -d "$P15/node_modules" ] &&
+  [ "$(listing "$D15")" = "$donor15_list" ] && [ "$(tree_sha "$D15")" = "$donor15_hash" ] &&
+  grep -q '^install --no-package-lock ' "$T/npm15.log" 2>/dev/null &&
+  [ "$(cat "$P15/node_modules/.kin-pkg-sha" 2>/dev/null)" = "$(pkg_sha "$P15")" ] &&
+  [ "$(cat "$T/npx15.log" 2>/dev/null)" = "$(printf 'tsc --noEmit\njest --ci')" ]; then
+  ok "case 15 gate repairs the RN symlink without writing into its donor"
+else
+  bad "case 15 gate repairs the RN symlink without writing into its donor (rc=$rc15)"
+fi
+
+# A stale donor reproduces the original write-through failure, in addition to the fresh link.
+GS15="$T/gate15-stale"; PS15="$GS15/mobile-rn"; DS15="$T/donor15-stale"
+mkdir -p "$GS15/rsi/runtime" "$PS15"
+cp "$RT/node-stamp.sh" "$GS15/rsi/runtime/"
+manifest_fixture "$DS15"
+printf 'stale donor must stay untouched\n' > "$DS15/node_modules/sentinel"
+cp "$DS15/package.json" "$PS15/package.json"
+ln -s "$DS15/node_modules" "$PS15/node_modules"
+ds15_list="$(listing "$DS15")"; ds15_hash="$(tree_sha "$DS15")"
+PATH="$T/bin15:$PATH" RSI_NPM="$STUB" NODE_STAMP_STUB_LOG="$T/npm15-stale.log" NODE_STAMP_NPX_LOG="$T/npx15-stale.log" \
+  bash -c 'set -uo pipefail; cd "$1" || exit 1; ROOT="$PWD"; eval "$2"; job_mobile_rn' _ "$GS15" "$job_body" > "$T/gate15-stale.out" 2>&1
+rcs15=$?
+if [ "$rcs15" -eq 0 ] && [ ! -L "$PS15/node_modules" ] && [ -d "$PS15/node_modules" ] &&
+  [ "$(listing "$DS15")" = "$ds15_list" ] && [ "$(tree_sha "$DS15")" = "$ds15_hash" ] &&
+  [ "$(node_stamp_state "$PS15")" = fresh ] && grep -q '^install --no-package-lock ' "$T/npm15-stale.log" 2>/dev/null; then
+  ok "gate replaces a stale RN symlink without installing through its donor"
+else
+  bad "gate replaces a stale RN symlink without installing through its donor"
+fi
+
+# A repeat gate skips installation; changing package.json causes exactly one repair.
+run_gate15 >> "$T/gate15.out" 2>&1
+repeat15=$?
+calls15=0
+[ -f "$T/npm15.log" ] && calls15="$(wc -l < "$T/npm15.log" | tr -d ' ')"
+printf '{"name":"rn-fixture","version":"2.0.0"}\n' > "$P15/package.json"
+run_gate15 >> "$T/gate15.out" 2>&1
+changed15=$?
+changed_calls15=0
+[ -f "$T/npm15.log" ] && changed_calls15="$(wc -l < "$T/npm15.log" | tr -d ' ')"
+if [ "$repeat15" -eq 0 ] && [ "$changed15" -eq 0 ] && [ "$calls15" = 1 ] && [ "$changed_calls15" = 2 ] &&
+  [ "$(node_stamp_state "$P15")" = fresh ]; then
+  ok "gate skips a fresh manifest install and repairs a changed manifest"
+else
+  bad "gate skips a fresh manifest install and repairs a changed manifest"
+fi
+
+# Failed repair must stop the real job before typecheck/Jest and leave its old stamp stale.
+cat > "$T/failing-npm" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$*" >> "$NODE_STAMP_STUB_LOG"
+exit 17
+STUB
+chmod +x "$T/failing-npm"
+old_stamp15="$(cat "$P15/node_modules/.kin-pkg-sha" 2>/dev/null)"
+old_npx15="$(cat "$T/npx15.log")"
+printf '{"name":"rn-fixture","version":"3.0.0"}\n' > "$P15/package.json"
+PATH="$T/bin15:$PATH" RSI_NPM="$T/failing-npm" NODE_STAMP_STUB_LOG="$T/npm15-fail.log" NODE_STAMP_NPX_LOG="$T/npx15.log" \
+  bash -c 'set -uo pipefail; cd "$1" || exit 1; ROOT="$PWD"; eval "$2"; job_mobile_rn' _ "$G15" "$job_body" > "$T/gate15-fail.out" 2>&1
+failed15=$?
+if [ "$failed15" -ne 0 ] && [ "$(cat "$T/npx15.log")" = "$old_npx15" ] &&
+  [ "$(cat "$P15/node_modules/.kin-pkg-sha" 2>/dev/null)" = "$old_stamp15" ] &&
+  [ "$(node_stamp_state "$P15")" = stale ] && [ -s "$T/npm15-fail.log" ]; then
+  ok "gate stops before compilation when RN installation fails"
+else
+  bad "gate stops before compilation when RN installation fails"
+fi
+
+# 16: only a stamped, matching manifest donor is eligible for a private clone.
+for donor_mode in matching unstamped stale different locked; do
+  hn="$T/donor-home-$donor_mode"; cn="$T/donor-ctrl-$donor_mode"
+  wn="$hn/.kin/worktrees/rsi-t"; dn="$hn/.kin/worktrees/rsi-donor/mobile-rn"
+  pn="$wn/mobile-rn"; logn="$T/donor-$donor_mode.log"
+  manifest_fixture "$dn"
+  mkdir -p "$pn" "$cn/rsi"
+  cp "$dn/package.json" "$pn/package.json"
+  printf 'clone evidence\n' > "$dn/node_modules/from-donor"
+  [ "$donor_mode" != unstamped ] && pkg_sha "$dn" > "$dn/node_modules/.kin-pkg-sha"
+  case "$donor_mode" in
+    stale) printf 'old-manifest\n' > "$dn/node_modules/.kin-pkg-sha" ;;
+    different) printf '{"name":"other"}\n' > "$dn/package.json"; pkg_sha "$dn" > "$dn/node_modules/.kin-pkg-sha" ;;
+    locked) fixture "$dn"; node_stamp_mark "$dn" ;;
+  esac
+  donor_list="$(listing "$dn")"; donor_hash="$(tree_sha "$dn")"
+  HOME="$hn" RSI_CTRL="$cn" RSI_NPM="$STUB" NODE_STAMP_STUB_LOG="$logn" \
+    bash "$RT/prep-worktree.sh" "$wn" > "$T/donor-$donor_mode.out" 2>&1
+  rcn=$?; callsn=0; expected=1
+  [ -f "$logn" ] && callsn="$(wc -l < "$logn" | tr -d ' ')"
+  [ "$donor_mode" = matching ] && expected=0
+  clone_ok=yes
+  if [ "$donor_mode" = matching ]; then
+    [ -f "$pn/node_modules/from-donor" ] || clone_ok=no
+  else
+    [ ! -e "$pn/node_modules/from-donor" ] || clone_ok=no
+  fi
+  if [ "$rcn" -eq 0 ] && [ "$callsn" = "$expected" ] && [ "$clone_ok" = yes ] &&
+    [ ! -L "$pn/node_modules" ] && [ "$(node_stamp_state "$pn")" = fresh ] &&
+    [ "$(listing "$dn")" = "$donor_list" ] && [ "$(tree_sha "$dn")" = "$donor_hash" ]; then
+    ok "manifest donor $donor_mode obeys freshness and hash checks"
+  else
+    bad "manifest donor $donor_mode obeys freshness and hash checks (rc=$rcn calls=$callsn expected=$expected)"
+  fi
+done
+
+# 17: manifest fallback is RN-only in prep; UI and desktop keep their lockfile guard.
+H17="$T/home17"; C17="$T/ctrl17"; W17="$H17/.kin/worktrees/rsi-t"
+mkdir -p "$C17/rsi"
+for sub17 in ui desktop; do manifest_fixture "$W17/$sub17"; done
+HOME="$H17" RSI_CTRL="$C17" RSI_NPM="$STUB" NODE_STAMP_STUB_LOG="$T/npm17.log" \
+  bash "$RT/prep-worktree.sh" "$W17" > "$T/prep17.out" 2>&1
+rc17=$?
+if [ "$rc17" -eq 0 ] && [ ! -e "$T/npm17.log" ] &&
+  [ "$(node_stamp_state "$W17/ui")" = stale ] && [ "$(node_stamp_state "$W17/desktop")" = stale ]; then
+  ok "prep skips lockless UI and desktop packages"
+else
+  bad "prep skips lockless UI and desktop packages"
 fi
 
 # The gate must repair before the first console compile, and the old `-d` test must be gone:
