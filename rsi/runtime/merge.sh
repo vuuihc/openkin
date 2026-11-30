@@ -233,6 +233,16 @@ write_sendback() { # slug item title detail-file attempt-label kind(targeted|mec
     if [ "$kind" = mechanical ]; then echo "This is a MECHANICAL fix (conflict/format/infra), not a quality sendback: resolve it and change nothing else."; fi
     if [ -s "${SB_FIXLIST:-/nonexistent}" ]; then echo; echo "## Fix list (file:line, issue, required change)"; echo; cat "$SB_FIXLIST"; fi
     if [ -s "${SB_GATEFAILS:-/nonexistent}" ]; then echo; echo "## Failing gate lines (exact)"; echo; echo '```'; cat "$SB_GATEFAILS"; echo '```'; fi
+    # The five seams lane.sh runs before it may push, in the sendback that asks for the rework:
+    # one command and one pass token per line, with this sendback's real state and slug. A
+    # 45-minute worker skims this; the contract paragraph is not where it looks. 2026-11-30:
+    # two rework rounds on one PR died at MUTANT_EVIDENCE_MISSING for a file the review never named.
+    echo; echo "## Before you finish (the lane runs these again; a red one stops the push)"; echo
+    echo "- \`bash rsi/runtime/lane.sh --mutant-evidence-check \"\$PWD\"\` → MUTANT_EVIDENCE_OK (or _SKIP when no loop code changed)"
+    echo "- \`bash rsi/runtime/lane.sh --removed-literal-check \"\$PWD\"\` → REMOVED_LITERAL_OK (or _NA)"
+    echo "- \`bash rsi/runtime/lane.sh --renamed-copy-check \"\$PWD\"\` → RENAME_COPY_OK (or _NA)"
+    echo "- \`bash rsi/runtime/lane.sh --claim-check-check \"\$PWD\" \"$STATE/lanes/$slug.pr-body.md\"\` → CLAIM_LANE_OK"
+    echo "- \`bash rsi/runtime/lane.sh --red-first-check \"\$PWD\" \"$STATE/lanes/$slug.pr-body.md\"\` → RED_FIRST_OK"
     echo; echo "## Raw report"; echo '```'; tail -c 6000 "$det" | iconv -f UTF-8 -t UTF-8 -c 2>/dev/null; echo '```'
   } > "$STATE/sendback/$slug.md"
 }
