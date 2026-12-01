@@ -3,8 +3,8 @@
 # role: worker|fixer|builder|dogfooder  -> DeepSeek flash --effort high, can write
 #       planner|director                 -> DeepSeek flash --effort max, can write docs/state; may escalate per ROUTING.md
 #       reviewer                         -> DeepSeek flash --effort max, read-only; may escalate per ROUTING.md
-#       reviewer-alt                     -> Hydrogen-medium (high for F/S/architecture or disagreement); sol then Carbon then Kimi
-#       ux-reviewer / ux-reviewer-alt    -> Hydrogen (multimodal vision); sol fallback, then Carbon, Kimi last
+#       reviewer-alt                     -> GLM 5.4 first for ordinary/high-stakes code review; Codex/Hydrogen/Carbon fall back, Kimi last
+#       ux-reviewer / ux-reviewer-alt    -> Hydrogen first (proven multimodal vision); GLM then Codex/Carbon fall back, Kimi last
 # Policy: rsi/ROUTING.md. Escalation is logged with reason + outcome.
 # The merge lane selects reviewer-alt so a review never runs on the worker's model (MANDATE 2).
 # Prints the final result text (last ~6000 chars) and exits non-zero if the run errored.
@@ -27,11 +27,12 @@ case "$ROLE" in
   *) echo "unknown role $ROLE"; exit 2;;
 esac
 
-use_name() { # hydrogen|hydrogen-high|codex|carbon|kimi -> set MODEL/EFFORT
+use_name() { # hydrogen|hydrogen-high|glm|codex|carbon|kimi -> set MODEL/EFFORT
   case "$1" in
     hydrogen-high) MODEL="${M_HYDROGEN_HIGH:-agy/gemini-4-hydrogen-high}"; EFFORT="";;
     hydrogen)      MODEL="${M_HYDROGEN:-agy/gemini-4-hydrogen-medium}"; EFFORT="";;
     carbon)        MODEL="${M_CARBON:-agy/gemini-4-carbon-high}"; EFFORT="";;
+    glm)           MODEL="$M_GLM"; EFFORT="$M_DIRECTOR_EFFORT";;
     kimi)          MODEL="$M_KIMI"; EFFORT="$M_DIRECTOR_EFFORT";;
     codex)         MODEL="$M_CODEX"; EFFORT="";;
     *) return 1;;
@@ -368,11 +369,11 @@ stamp_review() { # file: persist DeepSeek / strong verdict against this SHA so t
   esac
   [ -n "$slug" ] || return 0
   case "$MODEL" in
+    *codex*|*gpt-6.1-sol*|*carbon*|*hydrogen*|*agy*|*kimi*|*glm*)
+      python3 "$RSI_DIR/runtime/escalate.py" --save-strong --slug "$slug" --sha "$SHA" --verdict "$verd" --model "$MODEL" --file "$f" --role "$ROLE" >/dev/null 2>&1 || true
+      ;;
     *deepseek*|*volcengine*)
       python3 "$RSI_DIR/runtime/escalate.py" --save-deepseek --slug "$slug" --sha "$SHA" --verdict "$verd" --file "$f" >/dev/null 2>&1 || true
-      ;;
-    *codex*|*gpt-6.1-sol*|*carbon*|*hydrogen*|*agy*|*kimi*)
-      python3 "$RSI_DIR/runtime/escalate.py" --save-strong --slug "$slug" --sha "$SHA" --verdict "$verd" --model "$MODEL" --file "$f" --role "$ROLE" >/dev/null 2>&1 || true
       ;;
   esac
 }
@@ -396,7 +397,7 @@ emit_and_exit() { # rc  [file]
   exit $rc
 }
 
-run_named() { # hydrogen|hydrogen-high|carbon|codex|kimi|or a raw model id. Returns 0 ok, 1 failed call, 3 skipped.
+run_named() { # hydrogen|hydrogen-high|carbon|glm|codex|kimi|or a raw model id. Returns 0 ok, 1 failed call, 3 skipped.
   local name="$1"
   : > "$LOG.txt" # a failed candidate must not leave stale text for usable_result
   case "$name" in
@@ -415,6 +416,9 @@ run_named() { # hydrogen|hydrogen-high|carbon|codex|kimi|or a raw model id. Retu
       # native codex exec is text-only: fine for reviewer-alt, not for UX (images)
       if [ "$ROLE" != "ux-reviewer" ] && [ "$ROLE" != "ux-reviewer-alt" ] && run_codex; then return 0; fi
       run_claude "$M_CODEX" ""; return $?;;
+    glm)
+      use_name glm; record_model
+      run_claude "$M_GLM" "$M_DIRECTOR_EFFORT"; return $?;;
     kimi)
       use_name kimi; record_model
       run_claude "$M_KIMI" "$M_DIRECTOR_EFFORT"; return $?;;

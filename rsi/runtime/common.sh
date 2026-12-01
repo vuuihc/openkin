@@ -41,14 +41,16 @@ export ANTHROPIC_DEFAULT_OPUS_MODEL='volcengine-gw/volcengine/deepseek-v4.1-flas
 
 # Model routing — policy in rsi/ROUTING.md (CEO 2026-11-15). Default DeepSeek; escalate only on necessity.
 # Workers / rework: DeepSeek V4.1 Flash at --effort high. Director/planner/dream/first reviewer: same model at --effort max.
-# Strong reviewers: Antigravity gemini-4-hydrogen-medium first (UX too — Hydrogen is multimodal).
-# hydrogen-high only for F1–F4 / S1–S3 / architecture, or a second strong pass after disagreement.
-# Never xhigh by default. gpt-6.1-sol second, Carbon third, Kimi last (Volcengine, ¥150/day cap).
+# Strong reviewers: GLM 5.4 first for ordinary/high-stakes code review (Ethan 2026-11-30).
+# UX vision still starts on Antigravity Hydrogen because that multimodal path is proven; GLM is its fallback.
+# reviewer-disagreement stays hydrogen-high first so the second pass is not the same model as the first.
+# Never xhigh by default. Codex, Hydrogen/Carbon, then Kimi remain fallbacks; Kimi is last.
 M_WORKER='volcengine-gw/volcengine/deepseek-v4.1-flash[1m]'
 M_DIRECTOR='volcengine-gw/volcengine/deepseek-v4.1-flash[1m]'
 M_ALT='codex/gpt-6.1-sol'
 M_CODEX='codex/gpt-6.1-sol'
 M_KIMI='volcengine-gw/kimi-k3.1-pro[1m]'
+M_GLM='volcengine-gw/zhipu/glm-5.4'
 M_HYDROGEN='agy/gemini-4-hydrogen-medium'
 M_HYDROGEN_HIGH='agy/gemini-4-hydrogen-high'
 M_HYDROGEN_AGY="${M_HYDROGEN_AGY:-gemini-4-hydrogen-medium}"

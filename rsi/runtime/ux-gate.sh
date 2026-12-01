@@ -5,7 +5,7 @@
 #                                               merge.sh asks before reusing a strong-ux cache
 # The UX gate of the merge lane (CEO 2026-11-15, after Ethan: "don't ship something that is not even demo-quality"). For a PR that touches
 # UI source it (1) walks the affected journeys in the real console at 390/1100(/1280) on a throwaway daemon and saves screenshots,
-# (2) has a vision reviewer (Hydrogen first — multimodal; gpt-6.1-sol fallback) score the five rubric
+# (2) has a vision reviewer (Hydrogen first — multimodal; GLM 5.4 then gpt-6.1-sol fallback) score the five rubric
 # axes from rsi/roles/ux-reviewer.md, (3) decides. Threshold (recomputed here, the model's own verdict is not trusted): every axis >= 3
 # AND mean >= 3.5 AND no walk hard failure. Writes state/merge/<slug>.ux.txt (the sendback body) and state/ux/<slug>/ (scores.json).
 # exit 0 PASS | 1 FAIL (sendback body written) | 2 UNAVAILABLE (infra; the PR stays verified but is NOT merged, needs-ceo note)

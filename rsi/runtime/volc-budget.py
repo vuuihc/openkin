@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Today's Mac magpie Volcengine spend at official list prices (CNY, Asia/Singapore day).
+"""Today's Mac magpie Volcengine spend at list prices (CNY, Asia/Singapore day).
 
 Reads ~/.config/magpie/usage.jsonl (fast; no keys printed). Falls back to
 `magpie usage --csv today` if the ledger is missing.
@@ -25,7 +25,10 @@ from pathlib import Path
 SGT = timezone(timedelta(hours=8))
 
 # Official 火山方舟 list prices, CNY per million tokens (docs updated 2026-11-13).
+# GLM 5.4 is not yet in the public Ark table; use the same flagship guardrail price as
+# GLM 5.3 / current GLM 5.4 listings rather than letting strong reviews be invisible spend.
 KIMI = dict(in_=13.0, cache=1.30, out=68.0)
+GLM54 = dict(in_=8.0, cache=2.0, out=28.0)
 DS_OFF = dict(in_=1.0, cache=0.02, out=4.0)
 DS_PEAK = dict(in_=2.0, cache=0.04, out=8.0)
 
@@ -72,6 +75,8 @@ def family(model: str, served: str = "", requested: str = "") -> str:
     blob = " ".join([model or "", served or "", requested or ""]).lower()
     if "kimi" in blob:
         return "kimi-k3.1-pro"
+    if "glm-5.4" in blob or "glm54" in blob:
+        return "glm-5.4"
     if "deepseek" in blob:
         return "deepseek-v4.1-flash"
     return "other"
@@ -87,6 +92,8 @@ def is_volc(provider: str, host: str = "", model: str = "") -> bool:
 def price(fam: str, peak: bool) -> dict | None:
     if fam.startswith("kimi"):
         return KIMI
+    if fam.startswith("glm-5.4"):
+        return GLM54
     if "deepseek" in fam:
         return DS_PEAK if peak else DS_OFF
     return None
@@ -388,6 +395,9 @@ def self_test() -> int:
     assert abs(d1 - (2 + 0.04 + 8)) < 1e-9, d1
     assert family("volcengine/deepseek-v4.1-flash", "deepseek-v4-1-flash-261017") == "deepseek-v4.1-flash"
     assert family("kimi-k3.1-pro") == "kimi-k3.1-pro"
+    assert family("volcengine-gw/zhipu/glm-5.4", "glm-5.4") == "glm-5.4"
+    g = cny_for("glm-5.4", 1_000_000, 1_000_000, 1_000_000, False)
+    assert abs(g - (8 + 2 + 28)) < 1e-9, g
     assert is_volc("volcengine-gw", "example.apigateway-cn-beijing.volceapi.com")
     assert not is_volc("codex", "chatgpt.com")
     assert level_for(449, 450, 560) == "ok"

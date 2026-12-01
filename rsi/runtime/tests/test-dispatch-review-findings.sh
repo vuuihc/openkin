@@ -264,4 +264,26 @@ case "$(field test-case7 outcome_note)" in
 esac
 pass "case 7: an early PASS before a final FAIL records FAIL and its blocker"
 
+# 8. RSI_ESCALATE_MODEL=glm must reach claude as volcengine-gw/zhipu/glm-5.4 (Ethan
+# 2026-11-30: GLM 5.4 is the first strong code reviewer). The fake claude records
+# its argv and answers one stream-json PASS result; a wrong model id or a missing
+# glm branch in use_name/run_named fails the wiring.
+cat > "$T/home/.local/bin/claude" <<'SH'
+#!/bin/bash
+printf '%s\n' "$@" > "$CLAUDE_ARGV_OUT"
+printf '{"type":"result","result":"Looked at the diff.\nVERDICT: PASS\n","total_cost_usd":0.01,"num_turns":1,"is_error":false}\n'
+exit 0
+SH
+chmod +x "$T/home/.local/bin/claude"
+printf 'RSI_ESCALATE_MODEL=glm\nRSI_ESCALATE_FALLBACK=\nRSI_ESCALATE_REASON=%s\nRSI_ESCALATE_COST_SOURCE=volcengine\nRSI_ESCALATE_ID=test-case8\n' "'standing-strong-review'" > "$T/check.env"
+seed_record test-case8
+rm -f "$T/claude-argv"
+HOME="$T/home" RSI_CTRL="$T/ctrl" RSI_RUNS="$T/runs" \
+  FAKE_CHECK_ENV="$T/check.env" FAKE_ESCALATE_REAL="$REAL_ESCALATE" \
+  CLAUDE_ARGV_OUT="$T/claude-argv" DISPATCH_MAX_SECS=20 \
+  bash "$DISPATCH" reviewer-alt "$T/cwd" "$T/prompt" case8 >"$T/out" 2>"$T/err" || true
+[ -s "$T/claude-argv" ] || fail "case 8: the fake claude was never invoked (stderr: $(cat "$T/err"))"
+grep -q 'volcengine-gw/zhipu/glm-5.4' "$T/claude-argv"   || fail "case 8: claude argv does not name volcengine-gw/zhipu/glm-5.4: $(cat "$T/claude-argv")"
+pass "case 8: RSI_ESCALATE_MODEL=glm invokes claude with volcengine-gw/zhipu/glm-5.4"
+
 echo "$n/$n cases passed"

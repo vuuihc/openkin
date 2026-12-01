@@ -1,10 +1,10 @@
 [
   {
-    "label": "the ordinary standing review goes back to Hydrogen first",
+    "label": "GLM is dropped from the ordinary standing review, which silently returns to Codex first",
     "file": "rsi/runtime/escalate.py",
     "test": "bash rsi/runtime/tests/test-escalate.sh",
-    "old": "    return [\"codex\", \"hydrogen\", \"carbon\", \"kimi\"]",
-    "new": "    return [\"hydrogen\", \"codex\", \"carbon\", \"kimi\"]"
+    "old": "    return [\"glm\", \"codex\", \"hydrogen\", \"carbon\", \"kimi\"]",
+    "new": "    return [\"codex\", \"hydrogen\", \"carbon\", \"kimi\"]"
   },
   {
     "label": "a sol-limited Codex is no longer skipped",
@@ -14,11 +14,11 @@
     "new": "        if False and name == \"codex\" and sol_is_limited(state):"
   },
   {
-    "label": "the high-stakes order starts on Codex instead of hydrogen-high",
+    "label": "the high-stakes order starts on hydrogen-high instead of GLM",
     "file": "rsi/runtime/escalate.py",
     "test": "bash rsi/runtime/tests/test-escalate.sh",
-    "old": "    if wants_high(reasons):\n        return [\"hydrogen-high\", \"hydrogen\", \"codex\", \"carbon\", \"kimi\"]",
-    "new": "    if wants_high(reasons):\n        return [\"codex\", \"hydrogen-high\", \"hydrogen\", \"carbon\", \"kimi\"]"
+    "old": "    if wants_high(reasons):\n        return [\"glm\", \"hydrogen-high\", \"hydrogen\", \"codex\", \"carbon\", \"kimi\"]",
+    "new": "    if wants_high(reasons):\n        return [\"hydrogen-high\", \"glm\", \"hydrogen\", \"codex\", \"carbon\", \"kimi\"]"
   },
   {
     "label": "the UX role branch is unreachable, so UX reviews start on Codex",
@@ -26,5 +26,12 @@
     "test": "bash rsi/runtime/tests/test-escalate.sh",
     "old": "    if (role or \"\").startswith(\"ux-\"):",
     "new": "    if False and (role or \"\").startswith(\"ux-\"):"
+  },
+  {
+    "label": "the RSI_GLM_ENABLED kill switch no longer disables GLM, so a hold becomes a spend",
+    "file": "rsi/runtime/escalate.py",
+    "test": "bash rsi/runtime/tests/test-escalate.sh",
+    "old": "        if name == \"glm\" and (not glm_enabled() or not glm_ok):",
+    "new": "        if name == \"glm\" and not glm_ok:"
   }
 ]
