@@ -1,5 +1,5 @@
 import { describe, expect, it, jest } from "@jest/globals";
-import type { TaskEvent } from "../../../ui/src/api/contract";
+import type { Task, TaskEvent } from "../../../ui/src/api/contract";
 import {
   createFetchStreamSource,
   eventFromFrame,
@@ -296,6 +296,84 @@ describe("KIN-MOBILE-001 R4 stream", () => {
     stream.stop();
 
     expect(statuses).toContain("offline");
+  });
+});
+
+/**
+ * KIN-MOBILE-002 §3 慢 — the running round's activity line reads the task row
+ * the daemon republishes after every usage event. The stream is where that
+ * frame enters the phone, so the identity filter lives here, beside the event
+ * filter: only this task's row may move this conversation's count.
+ */
+describe("KIN-MOBILE-002 §3 慢 stream task rows", () => {
+  function task(overrides: Partial<Task> = {}): Task {
+    return {
+      id: TASK_ID,
+      title: "A conversation",
+      agent: "kin",
+      cwd: "/work",
+      prompt: "hello",
+      model: "model-x",
+      status: "running",
+      tokens_in: 1200,
+      tokens_out: 345,
+      created_at: 1,
+      event_epoch: 0,
+      ...overrides,
+    };
+  }
+
+  function taskFrame(value: Task): string {
+    return `event: task_update\ndata: ${JSON.stringify({ kind: "task_update", data: value })}\n\n`;
+  }
+
+  it("KIN-MOBILE-002 §3 慢: a task_update frame for this task reaches onTask", async () => {
+    const fake = fakeStream();
+    const seen: Task[] = [];
+    const stream = startTaskStream({
+      origin: ORIGIN,
+      token: "token",
+      taskId: TASK_ID,
+      source: fake.source,
+      onEvent: () => undefined,
+      onTask: (value) => seen.push(value),
+    });
+    await settle();
+
+    fake.connections[0].push(taskFrame(task({ tokens_in: 1200, tokens_out: 345 })));
+    await settle();
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.tokens_in).toBe(1200);
+    expect(seen[0]?.tokens_out).toBe(345);
+    stream.stop();
+  });
+
+  it("KIN-MOBILE-002 §3 慢: a task_update frame for another task is dropped", async () => {
+    const fake = fakeStream();
+    const seen: Task[] = [];
+    const stream = startTaskStream({
+      origin: ORIGIN,
+      token: "token",
+      taskId: TASK_ID,
+      source: fake.source,
+      onEvent: () => undefined,
+      onTask: (value) => seen.push(value),
+    });
+    await settle();
+
+    fake.connections[0].push(taskFrame(task({ tokens_in: 1200, tokens_out: 345 })));
+    fake.connections[0].push(
+      taskFrame(task({ id: "task-2", tokens_in: 9000, tokens_out: 9000 })),
+    );
+    await settle();
+
+    // The positive half reddens on the missing wiring; the assertion on the
+    // id is what a filter that accepts every row fails.
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.id).toBe(TASK_ID);
+    expect(seen[0]?.tokens_in).toBe(1200);
+    stream.stop();
   });
 });
 
