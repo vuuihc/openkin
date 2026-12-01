@@ -98,7 +98,7 @@ describe("KIN-MOBILE-001 signature", () => {
 
   it("pins every dependency exactly and at least seven days old", () => {
     const rows = dependencyRows(adr);
-    expect(rows.length, "the ADR dependency table is missing or unparsed").toBe(20);
+    expect(rows.length, "the ADR dependency table is missing or unparsed").toBe(21);
     expect(new Set(rows.map((r) => r.pkg))).toEqual(
       new Set([
         "expo",
@@ -117,6 +117,7 @@ describe("KIN-MOBILE-001 signature", () => {
         "expo-symbols",
         "expo-glass-effect",
         "expo-camera",
+        "expo-network",
         "jest-expo",
         "typescript",
         "@types/react",
@@ -137,6 +138,21 @@ describe("KIN-MOBILE-001 signature", () => {
     for (const pkg of ["expo", "expo-router", "react-native", "expo-secure-store"]) {
       expect(uiDeps, `${pkg} leaked into ui/package.json`).not.toHaveProperty(pkg);
     }
+  });
+
+  it("pins expo-network for the offline-vs-unreachable split before the transport uses it", () => {
+    const rows = dependencyRows(adr);
+    const row = rows.find((r) => r.pkg === "expo-network");
+    expect(row, "ADR 0036 has no expo-network row").toBeDefined();
+    expect(row!.version, "expo-network is not the SDK-58 pin").toBe("58.0.5");
+    expect(row!.published <= "2026-11-17", "expo-network pin is newer than the cutoff").toBe(true);
+    const manifest = JSON.parse(read("mobile-rn/package.json")) as {
+      dependencies?: Record<string, string>;
+    };
+    expect(manifest.dependencies, "mobile-rn/package.json has no expo-network pin").toHaveProperty(
+      "expo-network",
+      "58.0.5",
+    );
   });
 
   it("every version in the RN manifest matches its ADR row", () => {
