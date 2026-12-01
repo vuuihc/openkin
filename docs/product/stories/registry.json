@@ -877,6 +877,32 @@
         "mobile-rn/src/screens/Start.failure.test.tsx"
       ],
       "blockedReason": null
+    },
+    {
+      "id": "KIN-MOBILE-003",
+      "state": "draft",
+      "priority": "P0",
+      "journeys": [
+        "J6"
+      ],
+      "surfaces": [
+        "phone"
+      ],
+      "title": "手机装的是自己的包：TestFlight 安装与 Capacitor 壳退场",
+      "file": "docs/product/stories/KIN-MOBILE-003.md",
+      "surface": "手机 · TestFlight 安装与 Capacitor 壳退场",
+      "ownerPaths": [
+        "mobile/scripts/lib/export-args.sh",
+        "mobile-rn/scripts/release-ios.sh",
+        "mobile-rn/src/release/exportArgs.test.ts",
+        "mobile-rn/src/release/exportArgs.mutants.json",
+        "mobile-rn/README.md",
+        "mobile-rn/EVIDENCE.md"
+      ],
+      "tests": [
+        "ui/src/lib/surfacesContract.KIN-MOBILE-003.test.ts"
+      ],
+      "blockedReason": null
     }
   ]
 }

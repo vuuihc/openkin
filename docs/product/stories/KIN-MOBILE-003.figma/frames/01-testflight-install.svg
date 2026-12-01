@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844" viewBox="0 0 390 844">
+  <rect width="390" height="844" fill="#1a1a1c"/>
+  <text x="30" y="27" font-family="-apple-system,'SF Pro Text','PingFang SC',sans-serif" font-size="15" fill="#f5f5f7" font-weight="600">9:41</text>
+  <rect x="318" y="16" width="17" height="10" rx="2" fill="none" stroke="#f5f5f7" stroke-width="1"/>
+  <rect x="319.5" y="17.5" width="13" height="7" rx="1" fill="#f5f5f7"/>
+  <text x="16" y="76" font-family="-apple-system,'SF Pro Text','PingFang SC',sans-serif" font-size="17" fill="#6cb2ff" font-weight="600">TestFlight</text>
+  <text x="195" y="76" font-family="-apple-system,'SF Pro Text','PingFang SC',sans-serif" font-size="15" fill="#98989d" text-anchor="middle">Kin</text>
+  <rect x="16" y="96" width="64" height="64" rx="14" fill="#2c2c2e"/>
+  <rect x="26" y="106" width="44" height="44" rx="10" fill="#0a84ff"/>
+  <text x="48" y="135" font-family="-apple-system,'SF Pro Text','PingFang SC',sans-serif" font-size="20" fill="#ffffff" font-weight="700" text-anchor="middle">K</text>
+  <text x="96" y="120" font-family="-apple-system,'SF Pro Text','PingFang SC',sans-serif" font-size="20" fill="#f5f5f7" font-weight="700">Kin</text>
+  <text x="96" y="144" font-family="-apple-system,'SF Pro Text','PingFang SC',sans-serif" font-size="13" fill="#98989d">版本 1.0 · Build 202612010000</text>
+  <rect x="16" y="180" width="358" height="48" rx="12" fill="#0a84ff"/>
+  <text x="195" y="210" font-family="-apple-system,'SF Pro Text','PingFang SC',sans-serif" font-size="17" fill="#ffffff" font-weight="600" text-anchor="middle">安装</text>
+  <text x="16" y="258" font-family="-apple-system,'SF Pro Text','PingFang SC',sans-serif" font-size="13" fill="#98989d">48pt 高 · 拇指可达</text>
+  <text x="16" y="300" font-family="-apple-system,'SF Pro Text','PingFang SC',sans-serif" font-size="15" fill="#f5f5f7" font-weight="600">新增内容</text>
+  <rect x="16" y="316" width="300" height="10" rx="5" fill="#2c2c2e"/>
+  <rect x="16" y="336" width="330" height="10" rx="5" fill="#2c2c2e"/>
+  <rect x="16" y="356" width="270" height="10" rx="5" fill="#2c2c2e"/>
+  <text x="16" y="404" font-family="-apple-system,'SF Pro Text','PingFang SC',sans-serif" font-size="13" fill="#98989d">Build number 是这条证据的锚：走查表按它记录。</text>
+  <rect x="16" y="430" width="358" height="92" rx="12" fill="#262628" stroke="#2e2e31" stroke-width="1"/>
+  <text x="28" y="454" font-family="-apple-system,'SF Pro Text','PingFang SC',sans-serif" font-size="13" fill="#c7c7cc" font-weight="600">之前安装的 build</text>
+  <text x="28" y="476" font-family="-apple-system,'SF Pro Text','PingFang SC',sans-serif" font-size="13" fill="#98989d">Capacitor 壳 · Build 202611200900 · 到期前可回滚</text>
+  <text x="28" y="498" font-family="-apple-system,'SF Pro Text','PingFang SC',sans-serif" font-size="13" fill="#98989d">过期后只保留删除前 SHA，不承诺可安装</text>
+  <rect x="16" y="544" width="358" height="72" rx="12" fill="#ff9f0a" fill-opacity="0.12"/>
+  <text x="28" y="570" font-family="-apple-system,'SF Pro Text','PingFang SC',sans-serif" font-size="13" fill="#ffb340" font-weight="600">存档成功之后才出现这一页</text>
+  <text x="28" y="592" font-family="-apple-system,'SF Pro Text','PingFang SC',sans-serif" font-size="13" fill="#ffb340">上传要 owner 明确授权；此前 TestFlight 里没有新 build。</text>
+  <rect x="120" y="830" width="150" height="5" rx="2.5" fill="#f5f5f7" opacity="0.85"/>
+</svg>
