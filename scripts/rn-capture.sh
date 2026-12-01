@@ -58,7 +58,7 @@ cleanup() {
   }; then
     bounded_run 20 xcrun simctl shutdown "$DEVICE" >/dev/null 2>&1 || true
   fi
-  printf 'kept build dir: %s\n' "$BUILD_DIR" >&2
+  rm -rf "$BUILD_DIR"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
