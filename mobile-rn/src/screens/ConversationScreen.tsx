@@ -214,10 +214,8 @@ export default function ConversationScreen({
     setApprovals(null);
     setProviders(null);
     const read = readSessionImpl ?? readStoredSession;
-    console.log("[diag] effect", taskId);
     void read()
       .then((session) => {
-        console.log("[diag] session", session === null ? "null" : session.origin);
         // The screen unmounted while the Keychain answered: build no thread.
         if (!live) return;
         if (session === null) {
@@ -243,7 +241,6 @@ export default function ConversationScreen({
           approvalsRef.current?.setOnline(next.banner !== "offline");
         });
         setState(thread.getState());
-        console.log("[diag] ready", thread.getState().status);
         // R7: a return from the background reopens a stream that gave up,
         // silently and from the last applied seq. The listener is in place
         // before `start()` so no transition can be missed while the first
@@ -312,8 +309,7 @@ export default function ConversationScreen({
         // what makes the header entry exist before the sheet is first opened.
         setProviders(providersModel.getState());
       })
-      .catch((error) => {
-        console.log("[diag] caught", String(error));
+      .catch(() => {
         if (live) setState(expiredState(taskId));
       });
     return () => {
