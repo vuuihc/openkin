@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="kin-review-format" content="figma-flow-v1">
-<meta name="kin-story-state" content="draft">
+<meta name="kin-story-state" content="approved">
 <meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231f6feb'/%3E%3Cpath d='M16 7a5 5 0 0 0-5 5v3l-2 3h14l-2-3v-3a5 5 0 0 0-5-5zm0 18a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 16 25z' fill='white'/%3E%3C/svg%3E">
@@ -186,13 +186,13 @@
   <header>
     <div class="eyebrow">Figma 审阅版 · 约 8 分钟 · 6 个决定</div>
     <h1>KIN-MOBILE-003 · 手机装的是自己的包<small>TestFlight 安装与 Capacitor 壳退场</small></h1>
-    <p class="meta">draft · 面：手机 · 对照 <code>KIN-MOBILE-003.md</code></p>
+    <p class="meta">approved · 面：手机 · 对照 <code>KIN-MOBILE-003.md</code></p>
     <p class="meta">2026-12-01 · 4 屏 · 7 个状态</p>
     <div class="tags">
-      <span class="pill here">待签字</span>
+      <span class="pill ok">已签字</span>
       <span class="pill plain">旅程 J6</span>
       <span class="pill plain">手机</span>
-      <span class="pill draft">story 仍是 draft</span>
+      <span class="pill ok">签字：CEO 2026-12-01</span>
     </div>
   </header>
 
@@ -207,7 +207,7 @@
       <li><strong>再看每一屏</strong>：先看 Figma 帧，再读帧下面六段用户流程（起点、动作、立刻看到、慢/空/失败/断线、键盘与焦点、离开再回来）。</li>
       <li><strong>最后回决定</strong>：每条都有推荐和代价；页尾有回复模板。</li>
     </ol>
-    <p class="note">都同意就回「全部同意」；有修改就回「D2 改成…」。宽帧在卡片内左右滑动，页面本身不横滚。story 仍是 draft，这张页只请你看切法与设计，不请你批代码。</p>
+    <p class="note">都同意就回「全部同意」；有修改就回「D2 改成…」。宽帧在卡片内左右滑动，页面本身不横滚。story 已于 2026-12-01 签字，这张页保留签字时的切法与设计，不请你批代码。</p>
   </section>
 
   <nav class="toc" aria-label="页内导航">
@@ -429,7 +429,7 @@
 
   <section id="decisions">
     <h2>要你拍板的</h2>
-    <p class="note">每条都写推荐和代价；只回不同意的编号就行。story 仍是 draft，签字由 CEO 另做；这张页不请你批代码。</p>
+    <p class="note">每条都写推荐和代价。CEO 2026-12-01 已按推荐签下 D0–D5；每条保留当时的推荐与代价，方便交付与复审对照。</p>
 
     <div class="decision">
       <h3>D0 这条归 J6「设置与环境」</h3>
@@ -485,8 +485,8 @@ D5 同意
   <section id="sign">
     <h2>签字</h2>
     <div class="card sign">
-      <p>story 仍是 draft，签字由 CEO 另做；本页不请你批代码。</p>
-      <p>CEO 签字后，交付 PR 才写 <code>mobile-rn/</code> 的 cutover 代码；本 PR 只写合同、这页、帧与一个签字守卫。</p>
+      <p><strong>已签字，2026-12-01。</strong>CEO 读完合同、四张帧与六段流程后按推荐签下 D0–D5：安装 → 走查 → 删除的顺序、上传归 owner、回滚保留 Capacitor build 与删除前 SHA、导出库搬进 <code>mobile-rn/scripts/lib/</code>、Expo Go 只留模拟器截图路径。交付 PR 现在可以开始写 <code>mobile-rn/</code> 的 cutover 代码。</p>
+      <p>签字前本 PR 只写合同、这页、帧与一个签字守卫；cutover 代码从交付 PR 开始，本页不请你批代码。</p>
       <p class="note">Figma 帧或流程改了会重新发这一页；设计源始终是 <code>KIN-MOBILE-003.figma/</code> 里的 SVG 帧和本页的流程。</p>
     </div>
   </section>
