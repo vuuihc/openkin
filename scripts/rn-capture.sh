@@ -19,7 +19,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ "$SLUG" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || precondition 'slug: use letters, digits, _ or -'
-case "$JOURNEY" in list|thread) ;; *) precondition 'journey: choose list or thread' ;; esac
+case "$JOURNEY" in list|thread|thread-focus) ;; *) precondition 'journey: choose list, thread or thread-focus' ;; esac
 case "$SCHEME" in light|dark|both) ;; *) precondition 'scheme: choose light, dark or both' ;; esac
 case "$DEVICE" in
   'iPhone 17e') WIDTH=390; PIXELS=1170x2532 ;;
@@ -99,6 +99,9 @@ EXP_URL="exp://127.0.0.1:$METRO_PORT"
 if [[ "$DRY" == 1 ]]; then
   printf 'daemon=%s\nstate=%s\ndevice=%s\nmetro=%s\n' "$BASE" "$STATE" "$DEVICE" "$EXP_URL"
   printf 'pairing=%s\n' "$(pairing_link '<redacted>')"
+  # The live run reads the conversation and card from the seed; a plan has no
+  # seed yet, so name the source rather than inventing an id.
+  [[ "$JOURNEY" == thread-focus ]] && printf 'target=seed:j15\n'
   for appearance in $SCHEMES; do
     printf 'appearance=%s\noutput=%s/%s-%s-%s.png\n' "$appearance" "$OUT" "$WIDTH" "$JOURNEY" "$appearance"
   done
@@ -154,6 +157,15 @@ wait_http "$BASE/api/health" 30
 KIN_TOKEN="$(cat "$STATE/token")"
 export KIN_TOKEN
 bounded_run 120 python3 scripts/journeys_seed.py >"$BUILD_DIR/seed.log" 2>&1 || fail 'journey seed'
+# The only source of the push landing's conversation and card. The seed prints
+# `j15 target conversation=<task> focus=<question>` when its two-question turn
+# is really waiting; a missing line is a precondition failure, never an id
+# this harness invents.
+CONVERSATION= FOCUS=
+read -r CONVERSATION FOCUS <<<"$(sed -n 's/^j15 target conversation=\([^ ]*\) focus=\([^ ]*\)$/\1 \2/p' "$BUILD_DIR/seed.log")" || true
+if [[ "$JOURNEY" == thread-focus && ( -z "$CONVERSATION" || -z "$FOCUS" ) ]]; then
+  precondition "seed: no j15 target line in $BUILD_DIR/seed.log; the thread-focus journey needs the seeded waiting card"
+fi
 # The standard seed has no long reading answer. Create one before pairing on either device.
 TASK_BODY="$(python3 - "$STATE" <<'PYBODY'
 import json, sys
@@ -184,16 +196,31 @@ python3 -c 'import json,sys; sys.exit(0 if not any(d["state"] == "Booted" for ds
 SIM_ATTEMPTED=1
 bounded_run 45 xcrun simctl boot "$DEVICE"
 bounded_run 60 xcrun simctl bootstatus "$DEVICE" -b
-bounded_run 30 xcrun simctl install booted "$EXPO_APP"
-bounded_run 10 xcrun simctl launch booted host.exp.Exponent
+# A freshly erased simulator settles system apps after bootstatus returns; install
+# blocks on that for ~45s on a cold first boot, so a 30s bound fails before Expo Go
+# ever lands. Still bounded, and the launch below stays on the same watchdog.
+bounded_run 120 xcrun simctl install booted "$EXPO_APP"
+# The first launch after a cold boot waits for SpringBoard and the app's own
+# first-run setup; a 10s bound fires before Expo Go ever draws, which is the
+# clean-install path this harness exists to photograph. Still bounded.
+bounded_run 60 xcrun simctl launch booted host.exp.Exponent
 mkdir -p "$OUT"
+# The landing journey is the only one that needs the seed's target; the other
+# flows must not see a half-set pair, so thread it only when it was required.
+TARGET_ENV=()
+if [[ "$JOURNEY" == thread-focus ]]; then
+  export CONVERSATION FOCUS
+  TARGET_ENV=(-e CONVERSATION="$CONVERSATION" -e FOCUS="$FOCUS")
+fi
 for appearance in $SCHEMES; do
-  bounded_run 10 xcrun simctl ui booted appearance "$appearance"
+  bounded_run 30 xcrun simctl ui booted appearance "$appearance"
   PAIR_JSON="$(bounded_run 10 curl -fsS --max-time 8 -X POST -H "Authorization: Bearer $KIN_TOKEN" -H 'Content-Type: application/json' -d '{"label":"rn-capture"}' "$BASE/api/pairing/sessions")"
   SECRET="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["secret"])' <<<"$PAIR_JSON")"
   export PAIR_URL="$(pairing_link "$SECRET")" EXP_URL
   # Reopen /pair so each appearance exercises a fresh one-time pairing.
-  bounded_run 120 maestro test -e PAIR_URL="$PAIR_URL" -e EXP_URL="$EXP_URL" --debug-output "$BUILD_DIR/maestro" "$ROOT/scripts/rn/flows/$JOURNEY.yaml" >"$BUILD_DIR/maestro.log" 2>&1 || fail 'Maestro journey'
+  # A cold first appearance spends most of a minute bundling the app before
+  # the flow can pair; 120s killed it just as list-root was due. Still bounded.
+  bounded_run 300 maestro test -e PAIR_URL="$PAIR_URL" -e EXP_URL="$EXP_URL" ${TARGET_ENV[@]+"${TARGET_ENV[@]}"} --debug-output "$BUILD_DIR/maestro" "$ROOT/scripts/rn/flows/$JOURNEY.yaml" >"$BUILD_DIR/maestro.log" 2>&1 || fail 'Maestro journey'
   FILE="$OUT/$WIDTH-$JOURNEY-$appearance.png"
   bounded_run 15 xcrun simctl io booted screenshot "$FILE" >"$BUILD_DIR/screenshot.log" 2>&1
   SIZE="$(python3 - "$FILE" <<'PY'

@@ -1,0 +1,67 @@
+appId: host.exp.Exponent
+---
+- openLink: "${EXP_URL}/--/pair"
+- tapOn:
+    text: "Open|打开"
+    optional: true
+# Same first-launch developer-menu dismissal as thread.yaml: it covers the
+# pairing screen on a freshly erased simulator.
+- waitForAnimationToEnd:
+    timeout: 8000
+- tapOn:
+    text: "Continue"
+    optional: true
+- tapOn:
+    text: "Close"
+    optional: true
+- extendedWaitUntil:
+    visible: "改用节点配对链接|Pair with a node link instead"
+    timeout: 60000
+- tapOn: "改用节点配对链接|Pair with a node link instead"
+# Same as thread.yaml: the node form mounts after the toggle's state change.
+- extendedWaitUntil:
+    visible: "粘贴节点打印的链接|Paste the link the node printed"
+    timeout: 30000
+# The hint precedes the input with the same accessibility name. Select the input.
+- tapOn:
+    text: "粘贴节点打印的链接|Paste the link the node printed"
+    index: 1
+- inputText: "${PAIR_URL}"
+- pressKey: Enter
+- extendedWaitUntil:
+    visible:
+      id: "list-root"
+    timeout: 30000
+- assertVisible:
+    id: "list-root"
+# Same one-time ask as the other journeys. It stays mounted over the next
+# screen, so the deep link below would land behind a modal nobody can tap.
+- waitForAnimationToEnd:
+    timeout: 8000
+- tapOn:
+    text: "关闭|Close"
+    optional: true
+# The exact link a waiting-card push builds: route.ts `toHref` renders
+# `/thread/<task>?focus=<record>`, and Expo Go reaches it through `/--/`.
+# CONVERSATION and FOCUS come from the seed's `j15 target` line, never from
+# this file — a walk must never open a made-up id.
+- openLink: "${EXP_URL}/--/thread/${CONVERSATION}?focus=${FOCUS}"
+- extendedWaitUntil:
+    visible:
+      id: "conversation:composer"
+    timeout: 30000
+- assertVisible:
+    id: "conversation:title"
+# The dock keys entries as question:<record-id> and leads with the one the
+# link named; the turn's other pending question stays behind it. The seed
+# prints only the named card's id, so the picture is the evidence for order.
+- extendedWaitUntil:
+    visible:
+      id: "card:question:${FOCUS}"
+    timeout: 30000
+- assertVisible:
+    id: "card:question:${FOCUS}"
+- assertVisible:
+    id: "conversation:approvalDock"
+- waitForAnimationToEnd:
+    timeout: 5000

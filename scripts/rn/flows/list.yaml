@@ -4,16 +4,14 @@ appId: host.exp.Exponent
 - tapOn:
     text: "Open|打开"
     optional: true
-- extendedWaitUntil:
-    visible: "改用节点配对链接|Pair with a node link instead"
-    timeout: 60000
 # Expo Go shows its developer-menu sheet on the first launch of an install,
 # with a one-time introduction card inside it. Both cover the pairing screen
-# and swallow the next tap, while the accessibility tree behind them still
-# answers the wait above, so dismiss the card and then the sheet. The card
-# animates in after that tree is already readable, so let it settle before the
-# taps: measured on a first install, tapping Continue while the card is still
-# sliding up leaves it covering the pairing link and the paste field.
+# and swallow the next tap. On a freshly erased simulator the sheet is up while
+# the pairing screen is still loading and the tree behind it does not answer,
+# so dismiss the card and then the sheet before waiting for the pairing link.
+# The card animates in after the screen appears, so let it settle first:
+# measured on a first install, tapping Continue while the card is still sliding
+# up leaves it covering the pairing link and the paste field.
 - waitForAnimationToEnd:
     timeout: 8000
 - tapOn:
@@ -22,7 +20,15 @@ appId: host.exp.Exponent
 - tapOn:
     text: "Close"
     optional: true
+- extendedWaitUntil:
+    visible: "改用节点配对链接|Pair with a node link instead"
+    timeout: 60000
 - tapOn: "改用节点配对链接|Pair with a node link instead"
+# The node form mounts after the toggle's state change; on a cold first bundle
+# the paste tap can run before the section renders, when only the toggle exists.
+- extendedWaitUntil:
+    visible: "粘贴节点打印的链接|Paste the link the node printed"
+    timeout: 30000
 # The hint precedes the input with the same accessibility name. Select the input.
 - tapOn:
     text: "粘贴节点打印的链接|Paste the link the node printed"
@@ -35,6 +41,15 @@ appId: host.exp.Exponent
     timeout: 30000
 - assertVisible:
     id: "list-root"
+# A fresh install shows the one-time notification ask over the list. It is
+# modal, so without this the next project tap lands on the sheet and the flow
+# stalls until a person taps 「关闭」. The label is t("app.close") in both
+# locales; optional so a phone that already decided notifications passes.
+- waitForAnimationToEnd:
+    timeout: 8000
+- tapOn:
+    text: "关闭|Close"
+    optional: true
 - assertVisible:
     text: ".*\\[seed\\] reading.*"
 # Only the newest project starts open, and a folded project renders no child
