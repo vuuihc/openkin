@@ -93,6 +93,13 @@ export type ThreadState = {
   /** Why the last load or send failed; null while healthy. */
   reason: TransportReason | null;
   /**
+   * The round's cumulative token use — the task row's own
+   * `tokens_in + tokens_out`, republished by the daemon after every usage
+   * event. Never a client-side estimate. Absent/null until a task row has been
+   * read; the running round's activity line draws only when it is known.
+   */
+  tokensUsed?: number | null;
+  /**
    * The approvals this conversation already decided, joined from its own
    * events by the shared helper the web console uses (KIN-MOBILE-001 §6
    * 离开再回来: the handled state is re-read from the server, never remembered
@@ -207,6 +214,7 @@ function emptyState(taskId: string): ThreadState {
     sendQueue: [],
     banner: null,
     reason: null,
+    tokensUsed: null,
   };
 }
 
@@ -259,6 +267,7 @@ export async function loadThread(
     sendQueue: [],
     banner: null,
     reason: null,
+    tokensUsed: task.tokens_in + task.tokens_out,
     task,
     events,
   };
@@ -438,6 +447,9 @@ export function createThread(options: ThreadOptions): Thread {
       banner: null,
       reason: null,
       decidedApprovals: decidedNow(),
+      // The read's task row is the durable count; a failed read publishes no
+      // count at all, so the last known number survives it.
+      tokensUsed: (loadedTask?.tokens_in ?? 0) + (loadedTask?.tokens_out ?? 0),
     });
     return state;
   };
@@ -583,6 +595,11 @@ export function createThread(options: ThreadOptions): Thread {
         }),
       afterSeq,
       onEvent: applyEvent,
+      // The row is cumulative and arrives after every usage event, so the
+      // latest one replaces the count rather than adding to it. The stream
+      // already drops a late chunk by generation (AGENTS.md §11).
+      onTask: (next) =>
+        publish({ tokensUsed: next.tokens_in + next.tokens_out }),
       onStatus: onStreamStatus,
       onReconnect: (afterSeq) => {
         // A reconnect is a retry the reader did not ask for, so it says so at

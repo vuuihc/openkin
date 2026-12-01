@@ -124,6 +124,11 @@ function frame(value: TaskEvent): string {
   return `event: event\ndata: ${JSON.stringify({ kind: "event", data: value })}\n\n`;
 }
 
+/** The daemon's `task_update` frame: the row, republished after each usage event. */
+function taskFrame(value: Task): string {
+  return `event: task_update\ndata: ${JSON.stringify({ kind: "task_update", data: value })}\n\n`;
+}
+
 function ok(body: unknown, status = 200): Response {
   return {
     ok: status >= 200 && status < 300,
@@ -1597,6 +1602,58 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
  * every exit settles the banner — a successful catch-up that publishes nothing
  * of its own must still clear it, or the sentence sticks forever.
  */
+/**
+ * KIN-MOBILE-002 §3 慢 — the count on the running round's activity line.
+ *
+ * The number is the task row's own cumulative `tokens_in + tokens_out`, never
+ * a client estimate and never a sum of the frames seen: a later row replaces
+ * the earlier one. A failed read keeps the last known count, because the
+ * activity line must not blank while the transcript it belongs to stays up.
+ */
+describe("KIN-MOBILE-002 §3 慢 activity token count", () => {
+  it("KIN-MOBILE-002 §3 慢: a task_update frame grows the running conversation's token count", async () => {
+    const fetchImpl = routedFetch((url) =>
+      url.endsWith("/events") ? { body: RUNNING } : { body: task() },
+    );
+    const fake = fakeStream();
+    const model = liveThread(fetchImpl, fake.source);
+    await model.start();
+    expect(model.getState().tokensUsed).toBe(0);
+
+    fake.connections[0].push(taskFrame(task({ tokens_in: 1200, tokens_out: 345 })));
+    await settle();
+    expect(model.getState().tokensUsed).toBe(1545);
+
+    // The row is cumulative: the second frame is the whole total, not a delta.
+    fake.connections[0].push(taskFrame(task({ tokens_in: 2000, tokens_out: 500 })));
+    await settle();
+    expect(model.getState().tokensUsed).toBe(2500);
+
+    model.close();
+  });
+
+  it("KIN-MOBILE-002 §3 慢: a failed read keeps the last token count", async () => {
+    let eventsFail = false;
+    const fetchImpl = routedFetch((url) => {
+      if (url.endsWith("/events")) {
+        return eventsFail ? { status: 500, body: {} } : { body: RUNNING };
+      }
+      return { body: task({ tokens_in: 1200, tokens_out: 345 }) };
+    });
+    const fake = fakeStream();
+    const model = liveThread(fetchImpl, fake.source);
+    await model.start();
+    expect(model.getState().tokensUsed).toBe(1545);
+
+    eventsFail = true;
+    await model.start();
+    expect(model.getState().status).toBe("error");
+    expect(model.getState().tokensUsed).toBe(1545);
+
+    model.close();
+  });
+});
+
 describe("KIN-MOBILE-001 §8 resume band", () => {
   async function offlineModel() {
     const fake = fakeStream();
