@@ -108,15 +108,15 @@
     "label": "list flow waits for the pairing link behind the first-launch sheet that covers it",
     "file": "scripts/rn/flows/list.yaml",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_pairing_flows_wait_for_the_first_run_screen_before_tapping_it",
-    "old": "- waitForAnimationToEnd:\n    timeout: 8000\n- tapOn:\n    text: \"Continue\"\n    optional: true\n- tapOn:\n    text: \"Close\"\n    optional: true\n- extendedWaitUntil:\n    visible: \"改用节点配对链接|Pair with a node link instead\"\n    timeout: 60000\n",
-    "new": "- extendedWaitUntil:\n    visible: \"改用节点配对链接|Pair with a node link instead\"\n    timeout: 60000\n"
+    "old": "- waitForAnimationToEnd:\n    timeout: 8000\n- tapOn:\n    text: \"Continue\"\n    optional: true\n- tapOn:\n    text: \"Close\"\n    optional: true\n- extendedWaitUntil:\n    visible: \"改用节点配对链接|Pair with a node link instead\"\n    timeout: 180000\n",
+    "new": "- extendedWaitUntil:\n    visible: \"改用节点配对链接|Pair with a node link instead\"\n    timeout: 180000\n"
   },
   {
     "label": "list flow taps the paste field before the node form has mounted",
     "file": "scripts/rn/flows/list.yaml",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_pairing_flows_wait_for_the_first_run_screen_before_tapping_it",
-    "old": "- extendedWaitUntil:\n    visible: \"粘贴节点打印的链接|Paste the link the node printed\"\n    timeout: 30000\n- tapOn:\n    text: \"粘贴节点打印的链接|Paste the link the node printed\"\n    index: 1\n",
-    "new": "- tapOn:\n    text: \"粘贴节点打印的链接|Paste the link the node printed\"\n    index: 1\n"
+    "old": "# The node form mounts after the toggle's state change; on a cold first bundle\n# the paste tap can run before the section renders, when only the toggle exists.\n- extendedWaitUntil:\n    visible: \"粘贴节点打印的链接|Paste the link the node printed\"\n    timeout: 30000\n",
+    "new": "# mutant: the node section wait is removed\n"
   },
   {
     "label": "list flow stops dismissing the one-time notification ask, so the first project tap is swallowed",

@@ -16,7 +16,7 @@ appId: host.exp.Exponent
     optional: true
 - extendedWaitUntil:
     visible: "改用节点配对链接|Pair with a node link instead"
-    timeout: 60000
+    timeout: 180000
 - tapOn: "改用节点配对链接|Pair with a node link instead"
 # Same as thread.yaml: the node form mounts after the toggle's state change.
 - extendedWaitUntil:

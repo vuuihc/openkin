@@ -58,7 +58,7 @@ cleanup() {
   }; then
     bounded_run 20 xcrun simctl shutdown "$DEVICE" >/dev/null 2>&1 || true
   fi
-  rm -rf "$BUILD_DIR"
+  printf 'kept build dir: %s\n' "$BUILD_DIR" >&2
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -218,9 +218,10 @@ for appearance in $SCHEMES; do
   SECRET="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["secret"])' <<<"$PAIR_JSON")"
   export PAIR_URL="$(pairing_link "$SECRET")" EXP_URL
   # Reopen /pair so each appearance exercises a fresh one-time pairing.
-  # A cold first appearance spends most of a minute bundling the app before
-  # the flow can pair; 120s killed it just as list-root was due. Still bounded.
-  bounded_run 300 maestro test -e PAIR_URL="$PAIR_URL" -e EXP_URL="$EXP_URL" ${TARGET_ENV[@]+"${TARGET_ENV[@]}"} --debug-output "$BUILD_DIR/maestro" "$ROOT/scripts/rn/flows/$JOURNEY.yaml" >"$BUILD_DIR/maestro.log" 2>&1 || fail 'Maestro journey'
+  # A cold first appearance rebuilds the JS bundle before the pairing screen
+  # answers; measured at over a minute on an erased simulator, and 60s inside
+  # the flow was not enough on its own. Every wait stays bounded.
+  bounded_run 420 maestro test -e PAIR_URL="$PAIR_URL" -e EXP_URL="$EXP_URL" ${TARGET_ENV[@]+"${TARGET_ENV[@]}"} --debug-output "$BUILD_DIR/maestro" "$ROOT/scripts/rn/flows/$JOURNEY.yaml" >"$BUILD_DIR/maestro.log" 2>&1 || fail 'Maestro journey'
   FILE="$OUT/$WIDTH-$JOURNEY-$appearance.png"
   bounded_run 15 xcrun simctl io booted screenshot "$FILE" >"$BUILD_DIR/screenshot.log" 2>&1
   SIZE="$(python3 - "$FILE" <<'PY'
