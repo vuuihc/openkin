@@ -33,5 +33,26 @@
     "test": "bash rsi/runtime/tests/test-escalate.sh",
     "old": "        if name == \"glm\" and (not glm_enabled() or not glm_ok):",
     "new": "        if name == \"glm\" and not glm_ok:"
+  },
+  {
+    "label": "the GLM model id is blank, so the named GLM review cannot reach the GLM route",
+    "file": "rsi/runtime/common.sh",
+    "test": "bash rsi/runtime/tests/test-dispatch-review-findings.sh",
+    "old": "M_GLM='volcengine-gw/zhipu/glm-5.4'",
+    "new": "M_GLM=''"
+  },
+  {
+    "label": "the named GLM branch is unreachable, so a standing review falls through instead of starting on GLM",
+    "file": "rsi/runtime/dispatch.sh",
+    "test": "bash rsi/runtime/tests/test-dispatch-review-findings.sh",
+    "old": "    glm)\n      use_name glm; record_model\n      run_claude \"$M_GLM\" \"$M_DIRECTOR_EFFORT\"; return $?;;",
+    "new": "    glm)\n      return 1;;"
+  },
+  {
+    "label": "GLM rows are no longer classified as GLM, so strong-review spend becomes invisible",
+    "file": "rsi/runtime/volc-budget.py",
+    "test": "python3 rsi/runtime/volc-budget.py --self-test",
+    "old": "    if \"glm-5.4\" in blob or \"glm54\" in blob:\n        return \"glm-5.4\"",
+    "new": "    if False and (\"glm-5.4\" in blob or \"glm54\" in blob):\n        return \"glm-5.4\""
   }
 ]
