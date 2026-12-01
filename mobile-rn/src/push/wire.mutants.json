@@ -33,5 +33,12 @@
     "test": "cd mobile-rn && npx jest app/layout.wire.test.tsx -t \"the root layout wires a tap\"",
     "old": "      cleanup = wirePush({\n        notifications,",
     "new": "      cleanup = null; // mutant: wiring never mounts\n      void ({\n        notifications,"
+  },
+  {
+    "label": "the root layout removes the tap listener on unmount",
+    "file": "mobile-rn/app/_layout.tsx",
+    "test": "cd mobile-rn && npx jest app/layout.wire.test.tsx -t \"the root layout removes the tap listener\"",
+    "old": "      live = false;\n      cleanup?.();\n      cleanup = null;",
+    "new": "      live = false;\n      cleanup = null; // mutant: the subscription is kept"
   }
 ]
