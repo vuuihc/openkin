@@ -41,9 +41,10 @@ function acceptanceTests(text: string): string[] {
 describe("KIN-MOBILE-003 signature", () => {
   it("records one state in both the contract and the registry", () => {
     expect(state, "the contract records no 状态 line").toBeDefined();
-    expect(["draft", "approved", "covered", "blocked", "failing"], `contract state ${state}`).toContain(
-      state,
-    );
+    expect(
+      ["draft", "approved", "covered", "blocked", "failing"],
+      `contract state ${state}`,
+    ).toContain(state);
     expect(row?.state, "no registry row for KIN-MOBILE-003").toBeDefined();
     expect(row?.state, "the contract and the registry disagree").toBe(state);
   });
