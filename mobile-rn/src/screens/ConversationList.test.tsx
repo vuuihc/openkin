@@ -343,6 +343,9 @@ describe("KIN-MOBILE-001 R3 conversation list screen", () => {
     );
     expect(screen.getByText(realT("sessions.empty"))).toBeTruthy();
     expect(screen.queryByText(realT("sessions.emptyHint"))).toBeNull();
+    // A caller with no draft route draws no entry, so it names none either;
+    // the caller that does draw one adds the third line (Start.entry.test).
+    expect(screen.queryByText(realT("start.emptyHint"))).toBeNull();
     // Not only that key: no rendered word names the missing control.
     expect(screen.queryByText(/新建/)).toBeNull();
     expect(screen.queryByText(/New chat/)).toBeNull();

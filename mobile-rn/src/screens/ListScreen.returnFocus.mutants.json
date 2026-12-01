@@ -2,8 +2,8 @@
   {
     "label": "the return effect is removed, so Back leaves reader focus where the platform dropped it (R-rn-list-focus-return)",
     "file": "mobile-rn/src/screens/ConversationList.tsx",
-    "old": "  useEffect(() => {\n    if (returnBaseline.current === returnFocusEpoch) return;\n    returnBaseline.current = returnFocusEpoch;\n    // A deep link straight into a conversation never had an originating row:\n    // nothing to return to, and the first row is not it.\n    if (focusedId === \"\") return;\n    const node = rowRefs.current.get(focusedId);\n    if (node == null) {\n      pendingReturn.current = focusedId;\n      return;\n    }\n    pendingReturn.current = null;\n    focusNode({ current: node });\n  }, [returnFocusEpoch, focusedId]);\n",
-    "new": "  useEffect(() => {}, [returnFocusEpoch, focusedId]);\n",
+    "old": "    if (returnBaseline.current === returnFocusEpoch) return;",
+    "new": "    return;",
     "test": "cd mobile-rn && npx jest src/screens/ListScreen.returnFocus.test.tsx -t \"KIN-MOBILE-001 \u00a72: Back moves reader focus to the row the reader left\" --runInBand"
   },
   {

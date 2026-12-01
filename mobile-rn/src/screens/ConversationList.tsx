@@ -104,6 +104,12 @@ export type ConversationListProps = {
   state: ListViewState;
   t: (key: string, params?: Record<string, string | number>) => string;
   onOpen: (taskId: string) => void;
+  /**
+   * Open the new-conversation draft (KIN-START-002). A device id preselects
+   * that device; the header entry opens no particular one. Absent on callers
+   * that have no draft route, so the list never draws a dead control.
+   */
+  onStart?: (deviceId?: string) => void;
   onRefresh: () => void;
   onToggleProject?: (deviceId: string, projectKey: string) => void;
   /** The current search term; the container owns it and the fold it makes. */
@@ -383,6 +389,7 @@ export default function ConversationList({
   state,
   t,
   onOpen,
+  onStart,
   onRefresh,
   onToggleProject,
   query,
@@ -458,6 +465,11 @@ export default function ConversationList({
   // The epoch this list mounted with is the baseline: only a later change is a
   // return, so the first paint (including a restored ring) moves nothing.
   const returnBaseline = useRef(returnFocusEpoch);
+  // The 新建 entries are not rows: a return from the draft must land on the
+  // control that opened it, and a row return must not steal that landing.
+  const headerStartRef = useRef<PressableInstance | null>(null);
+  const deviceStartRefs = useRef(new Map<string, PressableInstance>());
+  const startReturn = useRef<string | null>(null);
 
   // KIN-MOBILE-001 §2「返回时焦点回到那一行」: when the route reports that the
   // list itself regained focus, move the reader once to the row the ring is on.
@@ -466,6 +478,20 @@ export default function ConversationList({
   useEffect(() => {
     if (returnBaseline.current === returnFocusEpoch) return;
     returnBaseline.current = returnFocusEpoch;
+    // Back from the draft lands on the entry that opened it. A reader who
+    // opened a draft never ringed a row, so this runs before the row rule.
+    const fromStart = startReturn.current;
+    if (fromStart !== null) {
+      startReturn.current = null;
+      const node =
+        fromStart === "header"
+          ? headerStartRef.current
+          : (deviceStartRefs.current.get(fromStart) ?? null);
+      if (node !== null) {
+        focusNode({ current: node });
+        return;
+      }
+    }
     // A deep link straight into a conversation never had an originating row:
     // nothing to return to, and the first row is not it.
     if (focusedId === "") return;
@@ -485,6 +511,7 @@ export default function ConversationList({
    */
   const dropPendingReturn = () => {
     pendingReturn.current = null;
+    startReturn.current = null;
   };
 
   const focusRow = (rowId: string, scroll = false) => {
@@ -540,7 +567,7 @@ export default function ConversationList({
         <Text accessibilityRole="header" style={styles.navTitle}>
           {t("nav.sessions")}
         </Text>
-        <View style={styles.searchField}>
+        <View style={styles.searchField} testID="list-search-field">
           <TextInput
             accessibilityLabel={t("sessions.searchPlaceholder")}
             autoCapitalize="none"
@@ -575,6 +602,25 @@ export default function ConversationList({
             </Pressable>
           )}
         </View>
+        {onStart ? (
+          <Pressable
+            accessibilityLabel={t("start.entry")}
+            accessibilityRole="button"
+            onPress={() => {
+              dropPendingReturn();
+              startReturn.current = "header";
+              onStart();
+            }}
+            ref={headerStartRef}
+            style={({ pressed }) => [
+              styles.startEntry,
+              pressed && styles.startPressed,
+            ]}
+            testID="list-start"
+          >
+            <Text style={styles.startGlyph}>{"＋"}</Text>
+          </Pressable>
+        ) : null}
       </View>
       {/*
         The network band sits in the column above the scroll view, so it
@@ -643,7 +689,46 @@ export default function ConversationList({
           <Text accessibilityRole="header" style={styles.deviceLabel}>
             {section.device.label}
           </Text>
-          <Text style={styles.deviceCount}>{section.device.count}</Text>
+          <View style={styles.deviceActions}>
+            <Text style={styles.deviceCount}>{section.device.count}</Text>
+            {section.device.online ? null : (
+              <Text style={styles.deviceOffline}>{t("start.offline")}</Text>
+            )}
+            {onStart ? (
+              <Pressable
+                accessibilityLabel={t("start.deviceEntry")}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !section.device.online }}
+                disabled={!section.device.online}
+                onPress={() => {
+                  dropPendingReturn();
+                  startReturn.current = section.device.id;
+                  onStart(section.device.id);
+                }}
+                ref={(node) => {
+                  if (node === null) {
+                    deviceStartRefs.current.delete(section.device.id);
+                    return;
+                  }
+                  deviceStartRefs.current.set(section.device.id, node);
+                }}
+                style={({ pressed }) => [
+                  styles.deviceStart,
+                  pressed && section.device.online && styles.startPressed,
+                ]}
+                testID={`device-start:${section.device.id}`}
+              >
+                <Text
+                  style={[
+                    styles.deviceStartText,
+                    section.device.online ? null : styles.deviceStartOff,
+                  ]}
+                >
+                  {t("start.deviceEntry")}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
         </View>
       )}
       renderItem={({ item, index, section }) => {
@@ -840,6 +925,9 @@ export default function ConversationList({
             <>
               <Text style={styles.emptyTitle}>{t("sessions.empty")}</Text>
               <Text style={styles.emptyHint}>{t("sessions.deviceEmpty")}</Text>
+              {onStart ? (
+                <Text style={styles.emptyHint}>{t("start.emptyHint")}</Text>
+              ) : null}
             </>
           ) : state.status === "failed" || state.status === "offline" ? (
             resume ? (
@@ -928,9 +1016,33 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     flex: 1,
     fontSize: 14,
   },
+  deviceActions: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 8,
+  },
   deviceCount: {
     color: colors.muted,
     fontSize: 13,
+  },
+  deviceOffline: {
+    color: colors.orangeInk,
+    fontSize: 13,
+  },
+  deviceStart: {
+    alignItems: "center",
+    justifyContent: "center",
+    // The signed touch floor, on the heading's one control.
+    minHeight: ROW_MIN_HEIGHT,
+    minWidth: ROW_MIN_HEIGHT,
+  },
+  deviceStartOff: {
+    color: colors.muted,
+  },
+  deviceStartText: {
+    color: colors.blueInk,
+    fontSize: 15,
+    fontWeight: "600",
   },
   deviceHeading: {
     alignItems: "center",
@@ -1081,6 +1193,21 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     color: colors.muted,
     fontSize: 22,
     lineHeight: 24,
+  },
+  startEntry: {
+    alignItems: "center",
+    justifyContent: "center",
+    // Secondary to the list's title: no solid fill, just the signed floor.
+    minHeight: ROW_MIN_HEIGHT,
+    minWidth: ROW_MIN_HEIGHT,
+  },
+  startGlyph: {
+    color: colors.blueInk,
+    fontSize: 22,
+    lineHeight: 24,
+  },
+  startPressed: {
+    backgroundColor: colors.fillStrong,
   },
   searchInput: {
     color: colors.text,

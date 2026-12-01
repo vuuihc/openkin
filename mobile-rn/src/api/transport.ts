@@ -8,6 +8,7 @@
  * changes no payload shape.
  */
 
+import type { CreateTaskRequest, Task } from "../../../ui/src/api/contract";
 import type { Session } from "../auth/tokenStore";
 
 export type TransportReason = "expired" | "rejected" | "unreachable";
@@ -96,6 +97,28 @@ export const pushDevicesPath = "/api/push/devices";
 /** One registration row; the id is the node's, not the install id. */
 export function pushDevicePath(id: string): string {
   return `${pushDevicesPath}/${encodeURIComponent(id)}`;
+}
+
+/**
+ * KIN-START-002 — creating a conversation is the web console's own endpoint.
+ *
+ * The path and the body are the ones `ui/src/api/client.ts`'s `createTask`
+ * sends (`CreateTaskRequest`); the phone adds no field and no second endpoint.
+ * The answer is the created `Task`, whose id the route pushes.
+ */
+export const createTaskPath = "/api/tasks";
+
+export function createTask(
+  origin: string,
+  body: CreateTaskRequest,
+  options: ApiFetchOptions = {},
+): Promise<TransportResult<Task>> {
+  return apiFetch<Task>(origin, createTaskPath, {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options.headers },
+    body: JSON.stringify(body),
+  });
 }
 
 export async function apiFetch<T>(
