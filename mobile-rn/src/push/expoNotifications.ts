@@ -9,8 +9,14 @@
  */
 
 import type { PushNotificationPort } from "./register";
+import type { PushTapSource } from "./wire";
 
-export type ExpoPushNotifications = PushNotificationPort;
+/**
+ * Registration needs the permission/token reads; the tap wiring needs the
+ * response emitter. One adapter serves both so the layout loads the native
+ * module once.
+ */
+export type ExpoPushNotifications = PushNotificationPort & PushTapSource;
 
 export async function expoPushNotifications(): Promise<ExpoPushNotifications> {
   const Notifications = await import("expo-notifications");
@@ -18,5 +24,9 @@ export async function expoPushNotifications(): Promise<ExpoPushNotifications> {
     getPermissionsAsync: () => Notifications.getPermissionsAsync(),
     requestPermissionsAsync: () => Notifications.requestPermissionsAsync(),
     getDevicePushTokenAsync: () => Notifications.getDevicePushTokenAsync(),
+    addNotificationResponseReceivedListener: (listener) =>
+      Notifications.addNotificationResponseReceivedListener(listener),
+    getLastNotificationResponseAsync: () =>
+      Notifications.getLastNotificationResponseAsync(),
   };
 }
