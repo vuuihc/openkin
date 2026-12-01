@@ -2054,3 +2054,25 @@ seen: 1
 规则：用户可见状态机必须把终态作为事实源的一部分显式投影；不能用某条记录从 active 列表消失来推断结束。任何待处理/运行中 UI 都要补“完成后离开再回来”的测试，断言已处理、已完成或失败各读作自己的终态。
 
 证据：`8cc0483b`（#927）、`1300e297`（#929）
+
+## 2026-12-01 · 手机可见改动的证据缺口要写出是哪一种缺口
+seen: 1
+
+发生了什么：#937 的 PR body 在截图义务处写 “not visible”，合并车道以 `hold-screenshots` 送回（attempt 1），要求写出具体缺口（模拟器内存地板 / 设备不可用 / 截图待补）。7 日返工账本里 `hold-screenshots·rsi` 已有 4 轮，最近一次 2026-12-01 08:28。
+
+为什么没拦住：截图义务检查只问“有没有截图或 `Screenshots: none:` 理由”，不检查理由是否可核对；“not visible”读起来像一个理由，却没有说出任何条件，读者无法判断它何时能补，也无法区分“拍不到”和“没拍”。
+
+规则：手机可见改动没有截图时，body 必须点名缺口种类与解除条件（如 `simulator floor: avail 4.8 GB < 6.1 GB`、`device unavailable: physical iPhone with owner`、`capture pending: <命令>`）；“not visible”/“看不到”不是缺口，合并车道机械退回。
+
+证据：`rsi/state/merge/rn-push-wire.err`（合并车道原文）；`rsi/state/sendback/done/rn-push-wire-083337.md`（attempt 1）；`rsi/state/rework-attrib.md` 的 `hold-screenshots·rsi` ×4（last 12-01 08:28）。
+
+## 2026-12-01 · 用“版本太新 / 没有数据源”停住一行前，先点名量的是哪一条
+seen: 1
+
+发生了什么：同一天两条决定以量错对象停住了已签字的行。18:38 说 SDK 58 的 `expo-camera` pin 晚于 2026-11-17，实际看的是 `latest` dist-tag 的新主版本——`npm view expo-camera time` 的 SDK-58 线止于 58.0.14（published 2026-10-28），18:47 改回可做。15:52 说活动 Token 行“没有数据源”，只看了 `ThreadState` 与装载快照，漏了 daemon 已在 `/api/events` 推送的 `task_update` 帧（`Task.tokens_in/out`，`ui/src/api/contract.ts:67-68`、`:193`），19:37 在 `mobile-rn/src/thread/threadModel.ts:235` 读到同一个 task 行后改回 READY。
+
+为什么没拦住：决定行只写结论，没有点名量的是哪个包线、哪个字段、哪次命令输出；后续 fill 直接采信，直到下一轮按代码复核才发现。它与 2026-11-30「产品判断要先点名支撑它的代码」同形，只是这里的支撑是一次测量而不是一行代码。
+
+规则：任何以“版本太新 / 没有数据源 / 不可用”停住一行的决定，必须在同一行写出所量的那一条（`npm view <pkg> time` 的哪条 dist-tag 线、哪个字段与文件、哪次命令输出）；点不出来就不停行，先量。撤回时保留原行并注明量错了什么。
+
+证据：`rsi/state/archive/2026-12-01-decisions-pending.md`（18:38 与 18:47、15:52 与 19:37 各行）；`npm view expo-camera time`；`ui/src/api/contract.ts:67-68`、`:193`；`mobile-rn/src/thread/threadModel.ts:235`。
