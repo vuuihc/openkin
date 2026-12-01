@@ -848,6 +848,32 @@
         "ui/src/components/workspace/WorkspacePanel.media.dom.test.tsx"
       ],
       "blockedReason": null
+    },
+    {
+      "id": "KIN-START-002",
+      "state": "approved",
+      "priority": "P0",
+      "journeys": [
+        "J3"
+      ],
+      "surfaces": [
+        "phone"
+      ],
+      "title": "手机列表里新建一段对话",
+      "file": "docs/product/stories/KIN-START-002.md",
+      "surface": "手机 · 列表入口与草稿面",
+      "ownerPaths": [
+        "mobile-rn/src/screens/ConversationList.tsx",
+        "mobile-rn/src/screens/ConversationView.tsx",
+        "mobile-rn/src/api/transport.ts",
+        "mobile-rn/src/i18n.ts",
+        "ui/src/i18n/locales/en.ts",
+        "ui/src/i18n/locales/zh.ts"
+      ],
+      "tests": [
+        "ui/src/lib/surfacesContract.KIN-START-002.test.ts"
+      ],
+      "blockedReason": null
     }
   ]
 }
