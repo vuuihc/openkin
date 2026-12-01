@@ -271,11 +271,6 @@ export function canSend(
   return blockedReason(target, settings) === null;
 }
 
-/**
- * The permission label key. The web's `permissionMode.ts` also reads
- * `localStorage`; importing it would drag a browser global into the phone's
- * bundle, so the phone keeps the label table only (ADR 0036 §2).
- */
 export function permissionLabelKey(mode: string | undefined): string {
   switch (mode) {
     case "accept_edits":
