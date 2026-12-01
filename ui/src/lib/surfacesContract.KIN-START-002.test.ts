@@ -106,6 +106,20 @@ describe("KIN-START-002 signature", () => {
     expect(story).toContain("默认目标");
     expect(story).toContain("目标与运行设置编辑"); // names where the editors went
     expect(story).not.toContain("底部选择面"); // no picker sheet in this story
+
+    const scoped = story.slice(
+      story.indexOf("### 2. 定位：默认目标（只读）"),
+      story.indexOf("### 5. 执行：发送"),
+    );
+    expect(scoped).toContain("它不可点");
+    expect(scoped).toContain("本条没有选择面");
+    expect(scoped).toContain("不能逐项改值");
+    expect(scoped).toContain("只展开同一份只读摘要");
+    expect(scoped).not.toContain("选设备与项目");
+    expect(scoped).not.toContain("修改：选");
+    expect(scoped).not.toContain("点一行再选一个值");
+    expect(scoped).not.toContain("已选设备与项目");
+    expect(scoped).not.toContain("选择面打开后焦点");
   });
 
   it("rests the 现在 section on two facts that still resolve where cited", () => {
