@@ -96,5 +96,26 @@
     "old": "      // would come to flush it. Mirror `start()`: the reconnected stream is the\n      // send. A running round already gets its flush from its own `result`.\n      if (!state.running && state.sendQueue.length > 0) void flushQueue();",
     "new": "      // would come to flush it. Mirror `start()`: the reconnected stream is the\n      // send. A running round already gets its flush from its own `result`.\n      if (!state.running && state.sendQueue.length < 0) void flushQueue();",
     "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"stranded by the reconnect band\""
+  },
+  {
+    "label": "a task_update row never reaches the count, so the activity line freezes at the read's number (R-rn-activity-tokens)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "      onTask: (next) =>\n        publish({ tokensUsed: next.tokens_in + next.tokens_out }),",
+    "new": "      onTask: () => undefined,",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"a task_update frame grows the running conversation\""
+  },
+  {
+    "label": "a failed read resets the count, so the activity line blanks while the transcript it belongs to stays up (R-rn-activity-tokens)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "      publish({\n        status: \"error\",\n        banner: snapshot.banner,\n        reason: snapshot.reason,\n        turns: state.turns,\n      });",
+    "new": "      publish({\n        status: \"error\",\n        banner: snapshot.banner,\n        reason: snapshot.reason,\n        turns: state.turns,\n        tokensUsed: null,\n      });",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"a failed read keeps the last token count\""
+  },
+  {
+    "label": "the read seeds no count, so a freshly opened running conversation never draws its total (R-rn-activity-tokens)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "      tokensUsed: (loadedTask?.tokens_in ?? 0) + (loadedTask?.tokens_out ?? 0),",
+    "new": "      tokensUsed: 0,",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"a failed read keeps the last token count\""
   }
 ]

@@ -11,7 +11,12 @@
  * reports `offline`; it never leaves the caller waiting.
  */
 
-import { parseWSMessage, type TaskEvent } from "../../../ui/src/api/contract";
+import {
+  parseWSMessage,
+  type Task,
+  type TaskEvent,
+  type WSMessage,
+} from "../../../ui/src/api/contract";
 import { apiUrl } from "../api/transport";
 import type { Session } from "../auth/tokenStore";
 
@@ -61,13 +66,13 @@ export function eventsStreamUrl(origin: string, afterSeq = 0): string {
 }
 
 /**
- * One SSE frame -> the task event it carries, or null for heartbeats, other
- * message kinds, and events for a different task. The daemon's frame is
- * `data: {"kind":"event","data":{...}}`; `parseWSMessage` is the same
- * validator the web console uses, so an unknown shape is dropped rather than
- * trusted.
+ * One SSE frame -> the message it carries, or null for heartbeats and
+ * malformed frames. The daemon's frame is `data: {"kind":...,"data":...}`;
+ * `parseWSMessage` is the same validator the web console uses, so an unknown
+ * shape is dropped rather than trusted. One de-framer for every kind keeps the
+ * event and task-row filters from disagreeing about where a frame begins.
  */
-export function eventFromFrame(frame: string, taskId: string): TaskEvent | null {
+export function messageFromFrame(frame: string): WSMessage | null {
   let data = "";
   for (const raw of frame.split("\n")) {
     const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
@@ -75,7 +80,15 @@ export function eventFromFrame(frame: string, taskId: string): TaskEvent | null 
     if (line.startsWith("data:")) data += line.slice(5).trimStart();
   }
   if (!data) return null;
-  const message = parseWSMessage(data);
+  return parseWSMessage(data);
+}
+
+/**
+ * One SSE frame -> the task event it carries, or null for heartbeats, other
+ * message kinds, and events for a different task.
+ */
+export function eventFromFrame(frame: string, taskId: string): TaskEvent | null {
+  const message = messageFromFrame(frame);
   if (!message || message.kind !== "event") return null;
   return message.data.task_id === taskId ? message.data : null;
 }
@@ -192,6 +205,12 @@ export type TaskStreamOptions = {
   /** Resume cursor when a caller already holds a snapshot. */
   afterSeq?: number;
   onEvent: (event: TaskEvent) => void;
+  /**
+   * The task row the daemon republishes after every usage event: the running
+   * round's cumulative `tokens_in` / `tokens_out` (KIN-MOBILE-002 §3 慢). The
+   * read loop filters it to this stream's task, beside the event filter.
+   */
+  onTask?: (task: Task) => void;
   onStatus?: (status: StreamStatus) => void;
   /** Before a reconnect opens, with the seq to resume after. */
   onReconnect?: (afterSeq: number) => void;
@@ -226,6 +245,7 @@ export function startTaskStream(options: TaskStreamOptions): TaskStream {
     taskId,
     source,
     onEvent,
+    onTask,
     onStatus,
     onReconnect,
     schedule = defaultSchedule,
@@ -319,8 +339,17 @@ export function startTaskStream(options: TaskStreamOptions): TaskStream {
         while (boundary !== -1) {
           const frame = buffer.slice(0, boundary);
           buffer = buffer.slice(boundary + 2);
-          const event = eventFromFrame(frame, taskId);
-          if (event) apply(event);
+          // One filter per kind, in one place: an event or a task row for a
+          // different task belongs to a stream nobody here is watching.
+          const message = messageFromFrame(frame);
+          if (message?.kind === "event") {
+            if (message.data.task_id === taskId) apply(message.data);
+          } else if (
+            message?.kind === "task_update" &&
+            message.data.id === taskId
+          ) {
+            onTask?.(message.data);
+          }
           boundary = buffer.indexOf("\n\n");
         }
       }

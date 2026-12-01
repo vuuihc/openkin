@@ -41,6 +41,7 @@ import {
   type Turn,
 } from "../../../ui/src/components/chat/transcriptProjection";
 import { focusNode } from "../a11y/focus";
+import { formatTokenCount } from "../../../ui/src/lib/usage";
 import { useTheme } from "../theme/useTheme";
 import { radius, type Palette } from "../theme/tokens";
 import { canRetry } from "../native/reconnect";
@@ -276,6 +277,29 @@ export function shouldShowNoAnswer(state: ThreadState): boolean {
     !state.running &&
     state.turns.length > 0 &&
     state.turns[state.turns.length - 1].kind === "user"
+  );
+}
+
+/**
+ * KIN-MOBILE-002 §3 慢 — the running round's activity line: the cumulative
+ * token count of the task row the daemon republishes after each usage event.
+ * The thinking row owns the silence before the first token, and this is the
+ * next cue, so the two never stack (TASTE 15); the header's 「运行中」 is the
+ * cue while no count has arrived, and the line never invents one.
+ *
+ * Module scope for the same reason `shouldShowNoAnswer` lives here: the footer
+ * checks the thinking row first, which would hide this exclusion from the
+ * rendered tree, so its guard is pinned directly.
+ */
+export function shouldShowActivity(
+  state: ThreadState,
+  showThinking: boolean,
+): boolean {
+  return (
+    state.status === "ready" &&
+    state.running &&
+    !showThinking &&
+    state.tokensUsed != null
   );
 }
 
@@ -1134,6 +1158,16 @@ export default function ConversationView({
     state.turns.length > 0 &&
     shouldShowGenericThinking(transcriptItems(state.turns), state.running);
 
+  // KIN-MOBILE-002 §3 慢 — the running round's activity line. One cue per
+  // moment (TASTE 15): the thinking row owns the silence before the first
+  // token, `showNoAnswer` is settled-only, and this line waits for content.
+  const showActivity = shouldShowActivity(state, showThinking);
+  const activityLabel = showActivity
+    ? t("chat.activityRunningTokens", {
+        tokens: formatTokenCount(state.tokensUsed ?? 0),
+      })
+    : null;
+
   // A settled conversation that the agent never answered takes the same spot
   // as the thinking row, never both: one cue per moment (TASTE 15). The
   // predicate is module scope so its running guard can be pinned directly —
@@ -1323,6 +1357,24 @@ export default function ConversationView({
             >
               {t("chat.noAnswer")}
             </Text>
+          ) : activityLabel !== null ? (
+            // The running round's one cue once content exists: an accent dot
+            // and the cumulative count. Not a control, and the dot is
+            // decoration beside the spoken sentence.
+            <View
+              accessibilityLabel={activityLabel}
+              accessibilityLiveRegion="polite"
+              style={styles.activity}
+              testID="conversation:activity"
+            >
+              <View
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+                style={styles.activityDot}
+                testID="conversation:activity-dot"
+              />
+              <Text style={styles.activityText}>{activityLabel}</Text>
+            </View>
           ) : undefined
         }
         onContentSizeChange={handleContentSize}
@@ -1415,6 +1467,26 @@ const makeStyles = (
   colors: Palette,
   glassColor: string = "transparent",
 ) => StyleSheet.create({
+  /**
+   * The running round's activity line (KIN-MOBILE-002 §3 慢): the accent dot
+   * beside the cumulative token count, at the end of the transcript where the
+   * thinking row stood.
+   */
+  activity: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 8,
+  },
+  activityDot: {
+    backgroundColor: colors.blueInk,
+    borderRadius: 4,
+    height: 8,
+    width: 8,
+  },
+  activityText: {
+    color: colors.blueInk,
+    fontSize: 15,
+  },
   /**
    * The docked approval band: the capsule's inset, no colours of its own. The
    * cards already carry their own surface, and three pending cards may take

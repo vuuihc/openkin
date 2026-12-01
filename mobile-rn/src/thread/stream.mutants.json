@@ -1,0 +1,16 @@
+[
+  {
+    "label": "a task_update frame is dropped by the read loop, so the running round's count never moves (R-rn-activity-tokens)",
+    "file": "mobile-rn/src/thread/stream.ts",
+    "old": "          } else if (\n            message?.kind === \"task_update\" &&\n            message.data.id === taskId\n          ) {\n            onTask?.(message.data);\n          }",
+    "new": "          }",
+    "test": "cd mobile-rn && npx jest src/thread/stream.test.ts -t \"a task_update frame for this task reaches onTask\""
+  },
+  {
+    "label": "the task row's identity filter is inverted, so another task's usage count repaints this conversation (R-rn-activity-tokens)",
+    "file": "mobile-rn/src/thread/stream.ts",
+    "old": "            message.data.id === taskId",
+    "new": "            message.data.id !== taskId",
+    "test": "cd mobile-rn && npx jest src/thread/stream.test.ts -t \"a task_update frame for another task is dropped\""
+  }
+]

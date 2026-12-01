@@ -32,6 +32,7 @@ const zh = {
   },
   chat: {
     ...sharedZh.chat,
+    activityRunningTokens: "运行中 · 已用 {tokens} Token",
     progress: {
       ...sharedZh.chat.progress,
       toolCalls: "{count} 个工具调用",
@@ -73,6 +74,7 @@ const en: typeof zh = {
   },
   chat: {
     ...sharedEn.chat,
+    activityRunningTokens: "Running · {tokens} tokens used",
     progress: {
       ...sharedEn.chat.progress,
       toolCalls: "{count} tool calls",
