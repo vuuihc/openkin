@@ -9,7 +9,7 @@ PY="$H/escalate.py"
 export RSI_STATE="$T/st" RSI_AGY_ENABLED=0 RSI_CARBON_ENABLED=0 RSI_VOLC_KIMI_DAY_MAX=0 MAGPIE_USAGE_JSONL="$T/empty-usage.jsonl"
 : > "$MAGPIE_USAGE_JSONL"
 mkdir -p "$T/st/merge" "$T/st/sendback"
-check() { RSI_STATE="$T/st" RSI_AGY_ENABLED="${RSI_AGY_ENABLED:-0}" RSI_CARBON_ENABLED="${RSI_CARBON_ENABLED:-0}" RSI_VOLC_KIMI_DAY_MAX="${RSI_VOLC_KIMI_DAY_MAX:-0}" MAGPIE_USAGE_JSONL="$MAGPIE_USAGE_JSONL" python3 "$PY" --check --role "$1" --slug "$2" --item "$3" --sha "${4:-}"; }
+check() { RSI_STATE="$T/st" RSI_AGY_ENABLED="${RSI_AGY_ENABLED:-0}" RSI_CARBON_ENABLED="${RSI_CARBON_ENABLED:-0}" RSI_GLM_ENABLED="${RSI_GLM_ENABLED:-1}" RSI_VOLC_KIMI_DAY_MAX="${RSI_VOLC_KIMI_DAY_MAX:-0}" MAGPIE_USAGE_JSONL="$MAGPIE_USAGE_JSONL" python3 "$PY" --check --role "$1" --slug "$2" --item "$3" --sha "${4:-}"; }
 
 # --- self-test ---
 python3 "$PY" --self-test >/dev/null && ok self-test || bad self-test
@@ -121,18 +121,23 @@ echo "$out" | grep -q "RSI_ESCALATE_REUSE=1" && echo "$out" | grep -q "RSI_ESCAL
 out2="$(check reviewer f F1 sha3)"
 echo "$out2" | grep -q "RSI_ESCALATE_REUSE=0" && echo "$out2" | grep -q "astryx-foundation-or-shell:F1" && ok new-sha-not-reused || { echo "$out2"; bad new-sha-not-reused; }
 
-# --- sol-limited: no model call, hold (not error), once per SHA ---
+# --- sol-limited with GLM off: no model call, hold (not error), once per SHA ---
 echo $(( $(date +%s) + 3600 )) > "$T/st/sol-limited-until"
 # use a slug with no cache
 echo 'item: S1' > "$T/st/sendback/s.md"
 out="$(check reviewer-alt s S1 shaS)"
+echo "$out" | grep -q "RSI_ESCALATE_MODEL=glm$" && ok sol-limited-glm-first || { echo "$out"; bad sol-limited-glm-first; }
+echo 'item: S1' > "$T/st/sendback/s2.md"
+export RSI_GLM_ENABLED=0
+out="$(check reviewer-alt s2 S1 shaS2)"
 echo "$out" | grep -q "RSI_ESCALATE_HOLD=sol-limited" && echo "$out" | grep -q "RSI_ESCALATE_MODEL=$" && ok sol-limited-hold || { echo "$out"; bad sol-limited-hold; }
+export RSI_GLM_ENABLED=1
 RSI_STATE="$T/st" python3 "$PY" --sol-limited >/dev/null && ok sol-limited-cli || bad sol-limited-cli
 # jsonl must have hold, not error
 python3 - "$T/st/escalations.jsonl" <<'P'
 import json,sys
 rows=[json.loads(l) for l in open(sys.argv[1]) if l.strip()]
-holds=[r for r in rows if r.get("kind")=="hold" and r.get("slug")=="s"]
+holds=[r for r in rows if r.get("kind")=="hold" and r.get("slug")=="s2"]
 errs=[r for r in rows if r.get("outcome")=="error"]
 assert holds and holds[0].get("outcome")=="hold", holds
 assert not errs, errs
@@ -140,25 +145,30 @@ P
 ok hold-not-error
 # second check does not add another hold line
 n1=$(wc -l < "$T/st/escalations.jsonl")
-check reviewer-alt s S1 shaS >/dev/null
+RSI_GLM_ENABLED=0 check reviewer-alt s2 S1 shaS2 >/dev/null
 n2=$(wc -l < "$T/st/escalations.jsonl")
 [ "$n1" -eq "$n2" ] && ok hold-deduped || bad hold-deduped
 
-# --- Codex first for the ordinary standing review; Hydrogen first for UX and the high class ---
-# CEO 2026-11-28: the standing strong review starts on Codex while its allowance is available.
-# Hydrogen-medium stays first for UX vision (multimodal) and for the high-stakes class, which
-# also keeps a reviewer-disagreement second pass off the model that gave the first opinion.
+# --- GLM first for the ordinary standing review; Hydrogen first for UX only ---
+# Ethan 2026-11-30: the standing strong code review starts on Volcengine GLM 5.4 while the
+# overall Volcengine guard is green. Hydrogen-medium stays first for UX vision (multimodal),
+# and a reviewer-disagreement second pass starts on hydrogen-high so it is never the model
+# that gave the first opinion.
 fake="$T/fake-agy"; printf '#!/bin/sh\nexit 0\n' > "$fake"; chmod +x "$fake"
 export RSI_AGY_ENABLED=1 RSI_CARBON_ENABLED=1 AGY="$fake"
 # clear the sol limit from the previous case
 rm -f "$T/st/sol-limited-until"
 out="$(check reviewer-alt n T1 shaN)"
-echo "$out" | grep -q "RSI_ESCALATE_MODEL=codex$" && echo "$out" | grep -q "standing-strong-review" && echo "$out" | grep -q "RSI_ESCALATE_FALLBACK=hydrogen" && ok standing-codex-first || { echo "$out"; bad standing-codex-first; }
+echo "$out" | grep -q "RSI_ESCALATE_MODEL=glm$" && echo "$out" | grep -q "standing-strong-review" && echo "$out" | grep -q "RSI_ESCALATE_FALLBACK=codex,hydrogen" && ok standing-glm-first || { echo "$out"; bad standing-glm-first; }
 
-# Codex unavailable (its allowance marker is set) falls back to Hydrogen-medium, not a hold.
+# GLM off + Codex unavailable (its allowance marker is set) falls back to Hydrogen-medium, not a hold.
 echo $(( $(date +%s) + 3600 )) > "$T/st/sol-limited-until"
 out="$(check reviewer-alt n2 T1 shaN2)"
+echo "$out" | grep -q "RSI_ESCALATE_MODEL=glm$" && echo "$out" | grep -q "standing-strong-review" && echo "$out" | grep -q "sol-limited" && ok standing-glm-when-sol-limited || { echo "$out"; bad standing-glm-when-sol-limited; }
+export RSI_GLM_ENABLED=0
+out="$(check reviewer-alt n3 T1 shaN3)"
 echo "$out" | grep -q "RSI_ESCALATE_MODEL=hydrogen$" && echo "$out" | grep -q "standing-strong-review" && echo "$out" | grep -q "sol-limited" && ok standing-hydrogen-when-sol-limited || { echo "$out"; bad standing-hydrogen-when-sol-limited; }
+export RSI_GLM_ENABLED=1
 rm -f "$T/st/sol-limited-until"
 
 # UX vision reviews are unchanged: Hydrogen is the multimodal route the UX gate is built on.
@@ -174,14 +184,18 @@ out="$(check reviewer-alt f F1 shaFnew)"
 # f still has attempts=2 and item F1 from earlier, but shaFnew is a new sha so no reuse if we use a fresh slug
 echo 'item: F3' > "$T/st/sendback/f3.md"
 out="$(check reviewer-alt f3 F3 shaF3)"
+echo "$out" | grep -q "RSI_ESCALATE_MODEL=glm$" && echo "$out" | grep -q "astryx-foundation-or-shell:F3" && echo "$out" | grep -q "RSI_ESCALATE_FALLBACK=hydrogen-high" && ok foundation-glm-first || { echo "$out"; bad foundation-glm-first; }
+export RSI_GLM_ENABLED=0
+out="$(check reviewer-alt f3 F3 shaF3b)"
 echo "$out" | grep -q "RSI_ESCALATE_MODEL=hydrogen-high" && echo "$out" | grep -q "astryx-foundation-or-shell:F3" && ok foundation-hydrogen-high || { echo "$out"; bad foundation-hydrogen-high; }
 echo $(( $(date +%s) + 3600 )) > "$T/st/agy-limited-until"
-out="$(check reviewer-alt f3 F3 shaF3)"
+out="$(check reviewer-alt f3 F3 shaF3c)"
 echo "$out" | grep -q "RSI_ESCALATE_MODEL=codex" && echo "$out" | grep -q "agy-limited" && ok agy-limited-falls-to-sol || { echo "$out"; bad agy-limited-falls-to-sol; }
 RSI_STATE="$T/st" python3 "$PY" --agy-limited >/dev/null && ok agy-limited-cli || bad agy-limited-cli
-# both limited -> hold
+# both limited + GLM off -> hold
 echo $(( $(date +%s) + 3600 )) > "$T/st/sol-limited-until"
-RSI_STATE="$T/st" python3 "$PY" --no-strong-available >/dev/null && ok no-strong-available-cli || bad no-strong-available-cli
+RSI_GLM_ENABLED=0 RSI_STATE="$T/st" python3 "$PY" --no-strong-available >/dev/null && ok no-strong-available-cli || bad no-strong-available-cli
+export RSI_GLM_ENABLED=1
 rm -f "$T/st/agy-limited-until" "$T/st/sol-limited-until"
 unset AGY; export RSI_AGY_ENABLED=0 RSI_CARBON_ENABLED=0
 
