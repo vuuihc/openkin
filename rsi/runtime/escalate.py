@@ -2,7 +2,7 @@
 """Enforce rsi/ROUTING.md: escalate off DeepSeek only when a necessity signal fires.
 
 Prints shell assignments:
-  RSI_ESCALATE_MODEL=hydrogen|hydrogen-high|codex|carbon|kimi|
+  RSI_ESCALATE_MODEL=hydrogen|hydrogen-high|glm|codex|carbon|kimi|
   RSI_ESCALATE_FALLBACK=codex,carbon,kimi
   RSI_ESCALATE_REASON='...'
   RSI_ESCALATE_COST_SOURCE=chatgpt|antigravity|volcengine|
@@ -62,9 +62,9 @@ BM_FINDING = re.compile(
     re.I,
 )
 DEEPSEEK_MODEL = re.compile(r"deepseek|volcengine-gw", re.I)
-STRONG_MODEL = re.compile(r"codex|gpt-6\.1-sol|carbon|hydrogen|agy/gemini|kimi-k3", re.I)
+STRONG_MODEL = re.compile(r"codex|gpt-6\.1-sol|carbon|hydrogen|agy/gemini|kimi-k3|glm", re.I)
 
-COST = {"codex": "chatgpt", "hydrogen": "antigravity", "hydrogen-high": "antigravity", "carbon": "antigravity", "kimi": "volcengine"}
+COST = {"codex": "chatgpt", "hydrogen": "antigravity", "hydrogen-high": "antigravity", "carbon": "antigravity", "glm": "volcengine", "kimi": "volcengine"}
 
 
 def now() -> datetime:
@@ -379,7 +379,7 @@ def triggers(state: Path, item: str, slug: str, cwd: str, role: str, sha: str = 
     return reasons
 
 
-def kimi_allowed() -> tuple[bool, dict]:
+def volc_budget_export() -> dict:
     budget = Path(__file__).resolve().parent / "volc-budget.py"
     data: dict = {}
     try:
@@ -398,6 +398,11 @@ def kimi_allowed() -> tuple[bool, dict]:
                 data[k.strip()] = v.strip()
     except Exception:
         pass
+    return data
+
+
+def kimi_allowed() -> tuple[bool, dict]:
+    data = volc_budget_export()
     level = data.get("RSI_VOLC_LEVEL", "ok")
     try:
         kimi_cny = float(data.get("RSI_VOLC_KIMI_CNY") or 0)
@@ -413,6 +418,23 @@ def kimi_allowed() -> tuple[bool, dict]:
         total = 0.0
     ok = level == "ok" and kimi_cny < cap
     return ok, dict(level=level, kimi_cny=kimi_cny, cap=cap, total=total)
+
+
+def glm_enabled() -> bool:
+    return os.environ.get("RSI_GLM_ENABLED", "1") != "0"
+
+
+def glm_allowed(budget: dict | None = None) -> bool:
+    """GLM strong reviews may spend the Volcengine route only while the overall guard is green.
+
+    Accepts either the kimi_allowed() normalized dict ("level") or the raw
+    volc-budget --export dict ("RSI_VOLC_LEVEL"). "no-kimi" already means the day
+    is over the strong-model budget, so GLM — like Kimi — must stop there.
+    """
+    data = budget if budget is not None else volc_budget_export()
+    if "level" in data:
+        return data["level"] == "ok"
+    return data.get("RSI_VOLC_LEVEL", "ok") == "ok"
 
 
 def agy_bin() -> str | None:
@@ -468,11 +490,11 @@ def agy_is_limited(state: Path, now_ts: int | None = None) -> bool:
     return until > ts
 
 
-def no_strong_available(state: Path, kimi_ok: bool = False) -> bool:
-    """True when Hydrogen/Carbon and sol are all unusable (a hold, not an error)."""
+def no_strong_available(state: Path, kimi_ok: bool = False, glm_ok: bool = True) -> bool:
+    """True when GLM, Hydrogen/Carbon and sol are all unusable (a hold, not an error)."""
     agy_ok = agy_enabled() and not agy_is_limited(state)
     sol_ok = not sol_is_limited(state)
-    return (not agy_ok) and (not sol_ok) and (not kimi_ok)
+    return (not glm_ok) and (not agy_ok) and (not sol_ok) and (not kimi_ok)
 
 
 def wants_high(reasons: list[str]) -> bool:
@@ -488,23 +510,31 @@ def wants_high(reasons: list[str]) -> bool:
 
 
 def preference(role: str, reasons: list[str]) -> list[str]:
-    """Strong models in order. Codex first for an ordinary strong review; Hydrogen-medium first
-    for UX vision (multimodal) and for the high-stakes class. Kimi is always last."""
+    """Strong models in order. GLM 5.4 is the first strong code reviewer per Ethan
+    (2026-11-30); UX vision still starts on the proven Hydrogen multimodal path.
+    A reviewer-disagreement second pass starts on hydrogen-high so it is not the
+    same model that gave the first opinion. Kimi is always last."""
+    disagreement = any(r.startswith("reviewer-disagreement") for r in reasons)
     if (role or "").startswith("ux-"):
         if wants_high(reasons):
-            return ["hydrogen-high", "hydrogen", "codex", "carbon", "kimi"]
-        return ["hydrogen", "codex", "carbon", "kimi"]
+            return ["hydrogen-high", "hydrogen", "glm", "codex", "carbon", "kimi"]
+        return ["hydrogen", "glm", "codex", "carbon", "kimi"]
+    if disagreement:
+        return ["hydrogen-high", "glm", "hydrogen", "codex", "carbon", "kimi"]
     if wants_high(reasons):
-        return ["hydrogen-high", "hydrogen", "codex", "carbon", "kimi"]
-    return ["codex", "hydrogen", "carbon", "kimi"]
+        return ["glm", "hydrogen-high", "hydrogen", "codex", "carbon", "kimi"]
+    return ["glm", "codex", "hydrogen", "carbon", "kimi"]
 
 
 def _agy_name(name: str) -> bool:
     return name in {"hydrogen", "hydrogen-high", "carbon"}
 
 
-def pick(role: str, reasons: list[str], kimi_ok: bool, state: Path) -> tuple[str, list[str], str]:
+def pick(role: str, reasons: list[str], kimi_ok: bool, state: Path, budget: dict | None = None) -> tuple[str, list[str], str]:
     order = preference(role, reasons)
+    # Production passes the same budget snapshot used for Kimi; tests that omit it
+    # must stay hermetic, so the default is merely "overall guard green".
+    glm_ok = glm_allowed(budget or {"level": "ok"})
     available: list[str] = []
     blocked_bits: list[str] = []
     for name in order:
@@ -519,6 +549,9 @@ def pick(role: str, reasons: list[str], kimi_ok: bool, state: Path) -> tuple[str
                 continue
         if name == "codex" and sol_is_limited(state):
             blocked_bits.append("sol-limited")
+            continue
+        if name == "glm" and (not glm_enabled() or not glm_ok):
+            blocked_bits.append("glm-blocked")
             continue
         if name == "kimi" and not kimi_ok:
             blocked_bits.append("kimi-blocked")
@@ -539,6 +572,8 @@ def pick(role: str, reasons: list[str], kimi_ok: bool, state: Path) -> tuple[str
             blocked = "no-strong-model" if "kimi-blocked" in blocked_bits else "agy-disabled"
         elif "kimi-blocked" in blocked_bits:
             blocked = "kimi-blocked"
+        elif "glm-blocked" in blocked_bits:
+            blocked = "glm-blocked"
         else:
             blocked = "no-strong-model"
     elif blocked_bits:
@@ -780,7 +815,7 @@ def worth_lines(rows: list[dict]) -> list[str]:
     """The 'was this week worth it' line: caught defects per review and per yuan.
 
     Cost is window-priced, not copied from the record: each decided review owns
-    [ts, outcome_ts], and the Kimi rows of the local usage ledger inside that window
+    [ts, outcome_ts], and the Kimi/GLM rows of the local usage ledger inside that window
     are priced with volc-budget.py's table. The `kimi_cny`/`total` fields on the
     record are day-cumulative snapshots taken at creation, so summing them would be
     wrong.
@@ -816,7 +851,7 @@ def worth_lines(rows: list[dict]) -> list[str]:
         try:
             path = budget.ledger_path()
             if path.is_file():
-                ledger = [r for r in budget.read_jsonl(path, min(ts for ts, _ in windows)) if r["fam"].startswith("kimi")]
+                ledger = [r for r in budget.read_jsonl(path, min(ts for ts, _ in windows)) if r["fam"].startswith(("kimi", "glm"))]
         except Exception:
             ledger = None
 
@@ -846,7 +881,7 @@ def worth_lines(rows: list[dict]) -> list[str]:
             per = f"¥{spend / caught:.2f} per caught defect;"
     return [
         f"{head} {spend_s} {per} flat-rate {flat}; unmeasured {unmeasured}.",
-        "Spend is window-priced from the local usage ledger; a concurrent Kimi call inside a review's window is counted in it.",
+        "Spend is window-priced from the local usage ledger; a concurrent Kimi/GLM call inside a review's window is counted in it.",
     ]
 
 
@@ -1061,14 +1096,17 @@ def self_test() -> int:
         hit = cached_strong(st, "z", "deadbeef")
         assert hit and hit["verdict"] == "FAIL"
         assert cached_strong(st, "z", "other") is None
-        # 6) sol-limited + agy off: pick returns no model (hold).
+        # 6) sol-limited + agy off: GLM is still the first strong code reviewer while
+        # the overall Volcengine guard is green; when that guard is red too, hold.
         os.environ["RSI_AGY_ENABLED"] = "0"
         os.environ["RSI_CARBON_ENABLED"] = "0"
         (st / "sol-limited-until").write_text(str(int(datetime.now().timestamp()) + 3600))
         chosen, fb, blocked = pick("reviewer", ["astryx-foundation-or-shell:F1"], False, st)
+        assert chosen == "glm" and "sol-limited" in blocked
+        chosen, fb, blocked = pick("reviewer", ["astryx-foundation-or-shell:F1"], False, st, {"level": "no-kimi"})
         assert chosen == "" and blocked == "sol-limited"
         assert not carbon_available() and not agy_enabled()
-        # sol-limited + agy on: Hydrogen-high is chosen for F1 (do not hold).
+        # sol-limited + agy on: GLM stays first for F1; if GLM is blocked, hydrogen-high is next.
         fake = st / "fake-agy"
         fake.write_text("#!/bin/sh\nexit 0\n")
         fake.chmod(0o755)
@@ -1077,18 +1115,23 @@ def self_test() -> int:
         os.environ["AGY"] = str(fake)
         assert agy_enabled()
         chosen, fb, blocked = pick("reviewer", ["astryx-foundation-or-shell:F1"], False, st)
-        assert chosen == "hydrogen-high" and "hydrogen" in fb and "codex" not in fb  # sol still limited
+        assert chosen == "glm" and "hydrogen-high" in fb and "codex" not in fb  # sol still limited
+        chosen, fb, blocked = pick("reviewer", ["astryx-foundation-or-shell:F1"], False, st, {"level": "no-kimi"})
+        assert chosen == "hydrogen-high" and "hydrogen" in fb and "glm" not in fb
         # ordinary disagreement uses high; a standing/normal review uses medium.
         chosen, fb, blocked = pick("reviewer-alt", ["reviewer-disagreement"], False, st)
         assert chosen == "hydrogen-high"
         chosen, fb, blocked = pick("ux-reviewer", ["standing-strong-review"], False, st)
         assert chosen == "hydrogen"
-        # agy-limited + sol free: fall back to sol, skip every agy model.
+        # agy-limited + sol free: GLM still leads; when GLM is blocked too, fall back
+        # to sol and skip every agy model.
         (st / "agy-limited-until").write_text(str(int(datetime.now().timestamp()) + 3600))
         (st / "sol-limited-until").write_text("0")
         chosen, fb, blocked = pick("reviewer", ["astryx-foundation-or-shell:F1"], False, st)
+        assert chosen == "glm"
+        chosen, fb, blocked = pick("reviewer", ["astryx-foundation-or-shell:F1"], False, st, {"level": "no-kimi"})
         assert chosen == "codex"
-        assert all(n not in [chosen, *fb] for n in ("hydrogen", "hydrogen-high", "carbon"))
+        assert all(n not in [chosen, *fb] for n in ("hydrogen", "hydrogen-high", "carbon", "glm"))
         os.environ["RSI_AGY_ENABLED"] = "0"
         os.environ["RSI_CARBON_ENABLED"] = "0"
         os.environ.pop("AGY", None)
@@ -1123,17 +1166,17 @@ def self_test() -> int:
         recs = [json.loads(l) for l in (st / "escalations.jsonl").read_text().splitlines()]
         assert any(r.get("kind") == "hold" and r.get("outcome") == "hold" for r in recs)
     order = preference("reviewer", ["reviewer-disagreement"])
-    assert order[0] == "hydrogen-high" and "codex" in order and order[-1] == "kimi"
+    assert order[0] == "hydrogen-high" and order[1] == "glm" and order[-1] == "kimi"
     ordinary = preference("reviewer-alt", ["standing-strong-review"])
-    assert ordinary[0] == "codex" and ordinary[1] == "hydrogen" and ordinary[-1] == "kimi"
+    assert ordinary[0] == "glm" and ordinary[1] == "codex" and ordinary[2] == "hydrogen" and ordinary[-1] == "kimi"
     ux = preference("ux-reviewer", ["standing-strong-review"])
-    assert ux[0] == "hydrogen" and ux[1] == "codex" and ux[-1] == "kimi"
+    assert ux[0] == "hydrogen" and ux[1] == "glm" and ux[-1] == "kimi"
     ux_alt = preference("ux-reviewer-alt", ["standing-strong-review"])
     assert ux_alt[0] == "hydrogen" and ux_alt[-1] == "kimi"
     xh = preference("reviewer-alt", ["astryx-foundation-or-shell:F3"])
-    assert xh[0] == "hydrogen-high" and xh[1] == "hydrogen" and xh[2] == "codex"
+    assert xh[0] == "glm" and xh[1] == "hydrogen-high" and xh[2] == "hydrogen"
     arch = preference("director", ["architecture-cross-cutting:ui,internal,desktop"])
-    assert arch[0] == "hydrogen-high"
+    assert arch[0] == "glm"
     assert "hydrogen-xhigh" not in preference("reviewer-alt", ["astryx-foundation-or-shell:F1"])
     print("escalate self-test ok")
     return 0
@@ -1174,8 +1217,8 @@ def main(argv: list[str]) -> int:
         sys.stdout.write("0\n")
         return 1
     if "--no-strong-available" in argv:
-        allowed, _budget = kimi_allowed()
-        if no_strong_available(state, allowed):
+        allowed, budget = kimi_allowed()
+        if no_strong_available(state, allowed, glm_enabled() and glm_allowed(budget)):
             sys.stdout.write("1\n")
             return 0
         sys.stdout.write("0\n")
@@ -1295,7 +1338,7 @@ def main(argv: list[str]) -> int:
     standing = (not reasons) and role in {"reviewer-alt", "ux-reviewer", "ux-reviewer-alt"}
     if reasons or standing:
         use_reasons = reasons or ["standing-strong-review"]
-        model, fallback, blocked = pick(role, use_reasons, allowed, state)
+        model, fallback, blocked = pick(role, use_reasons, allowed, state, budget)
         reason = ",".join(use_reasons)
         if blocked:
             reason = reason + "|" + blocked
