@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="760" viewBox="0 0 1280 760">
+  <rect width="1280" height="760" fill="#141416"/>
+  <text x="40" y="52" font-family="-apple-system,'SF Pro Text','PingFang SC',sans-serif" font-size="24" fill="#f5f5f7" font-weight="700">Capacitor 源退场顺序：走查通过之后才动第一行</text>
+  <text x="40" y="78" font-family="-apple-system,'SF Pro Text','PingFang SC',sans-serif" font-size="14" fill="#98989d">六步有序；任一步红就停在那一步，不继续删。owner 门控标「owner」，其余由循环执行。</text>
+  <g font-family="-apple-system,'SF Pro Text','PingFang SC',sans-serif">
+    <rect x="40" y="104" width="1200" height="84" rx="14" fill="#2a2413" stroke="#ffb340" stroke-width="1.5"/>
+    <circle cx="84" cy="146" r="20" fill="#ffb340"/>
+    <text x="84" y="152" font-size="16" fill="#1a1a1c" font-weight="700" text-anchor="middle">1</text>
+    <text x="124" y="140" font-size="17" fill="#ffb340" font-weight="700">四固定面走查通过</text>
+    <text x="124" y="164" font-size="14" fill="#c7c7cc">真机 TestFlight build：列表 → 读 → 接着问/批准 → 用量；按 build number 记录。</text>
+    <rect x="1110" y="132" width="96" height="28" rx="14" fill="#3a2f13"/>
+    <text x="1158" y="151" font-size="12" fill="#ffb340" text-anchor="middle">owner</text>
+
+    <rect x="40" y="212" width="1200" height="84" rx="14" fill="#262628" stroke="#2e2e31"/>
+    <circle cx="84" cy="254" r="20" fill="#35353a"/>
+    <text x="84" y="260" font-size="16" fill="#f5f5f7" font-weight="700" text-anchor="middle">2</text>
+    <text x="124" y="248" font-size="17" fill="#f5f5f7" font-weight="700">移库：mobile/scripts/lib/export-args.sh → mobile-rn/scripts/lib/export-args.sh</text>
+    <text x="124" y="272" font-size="14" fill="#c7c7cc">只搬文件，不改内容；移完新路径必须存在。</text>
+    <rect x="1110" y="240" width="96" height="28" rx="14" fill="#13251b"/>
+    <text x="1158" y="259" font-size="12" fill="#6dd58c" text-anchor="middle">循环</text>
+
+    <rect x="40" y="320" width="1200" height="84" rx="14" fill="#262628" stroke="#2e2e31"/>
+    <circle cx="84" cy="362" r="20" fill="#35353a"/>
+    <text x="84" y="368" font-size="16" fill="#f5f5f7" font-weight="700" text-anchor="middle">3</text>
+    <text x="124" y="356" font-size="17" fill="#f5f5f7" font-weight="700">改靶：release-ios.sh + exportArgs.test.ts + exportArgs.mutants.json</text>
+    <text x="124" y="380" font-size="14" fill="#c7c7cc">source 指向新库；套件的 LIB 常量与五条 mutants 锚点一起改；套件先红后绿。</text>
+    <rect x="1110" y="348" width="96" height="28" rx="14" fill="#13251b"/>
+    <text x="1158" y="367" font-size="12" fill="#6dd58c" text-anchor="middle">循环</text>
+
+    <rect x="40" y="428" width="1200" height="84" rx="14" fill="#262628" stroke="#ff8a80" stroke-width="1.5"/>
+    <circle cx="84" cy="470" r="20" fill="#35353a"/>
+    <text x="84" y="476" font-size="16" fill="#f5f5f7" font-weight="700" text-anchor="middle">4</text>
+    <text x="124" y="464" font-size="17" fill="#ff8a80" font-weight="700">删 mobile/（仅在第 1 步通过、第 2–3 步绿之后）</text>
+    <text x="124" y="488" font-size="14" fill="#c7c7cc">删除前把当前 commit SHA 记进证据；不打 tag。</text>
+    <rect x="1110" y="456" width="96" height="28" rx="14" fill="#13251b"/>
+    <text x="1158" y="475" font-size="12" fill="#6dd58c" text-anchor="middle">循环</text>
+
+    <rect x="40" y="536" width="1200" height="84" rx="14" fill="#262628" stroke="#2e2e31"/>
+    <circle cx="84" cy="578" r="20" fill="#35353a"/>
+    <text x="84" y="584" font-size="16" fill="#f5f5f7" font-weight="700" text-anchor="middle">5</text>
+    <text x="124" y="572" font-size="17" fill="#f5f5f7" font-weight="700">套件与 mobile-rn 闸门绿</text>
+    <text x="124" y="596" font-size="14" fill="#c7c7cc">exportArgs 套件、cutover 守卫、README 检查全绿；没有路径再指向 mobile/。</text>
+    <rect x="1110" y="564" width="96" height="28" rx="14" fill="#13251b"/>
+    <text x="1158" y="583" font-size="12" fill="#6dd58c" text-anchor="middle">循环</text>
+
+    <rect x="40" y="644" width="1200" height="84" rx="14" fill="#17243a" stroke="#6ea8fe" stroke-width="1.5"/>
+    <circle cx="84" cy="686" r="20" fill="#6ea8fe"/>
+    <text x="84" y="692" font-size="16" fill="#1a1a1c" font-weight="700" text-anchor="middle">6</text>
+    <text x="124" y="680" font-size="17" fill="#6ea8fe" font-weight="700">记录：删除前 SHA、到期日、回滚说明</text>
+    <text x="124" y="704" font-size="14" fill="#c7c7cc">证据与 README 同时更新；Capacitor build 只作为到期前的回退。</text>
+    <rect x="1110" y="672" width="96" height="28" rx="14" fill="#17243a"/>
+    <text x="1158" y="691" font-size="12" fill="#6ea8fe" text-anchor="middle">文档</text>
+  </g>
+</svg>
