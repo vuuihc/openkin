@@ -4,6 +4,9 @@ import * as Linking from "expo-linking";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { parseHubConnectLink } from "../src/auth/hub";
+import { readSession, secureStoreBackend } from "../src/auth/tokenStore";
+import { expoPushNotifications } from "../src/push/expoNotifications";
+import { wirePush } from "../src/push/wire";
 
 export default function RootLayout() {
   const router = useRouter();
@@ -30,6 +33,34 @@ export default function RootLayout() {
     return () => {
       live = false;
       subscription.remove();
+    };
+  }, [router]);
+
+  // KIN-MOBILE-001 §8 / R7 — a notification tap is a deep link with a claim.
+  // Wiring starts only once the store and the notification module are readable;
+  // every tap then resolves the paired origin before it routes, so a cold start
+  // can never land before pairing is known. The cleanup removes the listener
+  // and drops any answer that lands after unmount (AGENTS.md rule 11).
+  useEffect(() => {
+    let live = true;
+    let cleanup: (() => void) | null = null;
+
+    void (async () => {
+      const store = await secureStoreBackend();
+      const notifications = await expoPushNotifications();
+      if (!live) return;
+      cleanup = wirePush({
+        notifications,
+        session: () => readSession(store),
+        store,
+        navigate: (href) => router.push(href),
+      });
+    })().catch(() => undefined);
+
+    return () => {
+      live = false;
+      cleanup?.();
+      cleanup = null;
     };
   }, [router]);
 

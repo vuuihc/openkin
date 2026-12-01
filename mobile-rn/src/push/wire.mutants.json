@@ -1,0 +1,37 @@
+[
+  {
+    "label": "a tap is routed against the paired origin, never an unpaired one",
+    "file": "mobile-rn/src/push/wire.ts",
+    "test": "cd mobile-rn && npx jest src/push/wire.test.ts -t \"a live tap opens the conversation and the named approval card\"",
+    "old": "      pairedOrigin: session.origin,",
+    "new": "        pairedOrigin: null,"
+  },
+  {
+    "label": "the delivery claim is durable before the navigation",
+    "file": "mobile-rn/src/push/wire.ts",
+    "test": "cd mobile-rn && npx jest src/push/wire.test.ts -t \"a cold-start tap lands once and a repeated tap\"",
+    "old": "        await writePushRecord(options.store, { ...record, seenTarget: claim });",
+    "new": "        // mutant: the claim is not written"
+  },
+  {
+    "label": "the tap listener is removed on teardown",
+    "file": "mobile-rn/src/push/wire.ts",
+    "test": "cd mobile-rn && npx jest src/push/wire.test.ts -t \"the listener is removed when the layout unmounts\"",
+    "old": "    subscription.remove();",
+    "new": "    // mutant: the listener is kept"
+  },
+  {
+    "label": "taps are handled one at a time, so a cold and a live copy claim once",
+    "file": "mobile-rn/src/push/wire.ts",
+    "test": "cd mobile-rn && npx jest src/push/wire.test.ts -t \"a second tap waits for the first tap to finish\"",
+    "old": "    chain = chain\n      .then(() => handleTap(response))\n      .catch(() => undefined);",
+    "new": "    void handleTap(response);"
+  },
+  {
+    "label": "the root layout actually mounts the tap wiring",
+    "file": "mobile-rn/app/_layout.tsx",
+    "test": "cd mobile-rn && npx jest app/layout.wire.test.tsx -t \"the root layout wires a tap\"",
+    "old": "      cleanup = wirePush({\n        notifications,",
+    "new": "      cleanup = null; // mutant: wiring never mounts\n      void ({\n        notifications,"
+  }
+]
