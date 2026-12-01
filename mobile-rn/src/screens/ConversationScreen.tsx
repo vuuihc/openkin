@@ -214,12 +214,12 @@ export default function ConversationScreen({
     setApprovals(null);
     setProviders(null);
     const read = readSessionImpl ?? readStoredSession;
-    console.log("[conv] effect", taskId);
+    console.log("[diag] effect", taskId);
     void read()
       .then((session) => {
+        console.log("[diag] session", session === null ? "null" : session.origin);
         // The screen unmounted while the Keychain answered: build no thread.
         if (!live) return;
-        console.log("[conv] session", session === null ? "null" : session.origin);
         if (session === null) {
           setState(expiredState(taskId));
           return;
@@ -235,7 +235,6 @@ export default function ConversationScreen({
         threadRef.current = thread;
         unsubscribeRef.current = thread.subscribe((next) => {
           if (!live) return;
-          console.log("[conv] publish", next.status, next.running, next.turns.length);
           setState(next);
           // KIN-MOBILE-001 §6 断线: the card that blocks the next turn reads
           // the same network fact the conversation's banner draws. Only
@@ -244,7 +243,7 @@ export default function ConversationScreen({
           approvalsRef.current?.setOnline(next.banner !== "offline");
         });
         setState(thread.getState());
-        console.log("[conv] initial", JSON.stringify(thread.getState()));
+        console.log("[diag] ready", thread.getState().status);
         // R7: a return from the background reopens a stream that gave up,
         // silently and from the last applied seq. The listener is in place
         // before `start()` so no transition can be missed while the first
@@ -314,7 +313,7 @@ export default function ConversationScreen({
         setProviders(providersModel.getState());
       })
       .catch((error) => {
-        console.log("[conv] caught", String(error));
+        console.log("[diag] caught", String(error));
         if (live) setState(expiredState(taskId));
       });
     return () => {

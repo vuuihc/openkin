@@ -36,6 +36,7 @@ export default function ThreadRoute() {
   }>();
   const taskId = Array.isArray(id) ? (id[0] ?? "") : (id ?? "");
   const focusId = Array.isArray(focus) ? (focus[0] ?? "") : (focus ?? "");
+  console.log("[diag] thread route", taskId, width);
   // The reveal is spent: drop the parameter so the same visit cannot focus
   // twice and Back/re-entry lands on the plain conversation.
   const dropFocus = useCallback(() => {
