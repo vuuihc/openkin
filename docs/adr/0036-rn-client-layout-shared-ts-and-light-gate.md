@@ -1,6 +1,8 @@
 # ADR 0036: The RN Phone Client — `mobile-rn/`, In-Place Shared TS, and a Light Gate
 
 **Status:** Accepted (owner delegation, 2026-11-24).
+**Revised:** 2026-12-01 · §3 adds `expo-network` `58.0.5` for the device-offline vs
+node-unreachable split (R2/R7), per `rsi/DECISIONS.md` 2026-12-01.
 **Date:** 2026-11-24
 **Amends:** ADR 0035 §4. ADR 0035 said the shared TypeScript "gets extracted so the RN client
 imports them" (`docs/adr/0035-mobile-rn-client-and-surface-reduction.md:54-55`). This ADR replaces
@@ -149,7 +151,8 @@ No dependency enters `ui/package.json` or `go.mod`. `mobile-rn/package.json` is 
 decision covers. Every version is an **exact pin** (no `^`, no `~`) and was published at least seven
 days before 2026-11-24, so a compromised or broken release cannot enter unreviewed. Publish dates were
 read from `npm view <pkg> time --json` on 2026-11-24, the three R5 rows on 2026-11-27, and the R2
-scan row on 2026-11-30; every row
+scan row on 2026-11-30, and the network row from `npm view expo-network time --json` on 2026-12-01;
+every row
 is still published on or before 2026-11-17, and the signature test parses this table and fails on a
 range, a missing date, or a date after that cutoff.
 
@@ -171,6 +174,7 @@ range, a missing date, or a date after that cutoff.
 | `expo-symbols` | `58.0.5` | 2026-11-11 | SF Symbols in composer and approval controls; R5 |
 | `expo-glass-effect` | `58.0.5` | 2026-10-23 | iOS 26 liquid-glass composer surface, BlurView fallback on older systems; R5 |
 | `expo-camera` | `58.0.14` | 2026-10-28 | one-time pairing QR scan; R2 |
+| `expo-network` | `58.0.5` | 2026-11-11 | tell 设备离线 from 节点不可达 before the transport picks a reason; R2/R7 |
 | `jest-expo` | `58.0.15` | 2026-11-17 | test preset; R1 |
 | `typescript` | `5.7.2` | 2024-11-22 | same compiler family as `ui` (`ui/package.json` pins `^5.7.2`), so shared files typecheck the same way; R1 |
 | `@types/react` | `19.3.0` | 2026-09-09 | React 19 types; R1 |
@@ -246,7 +250,7 @@ Each slice is one PR, ≤ ~800 changed lines, with its own tests.
   screens and behaviours of `KIN-CONTRACT-001`, `KIN-CONTINUE-002/003/005/007` and `KIN-RESULT-*`
   rather than designing a second product. A screen that disagrees with a signed story is a bug in the
   RN screen, not a new decision.
-- **The dependency surface is small and dated.** Twenty exact pins, each old enough to have survived
+- **The dependency surface is small and dated.** Twenty-one exact pins, each old enough to have survived
   a week of public use, and a test that refuses a range. The trade-off is manual bump PRs; that is
   deliberate while the client is new.
 - **Feel remains a human acceptance.** The light gate is cheap because it does not pretend to measure
