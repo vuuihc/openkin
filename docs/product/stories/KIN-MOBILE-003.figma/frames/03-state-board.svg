@@ -5,25 +5,28 @@
   <g font-family="-apple-system,'SF Pro Text','PingFang SC',sans-serif">
     <rect x="40" y="104" width="350" height="340" rx="14" fill="#262628" stroke="#2e2e31"/>
     <text x="64" y="142" font-size="17" fill="#6dd58c" font-weight="700">存档成功</text>
-    <text x="64" y="174" font-size="14" fill="#c7c7cc">archive 路径、bundle id、版本与 build number 打在一起。</text>
-    <text x="64" y="200" font-size="14" fill="#c7c7cc">产物只在 Mac 上，TestFlight 还没有新 build。</text>
-    <text x="64" y="240" font-size="13" fill="#98989d">下一步：把这一行写进证据，等 owner 授权。</text>
+    <text x="64" y="174" font-size="14" fill="#c7c7cc">archive 路径、bundle id、</text>
+    <text x="64" y="198" font-size="14" fill="#c7c7cc">版本与 build number 打在一起。</text>
+    <text x="64" y="222" font-size="14" fill="#c7c7cc">产物只在 Mac 上，TestFlight 还没有新 build。</text>
+    <text x="64" y="262" font-size="13" fill="#98989d">下一步：把这一行写进证据，等 owner 授权。</text>
     <rect x="64" y="390" width="86" height="28" rx="14" fill="#13251b"/>
     <text x="107" y="409" font-size="12" fill="#6dd58c" text-anchor="middle">循环</text>
 
     <rect x="430" y="104" width="350" height="340" rx="14" fill="#262628" stroke="#ffb340" stroke-width="1.5"/>
     <text x="454" y="142" font-size="17" fill="#ffb340" font-weight="700">等待 owner 授权上传</text>
-    <text x="454" y="174" font-size="14" fill="#c7c7cc">证据里只有「archive 已就绪，等待授权上传」。</text>
-    <text x="454" y="200" font-size="14" fill="#c7c7cc">不出现上传成功/失败；不自动重试。</text>
-    <text x="454" y="240" font-size="13" fill="#98989d">下一步：owner 明确说「可以上传」。</text>
+    <text x="454" y="174" font-size="14" fill="#c7c7cc">证据里只有「archive 已就绪，</text>
+    <text x="454" y="198" font-size="14" fill="#c7c7cc">等待授权上传」。</text>
+    <text x="454" y="222" font-size="14" fill="#c7c7cc">不出现上传成功/失败；不自动重试。</text>
+    <text x="454" y="262" font-size="13" fill="#98989d">下一步：owner 明确说「可以上传」。</text>
     <rect x="454" y="390" width="86" height="28" rx="14" fill="#2a2413"/>
     <text x="497" y="409" font-size="12" fill="#ffb340" text-anchor="middle">等待</text>
 
     <rect x="820" y="104" width="350" height="340" rx="14" fill="#262628" stroke="#ff8a80" stroke-width="1.5"/>
     <text x="844" y="142" font-size="17" fill="#ff8a80" font-weight="700">上传失败</text>
     <text x="844" y="174" font-size="14" fill="#c7c7cc">owner 侧结果：账号未登录或 API key 被拒。</text>
-    <text x="844" y="200" font-size="14" fill="#c7c7cc">保留完整原因；下一次上传换一个未用过的 build number。</text>
-    <text x="844" y="240" font-size="13" fill="#98989d">下一步：修账号/key，再要一次授权；循环不接管。</text>
+    <text x="844" y="198" font-size="14" fill="#c7c7cc">保留完整原因；下一次上传换一个</text>
+    <text x="844" y="222" font-size="14" fill="#c7c7cc">未用过的 build number。</text>
+    <text x="844" y="262" font-size="13" fill="#98989d">下一步：修账号/key，再要一次授权；循环不接管。</text>
     <rect x="844" y="390" width="86" height="28" rx="14" fill="#2a1717"/>
     <text x="887" y="409" font-size="12" fill="#ff8a80" text-anchor="middle">owner</text>
 
@@ -37,26 +40,31 @@
 
     <rect x="40" y="484" width="350" height="340" rx="14" fill="#262628" stroke="#2e2e31"/>
     <text x="64" y="522" font-size="17" fill="#f5f5f7" font-weight="700">回滚到 Capacitor build</text>
-    <text x="64" y="554" font-size="14" fill="#c7c7cc">RN build 出问题时安装 Capacitor build；到期前可安装。</text>
-    <text x="64" y="580" font-size="14" fill="#c7c7cc">证据记录回滚原因与两个 build number。</text>
-    <text x="64" y="620" font-size="13" fill="#98989d">下一步：过期后只保留删除前 SHA，不承诺可安装。</text>
+    <text x="64" y="554" font-size="14" fill="#c7c7cc">RN build 出问题时安装 Capacitor build；</text>
+    <text x="64" y="578" font-size="14" fill="#c7c7cc">到期前可安装。</text>
+    <text x="64" y="602" font-size="14" fill="#c7c7cc">证据记录回滚原因与两个 build number。</text>
+    <text x="64" y="642" font-size="13" fill="#98989d">下一步：过期后只保留删除前 SHA，不承诺可安装。</text>
     <rect x="64" y="770" width="86" height="28" rx="14" fill="#2a1717"/>
     <text x="107" y="789" font-size="12" fill="#ff8a80" text-anchor="middle">owner</text>
 
     <rect x="430" y="484" width="350" height="340" rx="14" fill="#262628" stroke="#2e2e31"/>
     <text x="454" y="522" font-size="17" fill="#f5f5f7" font-weight="700">删除前检查</text>
-    <text x="454" y="554" font-size="14" fill="#c7c7cc">□ 库已移到 mobile-rn/scripts/lib/export-args.sh</text>
-    <text x="454" y="580" font-size="14" fill="#c7c7cc">□ release-ios.sh、套件与 mutants 锚点已改靶</text>
-    <text x="454" y="606" font-size="14" fill="#c7c7cc">□ 四固定面走查已通过，按 build number 记录</text>
-    <text x="454" y="646" font-size="13" fill="#98989d">三项缺一：不删 mobile/。</text>
+    <text x="454" y="554" font-size="14" fill="#c7c7cc">□ 库已移到</text>
+    <text x="454" y="578" font-size="14" fill="#c7c7cc">mobile-rn/scripts/lib/export-args.sh</text>
+    <text x="454" y="602" font-size="14" fill="#c7c7cc">□ release-ios.sh、套件与 mutants</text>
+    <text x="454" y="626" font-size="14" fill="#c7c7cc">锚点已改靶</text>
+    <text x="454" y="650" font-size="14" fill="#c7c7cc">□ 四固定面走查已通过，</text>
+    <text x="454" y="674" font-size="14" fill="#c7c7cc">按 build number 记录</text>
+    <text x="454" y="714" font-size="13" fill="#98989d">三项缺一：不删 mobile/。</text>
     <rect x="454" y="770" width="86" height="28" rx="14" fill="#13251b"/>
     <text x="497" y="789" font-size="12" fill="#6dd58c" text-anchor="middle">循环</text>
 
     <rect x="820" y="484" width="350" height="340" rx="14" fill="#262628" stroke="#ff8a80" stroke-width="1.5"/>
     <text x="844" y="522" font-size="17" fill="#ff8a80" font-weight="700">走查失败转修复行</text>
     <text x="844" y="554" font-size="14" fill="#c7c7cc">任一面失败：停止走查，不开 waiver。</text>
-    <text x="844" y="580" font-size="14" fill="#c7c7cc">把 build 标为未通过，开一条修复行并写上失败面。</text>
-    <text x="844" y="620" font-size="13" fill="#98989d">下一步：修完重新归档、重新走查。</text>
+    <text x="844" y="578" font-size="14" fill="#c7c7cc">把 build 标为未通过，</text>
+    <text x="844" y="602" font-size="14" fill="#c7c7cc">开一条修复行并写上失败面。</text>
+    <text x="844" y="642" font-size="13" fill="#98989d">下一步：修完重新归档、重新走查。</text>
     <rect x="844" y="770" width="86" height="28" rx="14" fill="#2a1717"/>
     <text x="887" y="789" font-size="12" fill="#ff8a80" text-anchor="middle">停止</text>
 

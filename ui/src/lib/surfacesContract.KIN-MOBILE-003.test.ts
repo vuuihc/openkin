@@ -13,7 +13,7 @@
  *   `mobile-rn/src/`, and not registered until the delivery lands;
  * - the review page is a local Figma-first page whose every frame is on disk;
  * - the page's state meta cannot drift from the contract's `状态：` line;
- * - the 现在 section's three facts still resolve at the cited line.
+ * - the 现在 section's pre-cutover facts still resolve at the cited line.
  *
  * DOM-free: `node:fs` plus this file's own location, no cwd, no React.
  */
@@ -66,8 +66,14 @@ describe("KIN-MOBILE-003 signature", () => {
     expect(planned.length, "no planned mobile-rn acceptance test").toBeGreaterThanOrEqual(2);
     for (const test of planned) {
       expect(test.startsWith("mobile-rn/src/"), `${test} is outside mobile-rn/src`).toBe(true);
-      // Planned means not delivered: the signature registers only this guard.
-      expect(row?.tests, `${test} is registered before delivery`).not.toContain(test);
+      if (state === "covered") {
+        // Delivery: the cutover tests are written and registered, like KIN-START-002.
+        expect(row?.tests, `${test} is not registered`).toContain(test);
+        expect(existsSync(new URL(test, root)), `${test} is missing`).toBe(true);
+      } else {
+        // Planned means not delivered: the signature registers only this guard.
+        expect(row?.tests, `${test} is registered before delivery`).not.toContain(test);
+      }
     }
   });
 
@@ -97,21 +103,50 @@ describe("KIN-MOBILE-003 signature", () => {
     expect(pageState, "the page and the contract disagree").toBe(state);
   });
 
-  it("rests the 现在 section on three facts that still resolve where cited", () => {
+  it("rests the 现在 section's pre-cutover facts where cited", () => {
     expect(story).toContain("docs/product/stories/KIN-MOBILE-001.md:42");
-    expect(story).toContain("mobile-rn/scripts/release-ios.sh:39");
-    expect(story).toContain("mobile-rn/README.md:104");
     const deferral = read("docs/product/stories/KIN-MOBILE-001.md").split("\n")[41];
     expect(deferral, "KIN-MOBILE-001.md:42 no longer defers the cutover").toContain(
       "独立 cutover 故事",
     );
-    const source = read("mobile-rn/scripts/release-ios.sh").split("\n")[38];
-    expect(source, "release-ios.sh:39 no longer sources the Capacitor library").toContain(
-      "mobile/scripts/lib/export-args.sh",
-    );
-    const stillExists = read("mobile-rn/README.md").split("\n")[103];
-    expect(stillExists, "README.md:104 no longer says mobile/ still exists").toContain(
-      "still exists and is not deleted",
-    );
+    if (state !== "covered") {
+      // Before delivery the Capacitor tree is still the source of each cited fact.
+      for (const fact of [
+        "mobile-rn/scripts/release-ios.sh:39",
+        "mobile-rn/scripts/release-ios.sh:72",
+        "mobile-rn/src/release/exportArgs.test.ts:26",
+        "mobile-rn/src/release/exportArgs.test.ts:27",
+        "mobile-rn/README.md:69",
+        "mobile-rn/README.md:90",
+        "mobile-rn/README.md:104",
+      ]) {
+        expect(story, `the 现在 section no longer cites ${fact}`).toContain(fact);
+      }
+      const lines = (rel: string) => read(rel).split("\n");
+      expect(
+        lines("mobile-rn/scripts/release-ios.sh")[38],
+        "release-ios.sh:39 no longer sources the Capacitor library",
+      ).toContain("mobile/scripts/lib/export-args.sh");
+      expect(
+        lines("mobile-rn/scripts/release-ios.sh")[71],
+        "release-ios.sh:72 no longer names the Capacitor project",
+      ).toContain("mobile/ios/App/App.xcodeproj");
+      expect(
+        lines("mobile-rn/README.md")[68],
+        "README.md:69 no longer reads the team id from mobile/",
+      ).toContain("../mobile/ios/App/App.xcodeproj");
+      expect(
+        lines("mobile-rn/README.md")[89],
+        "README.md:90 no longer points at the Capacitor library",
+      ).toContain("mobile/scripts/lib/export-args.sh");
+      expect(
+        lines("mobile-rn/README.md")[103],
+        "README.md:104 no longer says mobile/ still exists",
+      ).toContain("still exists and is not deleted");
+      expect(
+        lines("mobile-rn/src/release/exportArgs.test.ts")[26],
+        "exportArgs.test.ts:27 no longer targets the Capacitor script",
+      ).toContain("mobile/scripts/release-ios.sh");
+    }
   });
 });

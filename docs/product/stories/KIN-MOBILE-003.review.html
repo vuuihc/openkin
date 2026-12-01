@@ -272,7 +272,7 @@
         <h3>现在</h3>
         <ul>
           <li>RN 已是 TestFlight 的 Kin（<code>mobile-rn/README.md:55</code>），但手机 dogfood 与截图证据仍走 Expo Go 模拟器（<code>:110</code>）。</li>
-          <li>发布脚本仍从 Capacitor 树取共享导出库（<code>mobile-rn/scripts/release-ios.sh:39</code>），套件与五条 mutants 锚点也写死 <code>mobile/</code>。</li>
+          <li>发布脚本仍从 Capacitor 树取共享导出库与 team id（<code>mobile-rn/scripts/release-ios.sh:39</code>、<code>:72</code> 读 <code>../mobile/ios/App/App.xcodeproj</code> 的 <code>DEVELOPMENT_TEAM</code>）；套件（<code>mobile-rn/src/release/exportArgs.test.ts:26</code>-<code>:27</code>、<code>:287</code>-<code>:298</code>）与五条 mutants 锚点也写死 <code>mobile/</code>；README 的 <code>:69</code> 与 <code>:90</code> 照样写它。</li>
           <li><code>mobile/</code> 还在，Capacitor build 到期前是可安装的回退（<code>mobile-rn/README.md:104</code> 到 <code>:106</code>）。</li>
           <li>没有按 build number 记录的真机四固定面走查。</li>
         </ul>
@@ -457,7 +457,7 @@
 
     <div class="decision">
       <h3>D4 导出库搬进 mobile-rn/scripts/lib/</h3>
-      <p class="rec"><strong>推荐：</strong>把 <code>mobile/scripts/lib/export-args.sh</code> 移到 <code>mobile-rn/scripts/lib/export-args.sh</code>，再改 source、套件与 mutants 锚点；一份实现跟着唯一的手机客户端走。</p>
+      <p class="rec"><strong>推荐：</strong>把 <code>mobile/scripts/lib/export-args.sh</code> 移到 <code>mobile-rn/scripts/lib/export-args.sh</code>，再改 source（<code>release-ios.sh:39</code>）、team id 来源（<code>:72</code> 的 <code>CAPACITOR_PBXPROJ</code>）、套件（<code>exportArgs.test.ts:26</code>-<code>:27</code>、<code>:287</code>-<code>:298</code>）与 mutants 锚点，并改 <code>README.md:69</code>/<code>:90</code>；一份实现跟着唯一的手机客户端走。</p>
       <p class="tradeoff"><strong>代价：</strong>一个套件（<code>mobile-rn/src/release/exportArgs.test.ts</code>）和一个 mutants manifest 要改靶；搬错路径会让上传套件先红。</p>
     </div>
 

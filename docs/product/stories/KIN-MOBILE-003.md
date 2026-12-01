@@ -16,7 +16,7 @@
 
 - `KIN-MOBILE-001` 把 `mobile/` 的删除推给「四个面 parity 后的独立 cutover 故事」，并禁止在它存在之前删除或修改：`docs/product/stories/KIN-MOBILE-001.md:42`「删除 `mobile/` Capacitor 壳 → 四个面 parity 后的独立 cutover 故事；本条不删。」、`:156`「不许在 cutover 故事之前删除或修改 `mobile/`。」。今天没有这条故事。
 - RN 已经是 TestFlight 的 Kin：`mobile-rn/README.md:55`「Ship to TestFlight」说同一个 bundle id、team 与版本方案，tester 收到的是对已有 app 的更新。
-- 但发布脚本仍从 Capacitor 树里取共享导出库：`mobile-rn/scripts/release-ios.sh:39` 是 `source "$SCRIPT_DIR/../../mobile/scripts/lib/export-args.sh"`；`mobile-rn/src/release/exportArgs.test.ts:26` 也把 `mobile/scripts/lib/export-args.sh` 写死，`exportArgs.mutants.json` 的五条锚点同样指它。删除 `mobile/` 而不先搬这个库，上传路径会断。
+- 但发布脚本仍从 Capacitor 树里取共享导出库与 team id：`mobile-rn/scripts/release-ios.sh:39` 是 `source "$SCRIPT_DIR/../../mobile/scripts/lib/export-args.sh"`，`mobile-rn/scripts/release-ios.sh:72` 的 `CAPACITOR_PBXPROJ` 指向 `../mobile/ios/App/App.xcodeproj/project.pbxproj`、`:73` 从中读 `DEVELOPMENT_TEAM`；`mobile-rn/src/release/exportArgs.test.ts:26` 把库路径写死、`mobile-rn/src/release/exportArgs.test.ts:27` 的 `RELEASE_SCRIPT` 指向 Capacitor 发布脚本、`:287`-`:298` 断言它 source 该库，`exportArgs.mutants.json` 的五条锚点同样指它；`mobile-rn/README.md:69` 写 team id 从 `../mobile/ios/App/App.xcodeproj` 读，`mobile-rn/README.md:90` 写库在 `../mobile/scripts/lib/export-args.sh`。删除 `mobile/` 而不先搬库并换掉 team id 来源，上传路径会断。
 - `mobile/` 还在，rollback 也还在：`mobile-rn/README.md:104`「`mobile/` still exists and is not deleted here, but it is no longer the」到 `:106`「until it expires — that is the rollback if the RN build misbehaves.」。Capacitor 构建到期前仍是可安装的回退。
 - 手机 dogfood 与截图证据仍走 Expo Go 模拟器：`mobile-rn/README.md:110`「Expo Go is the shortest path: it needs no generated `ios/` directory」。没有人按 build number 记录过真机 TestFlight 的走查。
 
@@ -26,7 +26,7 @@
   1. 安装段：`./scripts/release-ios.sh --archive-only` 只产 archive（不出 Mac），上传由 owner 显式授权后执行；从 TestFlight 把 build 装到真机 iPhone，完成配对/登录，把 build number 与设备记进 `mobile-rn/EVIDENCE.md`。
   2. 走查段：在装好的 build 上走四个固定面——列表 → 读 → 接着问/批准 → 用量——按 build number 记录，形状对齐 `mobile-rn/EVIDENCE.md` 的 2026-11-29 主路径证明。任一面失败就停下，转成修复行，不写 waiver。
   3. 证据切换：dogfood 的手机证据从 TestFlight build 出，按 build number 标识；Expo Go 只留作模拟器截图路径（`mobile-rn/README.md:110`），直到出现基于 TestFlight 的截图路径。说明哪份证据来自哪个 build。
-  4. 退场 Capacitor 源（只在走查通过后）：把 `mobile/scripts/lib/export-args.sh` 移到 `mobile-rn/scripts/lib/export-args.sh`；改 `mobile-rn/scripts/release-ios.sh:39`、`mobile-rn/src/release/exportArgs.test.ts` 与 `exportArgs.mutants.json`；删 `mobile/`；改 `mobile-rn/README.md:104` 到 `:106`；把删除前的 commit SHA 记进证据（不打 tag——MANDATE 不许循环打 tag）。
+  4. 退场 Capacitor 源（只在走查通过后）：把 `mobile/scripts/lib/export-args.sh` 移到 `mobile-rn/scripts/lib/export-args.sh`；改 `mobile-rn/scripts/release-ios.sh:39` 与 `:72`（`CAPACITOR_PBXPROJ` 读 `DEVELOPMENT_TEAM` 的来源）、`mobile-rn/src/release/exportArgs.test.ts:26`-`:27` 与 `:287`-`:298` 的断言、`exportArgs.mutants.json`；删 `mobile/`；改 `mobile-rn/README.md:69`、`:90` 与 `:104` 到 `:106`；把删除前的 commit SHA 记进证据（不打 tag——MANDATE 不许循环打 tag）。
   5. 回滚：Capacitor build 在 TestFlight 到期前保持可安装，是文档化的回退；走查通过后，RN build 就是手机上的 Kin。
 - 不做（各自去处）：
   - 推送/APNs 原生能力：`KIN-NOTIFY-001`。
@@ -102,7 +102,7 @@
 | 项 | 预期 |
 |---|---|
 | 起点 | 走查通过；`mobile/` 仍在，发布脚本仍 source 它的库（`mobile-rn/scripts/release-ios.sh:39`）。 |
-| 动作 | 按序：移 `mobile/scripts/lib/export-args.sh` 到 `mobile-rn/scripts/lib/export-args.sh` → 改 `mobile-rn/scripts/release-ios.sh:39` → 改 `mobile-rn/src/release/exportArgs.test.ts:26` 与 `exportArgs.mutants.json` 的锚点 → 删 `mobile/` → 跑套件到绿 → 记删除前 SHA。 |
+| 动作 | 按序：移 `mobile/scripts/lib/export-args.sh` 到 `mobile-rn/scripts/lib/export-args.sh` → 改 `mobile-rn/scripts/release-ios.sh:39` 与 `:72`（team id 来源）→ 改 `mobile-rn/src/release/exportArgs.test.ts:26`-`:27`、`:287`-`:298` 与 `exportArgs.mutants.json` 的锚点 → 改 `mobile-rn/README.md:69` 与 `:90` → 删 `mobile/` → 跑套件到绿 → 记删除前 SHA。 |
 | 立刻看到 | 每一步单独可验证：移动后库还在；改脚本后 source 解析到新路径；改套件后 `exportArgs` 绿；删目录后套件与 `mobile-rn` 闸门仍绿；README `:104` 不再说「still exists」。 |
 | 慢 / 空 / 失败 / 断线 | 慢：分步提交，每步可单独回退；空：没有 `mobile/` 时新路径必须已存在，否则停；失败：任一步红就停在那一步，不继续删；断线：不适用（本地文件操作）。 |
 | 键盘与焦点 | 终端步骤；测试命令与退出码是唯一反馈。 |
@@ -147,7 +147,7 @@ Mac 在这一条没有用户面：archive 与上传是终端步骤（`mobile-rn/
 
 | 层级 | 位置 | Given / When / Then |
 |---|---|---|
-| 签字守卫 | `ui/src/lib/surfacesContract.KIN-MOBILE-003.test.ts`（本 PR 创建） | Given 合同与 registry When 读状态 Then 一致且是可达状态之一；Given 审阅页 When 找帧 Then 至少 4 张且都在磁盘；Given 现在一节 When 读三处引用 Then 引用的行号处文字仍在 |
+| 签字守卫 | `ui/src/lib/surfacesContract.KIN-MOBILE-003.test.ts`（本 PR 创建） | Given 合同与 registry When 读状态 Then 一致且是可达状态之一；Given 审阅页 When 找帧 Then 至少 4 张且都在磁盘；Given 现在一节 When 读每条引用 Then 引用的行号处文字仍在 |
 | cutover 收尾 | `mobile-rn/src/gate/cutover.test.ts`（计划） | Given 交付后的树 When 扫 `mobile/` Then 没有路径再引用它；Given `mobile-rn/scripts/release-ios.sh` When 解析 source Then 指向 `mobile-rn/scripts/lib/export-args.sh` 且文件存在；Given README When 读发布段 Then 不再说「still exists」 |
 | 上传套件改靶 | `mobile-rn/src/release/exportArgs.test.ts`（计划·改） | Given 搬家后的库 When 跑套件 Then 每条认证用例仍红/绿分明；Given mutants 锚点 When 应用 Then 套件变红并还原字节一致 |
 | 文档行 | `mobile-rn/src/release/cutoverDocs.test.ts`（计划） | Given `mobile-rn/README.md` 与证据 When 读发布/回滚行 Then build number、到期日与删除前 SHA 都在 |
