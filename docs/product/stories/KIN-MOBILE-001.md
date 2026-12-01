@@ -34,7 +34,7 @@
   - 四个面共用同一套 i18n：读写 `ui/src/i18n/locales/en.ts` 与 `zh.ts`，不新造字符串表。
   - 44pt 触控地板来自 RN 的 `minHeight`/`minWidth: 44`，不是 web 的宽度断点；键盘/读屏等价物用 accessibilityRole/accessibilityLabel。
   - 每个面都写 loading、空、错误、断线四种状态；流式时保留已收到内容。
-  - ADR 0036 的依赖表：16 个 exact pin，全部发表于 2026-11-17 之前，只进 `mobile-rn/package.json`。
+  - ADR 0036 的依赖表：21 个 exact pin，全部发表于 2026-11-17 之前，只进 `mobile-rn/package.json`。
 - 不做（各自去处）：
   - 除 provider/usage 以外的 Settings 页面（general、operations、routing、advanced、agents 安装检测）→ `KIN-SETTINGS-*`，留在桌面；RN 不做。
   - 例行任务 UI（列表、编辑、run-now、运行历史）→ `KIN-ROUTINE-*`，留在 web/桌面。
@@ -188,3 +188,4 @@
 - 2026-11-26 · §5 两处按已落地的 RN 面改写 — 立刻看到（每条排队消息各占一行、标「排队中」、显示原文与「撤回消息」，不另造计数串，对齐 R4 `Conversation.test.tsx:593`）与 键盘与焦点（回车插入换行、发送是「发送」按钮，外接键盘 Enter 发送不在本条，见 `rsi/DECISIONS.md:183`）；`## 验收` 与 做/不做 未动.
 - 2026-11-26 · §8 离开再回来 去掉「未读数」：服务端没有每对话已读标记，RN 不含例行未读页；待批计数、推送去重、重连三条不动（CEO call，见 `rsi/DECISIONS.md` 同日）。
 - 2026-11-27 · §3「立刻看到」的对话头分句按已上线的 RN 头改写：返回 · 标题 · 运行中（运行时） · 用量（有数据时），删去把标题写成未交付的分句（`mobile-rn/src/screens/ConversationView.tsx:1002-1026`；进入对话焦点落在标题的证据见 `mobile-rn/src/screens/Conversation.entryFocus.test.tsx:115-132`）。`## 验收`、做/不做 与其余格子未动；同日更正条见 `rsi/DECISIONS.md`。
+- 2026-12-01 · ADR 0036 依赖表增至 21 个 exact pin（新增 expo-network，用于「设备离线 / 网络不可达」区分）；范围与验收不变。
