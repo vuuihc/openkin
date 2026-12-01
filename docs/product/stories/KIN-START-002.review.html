@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="kin-review-format" content="figma-flow-v1">
-<meta name="kin-story-state" content="draft">
+<meta name="kin-story-state" content="approved">
 <meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231f6feb'/%3E%3Cpath d='M16 7a5 5 0 0 0-5 5v3l-2 3h14l-2-3v-3a5 5 0 0 0-5-5zm0 18a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 16 25z' fill='white'/%3E%3C/svg%3E">
@@ -183,12 +183,12 @@
 <main class="page">
 
   <header>
-    <div class="eyebrow">Figma 审阅版 · 约 6 分钟 · 5 个决定</div>
+    <div class="eyebrow">Figma 审阅版 · 约 6 分钟 · 6 个决定</div>
     <h1>KIN-START-002 · Figma 设计稿<small>手机列表里新建一段对话</small></h1>
-    <p class="meta">draft · 面：手机 · 对照 <code>KIN-START-002.md</code></p>
+    <p class="meta">approved · 面：手机 · 对照 <code>KIN-START-002.md</code></p>
     <p class="meta">2026-12-01 · 4 屏 · 7 个状态</p>
     <div class="tags">
-      <span class="pill here">待签字</span>
+      <span class="pill ok">已签字</span>
       <span class="pill plain">旅程 J3（开始）</span>
       <span class="pill plain">面：手机 390 / 820</span>
     </div>
@@ -278,8 +278,8 @@
       <div class="card after">
         <h3>之后</h3>
         <ul>
-          <li>列表头最右一个 44×44「＋」；每台在线设备标题旁一个 44pt「新建」。</li>
-          <li>两者打开同一个全屏草稿面：设备 · 项目 → 提示词 → agent / 模型 / 权限 → 发送。</li>
+          <li>列表头最右一个 44×44 次级「＋」；每台在线设备标题旁一个 44pt「新建」。</li>
+          <li>两者打开同一个全屏草稿面：设备 · 项目 → 提示词 → 一个「Agent · 模型 · 权限」入口 → 发送。</li>
           <li>空列表多一句「点右上角「新建」开始第一段」。</li>
           <li>发送后落到对话页，列表里出现这一行。</li>
         </ul>
@@ -308,7 +308,7 @@
       </div>
       <figure class="frame fig-phone">
         <div class="frame-scroll" role="region" aria-label="手机列表入口的 Figma 帧" tabindex="0">
-          <img src="KIN-START-002.figma/frames/01-phone-list-entry.svg" width="390" height="844" alt="手机列表：标题行是「对话」加搜索框，最右一个 44×44 的加号；在线设备 node-&lt;node-id&gt; 的标题行有 44pt「新建」，离线设备 desktop-&lt;desktop-id&gt; 的「新建」灰掉并在旁边写「离线」；下面是一条设备、一个项目与一行对话。" loading="lazy">
+          <img src="KIN-START-002.figma/frames/01-phone-list-entry.svg" width="390" height="844" alt="手机列表：标题行是「对话」加搜索框，最右一个 44×44 的次级加号；在线设备 node-&lt;node-id&gt; 的标题行有 44pt「新建」，离线设备 desktop-&lt;desktop-id&gt; 的「新建」灰掉并在旁边写「离线」；下面是一条设备、一个项目与一行对话。" loading="lazy">
         </div>
         <figcaption>
           <span>390×844 · 手机帧</span>
@@ -336,7 +336,7 @@
       </div>
       <figure class="frame fig-phone">
         <div class="frame-scroll" role="region" aria-label="手机草稿面的 Figma 帧" tabindex="0">
-          <img src="KIN-START-002.figma/frames/02-phone-draft.svg" width="390" height="844" alt="草稿面：顶部返回与「新建对话」；一条「node-&lt;node-id&gt; · kin-multidevice」目标；中间写着提示词；底行是 Claude Code、Opus 5、默认权限三个值和一个实心发送按钮；三个值都标了 44pt。" loading="lazy">
+          <img src="KIN-START-002.figma/frames/02-phone-draft.svg" width="390" height="844" alt="草稿面：顶部返回与「新建对话」；一条「node-&lt;node-id&gt; · kin-multidevice」目标；中间写着提示词；底行是一个「Claude Code · Opus 5 · 默认权限」入口和一个实心发送按钮；入口与发送都标了 44pt。" loading="lazy">
         </div>
         <figcaption>
           <span>390×844 · 手机帧</span>
@@ -345,9 +345,9 @@
       </figure>
       <h4>用户流程</h4>
       <ol class="flow">
-        <li><b>起点</b><span>草稿面：顶部「设备 · 项目」一条，中间空输入区，底行 agent / 模型 / 权限与发送。</span></li>
-        <li><b>动作</b><span>点目标条换设备或项目；写提示词；点底行任一值换 agent、模型或权限；点发送。</span></li>
-        <li><b>立刻看到</b><span>目标条显示「设备 · 项目」；有字后发送从描边变实心；底行显示当前值与后果；发送后按钮进入发送中。</span></li>
+        <li><b>起点</b><span>草稿面：顶部「设备 · 项目」一条，中间空输入区，底行一个「Agent · 模型 · 权限」入口与发送。</span></li>
+        <li><b>动作</b><span>点目标条换设备或项目；写提示词；点底行的运行设置入口换 agent、模型或权限；点发送。</span></li>
+        <li><b>立刻看到</b><span>目标条显示「设备 · 项目」；有字后发送从描边变实心；入口显示当前值，下面一句说明后果；发送后按钮进入发送中。</span></li>
         <li><b>慢 / 空 / 失败 / 断线</b><span>空内容只禁用发送；没有 agent 时发送禁用并写「这台设备还没有可用的 agent」；发送失败草稿原样 + 一行原因 + 重试；断线发送禁用并写「已断线，恢复后可发送」。</span></li>
         <li><b>键盘与焦点</b><span>进入不自动弹键盘；点输入区后输入区在键盘上方；选择面 Esc 关闭后焦点回到打开它的那一行。</span></li>
         <li><b>离开再回来</b><span>本次会话里草稿与已选目标、agent、模型、权限都在；杀进程后清空，因为本条不写新的存储键。</span></li>
@@ -364,7 +364,7 @@
       </div>
       <figure class="frame fig-tablet">
         <div class="frame-scroll" role="region" aria-label="820 宽草稿面的 Figma 帧" tabindex="0">
-          <img src="KIN-START-002.figma/frames/03-tablet-820.svg" width="820" height="1180" alt="820×1180 的草稿面：与 390 相同的单列，目标条、输入区与底行占满宽度，输入区更高；底行仍是 agent、模型、权限与发送一行，没有变成左右两栏。" loading="lazy">
+          <img src="KIN-START-002.figma/frames/03-tablet-820.svg" width="820" height="1180" alt="820×1180 的草稿面：与 390 相同的单列，目标条、输入区与底行占满宽度，输入区更高；底行仍是一个「Agent · 模型 · 权限」入口与发送一行，没有变成左右两栏。" loading="lazy">
         </div>
         <figcaption>
           <span>820×1180 · 平板帧 · 左右滑动看完整</span>
@@ -374,8 +374,8 @@
       <h4>用户流程</h4>
       <ol class="flow">
         <li><b>起点</b><span>iPad 或 820 宽粗指针下的同一个草稿面。</span></li>
-        <li><b>动作</b><span>与 390 相同：选目标、写提示词、选三个值、发送。</span></li>
-        <li><b>立刻看到</b><span>内容占满宽度、输入区变高；底行仍是一行，三个值与发送同屏，不排成左右两栏。</span></li>
+        <li><b>动作</b><span>与 390 相同：选目标、写提示词、选运行设置、发送。</span></li>
+        <li><b>立刻看到</b><span>内容占满宽度、输入区变高；底行仍是一行，运行设置入口与发送同屏，不排成左右两栏。</span></li>
         <li><b>慢 / 空 / 失败 / 断线</b><span>与 390 同一套文案与状态；选择面仍是底部 sheet，不因为宽就改成侧栏。</span></li>
         <li><b>键盘与焦点</b><span>外接键盘 Tab 顺序 目标 → 输入 → agent → 模型 → 权限 → 发送；Esc 关闭选择面并回原行。</span></li>
         <li><b>离开再回来</b><span>与 390 相同；宽屏不额外保存任何东西。</span></li>
@@ -425,36 +425,36 @@
   </section>
 
   <section id="decisions">
-    <h2>要你拍板的</h2>
-    <p class="note">每条都写推荐和代价；只回不同意的编号就行。已经拍过板的写「已定」，不再重复问。</p>
+    <h2>已拍板的</h2>
+    <p class="note">CEO 2026-12-01 已签下 D2–D6；每条保留当时的代价，方便交付与复审对照。</p>
     <div class="decision settled">
       <h3>D1 入口放在哪（已定）</h3>
-      <p class="rec"><strong>已定（CEO 2026-12-01）：</strong>列表头最右一个「＋」，加上每台在线设备标题旁一个「新建」（点它预选那台设备）；两者打开同一个草稿面；离线设备的入口禁用并在旁边写「离线」。依据是 <code>IA.md:46</code> 已经签了每设备入口。</p>
+      <p class="rec"><strong>已定（CEO 2026-12-01）：</strong>列表头最右一个次级「＋」，加上每台在线设备标题旁一个「新建」（点它预选那台设备）；两者打开同一个草稿面；离线设备的入口禁用并在旁边写「离线」。依据是 <code>IA.md:46</code> 已经签了每设备入口。</p>
       <p class="tradeoff"><strong>代价：</strong>列表头多一个控件；设备标题行从「名字 + 计数」变成「名字 + 计数 + 新建」，窄屏要压缩标签宽度。</p>
     </div>
-    <div class="decision">
-      <h3>D2 草稿面是整屏推入还是列表内展开</h3>
-      <p class="rec"><strong>推荐：</strong>一条路由的整屏推入。目标、输入与运行设置在一屏里，和对话页的 composer 同一个位置。</p>
+    <div class="decision settled">
+      <h3>D2 草稿面是整屏推入还是列表内展开（已定）</h3>
+      <p class="rec"><strong>已定（CEO 2026-12-01）：</strong>一条路由的整屏推入。目标、输入与一个「Agent · 模型 · 权限」入口在一屏里，和对话页的 composer 同一个位置。</p>
       <p class="tradeoff"><strong>代价：</strong>离开列表；返回时靠列表的滚动位置兜底，草稿只在本次会话里保留。</p>
     </div>
-    <div class="decision">
-      <h3>D3 写了字再退出，草稿怎么办</h3>
-      <p class="rec"><strong>推荐：</strong>本次会话内保留并恢复（返回列表再点新建还在），不落盘。</p>
+    <div class="decision settled">
+      <h3>D3 写了字再退出，草稿怎么办（已定）</h3>
+      <p class="rec"><strong>已定（CEO 2026-12-01）：</strong>本次会话内保留并恢复（返回列表再点新建还在），不落盘。</p>
       <p class="tradeoff"><strong>代价：</strong>杀进程后草稿丢失；要跨启动保留就得新增存储键，那是本条明确不做的。</p>
     </div>
-    <div class="decision">
-      <h3>D4 列表头的「＋」默认选哪台设备、哪个项目</h3>
-      <p class="rec"><strong>推荐：</strong>最近活动的在线设备 + 它最近的项目；没有历史时选唯一在线的那台，仍没有就空着，发送禁用，目标条写「这台设备还没有项目」。</p>
+    <div class="decision settled">
+      <h3>D4 列表头的「＋」默认选哪台设备、哪个项目（已定）</h3>
+      <p class="rec"><strong>已定（CEO 2026-12-01）：</strong>最近活动的在线设备 + 它最近的项目；没有历史时选唯一在线的那台，仍没有就空着，发送禁用，目标条写「这台设备还没有项目」。</p>
       <p class="tradeoff"><strong>代价：</strong>新装或所有设备都离线时，读者要手动选一次目标。</p>
     </div>
-    <div class="decision">
-      <h3>D5 任务什么时候创建</h3>
-      <p class="rec"><strong>推荐：</strong>只在点发送时创建（现有 <code>POST /api/tasks</code>）。列表永远不会出现一行空的对话。</p>
+    <div class="decision settled">
+      <h3>D5 任务什么时候创建（已定）</h3>
+      <p class="rec"><strong>已定（CEO 2026-12-01）：</strong>只在点发送时创建（现有 <code>POST /api/tasks</code>）。列表永远不会出现一行空的对话。</p>
       <p class="tradeoff"><strong>代价：</strong>草稿在成功前没有任务 id；失败或被杀进程时只剩本次会话里的草稿。</p>
     </div>
-    <div class="decision">
-      <h3>D6 发送失败时显示什么</h3>
-      <p class="rec"><strong>推荐：</strong>留在草稿面，草稿原样保留，一行原因 + 重试；断线或设备离线时发送禁用并写原因。</p>
+    <div class="decision settled">
+      <h3>D6 发送失败时显示什么（已定）</h3>
+      <p class="rec"><strong>已定（CEO 2026-12-01）：</strong>留在草稿面，草稿原样保留，一行原因 + 重试；断线或设备离线时发送禁用并写原因。</p>
       <p class="tradeoff"><strong>代价：</strong>失败时不做乐观插入，列表不会先出现一行再撤回；读者要在草稿面多停一步。</p>
     </div>
   </section>
@@ -462,20 +462,15 @@
   <section id="reply">
     <h2>回复模板</h2>
     <div class="card reply">
-      <p class="note">长按下面这段复制，改掉不同意的；都同意就回「全部同意」。</p>
-      <pre>D2 同意
-D3 同意
-D4 同意
-D5 同意
-D6 同意
-（D1 已定，不用回；不同意哪条就把那条改成「D4 改成…」）</pre>
+      <p class="note">CEO 2026-12-01 已按推荐签下 D2–D6；这段模板保留为签字记录。</p>
+      <pre>CEO 2026-12-01：D2–D6 同意；D1 已定。签字前先修正两处与已签规则的冲突：列表头入口必须是次级按钮，手机运行设置必须收成一个「Agent · 模型 · 权限」入口。</pre>
     </div>
   </section>
 
   <section id="sign">
     <h2>签字</h2>
     <div class="card sign">
-      <p>story 仍是 draft，签字由 CEO 另做：你回复后，CEO 把 <code>KIN-START-002.md</code> 改成 <code>approved</code>，交付 PR 才开始写 <code>mobile-rn/</code> 代码。本页不要求你批准任何代码。</p>
+      <p><strong>已签字，2026-12-01。</strong>CEO 读完合同、四张帧与六段流程后签下 D2–D6；签字前已把两处与已签规则冲突的形状改掉：列表头入口为次级按钮，运行设置为一个「Agent · 模型 · 权限」入口。交付 PR 现在可以开始写 <code>mobile-rn/</code> 代码。</p>
       <p class="note">Figma 帧或流程改了会重新发这一页；设计源始终是 <code>KIN-START-002.figma/</code> 里的 SVG 帧和本页的流程。</p>
     </div>
   </section>

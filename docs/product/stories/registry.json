@@ -851,7 +851,7 @@
     },
     {
       "id": "KIN-START-002",
-      "state": "draft",
+      "state": "approved",
       "priority": "P0",
       "journeys": [
         "J3"
