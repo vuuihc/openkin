@@ -30,6 +30,7 @@ import { rowMark, type RowMark as RowMarkState } from "../list/rowMark";
 import type {
   ConversationRow,
   DeviceGroup,
+  ListSearchView,
   ListViewState,
   ProjectGroup,
 } from "../list/listModel";
@@ -108,6 +109,14 @@ export type ConversationListProps = {
   /** The current search term; the container owns it and the fold it makes. */
   query: string;
   onQueryChange: (next: string) => void;
+  /**
+   * The node's answer for the active term (KIN-MOBILE-001 §2 搜索). Present
+   * only while a term is active: the page and the search are two flows, so
+   * `state` keeps describing the page behind the search.
+   */
+  search?: ListSearchView;
+  /** Ask the node again for the same term after a failed or offline search. */
+  onSearchRetry?: () => void;
   /** The offset a remount starts at, and every scroll the reader makes. */
   initialOffset?: number;
   onScrollOffset?: (offset: number) => void;
@@ -384,6 +393,8 @@ export default function ConversationList({
   onToggleProject,
   query,
   onQueryChange,
+  search,
+  onSearchRetry,
   initialOffset = 0,
   onScrollOffset,
   initialFocusId = "",
@@ -399,18 +410,32 @@ export default function ConversationList({
   const insets = useContext(SafeAreaInsetsContext) ?? NO_INSETS;
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  // A query is its own flow (KIN-MOBILE-001 §2 搜索): the container hands the
+  // node's search view down, or — for a pure caller that only narrows the
+  // page — no search at all. The project headings a search opened are not the
+  // reader's folds, so toggling them during a search would write a fold
+  // nobody can see.
+  const searching = query.trim() !== "";
+  const searchActive = searching && search !== undefined;
+  // The rows the reader sees: the node's matches while a term is active, the
+  // page otherwise. The page's own state keeps describing the page behind it.
+  const shownGroups = searchActive ? search!.groups : state.groups;
   // An empty device (`includeEmptyDevices`) still yields a section, and a
   // SectionList with sections never draws `ListEmptyComponent` — so an empty
   // read would show a bare heading instead of the empty/offline words.
-  const hasRows = state.groups.some((device) => device.count > 0);
-  const sections = hasRows ? sectionsOf(state.groups) : [];
+  const hasRows = shownGroups.some((device) => device.count > 0);
+  const sections = hasRows ? sectionsOf(shownGroups) : [];
   // Nothing to show yet: no answer has landed and there is no cached page.
   // A page being refreshed keeps its rows and draws no skeleton (TASTE 15).
-  const firstLoad = state.status === "loading" && !hasRows;
-  // A query is view state over the page the container already filtered; the
-  // project headings it opened are not the reader's folds, so toggling them
-  // during a search would write a fold nobody can see.
-  const searching = query.trim() !== "";
+  // A search obeys the same rule: a newer term keeps the matches already
+  // painted, and only a term with nothing to show is the loading shape.
+  const searchPending =
+    searchActive && (search!.status === "idle" || search!.status === "loading");
+  const searchFailed =
+    searchActive && (search!.status === "failed" || search!.status === "offline");
+  const firstLoad =
+    (!searchActive && state.status === "loading" && !hasRows) ||
+    (searchPending && !hasRows);
   const listRef = useRef<SectionList<Entry, Section>>(null);
   const restored = useRef(false);
   // The visible conversation rows in paint order. Project headings are not
@@ -756,6 +781,7 @@ export default function ConversationList({
             failure line would repeat the same sentence with a second retry.
           */}
           {!resume &&
+          !searchActive &&
           hasRows &&
           (state.status === "failed" || state.status === "offline") ? (
             <View style={styles.banner}>
@@ -771,13 +797,63 @@ export default function ConversationList({
               </Pressable>
             </View>
           ) : null}
+          {/*
+            A search that failed beside its own matches: the rows stay, and
+            one sentence names the moment. The page's banner stays out of it —
+            while a term is active the search is the one status (TASTE 15).
+          */}
+          {searchActive && searchFailed && hasRows ? (
+            <View style={styles.banner}>
+              <Text accessibilityRole="alert" style={styles.bannerText}>
+                {search!.status === "offline"
+                  ? t("pairing.unreachable")
+                  : t("sessions.loadError")}
+              </Text>
+              <Pressable
+                accessibilityLabel={t("pairing.retry")}
+                accessibilityRole="button"
+                onPress={onSearchRetry}
+                style={styles.retry}
+                testID="list-search-retry"
+              >
+                <Text style={styles.retryText}>{t("pairing.retry")}</Text>
+              </Pressable>
+            </View>
+          ) : null}
           {/* The first frame is the list's own shape, under its header. */}
           {firstLoad ? <ListSkeleton styles={styles} t={t} /> : null}
         </View>
       }
       ListEmptyComponent={firstLoad ? undefined : (
         <View style={styles.empty}>
-          {state.status === "empty" ? (
+          {searchActive ? (
+            searchFailed ? (
+              // The node did not answer the term: the search failed, never the
+              // list. One sentence and one retry (TASTE 15).
+              <>
+                <Text accessibilityRole="alert" style={styles.emptyTitle}>
+                  {search!.status === "offline"
+                    ? t("pairing.unreachable")
+                    : t("sessions.loadError")}
+                </Text>
+                <Pressable
+                  accessibilityLabel={t("pairing.retry")}
+                  accessibilityRole="button"
+                  onPress={onSearchRetry}
+                  style={styles.retry}
+                  testID="list-search-retry"
+                >
+                  <Text style={styles.retryText}>{t("pairing.retry")}</Text>
+                </Pressable>
+              </>
+            ) : search!.status === "ready" ? (
+              // The node answered and the term found nothing. Saying "no
+              // chats" would blame the account for the reader's search.
+              <Text style={styles.emptyTitle}>
+                {t("sessions.searchEmpty", { query: search!.query })}
+              </Text>
+            ) : null
+          ) : state.status === "empty" ? (
             // The phone client draws no 新建 entry, so the empty list names
             // none (KIN-MOBILE-001 §2 空; the entry is a separate start story).
             // Frame 06's two centred lines: the state, then where a chat comes

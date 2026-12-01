@@ -16,12 +16,14 @@
 | `KIN-CONTRACT-001` | covered | P0 | J1、J2、J4、J6 | Mac/手机 | 只留四个页面：列表、任务详情、例行任务、设置 | 3 |
 | `KIN-MOBILE-001` | approved | P0 | J1、J2、J4 | 手机 | 手机用 Expo/RN 客户端承接固定面 | 1 |
 | `KIN-MOBILE-002` | approved | P0 | J1、J2、J4 | 手机 | RN 视觉系统与五屏设计 | 1 |
+| `KIN-MOBILE-003` | draft | P0 | J6 | 手机 | 手机装的是自己的包：TestFlight 安装与 Capacitor 壳退场 | 1 |
 | `KIN-NOTIFY-001` | approved | P0 | J7 | Mac/手机 | 离开时被叫回来 | 14 |
 | `KIN-PROJECT-002` | covered | P0 | J4 | Mac/手机 | 项目的工作目录：看清这几个目录为什么在一起，并能增删 | 4 |
 | `KIN-QUALITY-001` | covered | P0 | J1、J2 | Mac/手机 | 读完整条回答，再接着问（820 优先） | 4 |
 | `KIN-RESULT-002` | covered | P0 | J4 | Mac/手机 | 读懂文件、预览并返回原对话 | 10 |
 | `KIN-RESULT-003` | covered | P0 | J2、J1 | Mac/手机 | 对改动逐行评论并发回对话 | 5 |
 | `KIN-RESULT-004` | covered | P0 | J4 | Mac/手机 | 在工作区里播放生成的音频与视频 | 3 |
+| `KIN-START-002` | approved | P0 | J3 | 手机 | 手机列表里新建一段对话 | 1 |
 | `KIN-AGENTS-001` | covered | P1 | J6 | Mac/手机 | 机器上的 agent：装了什么、能不能用、用掉多少 | 7 |
 | `KIN-MANAGE-001` | covered | P1 | J5 | Mac/手机 | 整理一段对话 | 4 |
 | `KIN-PROJECT-001` | covered | P1 | J4 | Mac/手机 | 一个项目的封面：看清这里发生过什么，并从这里继续 | 4 |
@@ -34,4 +36,4 @@
 
 ## 汇总
 
-approved 5 · blocked 1 · covered 20
+approved 6 · blocked 1 · covered 20 · draft 1

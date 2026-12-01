@@ -499,6 +499,18 @@ export default function PairScreen() {
             >
               <Text style={styles.actionText}>{t(nodeView.actionKey)}</Text>
             </Pressable>
+            {/*
+              R-rn-qr-pair — the node prints this link as a QR in --lan /
+              --tailscale mode. Scanning is the secondary way in; the paste box
+              above stays the fallback and keeps what was typed.
+            */}
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push("/scan")}
+              style={styles.secondaryAction}
+            >
+              <Text style={styles.secondaryText}>{t("scan.open")}</Text>
+            </Pressable>
           </View>
         ) : null}
       </ScrollView>

@@ -29,12 +29,35 @@ import {
   createListController,
   filterGroups,
   sharedListMemory,
+  type DeviceGroup,
   type FoldStore,
   type ListController,
   type ListMemory,
+  type ListSearchView,
   type ListViewState,
 } from "../list/listModel";
 import ConversationList from "./ConversationList";
+
+/**
+ * How long after the last keystroke the term is sent to the node
+ * (KIN-MOBILE-001 §2 搜索). The web sibling's `SEARCH_DEBOUNCE_MS` is the same
+ * 200 ms: three keystrokes inside the window are one read.
+ */
+export const SEARCH_DEBOUNCE_MS = 200;
+
+/**
+ * A loading, failed or offline view keeps the matches already painted, so a
+ * retry or a newer term never blanks a screen the reader was reading
+ * (TASTE 15). A `ready` answer is the node's whole answer, including "none".
+ */
+function withKeptMatches(
+  view: ListSearchView,
+  kept: readonly DeviceGroup[],
+): ListSearchView {
+  if (view.status === "ready" || view.status === "idle") return view;
+  if (view.groups.length > 0 || kept.length === 0) return view;
+  return { ...view, groups: [...kept] };
+}
 
 /** Read the paired node from the platform Keychain. */
 async function readStoredSession(): Promise<Session | null> {
@@ -103,6 +126,21 @@ export default function ListScreen({
   // What the reader was looking for, and where they were. Both outlive the
   // list route because they live in `memory`, not in this component.
   const [query, setQuery] = useState(() => memory.read().query);
+  // The node's search for the active term; null while no term is active. Kept
+  // beside `state`, never inside it: the page and the search are two flows,
+  // and a search never reaches the route's memory.
+  const [search, setSearch] = useState<ListSearchView | null>(null);
+  const searchRef = useRef<ListSearchView | null>(null);
+  // The matches the last node answer painted, so a newer term's loading or a
+  // failure reports beside them instead of blanking the screen (TASTE 15).
+  const lastSearchGroups = useRef<DeviceGroup[]>([]);
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Synchronous mirrors: a debounce or a node answer can land between two
+  // renders, and each must read the field and the page as they are now.
+  const queryRef = useRef(query);
+  queryRef.current = query;
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const [initialOffset, setInitialOffset] = useState(0);
   // The row the keyboard ring was on when the route unmounted (KIN-MOBILE-001
   // §2 离开再回来). Read once with the query; every move writes it back.
@@ -155,13 +193,88 @@ export default function ListScreen({
     setState(next);
   }, []);
 
+  const stopSearchTimer = useCallback(() => {
+    if (searchTimer.current === null) return;
+    clearTimeout(searchTimer.current);
+    searchTimer.current = null;
+  }, []);
+
+  /**
+   * The one place a search answer reaches React (KIN-MOBILE-001 §2 搜索).
+   *
+   * An answer for a term the field no longer holds is dropped, and so is one
+   * that lands after this screen's controller was replaced (AGENTS.md rule
+   * 11). Only a `ready` answer replaces the kept matches; a loading, failed or
+   * offline moment paints beside them.
+   */
+  const paintSearch = useCallback(
+    (controller: ListController, view: ListSearchView) => {
+      if (controllerRef.current !== controller) return;
+      if (queryRef.current.trim() === "") {
+        // The reader cleared the term while this answer was out: the field,
+        // not the model, is the authority on what is being asked now.
+        lastSearchGroups.current = [];
+        searchRef.current = null;
+        setSearch(null);
+        return;
+      }
+      if (queryRef.current.trim() !== view.query) return;
+      if (view.status === "ready" || view.status === "idle") {
+        lastSearchGroups.current = view.groups;
+      }
+      const painted = withKeptMatches(view, lastSearchGroups.current);
+      searchRef.current = painted;
+      setSearch(painted);
+    },
+    [],
+  );
+
+  /**
+   * Ask the node for one settled term. The row area moves to the one status
+   * of this moment now (loading, or loading beside kept matches), so the
+   * screen never shows the page filter as the answer.
+   */
+  const askSearch = useCallback(
+    (term: string) => {
+      const controller = controllerRef.current;
+      if (!controller) return;
+      const trimmed = term.trim();
+      if (trimmed === "") return;
+      void controller
+        .search(trimmed)
+        .then((view) => paintSearch(controller, view));
+      if (queryRef.current.trim() !== trimmed) return;
+      const moment = withKeptMatches(
+        controller.searchState(),
+        lastSearchGroups.current,
+      );
+      searchRef.current = moment;
+      setSearch(moment);
+    },
+    [paintSearch],
+  );
+
+  /** Clearing is not a search: no request, the page's rows and footer return. */
+  const clearSearch = useCallback(() => {
+    stopSearchTimer();
+    lastSearchGroups.current = [];
+    searchRef.current = null;
+    setSearch(null);
+    // The model drops any answer still on its way; nothing is sent for "".
+    void controllerRef.current?.search("");
+  }, [stopSearchTimer]);
+
   useEffect(() => {
     let live = true;
     let list: ListController | null = null;
     let resume: ResumeController | null = null;
-    // A rebuilt controller starts with no band: the previous one described a
-    // list (and a retry target) this effect is about to replace.
+    // A rebuilt controller starts with no band and no search: the previous
+    // one answered questions this effect is about to replace.
     setBand(null);
+    setSearch(null);
+    searchRef.current = null;
+    lastSearchGroups.current = [];
+    stopSearchTimer();
     // This mount owns the route's memory from here on. A load that lands for
     // an earlier mount may not write its page over this one (rule 11).
     const mine = memory.claim();
@@ -210,6 +323,32 @@ export default function ListScreen({
           setInitialOffset(memory.read().offset);
         } else {
           setState(list.state());
+        }
+
+        // A remembered term is asked once the controller exists
+        // (KIN-MOBILE-001 §2 离开再回来): the field already holds it, and the
+        // answer must come from the node — the restored page's own filter
+        // reads a match outside that page as "nothing". The same 200 ms
+        // window a typed term gets keeps the first frame from being replaced
+        // mid-paint; the provisional rows are the restored page's matches,
+        // and a page with none reads as loading, never as "no match".
+        const remembered = queryRef.current.trim();
+        if (remembered !== "") {
+          const provisional: ListSearchView = {
+            query: remembered,
+            status: "idle",
+            groups: filterGroups(
+              restored && cached !== null ? cached.groups : [],
+              remembered,
+            ),
+            error: null,
+          };
+          searchRef.current = provisional;
+          setSearch(provisional);
+          searchTimer.current = setTimeout(() => {
+            searchTimer.current = null;
+            askSearch(remembered);
+          }, SEARCH_DEBOUNCE_MS);
         }
 
         // One resume controller for the mounted screen. Its refresh is the
@@ -263,12 +402,23 @@ export default function ListScreen({
       live = false;
       controllerRef.current = null;
       resumeRef.current = null;
+      // A term scheduled by this mount must not reach a later one.
+      stopSearchTimer();
       // Final: removes the AppState listener, clears a pending retry, and
       // drops every answer that lands after the screen is gone.
       resume?.dispose();
       list = null;
     };
-  }, [readSessionImpl, fetchImpl, appState, now, memory, publish]);
+  }, [
+    readSessionImpl,
+    fetchImpl,
+    appState,
+    now,
+    memory,
+    publish,
+    askSearch,
+    stopSearchTimer,
+  ]);
 
   const refresh = useCallback(() => {
     const controller = controllerRef.current;
@@ -312,11 +462,56 @@ export default function ListScreen({
     [publish],
   );
 
-  /** The query is route state, not component state: it must outlive unmount. */
-  const changeQuery = useCallback((next: string) => {
-    setQuery(next);
-    memoryRef.current.write({ query: next });
-  }, []);
+  /**
+   * The query is route state, not component state: it must outlive unmount.
+   *
+   * A term is sent to the node 200 ms after the reader stops typing
+   * (KIN-MOBILE-001 §2 搜索): every keystroke restarts the window, so three
+   * characters inside it are one read. Until the answer lands the row area
+   * shows the page's own matches when it has them — the reader's instant
+   * narrowing — and the loading shape when it does not, never a "no match"
+   * the node has not answered yet.
+   */
+  const changeQuery = useCallback(
+    (next: string) => {
+      // Set before the state update renders: an answer or the debounce can
+      // read the field in between.
+      queryRef.current = next;
+      setQuery(next);
+      memoryRef.current.write({ query: next });
+      stopSearchTimer();
+      const term = next.trim();
+      if (term === "") {
+        clearSearch();
+        return;
+      }
+      const current = searchRef.current;
+      const groups =
+        current !== null && current.groups.length > 0
+          ? current.groups
+          : filterGroups(stateRef.current?.groups ?? [], term);
+      const provisional: ListSearchView = {
+        query: term,
+        status: "idle",
+        groups,
+        error: null,
+      };
+      searchRef.current = provisional;
+      setSearch(provisional);
+      searchTimer.current = setTimeout(() => {
+        searchTimer.current = null;
+        askSearch(term);
+      }, SEARCH_DEBOUNCE_MS);
+    },
+    [askSearch, clearSearch, stopSearchTimer],
+  );
+
+  /** The failed search's one control: ask the same term again, now. */
+  const retrySearch = useCallback(() => {
+    const term = queryRef.current.trim();
+    if (term === "") return;
+    askSearch(term);
+  }, [askSearch]);
 
   /** Every ring move updates the row Back will put the reader on. */
   const rememberFocus = useCallback((rowId: string) => {
@@ -355,6 +550,16 @@ export default function ListScreen({
     refresh();
   }, [focusEpoch, refresh]);
 
+  // An active term is the search's own flow: the node answers it, and the
+  // page filter is never painted as its answer (KIN-MOBILE-001 §2 搜索). The
+  // synthetic idle view covers the frames before this screen has a controller
+  // or a first answer: the row area reads as loading, not as "no match".
+  const term = query.trim();
+  const searchView: ListSearchView | undefined =
+    term === ""
+      ? undefined
+      : (search ?? { query: term, status: "idle", groups: [], error: null });
+
   if (state === null) {
     // Before the session read answers there is no page and no controller, but
     // the screen already knows the list's shape: the real frame holds the
@@ -369,18 +574,16 @@ export default function ListScreen({
         onQueryChange={changeQuery}
         onRefresh={refresh}
         onScrollOffset={rememberOffset}
+        onSearchRetry={retrySearch}
         onToggleProject={toggleProject}
         query={query}
         resume={band ? { status: band, onRetry: retryResume } : undefined}
+        search={searchView}
         state={{ status: "loading", groups: [], error: null }}
         t={t}
       />
     );
   }
-
-  // The page is the model's; the query only narrows what the reader sees.
-  // `filterGroups` returns the page object unchanged for a blank query.
-  const visibleGroups = filterGroups(state.groups, query);
 
   return (
     <ConversationList
@@ -394,10 +597,12 @@ export default function ListScreen({
       onQueryChange={changeQuery}
       onRefresh={refresh}
       onScrollOffset={rememberOffset}
+      onSearchRetry={retrySearch}
       onToggleProject={toggleProject}
       query={query}
       resume={band ? { status: band, onRetry: retryResume } : undefined}
-      state={{ ...state, groups: visibleGroups }}
+      search={searchView}
+      state={state}
       t={t}
     />
   );

@@ -155,6 +155,19 @@ describe("KIN-MOBILE-001 R2 transport contract", () => {
     expect(header(anonymous.calls[0], "Authorization")).toBeUndefined();
   });
 
+  it("KIN-MOBILE-001 §2: the tasks URL carries an encoded q only when there is a term", () => {
+    // A blank term is today's string byte for byte: every existing call site
+    // and assertion keeps matching it.
+    expect(listTasksPath()).toBe("/api/tasks?page=1&limit=20");
+    expect(listTasksPath(20)).toBe("/api/tasks?page=1&limit=20");
+    expect(listTasksPath(20, "   ")).toBe("/api/tasks?page=1&limit=20");
+    // A term is the node's own `q` filter (title / prompt / cwd / agent / id).
+    // The client does not clamp it: the node owns the 200-character bound.
+    expect(listTasksPath(20, " a b&c ")).toBe(
+      "/api/tasks?page=1&limit=20&q=a%20b%26c",
+    );
+  });
+
   it("KIN-MOBILE-001 R2: the projects read asks the endpoint the console asks", () => {
     // The phone learns a project's name from the same records the web console
     // reads; the list controller's fourth read depends on this exact path, and

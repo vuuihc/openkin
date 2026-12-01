@@ -32,6 +32,7 @@ const zh = {
   },
   chat: {
     ...sharedZh.chat,
+    activityRunningTokens: "运行中 · 已用 {tokens} Token",
     progress: {
       ...sharedZh.chat.progress,
       toolCalls: "{count} 个工具调用",
@@ -39,6 +40,25 @@ const zh = {
       runningCalls: "{count} 个运行中",
       failedCalls: "{count} 个失败",
     },
+  },
+  /**
+   * R-rn-qr-pair — phone-only, because the console pairs from the browser and
+   * has no camera surface of its own. The secret is never interpolated into a
+   * sentence; the origin is not shown here at all.
+   */
+  scan: {
+    title: "扫描二维码",
+    hint: "对准节点上打印的配对二维码",
+    allow: "允许使用相机",
+    allowing: "正在请求相机权限…",
+    denied: "相机权限已关闭，扫码需要相机。",
+    openSettings: "打开系统设置",
+    unavailable: "这台设备没有可用的相机。返回后粘贴节点链接即可配对。",
+    notPairing: "这不是 Kin 的配对二维码。请扫描节点打印的二维码，或返回粘贴链接。",
+    retry: "重新扫描",
+    pairing: "正在配对…",
+    paste: "改用粘贴链接",
+    open: "扫描二维码",
   },
 };
 const en: typeof zh = {
@@ -54,6 +74,7 @@ const en: typeof zh = {
   },
   chat: {
     ...sharedEn.chat,
+    activityRunningTokens: "Running · {tokens} tokens used",
     progress: {
       ...sharedEn.chat.progress,
       toolCalls: "{count} tool calls",
@@ -61,6 +82,21 @@ const en: typeof zh = {
       runningCalls: "{count} running",
       failedCalls: "{count} failed",
     },
+  },
+  scan: {
+    title: "Scan the QR code",
+    hint: "Point the camera at the pairing code your node printed",
+    allow: "Allow camera",
+    allowing: "Asking for camera access…",
+    denied: "Camera access is off; scanning needs the camera.",
+    openSettings: "Open Settings",
+    unavailable: "No camera is available on this device. Go back and paste the node link instead.",
+    notPairing:
+      "This is not a Kin pairing code. Scan the code your node printed, or go back and paste the link.",
+    retry: "Scan again",
+    pairing: "Pairing…",
+    paste: "Paste the link instead",
+    open: "Scan the QR code",
   },
 };
 const catalogs: Record<Locale, typeof zh> = { zh, en };
