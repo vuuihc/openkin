@@ -101,6 +101,13 @@ describe("KIN-START-002 signature", () => {
     expect(pageState, "the page and the contract disagree").toBe(state);
   });
 
+  it("keeps the target and run-settings editors out of this story", () => {
+    // CEO cut 2026-12-01: this story is the default-target end-to-end create only.
+    expect(story).toContain("默认目标");
+    expect(story).toContain("目标与运行设置编辑"); // names where the editors went
+    expect(story).not.toContain("底部选择面"); // no picker sheet in this story
+  });
+
   it("rests the 现在 section on two facts that still resolve where cited", () => {
     expect(story).toContain("mobile-rn/src/screens/ConversationList.tsx:836");
     expect(story).toContain("docs/product/IA.md:46");
