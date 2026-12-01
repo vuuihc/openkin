@@ -1,6 +1,6 @@
 # KIN-MOBILE-003 · 手机装的是自己的包：TestFlight 安装与 Capacitor 壳退场
 
-状态：draft
+状态：approved
 优先级：P0
 旅程：J6
 归属面：`IA.md`「设置与环境」
@@ -168,3 +168,4 @@ Mac 在这一条没有用户面：archive 与上传是终端步骤（`mobile-rn/
 ## 变更记录
 
 - 2026-12-01 创建（draft）。D0 把本条放在 J6「设置与环境」：`docs/product/stories/PLAN.md:19` 的意图表把「桌面壳升级」放在这一格，本条是它的手机对应物（安装/升级手机 app），不是设置页。签字由 CEO 另做；签字前不写 `mobile-rn/` 或 `mobile/` 代码。
+- 2026-12-01 · CEO 受托签字 approved：D0–D5 全部按推荐通过，依据本页 KIN-MOBILE-003.review.html 的六条决定与推荐；执行 PR 为 R-rn-testflight-sign。
