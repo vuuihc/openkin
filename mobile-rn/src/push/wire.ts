@@ -20,8 +20,7 @@ import {
   PLATFORM_TIMEOUT_MS,
   bounded,
   randomInstallId,
-  readPushRecord,
-  writePushRecord,
+  updatePushRecord,
   type PushRecord,
 } from "./register";
 
@@ -78,40 +77,42 @@ export function wirePush(options: PushWireOptions): () => void {
     const session = await bounded(options.session, timeoutMs, null);
     if (disposed || session === null) return;
 
-    // A tap is the only device-state write this module makes; the install id
-    // is drawn here on the rare phone that paired but never registered.
-    const record: PushRecord = (await readPushRecord(options.store)) ?? {
-      installId: randomInstallId(),
-      origin: null,
-      rowId: null,
-      askDismissed: false,
-      seenTarget: null,
-    };
-    if (disposed) return;
+    // The session read is asynchronous, so registration may be writing the
+    // same record while this tap is in flight. Re-read it inside the single
+    // serialized `kin.push` write section and decide there; never write the
+    // stale snapshot that was current when the tap started.
+    let href: string | null = null;
+    try {
+      await updatePushRecord(options.store, (current) => {
+        const record: PushRecord = current ?? {
+          installId: randomInstallId(),
+          origin: null,
+          rowId: null,
+          askDismissed: false,
+          seenTarget: null,
+        };
 
-    // `routeForPush` asks `seen` exactly once, before choosing a destination;
-    // the answer is kept here and persisted only if the tap lands.
-    let claim: string | null = null;
-    const route = routeForPush(payload, {
-      pairedOrigin: session.origin,
-      seen: (key) => {
-        if (record.seenTarget === key) return true;
-        claim = key;
-        return false;
-      },
-    });
-    const href = toHref(route);
-    if (href === null) return;
-
-    if (claim !== null) {
-      try {
-        await writePushRecord(options.store, { ...record, seenTarget: claim });
-      } catch {
-        // A Keychain that will not write is not a reason to strand the person
-        // on the list: the tap still lands, and the worst case is one repeat.
-      }
-      if (disposed) return;
+        // `routeForPush` asks `seen` exactly once, before choosing a
+        // destination; the answer is persisted only if the tap lands.
+        let claim: string | null = null;
+        const route = routeForPush(payload, {
+          pairedOrigin: session.origin,
+          seen: (key) => {
+            if (record.seenTarget === key) return true;
+            claim = key;
+            return false;
+          },
+        });
+        href = toHref(route);
+        if (href === null || claim === null) return null;
+        return { ...record, seenTarget: claim };
+      });
+    } catch {
+      // A rejected write means the tap is not claimed. Navigating anyway would
+      // let the next cold or live copy deliver the same target again.
+      return;
     }
+    if (disposed || href === null) return;
     options.navigate(href);
   }
 

@@ -206,11 +206,51 @@ export async function readPushRecord(
   }
 }
 
-export async function writePushRecord(
+async function writePushRecordNow(
   store: SecureBackend,
   record: PushRecord,
 ): Promise<void> {
   await store.setItemAsync(PUSH_KEY, JSON.stringify(record));
+}
+
+// `kin.push` is one durable record, so every write — registration, dismissal,
+// and tap claim — joins this single queue. The queue is deliberately global:
+// the production Keychain is shared even when two callers resolved it through
+// different backends in tests.
+let pushWriteChain: Promise<void> = Promise.resolve();
+
+function enqueuePushWrite<T>(operation: () => Promise<T>): Promise<T> {
+  const run = pushWriteChain.then(operation);
+  pushWriteChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+export async function writePushRecord(
+  store: SecureBackend,
+  record: PushRecord,
+): Promise<void> {
+  await enqueuePushWrite(() => writePushRecordNow(store, record));
+}
+
+/**
+ * Serialized read-modify-write for `kin.push`. Returning null leaves the
+ * record untouched; otherwise the write is part of the same critical section
+ * as the read. The updater must be synchronous and must not write itself.
+ */
+export async function updatePushRecord(
+  store: SecureBackend,
+  updater: (current: PushRecord | null) => PushRecord | null,
+): Promise<PushRecord | null> {
+  return enqueuePushWrite(async () => {
+    const current = await readPushRecord(store);
+    const next = updater(current);
+    if (next === null) return current;
+    await writePushRecordNow(store, next);
+    return next;
+  });
 }
 
 /** Read the record, creating and persisting one on first use. */
@@ -218,17 +258,18 @@ export async function ensurePushRecord(
   store: SecureBackend,
   newInstallId: () => string = randomInstallId,
 ): Promise<PushRecord> {
-  const existing = await readPushRecord(store);
-  if (existing !== null) return existing;
-  const created: PushRecord = {
+  const created = (): PushRecord => ({
     installId: newInstallId(),
     origin: null,
     rowId: null,
     askDismissed: false,
     seenTarget: null,
-  };
-  await writePushRecord(store, created);
-  return created;
+  });
+  const record = await updatePushRecord(store, (current) =>
+    current === null ? created() : null,
+  );
+  if (record === null) throw new Error("kin.push could not be read or created");
+  return record;
 }
 
 /** Persist a dismissal so the one-time ask stays away on later launches. */
@@ -236,10 +277,18 @@ export async function dismissPushAsk(
   store: SecureBackend,
   existing?: PushRecord | null,
 ): Promise<PushRecord> {
-  const record = existing ?? (await ensurePushRecord(store));
-  const next: PushRecord = { ...record, askDismissed: true };
-  await writePushRecord(store, next);
-  return next;
+  const record = await updatePushRecord(store, (current) => {
+    const base = current ?? existing ?? {
+      installId: randomInstallId(),
+      origin: null,
+      rowId: null,
+      askDismissed: false,
+      seenTarget: null,
+    };
+    return { ...base, askDismissed: true };
+  });
+  if (record === null) throw new Error("kin.push could not be read or created");
+  return record;
 }
 
 /**
@@ -332,9 +381,15 @@ export function createPushRegistration(
     return current.status;
   }
 
-  async function save(record: PushRecord): Promise<boolean> {
+  async function savePatch(
+    base: PushRecord,
+    patch: Partial<PushRecord>,
+  ): Promise<boolean> {
     try {
-      await writePushRecord(options.store, record);
+      await updatePushRecord(options.store, (current) => ({
+        ...(current ?? base),
+        ...patch,
+      }));
       return true;
     } catch {
       return false;
@@ -438,7 +493,10 @@ export function createPushRegistration(
 
     const cleaned = await forgetRow(record, session);
     if (stale(myFlow)) return current.status;
-    if (cleaned !== record && !(await save(cleaned))) {
+    if (
+      cleaned !== record &&
+      !(await savePatch(cleaned, { origin: null, rowId: null }))
+    ) {
       return report({ status: "failed" });
     }
     if (stale(myFlow)) return current.status;
@@ -462,7 +520,9 @@ export function createPushRegistration(
       return report({ status: "failed" });
     }
     const saved: PushRecord = { ...cleaned, origin: session.origin, rowId: id };
-    if (!(await save(saved))) return report({ status: "failed" });
+    if (!(await savePatch(cleaned, { origin: session.origin, rowId: id }))) {
+      return report({ status: "failed" });
+    }
     if (stale(myFlow)) return current.status;
     return report({
       status: "registered",
@@ -522,7 +582,9 @@ export function createPushRegistration(
     if (stale(myFlow)) return;
     const cleaned = await forgetRow(record, session);
     if (stale(myFlow)) return;
-    if (cleaned !== record) await save(cleaned);
+    if (cleaned !== record) {
+      await savePatch(cleaned, { origin: null, rowId: null });
+    }
     current = { ...current, origin: cleaned.origin, rowId: cleaned.rowId };
     options.onChange?.(current);
   }

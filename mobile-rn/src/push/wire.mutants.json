@@ -3,15 +3,29 @@
     "label": "a tap is routed against the paired origin, never an unpaired one",
     "file": "mobile-rn/src/push/wire.ts",
     "test": "cd mobile-rn && npx jest src/push/wire.test.ts -t \"a live tap opens the conversation and the named approval card\"",
-    "old": "      pairedOrigin: session.origin,",
-    "new": "        pairedOrigin: null,"
+    "old": "          pairedOrigin: session.origin,",
+    "new": "          pairedOrigin: null,"
   },
   {
     "label": "the delivery claim is durable before the navigation",
     "file": "mobile-rn/src/push/wire.ts",
     "test": "cd mobile-rn && npx jest src/push/wire.test.ts -t \"a cold-start tap lands once and a repeated tap\"",
-    "old": "        await writePushRecord(options.store, { ...record, seenTarget: claim });",
-    "new": "        // mutant: the claim is not written"
+    "old": "        return { ...record, seenTarget: claim };",
+    "new": "        return null; // mutant: the claim is not written"
+  },
+  {
+    "label": "a rejected claim write does not navigate",
+    "file": "mobile-rn/src/push/wire.ts",
+    "test": "cd mobile-rn && npx jest src/push/wire.test.ts -t \"a rejected claim write does not navigate\"",
+    "old": "    } catch {\n      // A rejected write means the tap is not claimed. Navigating anyway would\n      // let the next cold or live copy deliver the same target again.\n      return;\n    }",
+    "new": "    } catch {\n      // mutant: a failed durable write still navigates\n    }"
+  },
+  {
+    "label": "all kin.push writers join one serialized record-update path",
+    "file": "mobile-rn/src/push/register.ts",
+    "test": "cd mobile-rn && npx jest src/push/wire.test.ts -t \"queued behind registration\"",
+    "old": "  const run = pushWriteChain.then(operation);",
+    "new": "  const run = operation(); // mutant: writes are not serialized"
   },
   {
     "label": "the tap listener is removed on teardown",

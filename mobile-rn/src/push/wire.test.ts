@@ -1,6 +1,6 @@
 import { describe, expect, it, jest } from "@jest/globals";
 import type { SecureBackend, Session } from "../auth/tokenStore";
-import { PUSH_KEY, type PushRecord } from "./register";
+import { PUSH_KEY, createPushRegistration, type PushRecord } from "./register";
 import { wirePush } from "./wire";
 
 /**
@@ -227,6 +227,114 @@ describe("KIN-MOBILE-001 R7 push tap wiring", () => {
     ]);
     expect(stored(store)?.seenTarget).toBe("task:task-2");
     cleanup();
+  });
+
+  it("KIN-MOBILE-001 R7: a rejected claim write does not navigate", async () => {
+    const source = taps(null);
+    const backing = memoryStore();
+    const store: MemoryStore = {
+      ...backing,
+      map: backing.map,
+      setItemAsync: async () => {
+        throw new Error("read-only keychain");
+      },
+    };
+    const navigations: string[] = [];
+    const cleanup = wirePush({
+      notifications: source.notifications,
+      session: async () => SESSION,
+      store,
+      navigate: (href) => navigations.push(href),
+    });
+
+    source.live(response("approval", "appr-1", `${ORIGIN}/tasks/task-1?focus=appr-1`));
+    await flush();
+
+    expect(navigations).toEqual([]);
+    cleanup();
+  });
+
+  it("KIN-MOBILE-001 R7: a tap queued behind registration keeps the row and the claim", async () => {
+    const backing = memoryStore();
+    backing.map.set(
+      PUSH_KEY,
+      JSON.stringify({
+        installId: `push-${"4".repeat(32)}`,
+        origin: null,
+        rowId: null,
+        askDismissed: false,
+        seenTarget: null,
+      } satisfies PushRecord),
+    );
+
+    let releaseWrite!: () => void;
+    let markStarted!: () => void;
+    const writeHeld = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
+    });
+    const writeStarted = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let blockRowWrite = true;
+    const store: MemoryStore = {
+      ...backing,
+      map: backing.map,
+      setItemAsync: async (key, value) => {
+        let rowId: string | null = null;
+        if (key === PUSH_KEY) {
+          try {
+            rowId = (JSON.parse(value) as PushRecord).rowId;
+          } catch {
+            rowId = null;
+          }
+        }
+        if (blockRowWrite && rowId === "row-1") {
+          blockRowWrite = false;
+          markStarted();
+          await writeHeld;
+        }
+        await backing.setItemAsync(key, value);
+      },
+    };
+
+    const registration = createPushRegistration({
+      store,
+      notifications: {
+        getPermissionsAsync: async () => ({ granted: true, status: "granted" }),
+        requestPermissionsAsync: async () => ({ granted: true, status: "granted" }),
+        getDevicePushTokenAsync: async () => ({ type: "ios", data: "a".repeat(64) }),
+      },
+      api: {
+        register: async () => ({ ok: true, data: { id: "row-1" } }),
+        remove: async () => ({ ok: true, data: undefined }),
+      },
+    });
+    const registrationDone = registration.register({ session: SESSION });
+    await writeStarted;
+
+    const source = taps(null);
+    const navigations: string[] = [];
+    const cleanup = wirePush({
+      notifications: source.notifications,
+      session: async () => SESSION,
+      store,
+      navigate: (href) => navigations.push(href),
+    });
+    source.live(response("approval", "appr-1", `${ORIGIN}/tasks/task-1?focus=appr-1`));
+    await flush(3);
+
+    releaseWrite();
+    await registrationDone;
+    await flush();
+
+    expect(navigations).toEqual(["/thread/task-1?focus=appr-1"]);
+    expect(stored(store)).toMatchObject({
+      origin: ORIGIN,
+      rowId: "row-1",
+      seenTarget: "approval:appr-1",
+    });
+    cleanup();
+    registration.dispose();
   });
 
   it("KIN-MOBILE-001 R7: a tap whose link points at another origin lands on the list, never that thread", async () => {
