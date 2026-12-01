@@ -168,6 +168,7 @@ export default function PairScreen() {
     if (plaintext === null) {
       // Not a Hub address at all: no request, the refusal sentence the
       // normalizer has always produced.
+      setHubErrorCode(null);
       setHubReason("insecure");
       return;
     }
@@ -291,6 +292,7 @@ export default function PairScreen() {
             setHubTyped(value);
             // A refused sign-in belongs to the address it was tried on.
             setHubErrorCode(null);
+            setHubReason(null);
             // A confirmation belongs to the exact address it was given for:
             // any edit drops it, and the warning asks again.
             confirmed.current = null;
@@ -299,7 +301,6 @@ export default function PairScreen() {
             // the previous one do not apply.
             if (hubStatus !== null && value !== hubStatus.origin) {
               setHubStatus(null);
-              setHubReason(null);
             }
           }}
           onSubmitEditing={() => {

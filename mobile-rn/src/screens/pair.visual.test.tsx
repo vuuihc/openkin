@@ -64,8 +64,13 @@ jest.mock("../auth/hubSignIn", () => {
     },
   };
   const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const control = { failNext: false };
   const fetchImpl = jest.fn(async (input: string, init?: RequestInit) => {
     calls.push({ url: input, init });
+    if (control.failNext) {
+      control.failNext = false;
+      throw new Error("offline");
+    }
     const body = {
       providers: [{ id: "password", label: "Password", kind: "password" }],
     };
@@ -83,6 +88,7 @@ jest.mock("../auth/hubSignIn", () => {
     }),
     __entries: entries,
     __calls: calls,
+    __control: control,
   };
 });
 
@@ -91,6 +97,7 @@ import PairScreen from "../../app/pair";
 const harness = jest.requireMock("../auth/hubSignIn") as unknown as {
   __entries: Map<string, string>;
   __calls: Array<{ url: string; init?: RequestInit }>;
+  __control: { failNext: boolean };
 };
 
 /** An in-memory Keychain, for the cases that exercise the real module. */
@@ -134,6 +141,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   harness.__entries.clear();
   harness.__calls.length = 0;
+  harness.__control.failNext = false;
 });
 
 afterEach(() => {
@@ -202,6 +210,59 @@ describe("KIN-MOBILE-002 R2 plaintext Hub confirmation", () => {
     expect(harness.__calls.some((call) => call.url.includes(":7778"))).toBe(
       false,
     );
+  });
+
+  it("KIN-MOBILE-002 R2: editing the address clears the previous Hub failure before the next try", async () => {
+    const screen = await render(<PairScreen />);
+    await fireEvent.changeText(addressField(screen), HTTPS);
+    harness.__control.failNext = true;
+    await pressContinue(screen);
+
+    await waitFor(() =>
+      expect(screen.getByText(t("pairing.unreachable") as string)).toBeTruthy(),
+    );
+
+    await fireEvent.changeText(addressField(screen), PLAIN);
+
+    await waitFor(() =>
+      expect(screen.queryByText(t("pairing.unreachable") as string)).toBeNull(),
+    );
+    await pressContinue(screen);
+    expect(screen.getByText(t("pairing.hubPlaintextTitle"))).toBeTruthy();
+  });
+
+  it("KIN-MOBILE-002 R2: a confirmed plaintext Hub signs in through the screen", async () => {
+    const screen = await render(<PairScreen />);
+    await fireEvent.changeText(addressField(screen), PLAIN);
+    await pressContinue(screen);
+    await fireEvent.press(
+      screen.getByText(t("pairing.hubPlaintextConfirm") as string),
+    );
+    await waitFor(() =>
+      expect(screen.getByText(t("pairing.hubPasswordHint"))).toBeTruthy(),
+    );
+
+    await fireEvent.changeText(
+      screen.getByLabelText(t("account.emailLabel") as string),
+      EMAIL,
+    );
+    await fireEvent.changeText(
+      screen.getByLabelText(t("account.passwordLabel") as string),
+      "not-a-real-password",
+    );
+    await fireEvent.press(screen.getByText(t("pairing.hubSignIn") as string));
+
+    await waitFor(() => expect(harness.__calls).toHaveLength(3));
+    expect(harness.__calls.map((call) => call.url)).toEqual([
+      `${PLAIN}/api/auth/status`,
+      `${PLAIN}/api/auth/login`,
+      `${PLAIN}/api/auth/me`,
+    ]);
+    expect(JSON.parse(harness.__entries.get(SESSION_KEY) ?? "")).toEqual({
+      kind: "hub",
+      origin: PLAIN,
+      insecure: true,
+    });
   });
 
   it("KIN-MOBILE-002 R2: an https Hub never asks", async () => {
