@@ -62,17 +62,12 @@ export const START_SEND_TIMEOUT_MS = 15_000;
 type SheetMode = null | "settings";
 
 export type StartScreenProps = {
-  /** The device a per-device entry preselects. */
   deviceId?: string;
-  /** Tests inject the device list; production reads the list's handoff. */
   devices?: readonly StartDevice[];
-  /** Tests inject a fresh draft; production keeps the app's one draft. */
   draft?: StartDraftMemory;
   onClose: () => void;
   onCreated: (taskId: string) => void;
-  /** Tests inject the Keychain read; production reads the paired session. */
   readSessionImpl?: () => Promise<Session | null>;
-  /** Tests inject a recording fetch. */
   fetchImpl?: typeof fetch;
 };
 
@@ -117,7 +112,6 @@ export default function StartScreen({
     () => (injected ?? readStartHandoff()) as readonly StartDevice[],
     [injected],
   );
-  // Read once: the mount's starting point, not a re-seed on every write.
   const remembered = useRef(memory.read()).current;
   const [target, setTarget] = useState<StartTarget | null>(() =>
     initialTarget(devices, deviceId, remembered),
@@ -142,7 +136,6 @@ export default function StartScreen({
   const [session, setSession] = useState<Session | null>(null);
   const [sessionFailed, setSessionFailed] = useState(false);
   const mounted = useRef(true);
-  // A late answer from a replaced attempt is dropped (AGENTS.md rule 11).
   const attempt = useRef(0);
   const sendRef = useRef<PressableInstance | null>(null);
 
@@ -171,7 +164,6 @@ export default function StartScreen({
     };
   }, [readSessionImpl]);
 
-  // The app session's draft, written on every change. Success clears it.
   useEffect(() => {
     memory.write({
       deviceId: target?.deviceId ?? "",
@@ -194,7 +186,6 @@ export default function StartScreen({
   const ready = canSend(prompt, target, settings, sending) && session !== null;
   const failed = error !== null || sessionFailed;
 
-  // A failed send puts the reader back on the button that now says retry.
   useEffect(() => {
     if (error === null) return;
     focusNode(sendRef);

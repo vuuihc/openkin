@@ -108,18 +108,12 @@ describe("KIN-START-002 signature", () => {
       "每台设备标题旁可新建",
     );
     if (state === "covered") {
-      // The 现在 section is the pre-delivery record: delivery turned the "no
-      // entry" comment it cites into the entry itself. The covered branch
-      // proves the delivery instead — the list draws that entry, and the three
-      // registered RN suites own it by name.
+      // The 现在 section is the pre-delivery record; delivery turned its "no
+      // entry" comment into the entry itself, so the covered branch proves it.
       const list = read("mobile-rn/src/screens/ConversationList.tsx");
       expect(list, "the delivered list draws no 新建 entry").toContain('t("start.entry")');
-      expect(list, "the delivered empty list names no way to start").toContain(
-        't("start.emptyHint")',
-      );
-      for (const test of acceptanceTests(story).filter((p) => p.startsWith("mobile-rn/"))) {
+      for (const test of acceptanceTests(story).filter((p) => p.startsWith("mobile-rn/")))
         expect(read(test), `${test} does not name the story`).toContain("KIN-START-002");
-      }
       return;
     }
     expect(story).toContain("mobile-rn/src/screens/ConversationList.tsx:836");

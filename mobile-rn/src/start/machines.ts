@@ -10,17 +10,14 @@ import type { MachineInfo } from "../../../ui/src/api/client";
 import { apiFetch, type ApiFetchOptions } from "../api/transport";
 import type { Machine } from "../../../ui/src/lib/devices";
 
-/** The console's machine list (`internal/api`), read with the same token. */
 export const machinesPath = "/api/machines";
 
-/** Who serves this phone: used only for its desktop id. */
 export const versionPath = "/api/version";
 
 type VersionAnswer = { desktop_id?: string };
 
 export type MachinesRead = {
   machines: Machine[];
-  /** The daemon's own device id, or "" when the answer did not name one. */
   selfId: string;
 };
 

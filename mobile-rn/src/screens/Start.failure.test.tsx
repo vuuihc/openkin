@@ -39,10 +39,8 @@ describe("KIN-START-002 §5/§6 failures keep the draft and name one reason", ()
     );
     await fireEvent.press(screen.getByTestId("start-send"));
     await waitFor(() => expect(screen.getByText(t("start.sendFailed"))).toBeTruthy());
-    // The draft is exactly what the reader wrote, and one POST has run.
     expect(screen.getByTestId("start-prompt").props.value).toBe("keep me");
     expect(calls).toHaveLength(1);
-    // The same send, not a new conversation: the retry runs the one POST again.
     await fireEvent.press(screen.getByTestId("start-send"));
     await waitFor(() => expect(calls).toHaveLength(2));
     expect(screen.getByTestId("start-prompt").props.value).toBe("keep me");
@@ -54,8 +52,6 @@ describe("KIN-START-002 §5/§6 failures keep the draft and name one reason", ()
     await fireEvent.changeText(screen.getByTestId("start-prompt"), "still here");
     await fireEvent.press(screen.getByTestId("start-send"));
     await waitFor(() => expect(screen.getByText(t("start.sendFailed"))).toBeTruthy());
-    // The draft survives in the field and in the app session's memory; the
-    // button now offers the same send again rather than a dead end.
     expect(screen.getByTestId("start-prompt").props.value).toBe("still here");
     expect(draft.read()?.prompt).toBe("still here");
     expect(screen.getByText(t("common.retry"))).toBeTruthy();
@@ -65,8 +61,6 @@ describe("KIN-START-002 §5/§6 failures keep the draft and name one reason", ()
     const { impl, calls } = answeringFetch();
     const { screen } = await renderDraft({ devices: devices(false), fetchImpl: impl });
     await fireEvent.changeText(screen.getByTestId("start-prompt"), "hello");
-    // D4's default needs an online device; with none, the draft names the
-    // reason and send stays off instead of firing at a dead machine.
     expect(screen.getByText(t("start.noDevice"))).toBeTruthy();
     expect(screen.getByTestId("start-send").props.accessibilityState?.disabled).toBe(true);
     await fireEvent.press(screen.getByTestId("start-send"));
@@ -94,8 +88,6 @@ describe("KIN-START-002 §5/§6 failures keep the draft and name one reason", ()
         selfDeviceId="dev-a"
       />,
     );
-    // The entry is a local action: it is there before the page and stays
-    // after the read fails.
     await fireEvent.press(screen.getByTestId("list-start"));
     expect(onStart).toHaveBeenCalledWith(undefined);
     await waitFor(() => expect(screen.getByTestId("list-start")).toBeTruthy());

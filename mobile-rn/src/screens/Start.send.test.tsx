@@ -88,7 +88,6 @@ describe("KIN-START-002 §3/§5 the draft sends once", () => {
     const { screen, onCreated } = await renderDraft({ fetchImpl: impl });
     await fireEvent.changeText(screen.getByTestId("start-prompt"), "hello");
     await fireEvent.press(screen.getByTestId("start-send"));
-    // While the first POST is in flight the button refuses a second tap.
     expect(screen.getByTestId("start-send").props.accessibilityState?.disabled).toBe(true);
     await fireEvent.press(screen.getByTestId("start-send"));
     expect(calls).toHaveLength(1);

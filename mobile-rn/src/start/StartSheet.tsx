@@ -54,7 +54,6 @@ export default function StartSheet({
     [colors, glassColor],
   );
 
-  // A sheet that closes mid-spring must not keep animating a card nobody sees.
   useEffect(() => () => translateY.stopAnimation(), [translateY]);
   useEffect(() => {
     if (visible) translateY.setValue(0);

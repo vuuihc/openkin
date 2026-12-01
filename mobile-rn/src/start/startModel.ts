@@ -16,10 +16,8 @@ import type { Machine } from "../../../ui/src/lib/devices";
 import { bucketKeyFor } from "../../../ui/src/lib/phoneSessionBuckets";
 import type { DeviceGroup } from "../list/listModel";
 
-/** One agent the target device says it can run. */
 export type StartAgent = {
   id: string;
-  /** The machine's own word for it; a name, not catalogue copy. */
   label: string;
   models: string[];
   defaultModel: string;
@@ -27,15 +25,12 @@ export type StartAgent = {
   defaultPermission: string;
 };
 
-/** One project the list already files conversations under. */
 export type StartProject = {
   key: string;
   label: string;
-  /** The project's directory as a task spelled it, or the key itself. */
   cwd: string;
 };
 
-/** One device the draft can send to, with what that device offers. */
 export type StartDevice = {
   id: string;
   label: string;
@@ -44,7 +39,6 @@ export type StartDevice = {
   agents: StartAgent[];
 };
 
-/** The draft's target: one device and one project on it. */
 export type StartTarget = {
   deviceId: string;
   deviceLabel: string;
@@ -54,14 +48,12 @@ export type StartTarget = {
   cwd: string;
 };
 
-/** The three run settings the footer's one entry edits. */
 export type RunSettings = {
   agentId: string;
   model: string;
   permissionMode: string;
 };
 
-/** What the app session remembers between visits (D3: never written to disk). */
 export type StartDraftState = {
   deviceId: string;
   projectKey: string;
@@ -314,8 +306,6 @@ export function createTaskBody(
     executing_device_id: target.deviceId,
     ...(settings.model.trim() === "" ? {} : { model: settings.model }),
     permission_mode: settings.permissionMode,
-    // The reader's words exactly: the daemon parses multi-line prompts and
-    // names the conversation from them.
     prompt,
   };
 }

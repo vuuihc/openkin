@@ -70,7 +70,6 @@ describe("KIN-START-002 the list's 新建 entries and the draft's one footer ent
     const style = StyleSheet.flatten(entry.props.style);
     expect(style.minWidth).toBeGreaterThanOrEqual(ROW_MIN_HEIGHT);
     expect(style.minHeight).toBeGreaterThanOrEqual(ROW_MIN_HEIGHT);
-    // Secondary: it never takes the screen's one solid primary paint.
     expect(style.backgroundColor).not.toBe("#2563eb");
     const order = screen
       .getByTestId("list-nav")
@@ -87,7 +86,6 @@ describe("KIN-START-002 the list's 新建 entries and the draft's one footer ent
     await fireEvent.press(screen.getByTestId("device-start:dev-b"));
     expect(onStart).toHaveBeenCalledWith("dev-b");
     await fireEvent.press(screen.getByTestId("list-start"));
-    // No device rides along: the draft chooses D4's default target.
     expect(jest.mocked(onStart).mock.calls[1]).toEqual([]);
   });
 
@@ -140,7 +138,6 @@ describe("KIN-START-002 the list's 新建 entries and the draft's one footer ent
       expect(screen.queryByTestId(id)).toBeNull();
     }
     await fireEvent.press(screen.getByTestId("start-run-settings"));
-    // The one entry opens the sheet with its rows on one screen.
     for (const id of ["start-row-agent", "start-row-model", "start-row-permission"]) {
       expect(screen.getByTestId(id)).toBeTruthy();
     }
