@@ -4,8 +4,16 @@ import * as Linking from "expo-linking";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { parseHubConnectLink } from "../src/auth/hub";
-import { readSession, secureStoreBackend } from "../src/auth/tokenStore";
-import { expoPushNotifications } from "../src/push/expoNotifications";
+import {
+  readSession,
+  secureStoreBackend,
+  type SecureBackend,
+} from "../src/auth/tokenStore";
+import {
+  expoPushNotifications,
+  type ExpoPushNotifications,
+} from "../src/push/expoNotifications";
+import { PLATFORM_TIMEOUT_MS, bounded } from "../src/push/register";
 import { wirePush } from "../src/push/wire";
 
 export default function RootLayout() {
@@ -46,9 +54,20 @@ export default function RootLayout() {
     let cleanup: (() => void) | null = null;
 
     void (async () => {
-      const store = await secureStoreBackend();
-      const notifications = await expoPushNotifications();
-      if (!live) return;
+      // Both loaders import a native module; a platform that never answers
+      // must not leave the wiring half-started (AGENTS.md rule 13).
+      const store = await bounded<SecureBackend | null>(
+        () => secureStoreBackend(),
+        PLATFORM_TIMEOUT_MS,
+        null,
+      );
+      if (!live || store === null) return;
+      const notifications = await bounded<ExpoPushNotifications | null>(
+        () => expoPushNotifications(),
+        PLATFORM_TIMEOUT_MS,
+        null,
+      );
+      if (!live || notifications === null) return;
       cleanup = wirePush({
         notifications,
         session: () => readSession(store),
