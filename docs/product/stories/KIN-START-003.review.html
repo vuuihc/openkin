@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="kin-review-format" content="figma-flow-v1">
+<meta name="kin-story-state" content="draft">
+<meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231f6feb'/%3E%3Cpath d='M16 7a5 5 0 0 0-5 5v3l-2 3h14l-2-3v-3a5 5 0 0 0-5-5zm0 18a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 16 25z' fill='white'/%3E%3C/svg%3E">
+<title>KIN-START-003 · Figma 审阅</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --ink: #1a1a1a;
+    --muted: #666a73;
+    --line: #dedee3;
+    --bg: #f1f1f4;
+    --page: #fbfbfd;
+    --card: #ffffff;
+    --accent: #1f6feb;
+    --accent-soft: #eef3ff;
+    --warn: #b42318;
+    --warn-soft: #fff1f0;
+    --ok: #137a3f;
+    --ok-soft: #eef8f1;
+    --gutter: clamp(16px, 5vw, 24px);
+    --radius: 16px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ink: #f5f5f7;
+      --muted: #a1a1aa;
+      --line: #35353a;
+      --bg: #0b0b0d;
+      --page: #141416;
+      --card: #1d1d20;
+      --accent: #6ea8fe;
+      --accent-soft: #17243a;
+      --warn: #ff8a80;
+      --warn-soft: #2a1717;
+      --ok: #6dd58c;
+      --ok-soft: #13251b;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.65 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); }
+  code { padding: 1px 5px; border-radius: 5px; background: var(--bg); font-size: .9em; overflow-wrap: anywhere; }
+  .page { max-width: 860px; min-height: 100vh; margin: 0 auto; padding: 0 var(--gutter) calc(48px + env(safe-area-inset-bottom)); background: var(--page); }
+  header { padding: 30px 0 12px; }
+  .eyebrow { color: var(--muted); font-size: 12.5px; letter-spacing: .02em; }
+  h1 { margin: 6px 0 8px; font-size: 26px; line-height: 1.28; letter-spacing: -.02em; }
+  h1 small { display: block; margin-top: 2px; font-size: 18px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+  .meta { margin: 2px 0; color: var(--muted); font-size: 13px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
+  .pill { display: inline-flex; align-items: center; height: 25px; padding: 0 10px; border-radius: 999px; font-size: 12px; white-space: nowrap; }
+  .pill.here { color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent); }
+  .pill.plain { color: var(--muted); background: var(--card); border: 1px solid var(--line); }
+  .pill.ok { color: var(--ok); background: var(--ok-soft); }
+  .pill.draft { color: var(--muted); background: var(--bg); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
+  .summary { margin-top: 12px; border-left: 4px solid var(--accent); }
+  .summary p { margin: 0; font-size: 15.5px; }
+  .howto { margin-top: 12px; background: var(--accent-soft); border-color: transparent; }
+  .howto h2 { margin: 0 0 6px; font-size: 17px; }
+  .howto ol { margin: 6px 0 8px; padding-left: 20px; font-size: 14.5px; }
+  .howto li { margin: 5px 0; }
+  .note { color: var(--muted); font-size: 13.5px; }
+  .howto .note { margin: 4px 0 0; }
+  .toc {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; gap: 8px;
+    margin: 0 calc(-1 * var(--gutter));
+    padding: 8px var(--gutter);
+    overflow-x: auto;
+    background: var(--page);
+    border-bottom: 1px solid var(--line);
+    scrollbar-width: none;
+  }
+  .toc::-webkit-scrollbar { display: none; }
+  .toc a {
+    flex: none; display: inline-flex; align-items: center;
+    min-height: 44px; padding: 0 14px;
+    border: 1px solid var(--line); border-radius: 999px;
+    background: var(--card); color: var(--ink);
+    font-size: 13px; text-decoration: none; white-space: nowrap;
+  }
+  .toc a.primary { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  section { padding-top: 30px; scroll-margin-top: 72px; }
+  h2 { margin: 0 0 10px; font-size: 20px; line-height: 1.35; letter-spacing: -.01em; }
+  h3 { margin: 0 0 6px; font-size: 16px; line-height: 1.4; }
+  h4 { margin: 16px 0 8px; font-size: 15px; line-height: 1.4; }
+  p { margin: 8px 0; }
+  ul, ol { margin: 8px 0; padding-left: 20px; }
+  li { margin: 6px 0; }
+  .lead { font-size: 15px; }
+  .bullets { font-size: 14.5px; }
+  .mece { margin-top: 10px; padding: 2px 14px; }
+  .mece-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); font-size: 14.5px; }
+  .mece-row:last-child { border-bottom: 0; }
+  .mece-row .name { min-width: 0; }
+  .mece-row .who { margin-top: 2px; color: var(--muted); font-size: 12.5px; }
+  .mece-row.here { margin: 2px -8px; padding: 11px 8px; border-bottom: 0; border-radius: 10px; background: var(--accent-soft); }
+  .mece-row.here strong { color: var(--accent); }
+  .two { display: grid; gap: 10px; }
+  .two .card { border-left-width: 4px; }
+  .two .card h3 { font-size: 15px; }
+  .two .card ul { margin: 6px 0 0; padding-left: 18px; font-size: 14px; }
+  .now { border-left-color: var(--warn) !important; background: var(--warn-soft); }
+  .after { border-left-color: var(--ok) !important; background: var(--ok-soft); }
+  .screen-index { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 16px; }
+  .screen-index a {
+    display: inline-flex; align-items: center; min-height: 44px;
+    padding: 0 12px; border: 1px solid var(--line); border-radius: 999px;
+    background: var(--card); color: var(--ink); font-size: 13px; text-decoration: none;
+  }
+  .screen { margin: 16px 0; padding: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 18px; }
+  .screen-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+  .screen-head h3 { margin: 2px 0 0; }
+  .frame { margin: 0; }
+  .frame-scroll {
+    overflow-x: auto; overflow-y: hidden;
+    border: 1px solid var(--line); border-radius: 12px;
+    background: #fff;
+    scrollbar-width: thin;
+    -webkit-overflow-scrolling: touch;
+  }
+  .frame-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .frame img { display: block; height: auto; max-width: none; }
+  .fig-phone .frame-scroll { max-width: 390px; margin: 0 auto; }
+  .fig-phone img { width: 100%; }
+  .fig-wide img { width: 1100px; }
+  .fig-board img { width: 1600px; }
+  .frame figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+  .frame figcaption a { display: inline-flex; align-items: center; min-height: 44px; }
+  .flow { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .flow li {
+    display: grid; grid-template-columns: 6.5em minmax(0, 1fr); gap: 10px;
+    padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px;
+    background: var(--bg); font-size: 14.5px;
+  }
+  .flow b { color: var(--accent); font-weight: 600; }
+  .flow span { min-width: 0; overflow-wrap: anywhere; }
+  .state-list { display: grid; gap: 8px; margin-top: 10px; }
+  .state { padding: 11px 13px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; font-size: 14px; }
+  .state b { display: block; margin-bottom: 2px; font-size: 14.5px; }
+  .state span { color: var(--muted); }
+  .decision { margin: 12px 0; padding: 14px; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 14px; }
+  .decision h3 { font-size: 16px; }
+  .decision p { font-size: 14.5px; }
+  .decision .rec { margin: 6px 0; }
+  .decision .rec strong { color: var(--accent); }
+  .decision .tradeoff { color: var(--muted); font-size: 13.5px; }
+  .decision.settled { border-left-color: var(--ok); }
+  .decision.settled .rec strong { color: var(--ok); }
+  .reply { margin-top: 10px; }
+  .reply pre { margin: 8px 0 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); font: 13.5px/1.9 -apple-system, BlinkMacSystemFont, "SF Mono", Menlo, monospace; white-space: pre-wrap; }
+  .sign { border-left: 4px solid var(--ok); }
+  .sign p { margin: 6px 0; }
+  footer { margin-top: 34px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+  footer p { margin: 4px 0; }
+  a:focus-visible, .screen-index a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+  @media (min-width: 600px) {
+    body { padding: 26px 0; }
+    .page { min-height: auto; border-radius: 28px; box-shadow: 0 20px 60px rgba(0,0,0,.12); }
+    .toc { border-radius: 0; }
+    .two { grid-template-columns: 1fr 1fr; }
+  }
+  @media (max-width: 380px) {
+    .flow li { grid-template-columns: 1fr; gap: 4px; }
+  }
+</style>
+</head>
+<body>
+<main class="page">
+
+  <header>
+    <div class="eyebrow">Figma 审阅版 · 约 5 分钟 · 2 个决定</div>
+    <h1>KIN-START-003 · Figma 设计稿<small>草稿里的目标与运行设置</small></h1>
+    <p class="meta">draft · 面：手机 · 对照 <code>KIN-START-003.md</code></p>
+    <p class="meta">2026-12-01 · 2 屏 + 状态板 · 6 个状态</p>
+    <div class="tags">
+      <span class="pill here">待签字</span>
+      <span class="pill plain">旅程 J3（开始）</span>
+      <span class="pill plain">面：手机 390</span>
+    </div>
+  </header>
+
+  <section class="card summary" aria-label="一句话">
+    <p><strong>一句话：</strong>当我在手机上新建一段对话、默认目标却是另一台设备或另一套运行设置时，我想在一个明确的底部选择面里换掉设备与项目，再逐项改 agent、模型和权限，以便这一句落到我想让它跑的那台机器和那个权限下。</p>
+  </section>
+
+  <section class="card howto" aria-labelledby="how-title">
+    <h2 id="how-title">怎么审</h2>
+    <ol>
+      <li><strong>先看切法</strong>：这条为什么从 KIN-START-002 里切出来，两个入口归谁。</li>
+      <li><strong>再看每一屏</strong>：先看 Figma 帧，再读帧下面六段用户流程（起点、动作、立刻看到、慢/空/失败/断线、键盘与焦点、离开再回来）。</li>
+      <li><strong>最后回决定</strong>：每条都有推荐和代价；页尾有回复模板。</li>
+    </ol>
+    <p class="note">都同意就回「全部同意」；有修改就回「D2 改成…」。帧在卡片内左右滑动，页面本身不横滚。</p>
+  </section>
+
+  <nav class="toc" aria-label="页内导航">
+    <a href="#mece" class="primary">切法</a>
+    <a href="#before-after">现在→之后</a>
+    <a href="#screens" class="primary">界面</a>
+    <a href="#states">状态</a>
+    <a href="#decisions" class="primary">决定</a>
+    <a href="#reply">回复模板</a>
+  </nav>
+
+  <section id="mece">
+    <h2>MECE：这条故事切在哪</h2>
+    <p class="note">这条只回答一件事：草稿里已经选定的默认目标与运行设置，怎么在发送前换掉。入口、草稿面本身和发送仍归 KIN-START-002。</p>
+    <div class="card mece">
+      <div class="mece-row">
+        <div class="name">接着问一段对话<div class="who">KIN-CONTINUE-001 / 002 / 004</div></div>
+        <span class="pill draft">已签 · 不在本条</span>
+      </div>
+      <div class="mece-row">
+        <div class="name">手机列表入口与草稿面<div class="who">KIN-START-002</div></div>
+        <span class="pill ok">已签 · 本条的宿主</span>
+      </div>
+      <div class="mece-row">
+        <div class="name">web / Mac 的新建页与运行设置面板<div class="who">KIN-START-001</div></div>
+        <span class="pill draft">已签 · 本条不改</span>
+      </div>
+      <div class="mece-row">
+        <div class="name">设置的默认 agent / 模型 / 权限<div class="who">KIN-SETTINGS-001</div></div>
+        <span class="pill draft">已签 · 本条只消费默认值</span>
+      </div>
+      <div class="mece-row">
+        <div class="name">手机的四个面与底部 sheet 形态<div class="who">KIN-MOBILE-001 / 002</div></div>
+        <span class="pill draft">已签 · 本条复用形态</span>
+      </div>
+      <div class="mece-row">
+        <div class="name">看结果 / 管理对话 / 通知<div class="who">KIN-RESULT / MANAGE / NOTIFY</div></div>
+        <span class="pill draft">已签 · 不在本条</span>
+      </div>
+      <div class="mece-row here">
+        <div class="name"><strong>草稿里的目标与运行设置</strong><div class="who">KIN-START-003 · 这条</div></div>
+        <span class="pill here">本页</span>
+      </div>
+    </div>
+    <ul class="bullets">
+      <li><strong>为什么单独一条：</strong>KIN-START-002 已签的草稿面只显示默认目标和三个当前值；换设备、项目与逐项改运行设置是两个完整的模态流程，各有自己的慢/空/失败/断线和对焦规则，装不进「新建入口」那一条的交付。</li>
+      <li><strong>为什么不并进相邻故事：</strong>入口与草稿面留在 <code>KIN-START-002</code>；默认值从哪来由 <code>KIN-SETTINGS-001</code> 管；本条只做「这一次发送前改掉它」。web / Mac 的同一件事已由 <code>KIN-START-001</code> 交付，不重开。</li>
+      <li><strong>设备只是差异：</strong>这条只覆盖手机（390 / 820 同一套 sheet）；820 粗指针仍是底部 sheet，不改侧栏。</li>
+      <li><strong>不在这一条：</strong>列表入口、草稿面布局、默认目标算法、发送与失败重试（KIN-START-002）；设置的默认值（KIN-SETTINGS-001）；用量数字与降级（KIN-MOBILE-001 步骤 7）；新接口、schema、事件与本地存储键。</li>
+      <li><strong>大小：</strong>2 个 sheet + 1 张状态板；一次交付；手机 390 与 820 两个宽度都成立。</li>
+    </ul>
+  </section>
+
+  <section id="before-after">
+    <h2>现在 → 之后</h2>
+    <div class="two">
+      <div class="card now">
+        <h3>现在</h3>
+        <ul>
+          <li>手机草稿面只有默认目标与三个当前值；想换设备、项目、agent、模型或权限，只能退出重开或去设置里改默认。</li>
+          <li>已签的 KIN-START-002 把这两个入口画成只读；设备/项目选择与逐项编辑已从它切出（#946），今天没有故事承接。</li>
+        </ul>
+      </div>
+      <div class="card after">
+        <h3>之后</h3>
+        <ul>
+          <li>点草稿顶部的「设备 · 项目」，底部推出「目标」sheet：在线设备在前，离线设备写「离线」并禁用；选项目，点唯一实心按钮「用这个目标」。</li>
+          <li>点底行「Agent · 模型 · 权限」，同一形态的 sheet 三行各显示当前值；点一行只改这一项，点「完成」收起。</li>
+          <li>换目标后运行设置按新设备的默认值重算；发送与草稿面一行不改。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="screens">
+    <h2>界面与用户流程</h2>
+    <p class="note">每一屏先看 Figma 帧，再读下面六段流程。帧是设计源；点「打开原图」可以全尺寸看。</p>
+
+    <div class="screen-index" aria-label="界面索引">
+      <a href="#screen-1">01 · 手机 · 目标 sheet</a>
+      <a href="#screen-2">02 · 手机 · Agent · 模型 · 权限 sheet</a>
+      <a href="#screen-3">03 · 状态板</a>
+    </div>
+
+    <article class="screen" id="screen-1">
+      <div class="screen-head">
+        <div>
+          <div class="eyebrow">01 · 手机 · 390×844</div>
+          <h3>目标：换设备与项目</h3>
+        </div>
+        <span class="pill plain">Figma 帧</span>
+      </div>
+      <figure class="frame fig-phone">
+        <div class="frame-scroll" role="region" aria-label="目标 sheet 的 Figma 帧" tabindex="0">
+          <img src="KIN-START-003.figma/frames/01-phone-target-sheet.svg" alt="手机草稿面上方是设备与项目一行，底部推出目标 sheet：三台设备里第三台标「离线」并禁用，当前设备与当前项目打勾，底部一个实心按钮「用这个目标」。" loading="lazy">
+        </div>
+        <figcaption>
+          <span>390×844 · 手机帧</span>
+          <a href="KIN-START-003.figma/frames/01-phone-target-sheet.svg">打开原图</a>
+        </figcaption>
+      </figure>
+      <h4>用户流程</h4>
+      <ol class="flow">
+        <li><b>起点</b><span>草稿面顶部一条「设备 · 项目」显示默认目标；点它，底部推出「目标」sheet（44pt grabber、标题、×），当前设备与项目标「当前」。</span></li>
+        <li><b>动作</b><span>设备区在线设备在前；点另一台设备，项目区换成它的项目；点一个项目，再点唯一的实心按钮「用这个目标」。</span></li>
+        <li><b>立刻看到</b><span>sheet 收起，草稿顶部变成新目标；底行运行设置立即按新设备的默认值重算，并用一行说明「已按这台设备的默认值更新」。</span></li>
+        <li><b>慢 / 空 / 失败 / 断线</b><span>慢：设备区骨架 +「正在找设备…」，关闭始终可用；空：这台设备没有项目时写「这台设备还没有项目」，主按钮禁用，仍可切设备；失败：「设备列表没读到」+ 重试，已选目标原样保留；断线：只列已缓存设备，离线设备可看不可选，恢复后重读。</span></li>
+        <li><b>键盘与焦点</b><span>打开后焦点落在 sheet 标题「目标」；Tab / ↑↓ 在设备与项目行间移动，Enter 选中，Esc 关闭并把焦点还给「设备 · 项目」行；离线行可聚焦并读出「离线，不可选」。</span></li>
+        <li><b>离开再回来</b><span>点 ×、背景或下滑关闭 = 不改目标；应用后本次会话内保留新目标与重算后的运行设置，不写新的本地存储键；杀掉应用后回到默认目标。</span></li>
+      </ol>
+    </article>
+
+    <article class="screen" id="screen-2">
+      <div class="screen-head">
+        <div>
+          <div class="eyebrow">02 · 手机 · 390×844</div>
+          <h3>Agent · 模型 · 权限：逐行改</h3>
+        </div>
+        <span class="pill plain">Figma 帧</span>
+      </div>
+      <figure class="frame fig-phone">
+        <div class="frame-scroll" role="region" aria-label="运行设置 sheet 的 Figma 帧" tabindex="0">
+          <img src="KIN-START-003.figma/frames/02-phone-run-settings.svg" alt="底部运行设置 sheet：Agent 行显示 Claude Code，模型行展开三个选项且 Opus 5 打勾，权限行显示默认权限，底部一个实心按钮「完成」。" loading="lazy">
+        </div>
+        <figcaption>
+          <span>390×844 · 手机帧</span>
+          <a href="KIN-START-003.figma/frames/02-phone-run-settings.svg">打开原图</a>
+        </figcaption>
+      </figure>
+      <h4>用户流程</h4>
+      <ol class="flow">
+        <li><b>起点</b><span>草稿底行「Agent · 模型 · 权限」入口显示三个当前值；点它，底部推出同名 sheet，三行各显示标签、当前值与 ›。</span></li>
+        <li><b>动作</b><span>点「模型」行，行内展开该 agent 的模型选项（只展开这一行）；点一个模型；再点「权限」行改权限；最后点唯一实心按钮「完成」。</span></li>
+        <li><b>立刻看到</b><span>选中的选项打勾，行上当前值立即变，其他两行不变；「完成」收起 sheet，底行入口显示新值，说明句跟着更新（模型属于哪个 agent、权限意味着什么）。</span></li>
+        <li><b>慢 / 空 / 失败 / 断线</b><span>慢：行上先显示当前值和「加载中」，已完成的行仍可读；空：这台设备没有可用 agent 时三行禁用并写「这台设备还没有可用的 agent」，「完成」仍可关闭；失败：保留上次的值 + 「刚刚更新失败 · 重试」，不清空已选；断线：保留已选值并写「可能已过期」，恢复后可重试。</span></li>
+        <li><b>键盘与焦点</b><span>打开后焦点落在 sheet 标题；Tab 依次到三行，Enter 展开 / 收起，↑↓ 在选项间移动，Enter 选定；Esc 关闭并把焦点还给底行入口；选项行读屏读出「已选 / 未选」。</span></li>
+        <li><b>离开再回来</b><span>关闭 = 保留已选值（本次会话内）；换目标后三个值按新设备默认重算，旧模型不在新设备上时说明并回到默认；不写新的本地存储键。</span></li>
+      </ol>
+    </article>
+
+    <article class="screen" id="screen-3">
+      <div class="screen-head">
+        <div>
+          <div class="eyebrow">03 · 状态板 · 1280×760</div>
+          <h3>加载、空、失败、断线、无 agent</h3>
+        </div>
+        <span class="pill plain">Figma 状态板</span>
+      </div>
+      <figure class="frame fig-board">
+        <div class="frame-scroll" role="region" aria-label="目标与运行设置状态板的 Figma 板" tabindex="0">
+          <img src="KIN-START-003.figma/frames/03-state-board.svg" style="width:1280px" width="1280" height="760" alt="六格状态板：目标加载中、目标无项目、目标读取失败、目标断线、运行设置无可用 agent、运行设置更新失败；禁用行仍可聚焦并写出原因。" loading="lazy" decoding="async">
+        </div>
+        <figcaption>
+          <span>1280×760 · 状态板 · 左右滑动或打开原图</span>
+          <a href="KIN-START-003.figma/frames/03-state-board.svg">打开原图</a>
+        </figcaption>
+      </figure>
+      <h4>用户流程</h4>
+      <ol class="flow">
+        <li><b>起点</b><span>两个 sheet 打开时都可能先遇到加载、空、失败或断线；当前值先显示已读到的部分。</span></li>
+        <li><b>动作</b><span>读原因，决定重试、换设备、关闭，或等网络恢复。</span></li>
+        <li><b>立刻看到</b><span>原因写在该行下方或 sheet 顶部；可重试的地方给一个「重试」；主按钮只在能应用时启用。</span></li>
+        <li><b>慢 / 空 / 失败 / 断线</b><span>逐格见下；共同点是关闭永远可用，已选值不被清空，状态不只靠颜色。</span></li>
+        <li><b>键盘与焦点</b><span>禁用行仍在 Tab 顺序里，读屏读出原因；重试按钮可获得焦点；错误出现不抢走当前焦点。</span></li>
+        <li><b>离开再回来</b><span>关闭再打开会重读；本次会话里已应用的目标与已选值保留。</span></li>
+      </ol>
+    </article>
+  </section>
+
+  <section id="states">
+    <h2>状态</h2>
+    <p class="note">状态也是 Figma 帧的一部分；先看状态板，再看下面的检查表。宽板在卡片内左右滑动。</p>
+    <div class="state-list">
+      <div class="state"><b>默认</b><span>当前设备与项目标「当前」；离线设备写「离线」并禁用；运行设置三行显示当前值。</span></div>
+      <div class="state"><b>加载中</b><span>目标：「正在找设备…」+ 骨架，主按钮禁用；运行设置：当前值 +「加载中」。</span></div>
+      <div class="state"><b>空</b><span>目标：「这台设备还没有项目」，不提供自由输入；运行设置：「这台设备还没有可用的 agent」，三行禁用。</span></div>
+      <div class="state"><b>失败</b><span>目标：「设备列表没读到」+ 重试，已选目标保留；运行设置：「刚刚更新失败 · 重试」，保留上次的值。</span></div>
+      <div class="state"><b>断线</b><span>只列已缓存设备，可看不可选；运行设置保留已选值并写「可能已过期」；恢复后重读。</span></div>
+      <div class="state"><b>锁定 / 禁用</b><span>离线设备行、无 agent 的三行、无项目时的「用这个目标」都禁用，但可聚焦并读出原因。</span></div>
+    </div>
+  </section>
+
+  <section id="decisions">
+    <h2>要你拍板的</h2>
+    <p class="note">每条都写推荐和代价；只回不同意的编号就行。已经拍过板的写「已定」，不再重复问。</p>
+    <div class="decision settled">
+      <h3>D1 形态：两个入口都走已签的底部 sheet</h3>
+      <p class="rec"><strong>已定：</strong>复用对话页用量 sheet 的形态（44pt grabber、玻璃卡片、一个标题、一个关闭、一个实心主按钮），不用原生 picker，不在行内展开编辑。来源：<code>KIN-MOBILE-001.md:116</code> 步骤 7 与 <code>mobile-rn/src/screens/ProviderUsageSheet.tsx:22</code>。</p>
+      <p class="tradeoff"><strong>代价：</strong>比原生 picker 多一层自制；换来焦点、关闭与读屏行为与已签的 sheet 完全一致。</p>
+    </div>
+    <div class="decision">
+      <h3>D2 目标 sheet：选项目后点「用这个目标」才应用</h3>
+      <p class="rec"><strong>推荐：</strong>点项目只是选中，点唯一的实心按钮才应用并关闭。误触不改变目标，× / 背景 / 下滑就是取消。</p>
+      <p class="tradeoff"><strong>代价：</strong>多一次点击；换来一个明确的取消路径和唯一主按钮（TASTE：一个 sheet 一个主操作，安全选项是默认）。</p>
+    </div>
+    <div class="decision">
+      <h3>D3 运行设置：同一张 sheet 内就地展开一行</h3>
+      <p class="rec"><strong>推荐：</strong>点哪一行就在行下展开该行的选项，同时只展开一行；不套第二张 sheet。每行只改自己那一项。</p>
+      <p class="tradeoff"><strong>代价：</strong>展开时 sheet 变高，长模型列表要滚动；换来 Esc 只关一层、焦点不跨两层模态。</p>
+    </div>
+  </section>
+
+  <section id="reply">
+    <h2>回复模板</h2>
+    <div class="card reply">
+      <p class="note">长按下面这段复制，改掉不同意的；都同意就回「全部同意」。</p>
+      <pre>D2 同意
+D3 同意
+（按实际条数增删；D1 已定，不用回）</pre>
+    </div>
+  </section>
+
+  <section id="sign">
+    <h2>签字</h2>
+    <div class="card sign">
+      <p>你回「全部同意」后，CEO 把 <code>KIN-START-003.md</code> 改成 <code>approved</code>，交付 PR 才开始写 <code>mobile-rn/</code> 代码。</p>
+      <p class="note">本页在签字前保持 <code>draft</code>；Figma 帧或流程改了会重新发这一页；设计源始终是 <code>KIN-START-003.figma/</code> 里的 SVG 帧和本页的流程。</p>
+    </div>
+  </section>
+
+  <footer>
+    <p>设计源：<code>KIN-START-003.figma/frames/</code>（SVG 帧）</p>
+    <p>审阅编排：<code>KIN-START-003.review.html</code>（本页）</p>
+    <p>合同：<code>KIN-START-003.md</code></p>
+    <p>Figma 审阅版 · figma-flow-v1</p>
+  </footer>
+
+</main>
+<script>
+  // 宽帧默认露出主区；仍可左右滑回侧栏。无脚本时从左侧开始，不影响阅读。
+  for (const el of document.querySelectorAll('.frame-scroll[data-start]')) {
+    el.scrollLeft = Number(el.dataset.start) || 0;
+  }
+</script>
+</body>
+</html>

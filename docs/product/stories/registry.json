@@ -900,6 +900,25 @@
         "ui/src/lib/surfacesContract.KIN-MOBILE-003.test.ts"
       ],
       "blockedReason": null
+    },
+    {
+      "id": "KIN-START-003",
+      "state": "draft",
+      "priority": "P0",
+      "journeys": [
+        "J3"
+      ],
+      "surfaces": [
+        "phone"
+      ],
+      "title": "草稿里的目标与运行设置",
+      "file": "docs/product/stories/KIN-START-003.md",
+      "surface": "手机 · 草稿里的目标与运行设置",
+      "ownerPaths": [],
+      "tests": [
+        "ui/src/lib/surfacesContract.KIN-START-003.test.ts"
+      ],
+      "blockedReason": null
     }
   ]
 }
