@@ -801,7 +801,7 @@
     },
     {
       "id": "KIN-MOBILE-002",
-      "state": "approved",
+      "state": "covered",
       "priority": "P0",
       "journeys": [
         "J1",
