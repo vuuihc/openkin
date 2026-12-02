@@ -188,8 +188,8 @@ export default function ListScreen({
    * offline state is a network fact about the moment, not rows. The page is
    * written only while this mount still owns the memory, so a late answer
    * from an older generation cannot become the page a later remount restores
-   * (AGENTS.md rule 11). The handoff is written on every read, so a sheet
-   * open over the list follows a retry instead of the state it mounted with.
+   * (AGENTS.md rule 11). The handoff is written on every read, so an open
+   * sheet follows a retry, not the state it mounted with.
    */
   const publish = useCallback((next: ListViewState) => {
     const origin = sessionRef.current?.origin;

@@ -33,7 +33,6 @@ describe("KIN-START-003 the list's handoff to the draft", () => {
     const screen = await renderList(fetchImpl, onStart);
     await waitFor(() => expect(screen.getByText(t("sessions.loadError"))).toBeTruthy());
     expect(calls).toBe(1);
-
     await fireEvent.press(screen.getByTestId("list-start"));
     expect(onStart).toHaveBeenCalledTimes(1);
     const handoff = readStartHandoffState();
@@ -53,7 +52,6 @@ describe("KIN-START-003 the list's handoff to the draft", () => {
     }) as unknown as typeof fetch;
     const screen = await renderList(fetchImpl);
     await waitFor(() => expect(screen.getByText(t("sessions.loadError"))).toBeTruthy());
-
     await fireEvent.press(screen.getByTestId("list-start"));
     const handoff = readStartHandoffState();
     expect(handoff.status).toBe("failed");
