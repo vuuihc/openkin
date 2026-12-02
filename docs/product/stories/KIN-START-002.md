@@ -145,8 +145,8 @@ Mac 不是这一条的面：Mac 的新建页已经由 `KIN-START-001` 交付并�
 
 ## 证据
 
-- 之前：`mobile-rn/src/screens/ConversationList.tsx:836`（交付前 main 的行号；交付后同一条注释在 `:915`）的注释与 `:841`、`:842` 的两行空态就是交付前手机上的全部；RN 列表上没有入口可点。main 的 390×844 与 820×1180 列表截图见 `rsi/state/shots/rn-start-entry/before/`。
-- 之后：交付分支的 390×844 与 820×1180 列表截图（列表头 44×44「＋」、每台在线设备标题旁的「新建」、空态第三行）见 `rsi/state/shots/rn-start-entry/after/`；`Start.entry` / `Start.send` / `Start.failure` 三个测试的通过输出见交付 PR 的 Verification。
+- 之前：`mobile-rn/src/screens/ConversationList.tsx:836`（交付前 main 的行号；交付后同一条注释在 `:915`）的注释与 `:841`、`:842` 的两行空态就是交付前手机上的全部；RN 列表上没有入口可点。main 的 390×844 与 820×1180 列表截图尚未落盘，缺口种类与解除条件是 `capture pending: /tmp/kin-start-capture/run.sh <device> <width> <orientation> <udid> after the simulator slot frees and memory_available_mib>=4096`；本行不引用不存在的文件。
+- 之后：交付分支已落盘的 390×844 列表与草稿截图见 `rsi/state/shots/rn-start-entry/after/390-list-after.png` 与 `rsi/state/shots/rn-start-entry/after/390-start-after.png`（配对可读性文件是同名 `.aria.txt`）；820×1180 与 1180×820 截图尚未落盘，缺口种类与解除条件同样是 `capture pending: /tmp/kin-start-capture/run.sh <device> <width> <orientation> <udid> after the simulator slot frees and memory_available_mib>=4096`。`Start.entry` / `Start.send` / `Start.failure` 三个测试的通过输出见交付 PR 的 Verification。
 
 ## 变更记录
 
