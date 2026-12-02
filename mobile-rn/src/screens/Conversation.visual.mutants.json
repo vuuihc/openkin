@@ -26,5 +26,26 @@
     "old": "  toolStatus: {\n    color: colors.muted,\n    fontFamily: MONO,",
     "new": "  toolStatus: {\n    color: colors.muted,",
     "test": "cd mobile-rn && npx jest src/screens/Conversation.visual.test.tsx -t \"KIN-MOBILE-002 R4c: a collapsed tool row is one mono line\""
+  },
+  {
+    "label": "the identity dot is dropped, so the agent turn no longer carries the signed mark (R-rn-turn-identity)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "          <View\n            accessibilityElementsHidden\n            importantForAccessibility=\"no-hide-descendants\"\n            style={[\n              styles.identityDot,\n              { backgroundColor: agentColor(colors, turn.speaker) },\n            ]}\n            testID={`conversation:turn:${index}:identity-dot`}\n          />\n",
+    "new": "",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.visual.test.tsx -t \"KIN-MOBILE-002 R4d the agent turn names its speaker above the spine\""
+  },
+  {
+    "label": "every identity dot is painted Claude's colour, so the mark stops following the agent family (R-rn-turn-identity)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "{ backgroundColor: agentColor(colors, turn.speaker) },",
+    "new": "{ backgroundColor: colors.agentClaude },",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.visual.test.tsx -t \"KIN-MOBILE-002 R4d the identity dot follows the agent family\""
+  },
+  {
+    "label": "the identity row moves inside items.map, so a three-item turn draws three of them (R-rn-turn-identity)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "      {turn.kind === \"agent\" ? (\n        <View\n          style={styles.identityRow}\n          testID={`conversation:turn:${index}:identity`}\n        >\n          <View\n            accessibilityElementsHidden\n            importantForAccessibility=\"no-hide-descendants\"\n            style={[\n              styles.identityDot,\n              { backgroundColor: agentColor(colors, turn.speaker) },\n            ]}\n            testID={`conversation:turn:${index}:identity-dot`}\n          />\n          <Text numberOfLines={1} style={styles.identityName}>\n            {agentAvatarMeta(turn.speaker).label}\n          </Text>\n        </View>\n      ) : null}\n",
+    "new": "      {items.map((item, itemIndex) =>\n        turn.kind === \"agent\" ? (\n          <View\n            key={`identity:${index}:${itemIndex}`}\n            style={styles.identityRow}\n            testID={`conversation:turn:${index}:identity`}\n          >\n            <View\n              accessibilityElementsHidden\n              importantForAccessibility=\"no-hide-descendants\"\n              style={[\n                styles.identityDot,\n                { backgroundColor: agentColor(colors, turn.speaker) },\n              ]}\n              testID={`conversation:turn:${index}:identity-dot`}\n            />\n            <Text numberOfLines={1} style={styles.identityName}>\n              {agentAvatarMeta(turn.speaker).label}\n            </Text>\n          </View>\n        ) : null,\n      )}\n",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.visual.test.tsx -t \"KIN-MOBILE-002 R4d one identity row per agent turn and none on user or standalone turns\""
   }
 ]

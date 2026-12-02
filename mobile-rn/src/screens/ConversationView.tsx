@@ -40,8 +40,10 @@ import {
   type ToolStep,
   type Turn,
 } from "../../../ui/src/components/chat/transcriptProjection";
+import { agentAvatarMeta } from "../../../ui/src/lib/agentMention";
 import { focusNode } from "../a11y/focus";
 import { formatTokenCount } from "../../../ui/src/lib/usage";
+import { agentColor } from "../theme/agentColor";
 import { useTheme } from "../theme/useTheme";
 import { radius, type Palette } from "../theme/tokens";
 import { canRetry } from "../native/reconnect";
@@ -604,6 +606,31 @@ function TurnBlock({
       style={[styles.turn, tone !== null && spineStyle(tone, styles)]}
       testID={`conversation:turn:${index}`}
     >
+      {/*
+       * KIN-MOBILE-002 R4d: the identity row is the turn's, not an item's —
+       * one signed row above the spine, then the items. Labels come from the
+       * console's own `agentAvatarMeta`, so the phone and the web cannot name
+       * the same agent differently.
+       */}
+      {turn.kind === "agent" ? (
+        <View
+          style={styles.identityRow}
+          testID={`conversation:turn:${index}:identity`}
+        >
+          <View
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={[
+              styles.identityDot,
+              { backgroundColor: agentColor(colors, turn.speaker) },
+            ]}
+            testID={`conversation:turn:${index}:identity-dot`}
+          />
+          <Text numberOfLines={1} style={styles.identityName}>
+            {agentAvatarMeta(turn.speaker).label}
+          </Text>
+        </View>
+      ) : null}
       {items.map((item, itemIndex) =>
         item.kind === "progress" ? (
           <ProgressRows
@@ -1672,6 +1699,29 @@ const makeStyles = (
     minHeight: BACK_SIZE,
     paddingHorizontal: 12,
     paddingVertical: 10,
+  },
+  /**
+   * The agent identity row (KIN-MOBILE-002 R4d): the 3pt dot and the product
+   * name above the spine. The 6pt dot and the 10pt gap are frame-derived
+   * (`03-phone-conversation.svg`: dot cx=16 r=3, name x=26); the turn's own
+   * 8pt gap puts the row 8pt above the spine. The name truncates rather than
+   * pushing a long, unknown agent id off the row.
+   */
+  identityRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 10,
+  },
+  identityDot: {
+    borderRadius: 3,
+    height: 6,
+    width: 6,
+  },
+  identityName: {
+    color: colors.secondary,
+    flexShrink: 1,
+    fontSize: 13,
+    fontWeight: "600",
   },
   item: {
     color: colors.text,
