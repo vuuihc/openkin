@@ -59,7 +59,11 @@ def parse_flow(path):
             if not body:
                 continue
         key, separator, value = body.partition(":")
-        assert separator, f"unsupported flow line: {raw!r}"
+        if not separator:
+            # Maestro also has valueless commands (`- hideKeyboard`, `- back`).
+            # They are valid flow steps, not malformed mappings.
+            container[body] = None
+            continue
         key, value = key.strip(), value.strip()
         if value:
             if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
@@ -223,7 +227,7 @@ class CaptureTests(unittest.TestCase):
         # covers the pairing screen while it loads, and the node form mounts
         # only after the toggle's state change. A tap that runs before either
         # is on screen is swallowed, so both waits must precede their tap.
-        for journey in ("list", "thread", "thread-focus"):
+        for journey in ("list", "thread", "thread-focus", "keyboard"):
             steps = parse_flow(ROOT / f"scripts/rn/flows/{journey}.yaml")
             link_wait = next(
                 position for position, step in enumerate(steps)

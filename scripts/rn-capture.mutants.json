@@ -280,6 +280,13 @@
     "new": "- hideKeyboard\n- assertVisible:\n    id: \"conversation:composer\"\n"
   },
   {
+    "label": "keyboard flow sends the draft after typing, so the screenshot shows a plain thread",
+    "file": "scripts/rn/flows/keyboard.yaml",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_keyboard_flow_ends_with_the_software_keyboard_up",
+    "old": "- waitForAnimationToEnd:\n    timeout: 5000\n- assertVisible:\n    id: \"conversation:composer\"\n",
+    "new": "- tapOn:\n    id: \"conversation:send\"\n- assertVisible:\n    id: \"conversation:composer\"\n"
+  },
+  {
     "label": "keyboard flow test accepts any final step, so a dismissed keyboard passes",
     "file": "scripts/rn-capture.test.py",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_keyboard_flow_ends_with_the_software_keyboard_up",

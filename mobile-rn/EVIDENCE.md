@@ -44,8 +44,8 @@
 
 - **(a) 软件键盘可见**：底部 QWERTY 键排（Q–P、A–L、Z–M）、左下 `123`、空格、退格与
   回车图标都在画面内；键帽是系统键盘的圆角块，不是硬件键盘或占位图。
-- **(b) composer 在键盘之上**：输入胶囊下缘约在 y≈1410 px（亮）/ y≈1405 px（暗），
-  键盘上缘约在 y≈1525 px / y≈1520 px，中间约 110 px（≈37 pt）的正文背景可见。胶囊
+- **(b) composer 在键盘之上**：输入胶囊下缘 y=1398 px（亮暗一致），键盘上缘
+  y=1546 px（亮）/ y=1548 px（暗），中间约 150 px（≈50 pt）的正文背景可见。胶囊
   没有被键盘覆盖，也没有只露出上半截。
 - **(c) 发送可达**：胶囊右侧的蓝色「发送」圆钮整颗在键盘上方，未与键盘或安全区相叠；
   胶囊内是 `keyboard evidence 123`，说明输入焦点就在 composer。会话已完成，正常态是
@@ -55,7 +55,8 @@
   与亮色一致。
 
 **这组证据证明什么。** 390×844 上 composer 的键盘避让在当前实现里成立：组件配置
-（`mobile-rn/src/screens/ConversationView.tsx:1274` 的 `KeyboardAvoidingView`，测试
+（`mobile-rn/src/screens/ConversationView.tsx:1274` 的 `KeyboardAvoidingView`，行号钉在截图树
+`7f3845df`；本分支合并 #973 后同一组件在 `:1301`。测试
 `mobile-rn/src/screens/Conversation.safearea.test.tsx:98`）在模拟器里渲染为「键盘顶起
 composer」，亮暗两种外观都如此；截图是 Maestro 退出后由 `simctl io screenshot` 直接
 拍的，键盘仍处于挂载状态。
