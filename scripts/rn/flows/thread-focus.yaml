@@ -22,9 +22,11 @@ appId: host.exp.Exponent
     text: "Close"
     optional: true
 - extendedWaitUntil:
-    visible: "改用节点配对链接|Pair with a node link instead"
+    visible:
+      id: "pair-segment-node"
     timeout: 180000
-- tapOn: "改用节点配对链接|Pair with a node link instead"
+- tapOn:
+    id: "pair-segment-node"
 # Same as thread.yaml: the node form mounts after the toggle's state change.
 - extendedWaitUntil:
     visible: "粘贴节点打印的链接|Paste the link the node printed"

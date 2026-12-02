@@ -21,7 +21,7 @@ import { normalizeHubOrigin, type HubReason, type HubStatus } from "../src/auth/
 import { t } from "../src/i18n";
 import { pairView } from "../src/screens/pairModel";
 import { useTheme } from "../src/theme/useTheme";
-import type { Palette } from "../src/theme/tokens";
+import { radius, type Palette } from "../src/theme/tokens";
 
 const FRESH: AppState = {
   route: "pairing",
@@ -88,7 +88,10 @@ export default function PairScreen() {
   const [hubErrorCode, setHubErrorCode] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [showNode, setShowNode] = useState(false);
+  // The signed screen's segment, not a route: switching never clears a typed
+  // address, email, password or node link.
+  const [segment, setSegment] = useState<"hub" | "node">("hub");
+  const [revealed, setRevealed] = useState(false);
 
   // The Hub flow and the node flow own separate generations: interleaving
   // them must not leave either `hubBusy` or `busy` stuck true.
@@ -271,6 +274,7 @@ export default function PairScreen() {
     <KeyboardAvoidingView
       behavior={Platform.OS === "ios" ? "padding" : undefined}
       style={styles.container}
+      testID="pair-root"
     >
       <ScrollView
         contentContainerStyle={[
@@ -281,208 +285,306 @@ export default function PairScreen() {
           },
         ]}
       >
-        <Text style={styles.title}>{t("pairing.hubTitle")}</Text>
-        <Text style={styles.hint}>{t("pairing.hubHint")}</Text>
-        <TextInput
-          accessibilityLabel={t("pairing.hubPlaceholder")}
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="url"
-          onChangeText={(value) => {
-            setHubTyped(value);
-            // A refused sign-in belongs to the address it was tried on.
-            setHubErrorCode(null);
-            setHubReason(null);
-            // A confirmation belongs to the exact address it was given for:
-            // any edit drops it, and the warning asks again.
-            confirmed.current = null;
-            setPlaintextOrigin(null);
-            // A changed address is a different Hub: the methods listed for
-            // the previous one do not apply.
-            if (hubStatus !== null && value !== hubStatus.origin) {
-              setHubStatus(null);
-            }
-          }}
-          onSubmitEditing={() => {
-            void probe();
-          }}
-          placeholder={t("pairing.hubPlaceholder")}
-          placeholderTextColor={colors.muted}
-          returnKeyType="go"
-          style={styles.input}
-          value={hubTyped}
-        />
-        {plaintextOrigin !== null ? (
-          <View
-            accessibilityRole="alert"
-            style={styles.warning}
-            testID="pair-insecure-card"
-          >
-            <Text style={styles.warningTitle}>
-              {t("pairing.hubPlaintextTitle")}
-            </Text>
-            <Text style={styles.warningBody}>
-              {t("pairing.hubPlaintextBody")}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              disabled={hubBusy}
-              onPress={confirmPlaintext}
-              style={[styles.action, hubBusy && styles.actionDisabled]}
-              testID="pair-insecure-confirm"
-            >
-              <Text style={styles.actionText}>
-                {t("pairing.hubPlaintextConfirm")}
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setPlaintextOrigin(null)}
-              style={styles.secondaryAction}
-              testID="pair-insecure-cancel"
-            >
-              <Text style={styles.secondaryText}>
-                {t("pairing.hubPlaintextCancel")}
-              </Text>
-            </Pressable>
-          </View>
-        ) : null}
+        <Text style={styles.title}>{t("pairing.pairTitle")}</Text>
+        <Text style={styles.hint}>{t("pairing.pairSubtitle")}</Text>
+
         {/*
-          One primary action at a time: while the warning is up, 仍然继续 is
-          the only one, and the address button returns if it is cancelled.
+          The signed two-option segment replaces the old text toggle. It is
+          state, not a route: switching never clears a typed address, email,
+          password or node link.
         */}
-        {hubStatus === null ? (
-          plaintextOrigin === null ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ busy: hubBusy, disabled: hubBusy }}
-              disabled={hubBusy}
-              onPress={() => {
-                void probe();
-              }}
-              style={[styles.action, hubBusy && styles.actionDisabled]}
-            >
-              <Text style={styles.actionText}>
-                {t(hubBusy ? "pairing.hubChecking" : "pairing.hubContinue")}
-              </Text>
-            </Pressable>
-          ) : null
-        ) : (
-          <View style={styles.section}>
-            <View style={styles.originRow}>
-              <Text style={styles.origin}>{hubStatus.origin}</Text>
+        <View style={styles.segment} testID="pair-segment">
+          {(["hub", "node"] as const).map((option) => {
+            const selected = segment === option;
+            return (
               <Pressable
                 accessibilityRole="button"
-                onPress={() => {
-                  setHubStatus(null);
-                  setHubReason(null);
-                  setHubErrorCode(null);
-                }}
-                style={styles.secondaryAction}
+                accessibilityState={{ selected }}
+                key={option}
+                onPress={() => setSegment(option)}
+                style={styles.segmentTouch}
+                testID={`pair-segment-${option}`}
               >
-                <Text style={styles.secondaryText}>{t("pairing.hubBack")}</Text>
+                <View
+                  style={[
+                    styles.segmentCapsule,
+                    selected && styles.segmentCapsuleSelected,
+                  ]}
+                  testID={`pair-segment-${option}-capsule`}
+                >
+                  <Text
+                    style={[
+                      styles.segmentText,
+                      selected && styles.segmentTextSelected,
+                    ]}
+                  >
+                    {t(
+                      option === "hub"
+                        ? "pairing.hubAccountSegment"
+                        : "pairing.nodeSegment",
+                    )}
+                  </Text>
+                </View>
               </Pressable>
-            </View>
+            );
+          })}
+        </View>
 
-            {passwordListed ? (
-              <>
-                <Text style={styles.hint}>{t("pairing.hubPasswordHint")}</Text>
-                <TextInput
-                  accessibilityLabel={t("account.emailLabel")}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  keyboardType="email-address"
-                  onChangeText={setEmail}
-                  placeholder={t("account.emailPlaceholder")}
-                  placeholderTextColor={colors.muted}
-                  style={styles.input}
-                  textContentType="username"
-                  value={email}
-                />
-                <TextInput
-                  accessibilityLabel={t("account.passwordLabel")}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  onChangeText={setPassword}
-                  placeholder={t("account.passwordLabel")}
-                  placeholderTextColor={colors.muted}
-                  secureTextEntry
-                  style={styles.input}
-                  textContentType="password"
-                  value={password}
-                />
+        {segment === "hub" ? (
+          <>
+            <View style={styles.field} testID="pair-field-address">
+              <Text style={styles.fieldLabel} testID="pair-label-address">
+                {t("pairing.hubAddressLabel")}
+              </Text>
+              <TextInput
+                accessibilityLabel={t("pairing.hubPlaceholder")}
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+                onChangeText={(value) => {
+                  setHubTyped(value);
+                  // A refused sign-in belongs to the address it was tried on.
+                  setHubErrorCode(null);
+                  setHubReason(null);
+                  // A confirmation belongs to the exact address it was given
+                  // for: any edit drops it, and the warning asks again.
+                  confirmed.current = null;
+                  setPlaintextOrigin(null);
+                  // A changed address is a different Hub: the methods listed
+                  // for the previous one do not apply.
+                  if (hubStatus !== null && value !== hubStatus.origin) {
+                    setHubStatus(null);
+                  }
+                }}
+                onSubmitEditing={() => {
+                  void probe();
+                }}
+                placeholder={t("pairing.hubPlaceholder")}
+                placeholderTextColor={colors.muted}
+                returnKeyType="go"
+                style={styles.input}
+                testID="pair-address"
+                value={hubTyped}
+              />
+            </View>
+            {plaintextOrigin !== null ? (
+              <View
+                accessibilityRole="alert"
+                style={styles.warning}
+                testID="pair-insecure-card"
+              >
+                <Text style={styles.warningTitle}>
+                  {t("pairing.hubPlaintextTitle")}
+                </Text>
+                <Text style={styles.warningBody}>
+                  {t("pairing.hubPlaintextBody")}
+                </Text>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityState={{
-                    busy: hubBusy,
-                    disabled: hubBusy || email.trim() === "" || password === "",
-                  }}
-                  disabled={hubBusy || email.trim() === "" || password === ""}
-                  onPress={() => {
-                    void signIn();
-                  }}
-                  style={[
-                    styles.action,
-                    (hubBusy || email.trim() === "" || password === "") &&
-                      styles.actionDisabled,
-                  ]}
+                  disabled={hubBusy}
+                  onPress={confirmPlaintext}
+                  style={[styles.primary, hubBusy && styles.primaryDisabled]}
+                  testID="pair-insecure-confirm"
                 >
-                  <Text style={styles.actionText}>
-                    {t(hubBusy ? "pairing.hubSigningIn" : "pairing.hubSignIn")}
+                  <Text style={styles.primaryText}>
+                    {t("pairing.hubPlaintextConfirm")}
                   </Text>
                 </Pressable>
-              </>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setPlaintextOrigin(null)}
+                  style={styles.secondaryAction}
+                  testID="pair-insecure-cancel"
+                >
+                  <Text style={styles.secondaryText}>
+                    {t("pairing.hubPlaintextCancel")}
+                  </Text>
+                </Pressable>
+              </View>
             ) : null}
+            {/*
+              One primary action at a time: while the warning is up, 仍然继续
+              is the only one, and the address button returns if it is
+              cancelled.
+            */}
+            {hubStatus === null ? (
+              plaintextOrigin === null ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ busy: hubBusy, disabled: hubBusy }}
+                  disabled={hubBusy}
+                  onPress={() => {
+                    void probe();
+                  }}
+                  style={[styles.primary, hubBusy && styles.primaryDisabled]}
+                  testID="pair-continue"
+                >
+                  <Text style={styles.primaryText}>
+                    {t(hubBusy ? "pairing.hubChecking" : "pairing.hubContinue")}
+                  </Text>
+                </Pressable>
+              ) : null
+            ) : (
+              <View style={styles.section}>
+                <View style={styles.originRow}>
+                  <Text style={styles.origin}>{hubStatus.origin}</Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setHubStatus(null);
+                      setHubReason(null);
+                      setHubErrorCode(null);
+                    }}
+                    style={styles.secondaryAction}
+                  >
+                    <Text style={styles.secondaryText}>
+                      {t("pairing.hubBack")}
+                    </Text>
+                  </Pressable>
+                </View>
 
-            {oidcOnly ? (
-              <Text accessibilityRole="alert" style={styles.hint}>
-                {t("pairing.hubOidcPending")}
-              </Text>
-            ) : null}
-            {needsOwner ? (
+                {passwordListed ? (
+                  <>
+                    <Text style={styles.hint}>
+                      {t("pairing.hubPasswordHint")}
+                    </Text>
+                    <View style={styles.field} testID="pair-field-email">
+                      <Text style={styles.fieldLabel} testID="pair-label-email">
+                        {t("pairing.emailFieldLabel")}
+                      </Text>
+                      <TextInput
+                        accessibilityLabel={t("account.emailLabel")}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        keyboardType="email-address"
+                        onChangeText={setEmail}
+                        placeholder={t("account.emailPlaceholder")}
+                        placeholderTextColor={colors.muted}
+                        style={styles.input}
+                        testID="pair-email"
+                        textContentType="username"
+                        value={email}
+                      />
+                    </View>
+                    <View style={styles.field} testID="pair-field-password">
+                      <Text
+                        style={styles.fieldLabel}
+                        testID="pair-label-password"
+                      >
+                        {t("pairing.passwordFieldLabel")}
+                      </Text>
+                      <View style={styles.passwordRow}>
+                        <TextInput
+                          accessibilityLabel={t("account.passwordLabel")}
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                          onChangeText={setPassword}
+                          placeholder={t("account.passwordLabel")}
+                          placeholderTextColor={colors.muted}
+                          secureTextEntry={!revealed}
+                          style={[styles.input, styles.passwordInput]}
+                          testID="pair-password"
+                          textContentType="password"
+                          value={password}
+                        />
+                        <Pressable
+                          accessibilityLabel={t(
+                            revealed
+                              ? "pairing.hidePassword"
+                              : "pairing.showPassword",
+                          )}
+                          accessibilityRole="button"
+                          onPress={() => setRevealed((shown) => !shown)}
+                          style={styles.reveal}
+                          testID="pair-reveal"
+                        >
+                          <Text style={styles.revealText}>
+                            {t(
+                              revealed
+                                ? "pairing.hidePassword"
+                                : "pairing.showPassword",
+                            )}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{
+                        busy: hubBusy,
+                        disabled:
+                          hubBusy || email.trim() === "" || password === "",
+                      }}
+                      disabled={
+                        hubBusy || email.trim() === "" || password === ""
+                      }
+                      onPress={() => {
+                        void signIn();
+                      }}
+                      style={[
+                        styles.primary,
+                        (hubBusy || email.trim() === "" || password === "") &&
+                          styles.primaryDisabled,
+                      ]}
+                      testID="pair-sign-in"
+                    >
+                      <Text style={styles.primaryText}>
+                        {t(
+                          hubBusy
+                            ? "pairing.hubSigningIn"
+                            : "pairing.hubSignIn",
+                        )}
+                      </Text>
+                    </Pressable>
+                  </>
+                ) : null}
+
+                {oidcOnly ? (
+                  <Text accessibilityRole="alert" style={styles.hint}>
+                    {t("pairing.hubOidcPending")}
+                  </Text>
+                ) : null}
+                {needsOwner ? (
+                  <Text accessibilityRole="alert" style={styles.reason}>
+                    {t("pairing.hubNeedsOwner")}
+                  </Text>
+                ) : null}
+              </View>
+            )}
+
+            {reasonKey !== null &&
+            !(needsOwner && hubReason === "no-accounts") ? (
               <Text accessibilityRole="alert" style={styles.reason}>
-                {t("pairing.hubNeedsOwner")}
+                {reasonKey}
               </Text>
             ) : null}
-          </View>
-        )}
-
-        {reasonKey !== null && !(needsOwner && hubReason === "no-accounts") ? (
-          <Text accessibilityRole="alert" style={styles.reason}>
-            {reasonKey}
-          </Text>
-        ) : null}
-
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => setShowNode((open) => !open)}
-          style={styles.secondaryAction}
-        >
-          <Text style={styles.secondaryText}>
-            {t(showNode ? "pairing.hubTitle" : "pairing.hubNodeInstead")}
-          </Text>
-        </Pressable>
-
-        {showNode ? (
+          </>
+        ) : (
           <View style={styles.section}>
             <Text style={styles.subtitle}>{t("pairing.hubNodeTitle")}</Text>
             <Text style={styles.hint}>{t("pairing.hint")}</Text>
-            <TextInput
-              accessibilityLabel={t("pairing.hint")}
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-              onChangeText={setTyped}
-              onSubmitEditing={() => {
-                void submitNode();
-              }}
-              placeholder={t("pairing.placeholder")}
-              placeholderTextColor={colors.muted}
-              ref={inputRef}
-              returnKeyType="go"
-              style={styles.input}
-              value={typed}
-            />
+            <View style={styles.field} testID="pair-field-node">
+              <Text style={styles.fieldLabel} testID="pair-label-node">
+                {t("pairing.nodeLinkLabel")}
+              </Text>
+              <TextInput
+                accessibilityLabel={t("pairing.hint")}
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+                onChangeText={setTyped}
+                onSubmitEditing={() => {
+                  void submitNode();
+                }}
+                placeholder={t("pairing.placeholder")}
+                placeholderTextColor={colors.muted}
+                ref={inputRef}
+                returnKeyType="go"
+                style={styles.input}
+                testID="pair-node-link"
+                value={typed}
+              />
+            </View>
             {nodeView.bodyKey !== null ? (
               <Text accessibilityRole="alert" style={styles.reason}>
                 {t(nodeView.bodyKey)}
@@ -496,9 +598,13 @@ export default function PairScreen() {
               onPress={() => {
                 void submitNode();
               }}
-              style={[styles.action, !nodeView.canSubmit && styles.actionDisabled]}
+              style={[
+                styles.primary,
+                !nodeView.canSubmit && styles.primaryDisabled,
+              ]}
+              testID="pair-submit"
             >
-              <Text style={styles.actionText}>{t(nodeView.actionKey)}</Text>
+              <Text style={styles.primaryText}>{t(nodeView.actionKey)}</Text>
             </Pressable>
             {/*
               R-rn-qr-pair — the node prints this link as a QR in --lan /
@@ -513,7 +619,7 @@ export default function PairScreen() {
               <Text style={styles.secondaryText}>{t("scan.open")}</Text>
             </Pressable>
           </View>
-        ) : null}
+        )}
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -525,18 +631,20 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     flex: 1,
   },
   form: {
+    alignSelf: "center",
     flexGrow: 1,
     gap: 12,
-    justifyContent: "center",
+    maxWidth: 420,
     padding: 24,
+    width: "100%",
   },
   section: {
     gap: 10,
   },
   title: {
     color: colors.text,
-    fontSize: 24,
-    fontWeight: "600",
+    fontSize: 28,
+    fontWeight: "700",
   },
   subtitle: {
     color: colors.text,
@@ -547,14 +655,71 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     color: colors.secondary,
     fontSize: 15,
   },
+  field: {
+    gap: 6,
+  },
+  fieldLabel: {
+    color: colors.secondary,
+    fontSize: 13,
+    fontWeight: "500",
+  },
   input: {
     borderColor: colors.hairlineStrong,
-    borderRadius: 8,
+    borderRadius: radius.bubble,
     borderWidth: 1,
     color: colors.text,
     fontSize: 16,
     minHeight: 44,
     paddingHorizontal: 12,
+  },
+  passwordRow: {
+    position: "relative",
+  },
+  passwordInput: {
+    paddingRight: 64,
+  },
+  reveal: {
+    alignItems: "center",
+    bottom: 0,
+    justifyContent: "center",
+    minHeight: 44,
+    minWidth: 44,
+    paddingHorizontal: 8,
+    position: "absolute",
+    right: 4,
+    top: 0,
+  },
+  revealText: {
+    color: colors.blueInk,
+    fontSize: 13,
+  },
+  segment: {
+    backgroundColor: colors.fill,
+    borderRadius: 8,
+    flexDirection: "row",
+    padding: 2,
+  },
+  segmentTouch: {
+    flex: 1,
+    justifyContent: "center",
+    minHeight: 44,
+  },
+  segmentCapsule: {
+    alignItems: "center",
+    borderRadius: 7,
+    height: 32,
+    justifyContent: "center",
+  },
+  segmentCapsuleSelected: {
+    backgroundColor: colors.elevated,
+  },
+  segmentText: {
+    color: colors.muted,
+    fontSize: 13,
+  },
+  segmentTextSelected: {
+    color: colors.text,
+    fontWeight: "600",
   },
   reason: {
     color: colors.redInk,
@@ -577,20 +742,20 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     color: colors.secondary,
     fontSize: 15,
   },
-  action: {
+  primary: {
     alignItems: "center",
-    backgroundColor: colors.green,
-    borderRadius: 8,
+    backgroundColor: colors.blue,
+    borderRadius: radius.card,
     justifyContent: "center",
-    minHeight: 44,
+    minHeight: 48,
     paddingHorizontal: 16,
   },
-  actionDisabled: {
+  primaryDisabled: {
     opacity: 0.5,
   },
-  actionText: {
-    color: colors.onStatus,
-    fontSize: 16,
+  primaryText: {
+    color: colors.onBrand,
+    fontSize: 17,
     fontWeight: "600",
   },
   secondaryAction: {
@@ -598,7 +763,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     minHeight: 44,
   },
   secondaryText: {
-    color: colors.greenInk,
+    color: colors.blueInk,
     fontSize: 16,
   },
   originRow: {

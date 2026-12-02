@@ -217,12 +217,12 @@ describe("KIN-MOBILE-001 R2 pair screen scan entry", () => {
     const screen = await render(<PairScreen />);
 
     // The node section is the paste box's home; scanning is offered there.
-    await fireEvent.press(screen.getByText(t("pairing.hubNodeInstead")));
+    await fireEvent.press(screen.getByTestId("pair-segment-node"));
     await fireEvent.press(screen.getByText(t("scan.open")));
 
     expect(mockRouter.push).toHaveBeenCalledWith("/scan");
     // The paste box is not demoted: its field and its one submit stay.
     expect(screen.getByLabelText(t("pairing.hint"))).toBeTruthy();
-    expect(screen.getByText(t("pairing.submit"))).toBeTruthy();
+    expect(screen.getByTestId("pair-submit")).toBeTruthy();
   });
 });
