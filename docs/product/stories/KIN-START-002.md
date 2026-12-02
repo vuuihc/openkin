@@ -1,6 +1,6 @@
 # KIN-START-002 · 手机列表里新建一段对话
 
-状态：approved
+状态：covered
 优先级：P0
 旅程：J3
 归属面：`IA.md`「手机（390 宽）」
@@ -137,18 +137,20 @@ Mac 不是这一条的面：Mac 的新建页已经由 `KIN-START-001` 交付并�
 | 层级 | 位置 | Given / When / Then |
 |---|---|---|
 | 签字守卫 | `ui/src/lib/surfacesContract.KIN-START-002.test.ts`（本 PR 创建） | Given 合同与 registry When 读状态 Then 一致且是可达状态之一；Given 审阅页 When 找帧 Then 至少 4 张且都在磁盘；Given 现在一节 When 读两处引用 Then 引用的行号处文字仍在 |
-| 单元 / 组件 | `mobile-rn/src/screens/Start.entry.test.tsx`（计划） | Given 列表 When 渲染 Then 标题行有 44×44 次级「新建对话」且在搜索之后；Given 在线设备标题 When 渲染 Then 有 44pt 新建且打开后默认目标已定位到那台设备；Given 设备离线 Then 入口禁用且旁边写「离线」；Given 空列表 Then 两行原文案加「点右上角「新建」开始第一段」；Given 草稿面底行 When 渲染 Then 运行设置是一个「Agent · 模型 · 权限」入口，显示三个当前值与一句后果，不可编辑，不是三个并排控件；Given 返回 Then 焦点回到打开它的控件 |
-| 单元 / 组件 | `mobile-rn/src/screens/Start.send.test.tsx`（计划） | Given 空草稿 Then 发送禁用；Given 有字、有 agent、设备在线 When 发送 Then 只发一次 `POST /api/tasks` 并带上目标与 agent / 模型 / 权限；Given 成功 Then 推出对话页且首条是提示词；Given 设备入口 When 打开 Then 目标行已显示那台设备 |
-| 单元 / 组件 | `mobile-rn/src/screens/Start.failure.test.tsx`（计划） | Given 发送失败 Then 草稿原样、一行原因、可重试且不重复创建；Given 断线 Then 发送禁用并说明、恢复后草稿还在；Given 设备离线 When 进入草稿面 Then 发送禁用并说明；Given 列表读失败 Then 新建入口仍可用 |
+| 单元 / 组件 | `mobile-rn/src/screens/Start.entry.test.tsx`（已交付） | Given 列表 When 渲染 Then 标题行有 44×44 次级「新建对话」且在搜索之后；Given 在线设备标题 When 渲染 Then 有 44pt 新建且打开后默认目标已定位到那台设备；Given 设备离线 Then 入口禁用且旁边写「离线」；Given 空列表 Then 两行原文案加「点右上角「新建」开始第一段」；Given 草稿面底行 When 渲染 Then 运行设置是一个「Agent · 模型 · 权限」入口，显示三个当前值与一句后果，不可编辑，不是三个并排控件；Given 返回 Then 焦点回到打开它的控件 |
+| 单元 / 组件 | `mobile-rn/src/screens/Start.send.test.tsx`（已交付） | Given 空草稿 Then 发送禁用；Given 有字、有 agent、设备在线 When 发送 Then 只发一次 `POST /api/tasks` 并带上目标与 agent / 模型 / 权限；Given 成功 Then 推出对话页且首条是提示词；Given 设备入口 When 打开 Then 目标行已显示那台设备 |
+| 单元 / 组件 | `mobile-rn/src/screens/Start.failure.test.tsx`（已交付） | Given 发送失败 Then 草稿原样、一行原因、可重试且不重复创建；Given 断线 Then 发送禁用并说明、恢复后草稿还在；Given 设备离线 When 进入草稿面 Then 发送禁用并说明；Given 列表读失败 Then 新建入口仍可用 |
 
-测试文件里必须出现 `KIN-START-002`。`mobile-rn/` 下的三个测试文件由交付 PR 创建，本 PR 只创建签字守卫，并把它登记进 registry；在上述文件存在之前，`mobile-rn/` 的验收行保持计划状态。
+测试文件里必须出现 `KIN-START-002`。`mobile-rn/` 下的三个测试文件由交付 PR 创建并登记进 registry（`covered`）；交付后三行随合同状态一起保持真实。
 
 ## 证据
 
-- 之前：`mobile-rn/src/screens/ConversationList.tsx:857` 的注释与 `:862`、`:863` 的两行空态就是今天手机上的全部；RN 上没有入口可截。审阅页的 390×844 与 820×1180 截图见 PR。
-- 之后：交付时补 RN 的 390×844 与 820×1180 截图，以及 `Start.entry` / `Start.send` / `Start.failure` 三个测试的通过输出。
+- 之前：`mobile-rn/src/screens/ConversationList.tsx:857`（`origin/main` 合并 #825 后的行号；本分支交付后同一位置是 `:936`-`:938`）的注释与 `:862`、`:863` 的两行空态就是交付前手机上的全部；RN 列表上没有入口可点。`origin/main` 的 390×844 与 820×1180 列表截图见 `rsi/state/shots/rn-start-entry/before/390-list-before.png` 与 `rsi/state/shots/rn-start-entry/before/820-list-before.png`（同名 `.aria.txt` 是同一帧的可读性转储；两张里都没有 `list-start`，也没有 `device-start:`）：标题行只有「对话」+ 搜索，设备标题行只有名字与计数。
+- 之后：同一台在线设备（`Studio`，`/api/machines` 报 `reachability: online` 且带一个可用的 `claude-code`）上的 390×844、820×1180 与 1180×820 截图：列表 `rsi/state/shots/rn-start-entry/after/390-list-after.png`、`rsi/state/shots/rn-start-entry/after/820-list-after.png`、`rsi/state/shots/rn-start-entry/after/1180x820-list-after.png`，草稿 `rsi/state/shots/rn-start-entry/after/390-start-after.png`、`rsi/state/shots/rn-start-entry/after/820-start-after.png`。三张列表都有标题行的「新建对话」与在线设备的「新建」（`device-start:<device-id>`，enabled；390 的标题行按钮被 Expo Go 开发菜单遮住，按同帧 `.aria.txt` 与 `walk.json` 判定）；两张草稿的目标行显示读到的在线设备与项目（390 是 `Studio · [seed] Project Alpha`，820 是 `Studio · [seed] Project Beta`），输入后发送可用（`start-send` enabled=true）。1180×820 是 iPad Air 11 横屏，即 ≥1100 类的 RN 版式（RN 没有 1100pt 设备）。`Start.entry` / `Start.send` / `Start.failure` 三个测试的通过输出见交付 PR 的 Verification。
 
 ## 变更记录
 
 - 2026-12-01 创建（draft）。CEO 2026-12-01 范围裁定：本条同时覆盖列表头的「新建」与每台在线设备标题旁的「新建」（设备预选），二者打开同一个草稿面；离线设备的入口禁用并在一旁写原因——因为 `docs/product/IA.md:46` 已经签了每设备入口。CEO 复审修正：列表头入口按已签规则定为次级按钮，运行设置按 TASTE §19 收成一个「Agent · 模型 · 权限」入口。CEO 已读审阅页并于 2026-12-01 签字；交付 PR 才写 `mobile-rn/` 代码。
 - 2026-12-01 · CEO 范围裁定（DECISIONS 2026-12-01）：按意图切为「默认目标端到端新建」与「目标与运行设置编辑」；本条只保留前者，后者另立 KIN-START-003（待写）。交付 PR #944 按本条判定。
+- 2026-12-01 交付（covered）：列表入口、每台在线设备的入口与草稿面落地，三个 RN 测试与签字守卫一起登记进 registry；「现在」保留交付前的记录（`ConversationList.tsx:836` 在 main 上仍然成立），签字守卫的 `covered` 分支改为证已交付的入口与三个测试。
+- 2026-12-02 证据补全：在一次性 seeded daemon（临时状态目录与端口，fake agent 作为 `KIN_CLAUDE_BIN`）上，用 Expo Go 58.0.7 重拍 RN 证据——在线设备 `Studio` 的 390×844、820×1180、1180×820 三档列表与 390/820 两档草稿，以及 `origin/main` 的 390/820 两档列表——全部落盘到 `rsi/state/shots/rn-start-entry/`；`walk.json` 记录每帧 viewport、目标行与 `start-send` 读数，证据两行只引用这些已落盘文件。

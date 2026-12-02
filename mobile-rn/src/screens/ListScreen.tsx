@@ -28,6 +28,7 @@ import {
 import {
   createListController,
   filterGroups,
+  LIST_TIMEOUT_MS,
   sharedListMemory,
   type DeviceGroup,
   type FoldStore,
@@ -36,6 +37,11 @@ import {
   type ListSearchView,
   type ListViewState,
 } from "../list/listModel";
+import { readMachines } from "../start/machines";
+import {
+  buildStartDevices,
+  rememberStartHandoff,
+} from "../start/startModel";
 import ConversationList from "./ConversationList";
 
 /**
@@ -66,6 +72,8 @@ async function readStoredSession(): Promise<Session | null> {
 
 export type ListScreenProps = {
   onOpen: (taskId: string) => void;
+  /** Open the new-conversation draft; a device id preselects it. */
+  onStart?: (deviceId?: string) => void;
   onNeedsPairing: () => void;
   /** Tests inject the Keychain read; production reads the paired session. */
   readSessionImpl?: () => Promise<Session | null>;
@@ -109,6 +117,7 @@ export type ListScreenProps = {
 
 export default function ListScreen({
   onOpen,
+  onStart,
   onNeedsPairing,
   readSessionImpl,
   fetchImpl,
@@ -163,13 +172,15 @@ export default function ListScreen({
   // The route callbacks are fresh closures on most renders; a ref keeps the
   // mount effect from tearing the controller down just because the parent
   // repainted.
-  const callbacks = useRef({ onOpen, onNeedsPairing });
-  callbacks.current = { onOpen, onNeedsPairing };
+  const callbacks = useRef({ onOpen, onStart, onNeedsPairing });
+  callbacks.current = { onOpen, onStart, onNeedsPairing };
   // Creation options are read once per mounted controller. A fold store is the
   // identity of the reader's folds, and swapping it mid-life would resurrect
   // folds the reader has already changed.
   const options = useRef({ selfDeviceId, machines, formatTime, store });
   options.current = { selfDeviceId, machines, formatTime, store };
+  // The machines the draft hands to its route, kept beside the controller.
+  const machinesRef = useRef<readonly Machine[]>(machines ?? []);
 
   /**
    * The one place a model state reaches both React and the route's memory.
@@ -281,7 +292,7 @@ export default function ListScreen({
     claimRef.current = mine;
     const read = readSessionImpl ?? readStoredSession;
     void read()
-      .then((session) => {
+      .then(async (session) => {
         // A screen that unmounted while the Keychain answered owns no
         // controller and must not navigate (AGENTS.md §11).
         if (!live) return;
@@ -292,11 +303,27 @@ export default function ListScreen({
         sessionRef.current = session;
         setInsecure(session.kind === "hub" && session.insecure === true);
         const {
-          selfDeviceId: self,
-          machines: devices,
+          selfDeviceId: declaredSelf,
+          machines: injectedMachines,
           formatTime: clock,
           store: folds,
         } = options.current;
+        // Production has no machine list yet: read the node's own answer so
+        // the headings and the draft can name online state and agents. A
+        // failed read is not a failed list (rule 13).
+        const machinesAnswer =
+          injectedMachines === undefined
+            ? await readMachines(session.origin, {
+                session,
+                fetchImpl,
+                timeoutMs: LIST_TIMEOUT_MS,
+              })
+            : null;
+        const devices = injectedMachines ?? machinesAnswer?.machines ?? [];
+        // The daemon names itself in /api/version; without it, the declared id.
+        const self =
+          declaredSelf !== "" ? declaredSelf : (machinesAnswer?.selfId ?? "");
+        machinesRef.current = devices;
         // Back on a route that unmounted: the stored page answers the first
         // frame and the stored offset puts the reader back, so neither the
         // list nor the reader pays for the same read again. A stored failure
@@ -533,6 +560,22 @@ export default function ListScreen({
     callbacks.current.onOpen(taskId);
   }, []);
 
+  /**
+   * Open the draft with the devices the list already knows, so the two
+   * surfaces cannot disagree and the read is not repeated.
+   */
+  const start = useCallback((deviceId?: string) => {
+    const current = stateRef.current;
+    rememberStartHandoff(
+      buildStartDevices(
+        current?.groups ?? [],
+        current?.tasks ?? [],
+        machinesRef.current,
+      ),
+    );
+    callbacks.current.onStart?.(deviceId);
+  }, []);
+
   // The band's one control. The controller ignores a retry it cannot honour,
   // so the screen does not have to second-guess the status.
   const retryResume = useCallback(() => {
@@ -572,6 +615,7 @@ export default function ListScreen({
         onFocusChange={rememberFocus}
         onOpen={open}
         onQueryChange={changeQuery}
+        onStart={start}
         onRefresh={refresh}
         onScrollOffset={rememberOffset}
         onSearchRetry={retrySearch}
@@ -595,6 +639,7 @@ export default function ListScreen({
       onLoadOlder={loadOlder}
       onOpen={open}
       onQueryChange={changeQuery}
+      onStart={start}
       onRefresh={refresh}
       onScrollOffset={rememberOffset}
       onSearchRetry={retrySearch}
