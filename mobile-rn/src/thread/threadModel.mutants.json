@@ -138,5 +138,19 @@
     "old": "          if (closed || myEpoch !== streamStatusEpoch) return;",
     "new": "          if (closed) return;",
     "test": "cd mobile-rn && npx jest src/screens/Conversation.offlineCause.test.tsx -t \"R-rn-offline-cause: a probe answer that lands after the stream reconnected does not repaint the banner\""
+  },
+  {
+    "label": "a successful fallback poll never clears the outage banner, so the composer stays closed after the network recovers (R-rn-stream-stability)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "      if (\n        outcome === \"ok\" &&\n        (state.banner === \"offline\" || state.banner === \"unreachable\")\n      ) {\n        publish({ banner: null });\n        if (!state.running && state.sendQueue.length > 0) {\n          void flushQueue();\n        }\n      }",
+    "new": "      if (\n        outcome === \"ok\" &&\n        (state.banner === \"offline\" || state.banner === \"unreachable\")\n      ) {\n        if (!state.running && state.sendQueue.length > 0) {\n          void flushQueue();\n        }\n      }",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"a failed fallback poll keeps the loop alive\""
+  },
+  {
+    "label": "close leaves the fallback poll scheduled, so a closed conversation keeps reading and its late answer can repaint (R-rn-stream-stability)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "      stopPolling();",
+    "new": "",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"close cancels the scheduled poll\""
   }
 ]

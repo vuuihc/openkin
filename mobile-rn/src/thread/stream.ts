@@ -403,7 +403,7 @@ export function startTaskStream(options: TaskStreamOptions): TaskStream {
       // Aborted by a bound, offline, or the node closed: all retried the same.
     }
     if (stopped || myGeneration !== generation) return;
-    if (!sawBytes) {
+    if (!sawBytes && !everConnected) {
       // The response was accepted and then produced no byte: a buffering
       // proxy, not a transient drop. Two attempts are enough evidence, and
       // retrying cannot fix it — hand the caller its polling fallback.

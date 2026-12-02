@@ -2109,7 +2109,7 @@ describe("R-rn-stream-stability durable fallback", () => {
     model.close();
   });
 
-  it("R-rn-stream-stability: close stops the poll and a late answer cannot repaint", async () => {
+  it("R-rn-stream-stability: close drops a late fallback answer", async () => {
     const ticks: Array<() => void> = [];
     const pollSchedule = (run: () => void): (() => void) => {
       ticks.push(run);
@@ -2153,6 +2153,74 @@ describe("R-rn-stream-stability durable fallback", () => {
     expect(model.getState().turns).toBe(before.turns);
     expect(JSON.stringify(model.getState().turns)).not.toContain("late");
     expect(ticks).toHaveLength(1);
+  });
+
+  it("R-rn-stream-stability: close cancels the scheduled poll and the captured tick cannot read again", async () => {
+    const ticks: Array<() => void> = [];
+    let cancels = 0;
+    const pollSchedule = (run: () => void): (() => void) => {
+      ticks.push(run);
+      return () => {
+        cancels += 1;
+      };
+    };
+    let sinceReads = 0;
+    const fetchImpl = routedFetch((url) => {
+      if (url.includes("since_seq=")) {
+        sinceReads += 1;
+        return { body: [message(4, "four")] };
+      }
+      if (url.endsWith("/events")) return { body: RUNNING };
+      return { body: task() };
+    });
+    const model = liveThread(fetchImpl, barrenSource(), { pollSchedule });
+    await model.start();
+    await settle();
+
+    // The first fallback read has settled, so the next tick is parked in the
+    // scheduler and close has a real cancellation to own.
+    expect(sinceReads).toBe(1);
+    expect(ticks).toHaveLength(1);
+
+    model.close();
+    expect(cancels).toBe(1);
+
+    ticks[0]();
+    await settle();
+    expect(sinceReads).toBe(1);
+  });
+
+  it("R-rn-stream-stability: a failed fallback poll keeps the loop alive and a later read reopens the composer", async () => {
+    const ticks: Array<() => void> = [];
+    const pollSchedule = (run: () => void): (() => void) => {
+      ticks.push(run);
+      return () => undefined;
+    };
+    let sinceReads = 0;
+    const fetchImpl = routedFetch((url) => {
+      if (url.includes("since_seq=")) {
+        sinceReads += 1;
+        if (sinceReads === 1) return { status: 500, body: { code: "boom" } };
+        return { body: [message(4, "four")] };
+      }
+      if (url.endsWith("/events")) return { body: RUNNING };
+      return { body: task() };
+    });
+    const model = liveThread(fetchImpl, barrenSource(), { pollSchedule });
+    await model.start();
+    await settle();
+
+    expect(sinceReads).toBe(1);
+    expect(model.getState().banner).toBe("unreachable");
+    expect(ticks).toHaveLength(1);
+
+    ticks[0]();
+    await settle();
+
+    expect(sinceReads).toBe(2);
+    expect(JSON.stringify(model.getState().turns)).toContain("four");
+    expect(model.getState().banner).toBeNull();
+    model.close();
   });
 
   it("R-rn-stream-stability: a rewritten tail during the fallback is adopted and re-read from its start", async () => {

@@ -498,6 +498,51 @@ describe("R-rn-stream-stability stream health", () => {
     expect(statuses).toEqual(["connecting", "connecting"]);
   });
 
+  it("R-rn-stream-stability: a silent reconnect after bytes stays a retry, not a barren stream", async () => {
+    const fake = fakeStream();
+    const retries: Array<() => void> = [];
+    const schedule = (run: () => void): (() => void) => {
+      retries.push(run);
+      return () => undefined;
+    };
+    const unavailable = jest.fn();
+    const stream = startTaskStream({
+      origin: ORIGIN,
+      token: "token",
+      taskId: TASK_ID,
+      source: fake.source,
+      onEvent: () => undefined,
+      onUnavailable: unavailable,
+      schedule,
+      backoff: { baseMs: 1, maxMs: 1 },
+    });
+    await settle();
+
+    fake.connections[0].push(frame(event(1)));
+    await settle();
+    fake.connections[0].end();
+    await settle();
+    expect(retries).toHaveLength(1);
+
+    // Two accepted reconnects then close without a byte. A slow network can
+    // do exactly this; because this stream already delivered bytes, neither
+    // one is evidence of a buffering proxy.
+    retries.shift()?.();
+    await settle();
+    fake.connections[1].end();
+    await settle();
+    expect(retries).toHaveLength(1);
+
+    retries.shift()?.();
+    await settle();
+    fake.connections[2].end();
+    await settle();
+
+    expect(unavailable).not.toHaveBeenCalled();
+    expect(retries).toHaveLength(1);
+    stream.stop();
+  });
+
   it("R-rn-stream-stability: a retry reports how many attempts already failed", async () => {
     const fake = fakeStream();
     const reconnects: Array<[number, number]> = [];

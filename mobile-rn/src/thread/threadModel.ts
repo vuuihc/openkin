@@ -619,10 +619,19 @@ export function createThread(options: ThreadOptions): Thread {
       cancelPoll = null;
       if (closed || !polling) return;
       const myGeneration = generation;
-      await recoverGap(highestContiguousSeq(events));
+      const outcome = await recoverGap(highestContiguousSeq(events));
       // A closed screen, a newer flow, or a stream that reopened the channel
       // outranks this answer: it must not schedule another read.
       if (closed || !polling || myGeneration !== generation) return;
+      if (
+        outcome === "ok" &&
+        (state.banner === "offline" || state.banner === "unreachable")
+      ) {
+        publish({ banner: null });
+        if (!state.running && state.sendQueue.length > 0) {
+          void flushQueue();
+        }
+      }
       cancelPoll = pollSchedule(() => void tick(), pollIntervalMs);
     };
     void tick();

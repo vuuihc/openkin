@@ -27,7 +27,7 @@
 | 响应头到达即 `connected`，零字节的代理连接看起来健康 | `R-rn-stream-stability: headers without bytes never report connected and hand over after two attempts`、`…: connected is published only when the first byte arrives` |
 | 两次「已接受、零字节」仍继续重试，没有回退通道 | `…: an accepted stream that delivers no bytes twice is non-viable` |
 | 重连回调不区分第一次与第 N 次，模型立刻画「正在重连…」 | `KIN-MOBILE-001 §8 慢: a single transient reconnect paints no reconnecting band`、`…: a retry that follows a failed one paints the band, and its first byte drops it` |
-| 回退轮询不存在；重连空窗里的 `result` 只能靠一次碰巧的 catch-up | `R-rn-stream-stability: falls back to the durable log without gaps or duplicates`、`…: close stops the poll and a late answer cannot repaint`、`…: a rewritten tail during the fallback is adopted and re-read from its start` |
+| 回退轮询不存在；重连空窗里的 `result` 只能靠一次碰巧的 catch-up | `R-rn-stream-stability: falls back to the durable log without gaps or duplicates`、`…: close drops a late fallback answer`、`…: close cancels the scheduled poll and the captured tick cannot read again`、`…: a rewritten tail during the fallback is adopted and re-read from its start` |
 
 改动的传输行为（`mobile-rn/src/thread/stream.ts`、`mobile-rn/src/thread/threadModel.ts`）：
 
@@ -41,6 +41,23 @@
   落地后调度下一拍（默认 3s）、`close()` 停止、按 `(event_epoch, seq)` 由同一个
   `mergeEventsBySeq` 去重与排序；回退期间发现更高的 `event_epoch` 会采纳新 epoch 并从
   尾巴开头重读，避免旧游标过滤掉整个新尾巴。
+
+复审补修（2026-12-02 23:30 +08）：独立复审在首轮实现上又指出三处真实风险，
+本轮在同一分支窄修并先红后绿：
+
+| 复审指出的失败形态 | 钉住它的测试 |
+|---|---|
+| 已经传过字节的流断开后，慢但健康的重连 10s 无字节也被计入 barren，被永久降级到轮询 | `R-rn-stream-stability: a silent reconnect after bytes stays a retry, not a barren stream` |
+| 回退轮询遇到一次网络失败后，即使后续读恢复，`unreachable` 横幅也不撤，composer 一直关闭 | `R-rn-stream-stability: a failed fallback poll keeps the loop alive and a later read reopens the composer` |
+| `close()` 停止轮询的原测试没有证明取消函数被调用，删掉 `stopPolling()` 也不会红 | `R-rn-stream-stability: close cancels the scheduled poll and the captured tick cannot read again` |
+
+对应行为：只有「这条流从未交付过字节」的接受才算 barren；回退读成功后撤下离线/不可达
+横幅并在空闲会话继续 flush 队列；`close()` 的取消由调度器间谍钉住。三枚新增 mutant
+（barren 误判、成功轮询不撤横幅、close 不停止轮询）经
+`python3 scripts/mutants.py /tmp/rn-stream-stability-new-mutants.json --timeout 90`
+验证为 `3/3 mutants red; 0 problem(s)`，恢复逐字节一致。复审补修后运行
+`cd mobile-rn && npx jest src/thread/stream.test.ts src/thread/threadModel.test.ts --runInBand`
+为 2 suites / 72 tests 全绿，`npm run typecheck` exit 0；物理 iPhone 仍未验。
 
 本轮运行过的检查（2026-12-02，`mobile-rn/`，Node v22.23.4）：
 
