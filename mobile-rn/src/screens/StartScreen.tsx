@@ -13,6 +13,7 @@ import {
   useState,
 } from "react";
 import {
+  AccessibilityInfo,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -44,18 +45,21 @@ import {
   type RunSettings,
   type StartDevice,
   type StartDraftMemory,
+  type StartReadState,
   type StartTarget,
 } from "../start/startModel";
 import { useTheme } from "../theme/useTheme";
 import { type Palette } from "../theme/tokens";
 import StartSheet from "../start/StartSheet";
+import StartRunSheet from "../start/StartRunSheet";
+import StartTargetSheet from "../start/StartTargetSheet";
 
 const NO_INSETS: EdgeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 
 /** Every wait is bounded; a dead node must not leave the draft sending forever. */
 export const START_SEND_TIMEOUT_MS = 15_000;
 
-type SheetMode = null | "settings";
+type SheetMode = null | "settings" | "target";
 
 export type StartScreenProps = {
   deviceId?: string;
@@ -65,6 +69,11 @@ export type StartScreenProps = {
   onCreated: (taskId: string) => void;
   readSessionImpl?: () => Promise<Session | null>;
   fetchImpl?: typeof fetch;
+  /** KIN-START-003 read-state seams; the route always produces "ready". */
+  deviceRead?: StartReadState;
+  runRead?: StartReadState;
+  onRetryDevices?: () => void;
+  onRetryRunSettings?: () => void;
 };
 
 async function readStoredSession(): Promise<Session | null> {
@@ -98,6 +107,10 @@ export default function StartScreen({
   onCreated,
   readSessionImpl,
   fetchImpl,
+  deviceRead = "ready",
+  runRead = "ready",
+  onRetryDevices,
+  onRetryRunSettings,
 }: StartScreenProps) {
   const insets = useContext(SafeAreaInsetsContext) ?? NO_INSETS;
   const { colors } = useTheme();
@@ -126,6 +139,8 @@ export default function StartScreen({
   });
   const [prompt, setPrompt] = useState(remembered?.prompt ?? "");
   const [sheet, setSheet] = useState<SheetMode>(null);
+  const [recomputed, setRecomputed] = useState(false);
+  const [announcement, setAnnouncement] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [session, setSession] = useState<Session | null>(null);
@@ -133,6 +148,8 @@ export default function StartScreen({
   const mounted = useRef(true);
   const attempt = useRef(0);
   const sendRef = useRef<PressableInstance | null>(null);
+  const targetRef = useRef<PressableInstance | null>(null);
+  const runRef = useRef<PressableInstance | null>(null);
 
   useEffect(() => {
     mounted.current = true;
@@ -210,6 +227,36 @@ export default function StartScreen({
     });
   }, [fetchImpl, memory, onCreated, prompt, sending, session, settings, target]);
 
+  const closeSheet = useCallback(() => {
+    const closed = sheet;
+    setSheet(null);
+    // Esc and every close control return reader focus to the row that opened
+    // the sheet; a sheet that was never open moves nothing.
+    if (closed === "target") focusNode(targetRef);
+    if (closed === "settings") focusNode(runRef);
+  }, [sheet]);
+
+  const applyTarget = useCallback(
+    (next: StartTarget) => {
+      const nextDevice = devices.find((item) => item.id === next.deviceId);
+      setTarget(next);
+      // KIN-START-003 §6: the three values converge on the new device's
+      // defaults; the reader's old model is not carried across devices.
+      setSettings(nextDevice ? defaultSettings(nextDevice) : null);
+      setRecomputed(true);
+      setAnnouncement(appT("start.targetUpdated"));
+      AccessibilityInfo.announceForAccessibility(appT("start.targetUpdated"));
+      setSheet(null);
+      focusNode(targetRef);
+    },
+    [devices],
+  );
+
+  const changeSettings = useCallback((next: RunSettings) => {
+    setSettings(next);
+    setRecomputed(false);
+  }, []);
+
   const agentLabel = agent?.label ?? settings?.agentId ?? appT("start.noAgents");
   const modelLabel = settings?.model || appT("start.defaultModel");
   const permissionLabel = appT(permissionLabelKey(settings?.permissionMode));
@@ -239,15 +286,28 @@ export default function StartScreen({
         </Text>
       </View>
 
-      <View
+      <Pressable
         accessibilityLabel={targetLabel}
-        style={styles.target}
+        accessibilityRole="button"
+        onPress={() => setSheet("target")}
+        ref={targetRef}
+        style={({ pressed }) => [styles.target, pressed && styles.pressed]}
         testID="start-target"
       >
         <View style={styles.targetText}>
           <Text style={styles.targetLabel}>{targetLabel}</Text>
         </View>
-      </View>
+        <Text style={styles.chevron}>{">"}</Text>
+      </Pressable>
+      {announcement !== null ? (
+        <Text
+          accessibilityLiveRegion="polite"
+          style={styles.announcement}
+          testID="start-announce"
+        >
+          {announcement}
+        </Text>
+      ) : null}
 
       <ScrollView
         contentContainerStyle={styles.body}
@@ -280,6 +340,7 @@ export default function StartScreen({
           accessibilityLabel={`${appT("start.runSettings")}: ${agentLabel} · ${modelLabel} · ${permissionLabel}`}
           accessibilityRole="button"
           onPress={() => setSheet("settings")}
+          ref={runRef}
           style={({ pressed }) => [
             styles.runSettings,
             pressed && styles.pressed,
@@ -314,33 +375,29 @@ export default function StartScreen({
         </Pressable>
       </View>
 
-      <StartSheet
-        onClose={() => setSheet(null)}
-        t={appT}
-        visible={sheet !== null}
-      >
+      <StartSheet onClose={closeSheet} t={appT} visible={sheet !== null}>
+        {sheet === "target" ? (
+          <StartTargetSheet
+            devices={devices}
+            onApply={applyTarget}
+            onClose={closeSheet}
+            onRetry={() => onRetryDevices?.()}
+            read={deviceRead}
+            target={target}
+          />
+        ) : null}
         {sheet === "settings" ? (
-              <>
-                <View style={styles.sheetRow} testID="start-row-agent">
-                  <Text style={styles.sheetRowText}>
-                    {appT("start.agent")} · {agentLabel}
-                  </Text>
-                </View>
-                <View style={styles.sheetRow} testID="start-row-model">
-                  <Text style={styles.sheetRowText}>
-                    {appT("start.model")} · {modelLabel}
-                  </Text>
-                </View>
-                <View style={styles.sheetRow} testID="start-row-permission">
-                  <Text style={styles.sheetRowText}>
-                    {appT("start.permission")} · {permissionLabel}
-                  </Text>
-                </View>
-                <Text style={styles.sheetNote}>
-                  {appT("start.runSettingsHint")}
-                </Text>
-              </>
-            ) : null}
+          <StartRunSheet
+            device={device}
+            onChange={changeSettings}
+            onClose={closeSheet}
+            onDone={closeSheet}
+            onRetry={() => onRetryRunSettings?.()}
+            read={runRead}
+            recomputed={recomputed}
+            settings={settings}
+          />
+        ) : null}
       </StartSheet>
     </View>
   );
@@ -348,6 +405,12 @@ export default function StartScreen({
 
 const makeStyles = (colors: Palette) =>
   StyleSheet.create({
+    announcement: {
+      color: colors.greenInk,
+      fontSize: 13,
+      paddingHorizontal: 16,
+      paddingVertical: 6,
+    },
     back: {
       alignItems: "center",
       justifyContent: "center",

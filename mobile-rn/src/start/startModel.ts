@@ -47,6 +47,13 @@ export type RunSettings = {
   permissionMode: string;
 };
 
+/**
+ * KIN-START-003: what the device read behind a sheet is doing. `offline` is
+ * not a failure: the cached devices or values stay readable and are marked
+ * stale. The route produces `ready`; tests inject the other states.
+ */
+export type StartReadState = "ready" | "loading" | "failed" | "offline";
+
 export type StartDraftState = {
   deviceId: string;
   projectKey: string;
@@ -191,6 +198,42 @@ export function settingsFor(
     permissionMode: agent.permissionModes.includes(current.permissionMode)
       ? current.permissionMode
       : agent.defaultPermission,
+  };
+}
+
+/**
+ * KIN-START-003: the target sheet lists online devices first. The list is
+ * already activity-ordered, so the partition is stable: two online devices
+ * keep their relative order, and an offline device never moves above one.
+ */
+export function orderDevicesForTarget(
+  devices: readonly StartDevice[],
+): StartDevice[] {
+  return [
+    ...devices.filter((device) => device.online),
+    ...devices.filter((device) => !device.online),
+  ];
+}
+
+/**
+ * KIN-START-003 step 5: picking another agent re-reads that agent's models and
+ * permissions. A value the new agent does not offer falls back to its default;
+ * the previous agent's model is never silently carried over.
+ */
+export function runSettingsForAgent(
+  agent: StartAgent,
+  current: RunSettings | null,
+): RunSettings {
+  return {
+    agentId: agent.id,
+    model:
+      current !== null && agent.models.includes(current.model)
+        ? current.model
+        : agent.defaultModel,
+    permissionMode:
+      current !== null && agent.permissionModes.includes(current.permissionMode)
+        ? current.permissionMode
+        : agent.defaultPermission,
   };
 }
 
