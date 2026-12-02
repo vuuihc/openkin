@@ -7,7 +7,7 @@
 import type { Task } from "../../../ui/src/api/contract";
 import type { Machine } from "../../../ui/src/lib/devices";
 import { bucketKeyFor } from "../../../ui/src/lib/phoneSessionBuckets";
-import type { DeviceGroup, ProjectGroup } from "../list/listModel";
+import type { DeviceGroup, ListStatus, ProjectGroup } from "../list/listModel";
 
 export type StartAgent = {
   id: string;
@@ -87,14 +87,37 @@ export function createStartDraftMemory(
 /** The one draft the phone keeps for this app session. */
 export const sharedStartDraft: StartDraftMemory = createStartDraftMemory();
 
-/** What the list hands the draft route: devices it has already read. */
-let handoff: readonly StartDevice[] = [];
+/**
+ * What the list hands the draft route: the devices it has already read, how
+ * that read went, and the list's own refresh. The draft's loading, failed and
+ * offline states are therefore the list's real ones, and 重试 re-reads the
+ * list instead of pretending a fresh read happened.
+ */
+export type StartHandoff = {
+  devices: readonly StartDevice[];
+  status: ListStatus;
+  refresh: () => void;
+};
 
-export function rememberStartHandoff(devices: readonly StartDevice[]): void {
-  handoff = devices;
+let handoff: StartHandoff = {
+  devices: [],
+  status: "loading",
+  refresh: () => {},
+};
+
+export function rememberStartHandoff(
+  devices: readonly StartDevice[],
+  status: ListStatus = "ready",
+  refresh: () => void = () => {},
+): void {
+  handoff = { devices, status, refresh };
 }
 
 export function readStartHandoff(): readonly StartDevice[] {
+  return handoff.devices;
+}
+
+export function readStartHandoffState(): StartHandoff {
   return handoff;
 }
 

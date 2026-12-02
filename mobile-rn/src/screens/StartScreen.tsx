@@ -88,8 +88,16 @@ function initialTarget(
   if (deviceId !== undefined && deviceId !== "") {
     const device = devices.find((item) => item.id === deviceId);
     if (device) {
-      const project = device.projects[0];
-      return targetFor(devices, device.id, project?.key ?? "");
+      // The list's device heading names only the device. A project this
+      // session already applied on that device is the reader's target; the
+      // device's first project is only the fallback.
+      const kept =
+        remembered !== null &&
+        remembered.deviceId === device.id &&
+        device.projects.some((item) => item.key === remembered.projectKey)
+          ? remembered.projectKey
+          : device.projects[0]?.key ?? "";
+      return targetFor(devices, device.id, kept);
     }
   }
   if (remembered !== null && remembered.deviceId !== "") {
@@ -150,6 +158,16 @@ export default function StartScreen({
   const sendRef = useRef<PressableInstance | null>(null);
   const targetRef = useRef<PressableInstance | null>(null);
   const runRef = useRef<PressableInstance | null>(null);
+  // The run sheet's layer-first dismiss, registered while it is mounted. The
+  // sheet shell asks it before closing so a second layer closes alone.
+  const runDismiss = useRef<(() => boolean) | null>(null);
+  const gateRunDismiss = useCallback(() => runDismiss.current?.() ?? false, []);
+  const registerRunDismiss = useCallback(
+    (next: (() => boolean) | null) => {
+      runDismiss.current = next;
+    },
+    [],
+  );
 
   useEffect(() => {
     mounted.current = true;
@@ -375,7 +393,12 @@ export default function StartScreen({
         </Pressable>
       </View>
 
-      <StartSheet onClose={closeSheet} t={appT} visible={sheet !== null}>
+      <StartSheet
+        dismiss={gateRunDismiss}
+        onClose={closeSheet}
+        t={appT}
+        visible={sheet !== null}
+      >
         {sheet === "target" ? (
           <StartTargetSheet
             devices={devices}
@@ -395,6 +418,7 @@ export default function StartScreen({
             onRetry={() => onRetryRunSettings?.()}
             read={runRead}
             recomputed={recomputed}
+            registerDismiss={registerRunDismiss}
             settings={settings}
           />
         ) : null}

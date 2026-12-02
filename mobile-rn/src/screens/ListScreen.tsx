@@ -561,6 +561,13 @@ export default function ListScreen({
   }, []);
 
   /**
+   * The draft's 重试 controls call the list's own reload. `start` keeps empty
+   * deps and reads refs, so the latest refresh rides in a ref too.
+   */
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+
+  /**
    * Open the draft with the devices the list already knows, so the two
    * surfaces cannot disagree and the read is not repeated.
    */
@@ -572,6 +579,8 @@ export default function ListScreen({
         current?.tasks ?? [],
         machinesRef.current,
       ),
+      current?.status ?? "loading",
+      refreshRef.current,
     );
     callbacks.current.onStart?.(deviceId);
   }, []);

@@ -201,6 +201,25 @@ describe("KIN-START-003 the target sheet", () => {
     ).toBe(false);
   });
 
+  it("KIN-START-003 step 3: re-entering from the same device heading keeps the project the draft already applied", async () => {
+    // The draft memory is what an apply left behind; the list's device
+    // heading names the device only, so its first project must not win.
+    const draft = createStartDraftMemory({
+      deviceId: "dev-a",
+      projectKey: "/work/reports",
+      prompt: "",
+      agentId: "",
+      model: "",
+      permissionMode: "",
+    });
+    const { screen } = await renderDraft({ deviceId: "dev-a", draft });
+    const label = String(
+      screen.getByTestId("start-target").props.accessibilityLabel,
+    );
+    expect(label).toContain("Reports");
+    expect(label).not.toContain("Alpha");
+  });
+
   it("KIN-START-003 step 2: opening the sheet focuses its title and closing returns focus to the target row", async () => {
     const { screen } = await renderDraft();
     await fireEvent.press(screen.getByTestId("start-target"));

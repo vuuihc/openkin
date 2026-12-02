@@ -157,7 +157,7 @@ Mac 不是这一条的面：Mac 的新建页与运行设置面板已经由 `KIN-
 ## 证据
 
 - 之前：手机上还没有草稿面（`ui/src/lib/surfacesContract.KIN-START-002.test.ts:58` 仍要求它的三个 RN 验收测试保持计划），因此今天没有可选的目标或运行设置；本 PR 的 390×844 帧是这两个 sheet 的第一版设计。
-- 之后：`cd mobile-rn && npx jest src/screens/Start.targetSheet.test.tsx src/screens/Start.runSettings.test.tsx --runInBand` → `Tests: 18 passed, 18 total`；两张新 sheet 的 390×844 与 820×1180 截图见下。
+- 之后：`cd mobile-rn && npx jest src/screens/Start.targetSheet.test.tsx src/screens/Start.runSettings.test.tsx --runInBand` → `Tests: 21 passed, 21 total`；两张新 sheet 的 390×844 与 820×1180 截图见下表（本轮未捕获）。
 
 | 证据 | 设备 / 尺寸 | 看到什么 |
 |---|---|---|

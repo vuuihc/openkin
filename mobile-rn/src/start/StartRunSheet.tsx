@@ -41,6 +41,11 @@ export type StartRunSheetProps = {
   onRetry: () => void;
   onDone: () => void;
   onClose: () => void;
+  /**
+   * Hands the sheet shell this body's layer-first dismiss. The shell calls it
+   * before closing, so ×, drag and Android back close the open layer only.
+   */
+  registerDismiss?: (dismiss: (() => boolean) | null) => void;
 };
 
 export default function StartRunSheet({
@@ -52,6 +57,7 @@ export default function StartRunSheet({
   onRetry,
   onDone,
   onClose,
+  registerDismiss,
 }: StartRunSheetProps) {
   const t: Translate = appT;
   const { colors } = useTheme();
@@ -75,6 +81,23 @@ export default function StartRunSheet({
   useEffect(() => {
     if (layer !== null) focusNode(firstOptionRef);
   }, [layer]);
+
+  /**
+   * KIN-START-003 §4/§5: while a layer is open the sheet's dismissals close
+   * that layer and return focus to the row that opened it; the sheet stays.
+   * Returns false when there was no layer, so the shell closes normally.
+   */
+  function dismissLayer(): boolean {
+    if (layer === null) return false;
+    setLayer(null);
+    focusNode(rowRefs[layer]);
+    return true;
+  }
+
+  useEffect(() => {
+    registerDismiss?.(dismissLayer);
+    return () => registerDismiss?.(null);
+  }, [layer, registerDismiss]);
 
   const agent =
     device?.agents.find((item) => item.id === settings?.agentId) ??
@@ -146,7 +169,9 @@ export default function StartRunSheet({
         <Pressable
           accessibilityLabel={t("app.close")}
           accessibilityRole="button"
-          onPress={onClose}
+          onPress={() => {
+            if (!dismissLayer()) onClose();
+          }}
           style={styles.close}
           testID="start-sheet-close"
         >

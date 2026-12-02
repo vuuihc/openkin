@@ -85,6 +85,45 @@ describe("KIN-START-003 the run-settings sheet", () => {
     }
   });
 
+  it("KIN-START-003 §4: × closes only the open second layer first and a second × closes the sheet", async () => {
+    const { screen } = await renderDraft();
+    await openRunSheet(screen);
+    await fireEvent.press(screen.getByTestId("start-row-model"));
+    expect(screen.getByTestId("start-run-layer")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("start-sheet-close"));
+    // The sheet is still up with all three rows behind the dismissed layer.
+    expect(screen.queryByTestId("start-run-layer")).toBeNull();
+    for (const id of ["start-row-agent", "start-row-model", "start-row-permission"]) {
+      expect(screen.getByTestId(id)).toBeTruthy();
+    }
+    await fireEvent.press(screen.getByTestId("start-sheet-close"));
+    expect(screen.queryByTestId("start-run-done")).toBeNull();
+  });
+
+  it("KIN-START-003 §5: drag and Android back close only the open second layer first", async () => {
+    const { screen } = await renderDraft();
+    await openRunSheet(screen);
+    await fireEvent.press(screen.getByTestId("start-row-permission"));
+    const handle = screen.getByTestId("start-sheet-handle", {
+      includeHiddenElements: true,
+    });
+    await fireEvent(handle, "responderGrant", { nativeEvent: { pageY: 100 } });
+    await fireEvent(handle, "responderMove", { nativeEvent: { pageY: 300 } });
+    await fireEvent(handle, "responderRelease", { nativeEvent: { pageY: 300 } });
+    expect(screen.queryByTestId("start-run-layer")).toBeNull();
+    expect(screen.getByTestId("start-row-agent")).toBeTruthy();
+    // The Modal's back handler reaches the same layer-first gate.
+    await fireEvent.press(screen.getByTestId("start-row-agent"));
+    const sheet = screen.getByTestId("start-sheet", {
+      includeHiddenElements: true,
+    });
+    await fireEvent(sheet, "requestClose");
+    expect(screen.queryByTestId("start-run-layer")).toBeNull();
+    expect(screen.getByTestId("start-row-model")).toBeTruthy();
+    await fireEvent(sheet, "requestClose");
+    expect(screen.queryByTestId("start-run-done")).toBeNull();
+  });
+
   it("KIN-START-003 step 5: changing the agent re-reads its models and falls back to the default when the old model is gone", async () => {
     const { screen } = await renderDraft();
     await openRunSheet(screen);
