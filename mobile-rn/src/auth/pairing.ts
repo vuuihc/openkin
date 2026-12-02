@@ -1,5 +1,10 @@
 import type { Task } from "@ui/api/contract";
-import { apiFetch, listTasksPath, pairingExchangePath } from "../api/transport";
+import {
+  apiFetch,
+  listTasksPath,
+  pairingExchangePath,
+  type NetworkProbe,
+} from "../api/transport";
 import { parsePairingLink, redactToken } from "./pairingLink";
 import {
   clearSession,
@@ -20,7 +25,12 @@ import {
  * owner pairs again.
  */
 
-export type PairingReason = "none" | "expired" | "rejected" | "unreachable";
+export type PairingReason =
+  | "none"
+  | "expired"
+  | "rejected"
+  | "offline"
+  | "unreachable";
 
 /**
  * One bound on the whole pairing attempt (AGENTS.md §13). The transport bounds
@@ -48,6 +58,8 @@ export type PairingOptions = {
   store?: SecureBackend;
   /** Tests inject a recording fetch. */
   fetchImpl?: typeof fetch;
+  /** Tests inject the phone's connectivity; production uses expo-network. */
+  networkProbe?: NetworkProbe;
   /** Tests shrink the whole-attempt bound so a stalled host settles fast. */
   deadlineMs?: number;
 };
@@ -114,6 +126,7 @@ export function createPairing(options: PairingOptions = {}): Pairing {
       headers,
       body: JSON.stringify({ secret }),
       fetchImpl: options.fetchImpl,
+      networkProbe: options.networkProbe,
       signal,
     });
     if (!result.ok) return { token: null, reason: result.reason };
@@ -155,6 +168,7 @@ export function createPairing(options: PairingOptions = {}): Pairing {
     const result = await apiFetch<Task[]>(session.origin, listTasksPath(), {
       session,
       fetchImpl: options.fetchImpl,
+      networkProbe: options.networkProbe,
     });
     if (myFlow !== flowId) return current;
 
@@ -224,6 +238,7 @@ export function createPairing(options: PairingOptions = {}): Pairing {
       const result = await apiFetch<Task[]>(origin, listTasksPath(), {
         token,
         fetchImpl: options.fetchImpl,
+        networkProbe: options.networkProbe,
         signal: controller.signal,
       });
       if (myFlow !== flowId) return current;

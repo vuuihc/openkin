@@ -436,6 +436,38 @@ describe("KIN-MOBILE-001 R2 pairing", () => {
     expect(retried.reason).toBe("unreachable");
     expect(calls).toHaveLength(2);
   });
+
+  it("R-rn-offline-cause: a device-offline pairing attempt stays retryable and does not land on the list", async () => {
+    const store = memoryStore();
+    let attempt = 0;
+    const { impl } = recordingFetch(() => {
+      attempt += 1;
+      if (attempt === 1) throw new TypeError("Network request failed");
+      return response(200, TASKS);
+    });
+    const pairing = createPairing({
+      store,
+      fetchImpl: impl,
+      networkProbe: async () => ({ isConnected: false }),
+    });
+
+    const first = await pairing.pairWithLink(LINK);
+
+    // The phone, not the link, is what failed: stay on the connect screen,
+    // keep the typed link, and never write an unproven token.
+    expect(first.route).toBe("pairing");
+    expect(first.reason).toBe("offline");
+    expect(first.origin).toBe(ORIGIN);
+    expect(first.display).toBe(ORIGIN);
+    expect(store.entries.get(SESSION_KEY)).toBeUndefined();
+
+    // The radio came back: the same link, without retyping, lands on the list.
+    const retried = await pairing.pairWithLink(LINK);
+
+    expect(retried.route).toBe("list");
+    expect(retried.reason).toBe("none");
+    expect(store.entries.get(SESSION_KEY)).toBeDefined();
+  });
 });
 
 /**

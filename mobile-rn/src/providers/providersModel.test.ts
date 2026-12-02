@@ -362,6 +362,20 @@ describe("KIN-MOBILE-001 R6 provider/usage core", () => {
     expect(view.usage).toEqual([]);
   });
 
+  it("R-rn-offline-cause: a device-offline read keeps the sheet offline", async () => {
+    const impl = jest.fn(async () => {
+      throw new TypeError("Network request failed");
+    });
+    const model = modelWith(impl, {
+      networkProbe: async () => ({ isConnected: false }),
+    });
+
+    const view = await model.load();
+
+    expect(view.status).toBe("offline");
+    expect(view.error).toEqual({ reason: "offline", stale: false });
+  });
+
   it("KIN-MOBILE-001 R6: a late answer from an older flow is dropped", async () => {
     const pending: { url: string; respond: (body: unknown) => void }[] = [];
     const impl = jest.fn(

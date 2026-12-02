@@ -426,7 +426,7 @@ describe("KIN-MOBILE-001 R4 conversation", () => {
 
     await waitFor(() =>
       expect(
-        screen.getByText(t("pairing.unreachable")),
+        screen.getByText(t("pairing.nodeUnreachable")),
       ).toBeTruthy(),
     );
     expect(calls).toBe(2);
@@ -434,7 +434,7 @@ describe("KIN-MOBILE-001 R4 conversation", () => {
     await fireEvent.press(screen.getByText(t("pairing.retry")));
     await waitFor(() => expect(calls).toBe(4));
     await waitFor(() => expect(screen.getByText("all green")).toBeTruthy());
-    expect(screen.queryByText(t("pairing.unreachable"))).toBeNull();
+    expect(screen.queryByText(t("pairing.nodeUnreachable"))).toBeNull();
   });
 
   it("KIN-MOBILE-001 R4: a running task shows the running indicator and a terminal one does not", async () => {

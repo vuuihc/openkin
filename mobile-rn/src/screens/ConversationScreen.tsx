@@ -235,10 +235,13 @@ export default function ConversationScreen({
           if (!live) return;
           setState(next);
           // KIN-MOBILE-001 §6 断线: the card that blocks the next turn reads
-          // the same network fact the conversation's banner draws. Only
-          // `"offline"` disables — a resume already in flight may yet answer,
-          // and a decision that still fails takes the card's own failure path.
-          approvalsRef.current?.setOnline(next.banner !== "offline");
+          // the same network fact the conversation's banner draws. Either
+          // network cause disables — a resume already in flight may yet
+          // answer, and a decision that still fails takes the card's own
+          // failure path (R-rn-offline-cause).
+          approvalsRef.current?.setOnline(
+            next.banner !== "offline" && next.banner !== "unreachable",
+          );
         });
         setState(thread.getState());
         // R7: a return from the background reopens a stream that gave up,

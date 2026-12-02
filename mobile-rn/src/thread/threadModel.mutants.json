@@ -79,15 +79,15 @@
   {
     "label": "an automatic reconnect paints no band, so the transcript just freezes until the retry budget runs out (R-rn-reconnect-band)",
     "file": "mobile-rn/src/thread/threadModel.ts",
-    "old": "        if (state.banner !== \"offline\") publish({ banner: \"resuming\" });",
+    "old": "        if (state.banner !== \"offline\" && state.banner !== \"unreachable\") {\n          publish({ banner: \"resuming\" });\n        }",
     "new": "        /* the retry paints no band */",
     "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"paints the reconnecting band\""
   },
   {
     "label": "a connected stream no longer clears the pending line, so the band sticks after the retry lands (R-rn-reconnect-band)",
     "file": "mobile-rn/src/thread/threadModel.ts",
-    "old": "      (state.banner === \"offline\" || state.banner === \"resuming\")",
-    "new": "      (state.banner === \"offline\")",
+    "old": "      (state.banner === \"offline\" ||\n        state.banner === \"unreachable\" ||\n        state.banner === \"resuming\")",
+    "new": "      (state.banner === \"offline\" || state.banner === \"unreachable\")",
     "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"the band drops when the retry connects\""
   },
   {
@@ -117,5 +117,12 @@
     "old": "      tokensUsed: (loadedTask?.tokens_in ?? 0) + (loadedTask?.tokens_out ?? 0),",
     "new": "      tokensUsed: 0,",
     "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"a failed read keeps the last token count\""
+  },
+  {
+    "label": "an offline reason publishes the node sentence, so the conversation sends the reader to the wrong fix (R-rn-offline-cause)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "  if (reason === \"offline\") return \"offline\";",
+    "new": "  if (reason === \"offline\") return \"unreachable\";",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.offlineCause.test.tsx -t \"R-rn-offline-cause: a read that fails with the phone offline publishes the 设备离线 banner\""
   }
 ]

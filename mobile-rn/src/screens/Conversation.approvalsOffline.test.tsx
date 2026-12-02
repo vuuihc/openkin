@@ -273,6 +273,32 @@ describe("KIN-MOBILE-001 R5 approvals offline", () => {
     expect(reason.props.accessibilityRole).toBe("alert");
   });
 
+  it("R-rn-offline-cause: an unreachable banner also disables the approval card", async () => {
+    const catchUp = deferredReply();
+    const stream = heldStream();
+    // The refused prompt is a 500: the node answered, so the transport keeps
+    // 网络不可达 without asking the phone's probe.
+    const { fetchImpl } = routedFetch((url) => route(url, catchUp.promise));
+    const screen = await renderScreen(fetchImpl, stream);
+    await waitForCard(screen);
+
+    await goOffline(screen);
+
+    // The conversation names the node — the banner and the failed send's line
+    // both draw it — and the card that blocks the next turn is closed by the
+    // same fact (KIN-MOBILE-001 §6 断线).
+    expect(
+      screen.getAllByText(t("pairing.nodeUnreachable")).length,
+    ).toBeGreaterThan(0);
+    const dock = screen.getByTestId("conversation:approvalDock");
+    expect(
+      within(dock).getByTestId(APPROVE).props.accessibilityState.disabled,
+    ).toBe(true);
+    expect(
+      within(dock).getByTestId(DENY).props.accessibilityState.disabled,
+    ).toBe(true);
+  });
+
   it("KIN-MOBILE-001 R5: an offline press sends no decision and keeps the card pending", async () => {
     const catchUp = deferredReply();
     const stream = heldStream();

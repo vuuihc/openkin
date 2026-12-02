@@ -27,7 +27,10 @@ const REASON_KEYS: Record<PairingReason, string | null> = {
   none: null,
   expired: "pairing.expired",
   rejected: "pairing.rejected",
-  unreachable: "pairing.unreachable",
+  // R-rn-offline-cause: the connect screen names the one cause the person can
+  // act on. The shared `unreachable` sentence stays for the generic surfaces.
+  offline: "pairing.deviceOffline",
+  unreachable: "pairing.nodeUnreachable",
 };
 
 export function pairView(
