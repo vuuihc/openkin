@@ -86,6 +86,40 @@ npx jest src/thread/threadModel.test.ts --runInBand     # 57 tests, all pass
 `AbortController` 的回收、以及轮询回退在后台/前台切换下的耗电与延迟。这些需要
 装新构建后在物理 iPhone 上走一次「对话中切飞行模式 10 秒再恢复」。
 
+## 2026-12-03 TestFlight upload — build 202612022103（KIN-MOBILE-003 做 1）
+
+**结论：RN 构建 `202612022103` 已从与 `origin/main` `4beb84c0` 逐字节相同的代码树
+（含 #971 的流稳定性修复与 #974 的重连横幅重试修复）上传到 App Store Connect，上传
+成功；Apple 仍在异步 processing，因此尚不声称可安装，也还没有任何真机跑过它。**
+
+| 项 | 值 |
+|---|---|
+| 日期与时间 | 2026-12-03 05:03:09–05:11:09（本机 +08；2026-12-02 21:03:09–21:10:09 UTC） |
+| 代码树 | 上传检出 `main` HEAD `25d5e3ed`（一次本地合并，上传前 `git status` 干净）；上传开始时 `origin/main` 为 `4beb84c0`，`git diff --stat 4beb84c0 25d5e3ed` 为空，因此产出该包的树与 `origin/main` `4beb84c0` 逐字节相同（含 #971 `1e9b056f`、#974 `4beb84c0`；#972/#973/#975/#976 未合入） |
+| 命令 | `cd mobile-rn && ./scripts/release-ios.sh`（不带 `--archive-only`；App Store Connect API key 认证，密钥与账号不入库） |
+| marketing version | `1.0` |
+| build number | `202612022103`（脚本默认 `date -u +%Y%m%d%H%M`，未用 `KIN_BUILD_NUMBER` 覆盖） |
+| bundle id | `dev.openkin.ios` |
+| archive | 同一次运行产出 `mobile-rn/ios/build/Kin.xcarchive`（约 170 MB），在上传检出的 gitignore `ios/` 内；未复制到 `~/Library/Developer/Xcode/Archives/`，因此不是 durable archive——入库的产物以已上传的 `.ipa` 为准 |
+| main.jsbundle | 有（Release 包内嵌，不依赖 Metro），3,179,237 字节，sha256 `0f6bd9d03eedfbd247476f5c41b4243d45201df021ea2e3d1d326fd4a0aac277` |
+| 结果 | 上传成功：xcodebuild 打印 `Upload succeeded`、`Uploaded package is processing`、`Uploaded Kin` 与 `EXPORT SUCCEEDED`；helper exit 0 |
+| delivery uuid | 未记录（xcodebuild 未打印 delivery 标识） |
+| Apple 处理状态 | 异步 processing，尚未在 TestFlight 验证；不声称可安装 |
+| 非阻塞警告 | 4 个内嵌框架缺 dSYM：`ExpoCameraBarcodeScanning`、`React`、`ReactNativeDependencies`、`hermesvm`（只影响崩溃符号化，未阻塞上传） |
+| 授权依据 | `rsi/DECISIONS.md` 2026-12-01 条：TestFlight 上传是否进行由 CEO 判断；本轮上传由 CEO 执行，不是 loop 执行 |
+| 未完成 | 未安装到任何真机，设备未记；四固定面走查属做 2/做 3，需真机，另行记录。本 build 取代 `202612021356` 成为最新已上传 build，也是第一个带 #971/#974 网络修复的上传构建 |
+
+数值取自上传当轮的本机 facts 文件与上传日志；归档与日志都留在 gitignore 路径，未入库。
+
+**证明什么。** 上传命令接受了这个 build，Apple 返回上传成功；build number 可以按
+`202612022103` 指名，并与 `202612021356`、`202612021036`、`202612020902` 及未上传的
+`202612021246` 区分；产出该包的代码树与 `origin/main` `4beb84c0` 逐字节相同，所以它是
+第一个带 #971/#974 网络修复的上传构建。
+
+**不证明什么。** 不证明 TestFlight 页面已出现或可安装（Apple 仍在 processing），
+不证明真机安装、配对或四固定面走查；这些仍需实体 iPhone，属 `KIN-MOBILE-003`
+做 2/做 3。
+
 ## 2026-12-02 TestFlight durable re-archive（#962 之后）
 
 **结论：RN 构建在本机重新产出了签名 archive，并已复制到工作树之外的 Xcode Archives
