@@ -4,22 +4,75 @@ appId: host.exp.Exponent
 - tapOn:
     text: "Open|打开"
     optional: true
+# Expo Go's first-launch developer sheet can mount after the link opens; wait
+# for its Continue (optional: a warm install never shows it) so the taps below
+# cannot run before it exists and leave it covering the pairing controls.
+- extendedWaitUntil:
+    visible: "Continue"
+    timeout: 15000
+    optional: true
+# The same first-launch developer-menu sheet as list.yaml: it covers the
+# pairing screen on a freshly erased simulator, so dismiss it before waiting
+# for the pairing link rather than assuming the tree behind it answers.
+- waitForAnimationToEnd:
+    timeout: 8000
+- tapOn:
+    text: "Continue"
+    optional: true
+- tapOn:
+    text: "Close"
+    optional: true
 - extendedWaitUntil:
     visible: "改用节点配对链接|Pair with a node link instead"
-    timeout: 60000
+    timeout: 180000
 - tapOn: "改用节点配对链接|Pair with a node link instead"
+# The node form mounts after the toggle's state change; wait for it so the
+# paste tap cannot run while only the toggle exists.
+- extendedWaitUntil:
+    visible: "粘贴节点打印的链接|Paste the link the node printed"
+    timeout: 30000
 # The hint precedes the input with the same accessibility name. Select the input.
 - tapOn:
     text: "粘贴节点打印的链接|Paste the link the node printed"
     index: 1
 - inputText: "${PAIR_URL}"
 - pressKey: Enter
+# The one-time ask can mount as soon as the list route does and is modal over
+# list-root; wait for it (optional: a decided phone never shows it), dismiss by
+# testID, then assert the list.
+- extendedWaitUntil:
+    visible:
+      id: "push-ask-card"
+    timeout: 20000
+    optional: true
+- tapOn:
+    id: "push-ask-dismiss"
+    optional: true
 - extendedWaitUntil:
     visible:
       id: "list-root"
     timeout: 30000
 - assertVisible:
     id: "list-root"
+# Same one-time ask as list.yaml: modal, so it swallows the first
+# conversation tap. t("app.close") is 关闭 / Close; optional for a decided phone.
+- waitForAnimationToEnd:
+    timeout: 8000
+- tapOn:
+    text: "关闭|Close"
+    optional: true
+# The ask's probe reads the Keychain and the notification module after the
+# list mounts, so on a cold device the card can land after the optional tap
+# above has given up. Wait for it (optional: a decided phone never shows it),
+# then dismiss by testID before the first conversation tap.
+- extendedWaitUntil:
+    visible:
+      id: "push-ask-card"
+    timeout: 30000
+    optional: true
+- tapOn:
+    id: "push-ask-dismiss"
+    optional: true
 - assertVisible:
     text: ".*\\[seed\\] reading.*"
 - waitForAnimationToEnd:
