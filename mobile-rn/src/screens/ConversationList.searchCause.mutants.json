@@ -1,0 +1,16 @@
+[
+  {
+    "label": "a search that dies with the phone offline falls back to the combined sentence (R-rn-offline-nits)",
+    "file": "mobile-rn/src/screens/ConversationList.tsx",
+    "old": "function searchErrorKey(search: ListSearchView): string {\n  switch (search.error) {\n    case \"offline\":\n      return \"pairing.deviceOffline\";",
+    "new": "function searchErrorKey(search: ListSearchView): string {\n  switch (search.error) {\n    case \"offline\":\n      return \"pairing.unreachable\";",
+    "test": "cd mobile-rn && npx jest src/screens/ConversationList.searchCause.test.tsx -t \"R-rn-offline-nits: a search that dies with the phone offline names 设备离线\""
+  },
+  {
+    "label": "a search the node does not answer falls back to the combined sentence (R-rn-offline-nits)",
+    "file": "mobile-rn/src/screens/ConversationList.tsx",
+    "old": "    case \"unreachable\":\n      return \"pairing.nodeUnreachable\";",
+    "new": "    case \"unreachable\":\n      return \"pairing.unreachable\";",
+    "test": "cd mobile-rn && npx jest src/screens/ConversationList.searchCause.test.tsx -t \"R-rn-offline-nits: a search the node does not answer names 节点没有响应\""
+  }
+]
