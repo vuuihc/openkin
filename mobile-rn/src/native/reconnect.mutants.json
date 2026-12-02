@@ -37,7 +37,7 @@
   {
     "label": "a healthy conversation is torn down and reopened on every foreground return (R-rn-reconnect)",
     "file": "mobile-rn/src/thread/threadModel.ts",
-    "old": "      if (\n        (state.banner !== \"offline\" &&\n          state.banner !== \"unreachable\" &&\n          stream) ||\n        polling\n      ) {\n        return state;\n      }",
+    "old": "      if (!failedBanner && (stream || polling)) {\n        return state;\n      }",
     "new": "      if (false) return state;",
     "test": "cd mobile-rn && npx jest src/native/reconnect.test.ts -t \"KIN-MOBILE-001 R7: a healthy conversation is not reopened\""
   },

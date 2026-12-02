@@ -393,6 +393,13 @@ export function createThread(options: ThreadOptions): Thread {
   // stopped by `close()` or by a stream that opens again.
   let polling = false;
   let cancelPoll: (() => void) | null = null;
+  // A fallback read is in flight. The banner's 重试 must not add a second
+  // one: the read already running is that retry (KIN-MOBILE-001 §8 失败).
+  let pollReading = false;
+  // Runs the next fallback read now instead of on the armed tick. Set while
+  // the fallback polls and cleared with it, so a resume for a failed poll
+  // makes its 重试 a real read (KIN-MOBILE-001 §8 失败).
+  let pollNow: (() => void) | null = null;
   // One resume at a time: a second press during the first flight must not open
   // a second stream or a second catch-up (KIN-MOBILE-001 §8 慢).
   let inFlightResume = false;
@@ -598,6 +605,7 @@ export function createThread(options: ThreadOptions): Thread {
 
   const stopPolling = (): void => {
     polling = false;
+    pollNow = null;
     cancelPoll?.();
     cancelPoll = null;
   };
@@ -619,7 +627,13 @@ export function createThread(options: ThreadOptions): Thread {
       cancelPoll = null;
       if (closed || !polling) return;
       const myGeneration = generation;
-      const outcome = await recoverGap(highestContiguousSeq(events));
+      pollReading = true;
+      let outcome: GapFillOutcome;
+      try {
+        outcome = await recoverGap(highestContiguousSeq(events));
+      } finally {
+        pollReading = false;
+      }
       // A closed screen, a newer flow, or a stream that reopened the channel
       // outranks this answer: it must not schedule another read.
       if (closed || !polling || myGeneration !== generation) return;
@@ -633,6 +647,16 @@ export function createThread(options: ThreadOptions): Thread {
         }
       }
       cancelPoll = pollSchedule(() => void tick(), pollIntervalMs);
+    };
+    // The banner's 重试 for a failed fallback: run the next read now, not on
+    // the armed tick (KIN-MOBILE-001 §8 失败). A read already in flight is
+    // that retry, so a second press adds nothing; the armed tick is cancelled
+    // first so the read reschedules one loop, never two.
+    pollNow = (): void => {
+      if (closed || !polling || pollReading) return;
+      cancelPoll?.();
+      cancelPoll = null;
+      void tick();
     };
     void tick();
   };
@@ -895,15 +919,22 @@ export function createThread(options: ThreadOptions): Thread {
       // (KIN-MOBILE-001 §8 慢).
       if (inFlightResume || state.banner === "resuming") return state;
       // Healthy: a live stream is in the slot and nothing says offline, or
-      // the durable fallback is already polling. A foreground return must not
-      // open a second connection, and it must not paint a banner either — the
-      // refresh is silent.
-      if (
-        (state.banner !== "offline" &&
-          state.banner !== "unreachable" &&
-          stream) ||
-        polling
-      ) {
+      // the durable fallback polls without a failure on the banner. A
+      // foreground return must not open a second connection, must not read,
+      // and must not paint a banner either — the refresh is silent.
+      const failedBanner =
+        state.banner === "offline" || state.banner === "unreachable";
+      if (!failedBanner && (stream || polling)) {
+        return state;
+      }
+
+      // A failed fallback keeps `polling` true and its sentence up, so the
+      // banner's 重试 lands here: it must read now instead of being told the
+      // fallback is already live (KIN-MOBILE-001 §8 失败). No stream, no
+      // catch-up and no `resuming` band — the poll's own success clears the
+      // sentence, and a failure leaves it standing.
+      if (polling) {
+        pollNow?.();
         return state;
       }
 
