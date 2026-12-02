@@ -46,6 +46,7 @@ import {
   summarizeUsage,
 } from "../../../ui/src/lib/usage";
 import { focusNode } from "../a11y/focus";
+import { agentColor } from "../theme/agentColor";
 import { useTheme } from "../theme/useTheme";
 import { tabular, wash, type Palette } from "../theme/tokens";
 import {
@@ -112,32 +113,6 @@ function failureKey(reason: ProvidersReason): string {
     default:
       return "pairing.unreachable";
   }
-}
-
-/**
- * The agents' identity marks, from `theme/tokens.ts` (never a literal).
- *
- * Matched case-insensitively, and a stored id may carry a suffix
- * (`claude-code`): the mark belongs to the agent family, so a prefix before a
- * hyphen still matches. An agent with no token takes the neutral blue; the dot
- * is decorative and the row's own name and amount carry the meaning.
- */
-const IDENTITY_TOKENS: ReadonlyArray<readonly [string, keyof Palette]> = [
-  ["claude", "agentClaude"],
-  ["codex", "agentCodex"],
-  ["droid", "agentDroid"],
-  ["workbuddy", "agentWorkbuddy"],
-  ["trae", "agentTrae"],
-  ["doubao", "agentDoubao"],
-  ["zcode", "agentZcode"],
-];
-
-function agentColor(colors: Palette, agent: string): string {
-  const name = agent.trim().toLowerCase();
-  for (const [key, token] of IDENTITY_TOKENS) {
-    if (name === key || name.startsWith(`${key}-`)) return colors[token];
-  }
-  return colors.blue;
 }
 
 /**

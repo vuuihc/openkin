@@ -60,6 +60,12 @@ const agentTurn = (...items: ChatItem[]): Turn => ({
   speaker: "kin",
   items,
 });
+/** The same turn from a named host agent (KIN-MOBILE-002 R4d). */
+const agentTurnBy = (speaker: string, ...items: ChatItem[]): Turn => ({
+  kind: "agent",
+  speaker,
+  items,
+});
 const toolStep = (overrides: Partial<ToolStep> = {}): ToolStep => ({
   kind: "tool",
   key: "call-1",
@@ -425,5 +431,102 @@ describe("KIN-MOBILE-002 R4c tool row type", () => {
     expect(
       styleOf(view.getByTestId("conversation:tool:call-1")).minHeight,
     ).toBeGreaterThanOrEqual(44);
+  });
+});
+
+describe("KIN-MOBILE-002 R4d the agent identity row", () => {
+  beforeEach(() => {
+    systemScheme.mockReset();
+    systemScheme.mockReturnValue("light");
+  });
+
+  it("KIN-MOBILE-002 R4d the agent turn names its speaker above the spine", async () => {
+    systemScheme.mockReturnValue("dark");
+    const view = await renderView([
+      agentTurnBy("claude-code", message("m1", "done")),
+    ]);
+
+    expect(view.getAllByTestId("conversation:turn:0:identity")).toHaveLength(1);
+    const name = view.getByText("Claude Code");
+    expect(styleOf(name)).toMatchObject({
+      color: palette.dark.secondary,
+      fontSize: 13,
+      fontWeight: "600",
+    });
+    expect(name.props.numberOfLines).toBe(1);
+
+    // The dot is decoration; the name is the row's meaning. It is hidden from
+    // accessibility, so the query opts in to hidden elements.
+    const dot = view.getByTestId("conversation:turn:0:identity-dot", {
+      includeHiddenElements: true,
+    });
+    expect(styleOf(dot)).toMatchObject({
+      backgroundColor: palette.dark.agentClaude,
+      borderRadius: 3,
+      height: 6,
+      width: 6,
+    });
+    // The name carries the meaning, so the mark stays out of the tree.
+    expect(dot.props.accessibilityElementsHidden).toBe(true);
+    expect(dot.props.importantForAccessibility).toBe("no-hide-descendants");
+  });
+
+  it("KIN-MOBILE-002 R4d the identity dot follows the agent family", async () => {
+    const view = await renderView([
+      agentTurnBy("codex", message("c1", "done")),
+      agentTurnBy("mystery-agent", message("x1", "done")),
+    ]);
+
+    expect(view.getByText("Codex")).toBeTruthy();
+    expect(
+      styleOf(
+        view.getByTestId("conversation:turn:0:identity-dot", {
+          includeHiddenElements: true,
+        }),
+      ).backgroundColor,
+    ).toBe(palette.light.agentCodex);
+    expect(view.getByText("mystery-agent")).toBeTruthy();
+    expect(
+      styleOf(
+        view.getByTestId("conversation:turn:1:identity-dot", {
+          includeHiddenElements: true,
+        }),
+      ).backgroundColor,
+    ).toBe(palette.light.blue);
+  });
+
+  it("KIN-MOBILE-002 R4d one identity row per agent turn and none on user or standalone turns", async () => {
+    const view = await renderView([
+      agentTurnBy(
+        "claude-code",
+        { kind: "meta", key: "note-1", label: "已停止" },
+        toolCard("call-1", [toolStep()]),
+        message("m1", "完成了"),
+      ),
+      userTurn("谢谢"),
+      {
+        kind: "standalone",
+        item: { kind: "error", key: "e1", message: "读取失败" },
+      },
+    ]);
+
+    // Three items, one turn, one identity row.
+    expect(view.getAllByTestId("conversation:turn:0:identity")).toHaveLength(1);
+    expect(
+      view.getAllByTestId("conversation:turn:0:identity-dot", {
+        includeHiddenElements: true,
+      }),
+    ).toHaveLength(1);
+    // The person's bubble and a standalone note carry no speaker identity.
+    for (const turnIndex of [1, 2]) {
+      expect(
+        view.queryByTestId(`conversation:turn:${turnIndex}:identity`),
+      ).toBeNull();
+      expect(
+        view.queryByTestId(`conversation:turn:${turnIndex}:identity-dot`, {
+          includeHiddenElements: true,
+        }),
+      ).toBeNull();
+    }
   });
 });
