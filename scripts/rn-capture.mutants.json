@@ -164,8 +164,8 @@
     "label": "capture refuses the thread-focus journey, so a push landing can never be walked",
     "file": "scripts/rn-capture.sh",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_capture_accepts_a_thread_focus_journey CaptureTests.test_each_flow_fits_its_journeys_maestro_bound",
-    "old": "case \"$JOURNEY\" in list|thread|thread-focus) ;; *) precondition 'journey: choose list, thread or thread-focus' ;; esac",
-    "new": "case \"$JOURNEY\" in list|thread) ;; *) precondition 'journey: choose list or thread' ;; esac"
+    "old": "case \"$JOURNEY\" in list|thread|thread-focus|keyboard) ;; *) precondition 'journey: choose list, thread, thread-focus or keyboard' ;; esac",
+    "new": "case \"$JOURNEY\" in list|thread|keyboard) ;; *) precondition 'journey: choose list, thread or keyboard' ;; esac"
   },
   {
     "label": "seed target parses to a bogus conversation, so the landing link is invented",
@@ -264,5 +264,26 @@
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_failed_journey_preserves_a_redacted_diagnostic_bundle",
     "old": "| xargs -0 stat -f '%m %N' 2>/dev/null | sort -n | tail -20 | cut -d' ' -f2-)",
     "new": "| xargs -0 stat -f '%m %N' 2>/dev/null | sort -n | head -20 | cut -d' ' -f2-)"
+  },
+  {
+    "label": "capture refuses the keyboard journey, so the 继续问 keyboard evidence can never be walked",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_keyboard_journey_is_accepted_and_named",
+    "old": "case \"$JOURNEY\" in list|thread|thread-focus|keyboard) ;; *) precondition 'journey: choose list, thread, thread-focus or keyboard' ;; esac",
+    "new": "case \"$JOURNEY\" in list|thread|thread-focus) ;; *) precondition 'journey: choose list, thread or thread-focus' ;; esac"
+  },
+  {
+    "label": "keyboard flow dismisses the keyboard after typing, so the screenshot shows a plain thread",
+    "file": "scripts/rn/flows/keyboard.yaml",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_keyboard_flow_ends_with_the_software_keyboard_up",
+    "old": "- waitForAnimationToEnd:\n    timeout: 5000\n- assertVisible:\n    id: \"conversation:composer\"\n",
+    "new": "- hideKeyboard\n- assertVisible:\n    id: \"conversation:composer\"\n"
+  },
+  {
+    "label": "keyboard flow test accepts any final step, so a dismissed keyboard passes",
+    "file": "scripts/rn-capture.test.py",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_keyboard_flow_ends_with_the_software_keyboard_up",
+    "old": "            steps[-1].get(\"assertVisible\", {}).get(\"id\"), \"conversation:composer\",",
+    "new": "            steps[-1].get(\"assertVisible\", {}).get(\"id\"), \"list-root\","
   }
 ]
