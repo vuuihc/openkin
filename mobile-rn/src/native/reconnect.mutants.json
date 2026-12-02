@@ -30,14 +30,14 @@
   {
     "label": "the offline banner also offers its retry on the blank error screen (R-rn-reconnect)",
     "file": "mobile-rn/src/native/reconnect.ts",
-    "old": "  return state.banner === \"offline\" && state.status !== \"error\";",
-    "new": "  return state.banner === \"offline\";",
+    "old": "  return (\n    (state.banner === \"offline\" || state.banner === \"unreachable\") &&\n    state.status !== \"error\"\n  );",
+    "new": "  return state.banner === \"offline\" && state.status !== \"error\";",
     "test": "cd mobile-rn && npx jest src/native/reconnect.test.ts -t \"KIN-MOBILE-001 R7: the offline banner offers one retry that reopens the stream\""
   },
   {
     "label": "a healthy conversation is torn down and reopened on every foreground return (R-rn-reconnect)",
     "file": "mobile-rn/src/thread/threadModel.ts",
-    "old": "      if (state.banner !== \"offline\" && stream) return state;",
+    "old": "      if (\n        state.banner !== \"offline\" &&\n        state.banner !== \"unreachable\" &&\n        stream\n      ) {\n        return state;\n      }",
     "new": "      if (false) return state;",
     "test": "cd mobile-rn && npx jest src/native/reconnect.test.ts -t \"KIN-MOBILE-001 R7: a healthy conversation is not reopened\""
   },
@@ -54,5 +54,12 @@
     "old": "      if (closed) return state;",
     "new": "      if (false) return state;",
     "test": "cd mobile-rn && npx jest src/native/reconnect.test.ts -t \"KIN-MOBILE-001 R7: a resume after close paints nothing\""
+  },
+  {
+    "label": "a node that stopped answering offers no retry, so the banner has no way back (R-rn-offline-cause)",
+    "file": "mobile-rn/src/native/reconnect.ts",
+    "old": "  return (\n    (state.banner === \"offline\" || state.banner === \"unreachable\") &&\n    state.status !== \"error\"\n  );",
+    "new": "  return state.banner === \"offline\" && state.status !== \"error\";",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.offlineCause.test.tsx -t \"R-rn-offline-cause: either cause offers exactly one retry\""
   }
 ]

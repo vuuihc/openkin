@@ -159,10 +159,14 @@ describe("KIN-MOBILE-001 R2 scan route", () => {
 
       // The signed `pairing.*` sentence, and no navigation: the camera screen
       // is still the one in front.
+      // The pair view-model maps each reason to its own phone-only key; the
+      // scan screen draws that key unchanged (R-rn-offline-cause).
+      const key =
+        reason === "unreachable"
+          ? "pairing.nodeUnreachable"
+          : `pairing.${reason}`;
       await waitFor(() =>
-        expect(screen.getByTestId("failure").props.children).toBe(
-          `pairing.${reason}`,
-        ),
+        expect(screen.getByTestId("failure").props.children).toBe(key),
       );
       expect(mockRouter.replace).not.toHaveBeenCalled();
       expect(mockRouter.back).not.toHaveBeenCalled();

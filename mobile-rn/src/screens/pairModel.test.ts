@@ -1,8 +1,8 @@
 import { describe, expect, it } from "@jest/globals";
-import en from "../../../ui/src/i18n/locales/en";
-import zh from "../../../ui/src/i18n/locales/zh";
 import type { AppState, PairingReason } from "../auth/pairing";
-import { t } from "../i18n";
+// The phone's adapter extends the shared catalogs in place; the phone-only
+// keys this screen renders are only resolvable through it (TASTE 10).
+import { en, t, zh } from "../i18n";
 import { bootHref, pairView } from "./pairModel";
 
 /**
@@ -26,7 +26,7 @@ function state(route: AppState["route"], reason: PairingReason): AppState {
   return { route, reason, origin: null, tasks: [], display: null };
 }
 
-const reasons = ["none", "expired", "rejected", "unreachable"] as const;
+const reasons = ["none", "expired", "rejected", "offline", "unreachable"] as const;
 
 describe("KIN-MOBILE-001 R2b pairing view-model", () => {
   it("KIN-MOBILE-001 R2b: an unpaired boot offers the pairing entry and one primary action", () => {
@@ -48,7 +48,9 @@ describe("KIN-MOBILE-001 R2b pairing view-model", () => {
   });
 
   it("KIN-MOBILE-001 R2b: each pairing failure keeps the typed link and names its own reason", () => {
-    const failures = (["expired", "rejected", "unreachable"] as const).map(
+    const failures = (
+      ["expired", "rejected", "offline", "unreachable"] as const
+    ).map(
       (reason) => pairView(state("pairing", reason), { busy: false, typed: "kept" }),
     );
 
@@ -63,7 +65,7 @@ describe("KIN-MOBILE-001 R2b pairing view-model", () => {
     }
 
     const keys = failures.map((view) => view.bodyKey);
-    expect(new Set(keys).size).toBe(3);
+    expect(new Set(keys).size).toBe(4);
     for (const key of keys) {
       expect(key).not.toBeNull();
       if (key === null) continue;

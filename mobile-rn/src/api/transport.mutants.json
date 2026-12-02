@@ -12,5 +12,26 @@
     "old": "      const data = (await Promise.race([\n        res.json(),\n        aborted(controller.signal),\n      ])) as T;",
     "new": "      const data = (await res.json()) as T;",
     "test": "cd mobile-rn && npx jest src/api/transport.test.ts -t \"KIN-MOBILE-001 R2: a body that arrives after the timeout cannot turn into a success\""
+  },
+  {
+    "label": "a network-layer failure ignores the phone's own state, so 设备离线 never reaches the screen (R-rn-offline-cause)",
+    "file": "mobile-rn/src/api/transport.ts",
+    "old": "      return {\n        ok: false,\n        status: null,\n        reason: await networkReason(\n          options.networkProbe,\n          options.networkProbeTimeoutMs,\n        ),\n      };",
+    "new": "      return { ok: false, status: null, reason: \"unreachable\" };",
+    "test": "cd mobile-rn && npx jest src/api/transport.offline.test.ts -t \"R-rn-offline-cause: a fetch that throws with the phone offline reports offline\""
+  },
+  {
+    "label": "an HTTP answer asks the phone's radio, so a 503 on a phone with no signal reads 设备离线 (R-rn-offline-cause)",
+    "file": "mobile-rn/src/api/transport.ts",
+    "old": "        status === 401\n          ? \"expired\"\n          : status >= 500\n            ? \"unreachable\"\n            : \"rejected\";",
+    "new": "        status === 401\n          ? \"expired\"\n          : status >= 500\n            ? await networkReason(\n                options.networkProbe,\n                options.networkProbeTimeoutMs,\n              )\n            : \"rejected\";",
+    "test": "cd mobile-rn && npx jest src/api/transport.offline.test.ts -t \"R-rn-offline-cause: a 503 stays unreachable without asking the network probe\""
+  },
+  {
+    "label": "the probe has no bound, so a platform call that never answers hangs the caller (R-rn-offline-cause)",
+    "file": "mobile-rn/src/api/transport.ts",
+    "old": "    timer = setTimeout(() => resolve(null), timeoutMs);",
+    "new": "    timer = setTimeout(() => resolve(null), 60_000);",
+    "test": "cd mobile-rn && npx jest src/api/transport.offline.test.ts -t \"R-rn-offline-cause: a probe that never answers cannot hang the caller\""
   }
 ]

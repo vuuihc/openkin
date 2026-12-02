@@ -234,8 +234,8 @@ function sendAnswer(value: unknown): SendOutcome | void {
  * The catalogue sentence for a failure, by the reason the model reported —
  * the same mapping the conversation list uses, so one failure never reads two
  * ways. A refused send and a failed read speak one sentence for one reason;
- * a reason with no transport sentence of its own (`offline`, `stale`, `empty`)
- * falls back to the read hint.
+ * a reason with no transport sentence of its own (`stale`, `empty`) falls
+ * back to the read hint.
  */
 function reasonKey(reason: SendFailure | null): string {
   switch (reason) {
@@ -243,8 +243,10 @@ function reasonKey(reason: SendFailure | null): string {
       return "pairing.expired";
     case "rejected":
       return "pairing.rejected";
+    case "offline":
+      return "pairing.deviceOffline";
     case "unreachable":
-      return "pairing.unreachable";
+      return "pairing.nodeUnreachable";
     default:
       return "sessions.loadErrorHint";
   }
@@ -1224,15 +1226,20 @@ export default function ConversationView({
             {t("app.reconnecting")}
           </Text>
         </View>
-      ) : state.banner === "offline" ? (
+      ) : state.banner === "offline" || state.banner === "unreachable" ? (
         // A refresh that failed with the turns already read keeps them and
         // says why above them; the error block above owns the empty case.
         // R7: the dead stream offers exactly one manual retry beside the
         // sentence, so the reader never has to leave the conversation to get
-        // live updates back.
+        // live updates back. R-rn-offline-cause: each cause has its own
+        // sentence — fix the phone's network, or wake the node.
         <View style={styles.failed}>
           <Text accessibilityRole="alert" style={styles.notice}>
-            {t("pairing.unreachable")}
+            {t(
+              state.banner === "offline"
+                ? "pairing.deviceOffline"
+                : "pairing.nodeUnreachable",
+            )}
           </Text>
           {onReconnect && canRetry(state) ? (
             <Pressable
@@ -1422,7 +1429,11 @@ export default function ConversationView({
           ]}
           testID="conversation:approvalDock"
         >
-          <ApprovalsSection {...approvals} embedded />
+          <ApprovalsSection
+            {...approvals}
+            embedded
+            offline={state.banner === "offline"}
+          />
         </View>
       ) : null}
       {onSend ? (

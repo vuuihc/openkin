@@ -181,7 +181,7 @@ describe("KIN-MOBILE-001 §5 failed sends", () => {
     );
     // One line, the catalogue's sentence for the reason the model reported.
     const line = screen.getByTestId("conversation:sendFailure");
-    expect(line).toHaveTextContent(t("pairing.unreachable"));
+    expect(line).toHaveTextContent(t("pairing.nodeUnreachable"));
     expect(line.props.accessibilityRole).toBe("alert");
   });
 
@@ -212,7 +212,7 @@ describe("KIN-MOBILE-001 §5 failed sends", () => {
     await waitFor(() =>
       expect(
         screen
-          .getAllByText(t("pairing.unreachable"))
+          .getAllByText(t("pairing.nodeUnreachable"))
           .some((node) => node.props.accessibilityRole === "alert"),
       ).toBe(true),
     );
@@ -225,7 +225,7 @@ describe("KIN-MOBILE-001 §5 failed sends", () => {
     // … and the composer's own line explains why they stayed.
     expect(
       screen.getByTestId("conversation:sendFailure"),
-    ).toHaveTextContent(t("pairing.unreachable"));
+    ).toHaveTextContent(t("pairing.nodeUnreachable"));
     // An offline node takes nothing: the restored words wait for the network.
     expect(
       screen.getByTestId("conversation:send").props.accessibilityState

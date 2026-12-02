@@ -186,6 +186,17 @@ describe("KIN-MOBILE-001 R3 conversation list screen", () => {
     expect(screen.getByText("pairing.unreachable")).toBeTruthy();
   });
 
+  it("R-rn-offline-cause: a device-offline failed read draws the device sentence, not the generic hint", async () => {
+    const screen = await renderList({
+      status: "failed",
+      error: "offline",
+      groups: [],
+    });
+
+    expect(screen.getByText("pairing.deviceOffline")).toBeTruthy();
+    expect(screen.queryByText("sessions.loadErrorHint")).toBeNull();
+  });
+
   it("KIN-MOBILE-001 R3: tapping a row opens that task", async () => {
     const onOpen = jest.fn();
     const screen = await renderList({}, { onOpen });

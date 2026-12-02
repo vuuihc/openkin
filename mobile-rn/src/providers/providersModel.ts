@@ -1,5 +1,11 @@
 import type { components } from "@ui/api/generated/openapi";
-import { apiFetch, type TransportReason, type TransportResult } from "../api/transport";
+import {
+  apiFetch,
+  isDisconnected,
+  type NetworkProbe,
+  type TransportReason,
+  type TransportResult,
+} from "../api/transport";
 import type { Session } from "../auth/tokenStore";
 
 /**
@@ -69,6 +75,8 @@ export type ProvidersModelOptions = {
   token?: string | null;
   /** Tests inject a recording fetch; production uses the platform fetch. */
   fetchImpl?: typeof fetch;
+  /** Tests inject the phone's connectivity; production uses expo-network. */
+  networkProbe?: NetworkProbe;
   /** Overrides the transport's default bound (AGENTS.md §13). */
   timeoutMs?: number;
   days?: UsageWindowDays;
@@ -171,9 +179,12 @@ function failureReason(
     )
     .map((result) => result.reason);
   // An expired token outranks a rejected read, which outranks a dead network:
-  // the first is the actionable one for the owner.
+  // the first is the actionable one for the owner. Between the two network
+  // causes the phone's own state wins, because the sheet names that one
+  // (R-rn-offline-cause).
   if (reasons.includes("expired")) return "expired";
   if (reasons.includes("rejected")) return "rejected";
+  if (reasons.includes("offline")) return "offline";
   return "unreachable";
 }
 
@@ -208,6 +219,7 @@ export function createProvidersModel(options: ProvidersModelOptions): ProvidersM
       session: options.session,
       token: options.token,
       fetchImpl: options.fetchImpl,
+      networkProbe: options.networkProbe,
       timeoutMs: options.timeoutMs,
       signal: controller.signal,
     };
@@ -257,7 +269,7 @@ export function createProvidersModel(options: ProvidersModelOptions): ProvidersM
       }
       state = {
         ...state,
-        status: reason === "unreachable" ? "offline" : "failed",
+        status: isDisconnected(reason) ? "offline" : "failed",
         days: hadData ? lastSettledDays : state.days,
         providers: expired ? [] : state.providers,
         usage: expired ? [] : state.usage,

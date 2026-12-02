@@ -34,8 +34,10 @@ import {
 } from "../approvals/approvalsModel";
 import {
   apiFetch,
+  isDisconnected,
   listProjectsPath,
   listTasksPath,
+  type NetworkProbe,
   type TransportReason,
 } from "../api/transport";
 import type { Session } from "../auth/tokenStore";
@@ -485,6 +487,8 @@ export type ListControllerOptions = BuildGroupsOptions & {
   token?: string | null;
   store?: FoldStore;
   fetchImpl?: typeof fetch;
+  /** Tests inject the phone's connectivity; production uses expo-network. */
+  networkProbe?: NetworkProbe;
   timeoutMs?: number;
   /**
    * The page a restored route already has. Without it the controller starts on
@@ -642,24 +646,28 @@ export function createListController(
           session: options.session,
           token: options.token,
           fetchImpl: options.fetchImpl,
+          networkProbe: options.networkProbe,
           timeoutMs: options.timeoutMs ?? LIST_TIMEOUT_MS,
         }),
         apiFetch<Approval[]>(options.origin, pendingApprovalsPath, {
           session: options.session,
           token: options.token,
           fetchImpl: options.fetchImpl,
+          networkProbe: options.networkProbe,
           timeoutMs: options.timeoutMs ?? LIST_TIMEOUT_MS,
         }),
         apiFetch<UserQuestion[]>(options.origin, pendingQuestionsPath, {
           session: options.session,
           token: options.token,
           fetchImpl: options.fetchImpl,
+          networkProbe: options.networkProbe,
           timeoutMs: options.timeoutMs ?? LIST_TIMEOUT_MS,
         }),
         apiFetch<Project[]>(options.origin, listProjectsPath, {
           session: options.session,
           token: options.token,
           fetchImpl: options.fetchImpl,
+          networkProbe: options.networkProbe,
           timeoutMs: options.timeoutMs ?? LIST_TIMEOUT_MS,
         }),
       ]);
@@ -673,7 +681,7 @@ export function createListController(
         state = {
           ...state,
           status:
-            kept.length > 0 && result.reason === "unreachable"
+            kept.length > 0 && isDisconnected(result.reason)
               ? "offline"
               : "failed",
           groups: kept,
@@ -757,6 +765,7 @@ export function createListController(
           session: options.session,
           token: options.token,
           fetchImpl: options.fetchImpl,
+          networkProbe: options.networkProbe,
           timeoutMs: options.timeoutMs ?? LIST_TIMEOUT_MS,
         },
       );
@@ -812,6 +821,7 @@ export function createListController(
           session: options.session,
           token: options.token,
           fetchImpl: options.fetchImpl,
+          networkProbe: options.networkProbe,
           timeoutMs: options.timeoutMs ?? LIST_TIMEOUT_MS,
         },
       );
@@ -825,7 +835,7 @@ export function createListController(
         // reads as a refusal; an unreachable node reads as offline.
         searchView = {
           query,
-          status: result.reason === "unreachable" ? "offline" : "failed",
+          status: isDisconnected(result.reason) ? "offline" : "failed",
           groups: kept,
           error: result.reason,
         };

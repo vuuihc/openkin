@@ -462,7 +462,7 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     const cases = [
       { status: 401, reason: "expired", banner: null },
       { status: 404, reason: "rejected", banner: null },
-      { status: 500, reason: "unreachable", banner: "offline" },
+      { status: 500, reason: "unreachable", banner: "unreachable" },
     ] as const;
     for (const expected of cases) {
       const snapshot = await loadThread(ORIGIN, TOKEN, TASK_ID, {
@@ -486,7 +486,7 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     });
     expect(network).toMatchObject({
       status: "error",
-      banner: "offline",
+      banner: "unreachable",
       reason: "unreachable",
       turns: [],
       task: null,
@@ -516,7 +516,7 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     const refresh = await model.load();
     expect(refresh.status).toBe("error");
     expect(refresh.reason).toBe("unreachable");
-    expect(refresh.banner).toBe("offline");
+    expect(refresh.banner).toBe("unreachable");
     expect(refresh.turns).toBe(priorTurns);
     model.close();
   });
@@ -1161,9 +1161,12 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     fake.connections[0].end();
     await settle();
 
-    expect(model.getState().banner).toBe("offline");
+    expect(model.getState().banner).toBe("unreachable");
     expect(model.getState().turns).toBe(before);
-    expect(await model.send("keep me")).toEqual({ ok: false, reason: "offline" });
+    expect(await model.send("keep me")).toEqual({
+      ok: false,
+      reason: "unreachable",
+    });
     expect(prompts).toEqual([]);
     expect(model.getState().sendQueue).toEqual([]);
     model.close();
@@ -1186,7 +1189,7 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     fake.failOpen();
     fake.connections[0].end();
     await settle();
-    expect(model.getState().banner).toBe("offline");
+    expect(model.getState().banner).toBe("unreachable");
 
     // A retried start is a fresh subscription: the dead stream is replaced, a
     // second connection opens and the banner clears. Without the replacement,
@@ -1675,7 +1678,7 @@ describe("KIN-MOBILE-001 §8 resume band", () => {
     fake.failOpen();
     fake.connections[0].end();
     await settle();
-    expect(model.getState().banner).toBe("offline");
+    expect(model.getState().banner).toBe("unreachable");
     return { model, fake, catchUp, prompts };
   }
 
@@ -1730,7 +1733,7 @@ describe("KIN-MOBILE-001 §8 resume band", () => {
     model.close();
   });
 
-  it("KIN-MOBILE-001 §8: an unreachable catch-up settles the pending banner back to offline", async () => {
+  it("KIN-MOBILE-001 §8: an unreachable catch-up settles the pending banner back to unreachable", async () => {
     const { model, fake, catchUp } = await offlineModel();
     fake.holdOpen();
     const first = model.resume();
@@ -1740,7 +1743,7 @@ describe("KIN-MOBILE-001 §8 resume band", () => {
     await first;
     await settle();
 
-    expect(model.getState().banner).toBe("offline");
+    expect(model.getState().banner).toBe("unreachable");
     model.close();
   });
 
@@ -1906,7 +1909,7 @@ describe("KIN-MOBILE-001 §8 慢 auto reconnect band", () => {
     // The retry painted the pending line first; the give-up is the newer,
     // stronger fact and must be the last word rather than leaving `resuming`.
     expect(painted).toContain("resuming");
-    expect(model.getState().banner).toBe("offline");
+    expect(model.getState().banner).toBe("unreachable");
     model.close();
   });
 

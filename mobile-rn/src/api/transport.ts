@@ -11,7 +11,78 @@
 import type { CreateTaskRequest, Task } from "../../../ui/src/api/contract";
 import type { Session } from "../auth/tokenStore";
 
-export type TransportReason = "expired" | "rejected" | "unreachable";
+export type TransportReason = "expired" | "rejected" | "offline" | "unreachable";
+
+/**
+ * The phone's own connectivity, as `expo-network` reports it. Unknown is a
+ * value, not an error: a platform that cannot answer leaves the reason at
+ * `unreachable` rather than guessing 设备离线.
+ */
+export type NetworkState = { isConnected?: boolean | null } | null | undefined;
+
+/** Injected by tests; production uses `expo-network` (ADR 0036 §177). */
+export type NetworkProbe = () => Promise<NetworkState>;
+
+/** The probe is a courtesy, not a second request: it may not outlive this. */
+export const NETWORK_PROBE_TIMEOUT_MS = 1_500;
+
+/**
+ * `expo-network` is loaded lazily. Its native module is absent under Jest and
+ * a web build without it, and a probe that cannot load is "unknown", never an
+ * import that takes this whole transport down.
+ */
+async function readNetworkState(): Promise<NetworkState> {
+  try {
+    const network = require("expo-network") as typeof import("expo-network");
+    return await network.getNetworkStateAsync();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True only when the device says it has no network. A probe that throws, hangs
+ * or answers "unknown" settles `false`, so the caller keeps `unreachable`
+ * instead of claiming the phone is offline (AGENTS.md §13).
+ */
+export async function phoneIsOffline(
+  probe?: NetworkProbe,
+  timeoutMs: number = NETWORK_PROBE_TIMEOUT_MS,
+): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const state = await Promise.race<NetworkState>([
+      Promise.resolve()
+        .then(() => (probe ?? readNetworkState)())
+        .catch(() => null),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), timeoutMs);
+      }),
+    ]);
+    return state?.isConnected === false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * One implementation of "these rows were kept, say 离线 not 读取失败": both
+ * network causes read as disconnected on the list and provider surfaces. The
+ * conversation and connect screens still keep the two causes apart.
+ */
+export function isDisconnected(
+  reason: TransportReason | null | undefined,
+): boolean {
+  return reason === "offline" || reason === "unreachable";
+}
+
+/** The reason a network-layer failure settles on, after consulting the phone. */
+async function networkReason(
+  probe?: NetworkProbe,
+  timeoutMs?: number,
+): Promise<TransportReason> {
+  return (await phoneIsOffline(probe, timeoutMs)) ? "offline" : "unreachable";
+}
 
 export type TransportResult<T> =
   | { ok: true; status: number; data: T }
@@ -48,6 +119,14 @@ export type ApiFetchOptions = {
   credentials?: RequestCredentials;
   /** Tests inject their own; production uses the platform fetch. */
   fetchImpl?: typeof fetch;
+  /**
+   * The phone's connectivity, consulted only when the network layer fails.
+   * Tests inject it; production defaults to `expo-network`. An HTTP answer
+   * never asks: a 401 is an expired link whatever the radio says.
+   */
+  networkProbe?: NetworkProbe;
+  /** Bound on the probe; tests shrink it, production keeps 1.5 s. */
+  networkProbeTimeoutMs?: number;
   /**
    * Bound on the whole request. A dead node must not leave the caller waiting
    * forever (AGENTS.md §13), so every call has one.
@@ -178,9 +257,17 @@ export async function apiFetch<T>(
         ...(credentials === undefined ? {} : { credentials }),
       });
     } catch {
-      // A rejected fetch (TypeError on RN), a timeout, and an unreachable node
-      // look the same without expo-network, which ADR 0036 does not pin.
-      return { ok: false, status: null, reason: "unreachable" };
+      // A rejected fetch (TypeError on RN), a timeout, and a body-read abort
+      // are the same at this edge. The phone's own network state is what
+      // separates 设备离线 from 网络不可达; an unknown probe stays unreachable.
+      return {
+        ok: false,
+        status: null,
+        reason: await networkReason(
+          options.networkProbe,
+          options.networkProbeTimeoutMs,
+        ),
+      };
     }
 
     if (!res.ok) {
@@ -214,8 +301,16 @@ export async function apiFetch<T>(
       return { ok: true, status: res.status, data };
     } catch {
       // An abort during the body read, or a 2xx whose body cannot be read, is
-      // not a usable answer.
-      return { ok: false, status: res.status, reason: "unreachable" };
+      // not a usable answer. Same split as a thrown fetch: only the phone's
+      // own state can tell the two causes apart.
+      return {
+        ok: false,
+        status: res.status,
+        reason: await networkReason(
+          options.networkProbe,
+          options.networkProbeTimeoutMs,
+        ),
+      };
     }
   } finally {
     // The timer bounds the whole exchange — headers and body — and is cleared

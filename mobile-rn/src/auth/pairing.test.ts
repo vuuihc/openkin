@@ -243,6 +243,34 @@ describe("KIN-MOBILE-001 R2 pairing", () => {
     },
   );
 
+  it("R-rn-offline-cause: a stored session read while the phone is offline stays on the list", async () => {
+    const store = memoryStore();
+    await store.setItemAsync(
+      SESSION_KEY,
+      JSON.stringify({ origin: ORIGIN, token: TOKEN }),
+    );
+    const { impl } = recordingFetch(() => {
+      throw new TypeError("Network request failed");
+    });
+    const pairing = createPairing({
+      store,
+      fetchImpl: impl,
+      networkProbe: async () => ({ isConnected: false }),
+    });
+
+    const resumed = await pairing.resume();
+
+    // The token is still good: a boot read on a phone with no radio is a
+    // disconnected list, not a rejected session that sends the owner back to
+    // pairing.
+    expect(resumed.route).toBe("list");
+    expect(resumed.reason).toBe("offline");
+    expect(JSON.parse(store.entries.get(SESSION_KEY) ?? "null")).toEqual({
+      origin: ORIGIN,
+      token: TOKEN,
+    });
+  });
+
   it("KIN-MOBILE-001 R2: a ?pairing=1 secret is exchanged for a device token before the list read", async () => {
     const store = memoryStore();
     const { impl, calls } = recordingFetch((url) =>
@@ -435,6 +463,38 @@ describe("KIN-MOBILE-001 R2 pairing", () => {
 
     expect(retried.reason).toBe("unreachable");
     expect(calls).toHaveLength(2);
+  });
+
+  it("R-rn-offline-cause: a device-offline pairing attempt stays retryable and does not land on the list", async () => {
+    const store = memoryStore();
+    let attempt = 0;
+    const { impl } = recordingFetch(() => {
+      attempt += 1;
+      if (attempt === 1) throw new TypeError("Network request failed");
+      return response(200, TASKS);
+    });
+    const pairing = createPairing({
+      store,
+      fetchImpl: impl,
+      networkProbe: async () => ({ isConnected: false }),
+    });
+
+    const first = await pairing.pairWithLink(LINK);
+
+    // The phone, not the link, is what failed: stay on the connect screen,
+    // keep the typed link, and never write an unproven token.
+    expect(first.route).toBe("pairing");
+    expect(first.reason).toBe("offline");
+    expect(first.origin).toBe(ORIGIN);
+    expect(first.display).toBe(ORIGIN);
+    expect(store.entries.get(SESSION_KEY)).toBeUndefined();
+
+    // The radio came back: the same link, without retyping, lands on the list.
+    const retried = await pairing.pairWithLink(LINK);
+
+    expect(retried.route).toBe("list");
+    expect(retried.reason).toBe("none");
+    expect(store.entries.get(SESSION_KEY)).toBeDefined();
   });
 });
 
