@@ -1,0 +1,60 @@
+/**
+ * KIN-START-002 — the machines a phone can send to, from `/api/machines` and
+ * `/api/version` through the bounded `apiFetch`; a failed read is supporting,
+ * never the list's failure (AGENTS.md rule 13).
+ */
+
+import type { MachineInfo } from "../../../ui/src/api/client";
+import { apiFetch, type ApiFetchOptions } from "../api/transport";
+import type { Machine } from "../../../ui/src/lib/devices";
+
+export const machinesPath = "/api/machines";
+
+export const versionPath = "/api/version";
+
+type VersionAnswer = { desktop_id?: string };
+
+export type MachinesRead = {
+  machines: Machine[];
+  selfId: string;
+};
+
+/** The phone's view of the machines: the web console's `machineList` shape. */
+export async function readMachines(
+  origin: string,
+  options: Omit<ApiFetchOptions, "method" | "body"> = {},
+): Promise<MachinesRead | null> {
+  const [listed, version] = await Promise.all([
+    apiFetch<MachineInfo[]>(origin, machinesPath, options),
+    apiFetch<VersionAnswer>(origin, versionPath, options),
+  ]);
+  if (!listed.ok || !Array.isArray(listed.data)) return null;
+  const selfId =
+    version.ok && typeof version.data?.desktop_id === "string"
+      ? version.data.desktop_id.trim()
+      : "";
+  const machines: Machine[] = listed.data
+    .filter((device) => device && typeof device.id === "string" && !device.revoked_at)
+    .map((device) => ({
+      id: device.id,
+      label: (device.label ?? "").trim() || device.id,
+      isSelf: selfId !== "" && device.id === selfId,
+      online: device.reachability === "online",
+      roots: device.workspace_roots ?? [],
+      agents: (device.agents ?? []).map((agent) => ({
+        id: agent.id,
+        name: agent.name,
+        kind: agent.kind,
+        family: agent.family,
+        transport: agent.transport,
+        installed: agent.installed,
+        available: agent.available,
+        reason: agent.reason,
+        models: agent.models,
+        defaultModel: agent.default_model,
+        permissionModes: agent.permission_modes,
+        isDefault: agent.is_default,
+      })),
+    }));
+  return { machines, selfId };
+}

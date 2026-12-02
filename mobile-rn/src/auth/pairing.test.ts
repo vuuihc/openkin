@@ -81,6 +81,25 @@ function controlledFetch(deferredCount: number, later: () => Response) {
   return { impl: impl as unknown as typeof fetch, pending };
 }
 
+/** A host that accepts the connection and never answers, even when aborted. */
+function silentFetch() {
+  return jest.fn(
+    (_input: string, _init?: RequestInit) => new Promise<Response>(() => {}),
+  );
+}
+
+/** A 2xx whose headers arrive but whose body read never settles. */
+function stallingBodyFetch() {
+  return jest.fn(
+    async (_input: string, _init?: RequestInit) =>
+      ({
+        ok: true,
+        status: 200,
+        json: () => new Promise<unknown>(() => {}),
+      }) as unknown as Response,
+  );
+}
+
 function header(call: Call, name: string): string | undefined {
   return (call.init.headers as Record<string, string> | undefined)?.[name];
 }
@@ -417,6 +436,179 @@ describe("KIN-MOBILE-001 R2 pairing", () => {
     expect(retried.reason).toBe("unreachable");
     expect(calls).toHaveLength(2);
   });
+});
+
+/**
+ * R-rn-pair-settle — one app-level deadline over the whole pairing attempt.
+ *
+ * A node that accepts the connection and then never answers (or answers with
+ * headers and stalls the body) used to leave the connect screen on
+ * 「正在连接这台设备」 for 30 s or forever: two 15 s exchange attempts stacked,
+ * and the body read was not covered by either. Every case here settles on
+ * `unreachable` and leaves the typed link for a retry.
+ */
+describe("KIN-MOBILE-001 R2 pairing deadline", () => {
+  it(
+    "KIN-MOBILE-001 R2: a re-pair whose exchange never answers settles at the pairing deadline",
+    async () => {
+      const store = memoryStore();
+      const impl = silentFetch();
+      const pairing = createPairing({
+        store,
+        fetchImpl: impl as unknown as typeof fetch,
+        deadlineMs: 50,
+      });
+
+      const started = Date.now();
+      const state = await pairing.pairWithLink(QR_LINK);
+      const elapsed = Date.now() - started;
+
+      expect(state).toMatchObject({
+        route: "pairing",
+        reason: "unreachable",
+        origin: ORIGIN,
+        display: ORIGIN,
+      });
+      expect(elapsed).toBeLessThan(2_000);
+      // An unproven exchange never reaches the Keychain.
+      expect(store.entries.get(SESSION_KEY)).toBeUndefined();
+      // The deadline aborted the in-flight request, not just the screen.
+      const init = (impl.mock.calls[0] as [string, RequestInit])[1];
+      expect(init.signal?.aborted).toBe(true);
+    },
+    5_000,
+  );
+
+  it(
+    "KIN-MOBILE-001 R2: a body that stalls after headers cannot outlive the pairing deadline",
+    async () => {
+      const store = memoryStore();
+      const impl = stallingBodyFetch();
+      const pairing = createPairing({
+        store,
+        fetchImpl: impl as unknown as typeof fetch,
+        deadlineMs: 50,
+      });
+
+      const state = await pairing.pairWithLink(LINK);
+
+      expect(state).toMatchObject({ route: "pairing", reason: "unreachable" });
+      expect(store.entries.get(SESSION_KEY)).toBeUndefined();
+    },
+    5_000,
+  );
+
+  it(
+    "KIN-MOBILE-001 R2: an older pairing that hits its deadline never clears a newer session",
+    async () => {
+      const store = memoryStore();
+      const { impl, pending } = controlledFetch(2, () => response(200, TASKS));
+      const pairing = createPairing({
+        store,
+        fetchImpl: impl,
+        deadlineMs: 50,
+      });
+
+      const superseded = pairing.pairWithLink(QR_LINK);
+      const latest = pairing.pairWithLink(LINK);
+      expect(pending).toHaveLength(2);
+
+      pending[1].resolve(response(200, TASKS));
+      const paired = await latest;
+      expect(paired.route).toBe("list");
+
+      // The older flow's deadline fires while the newer flow owns the state.
+      await new Promise<void>((resolve) => {
+        setTimeout(() => resolve(), 120);
+      });
+      const stale = await superseded;
+
+      expect(stale.route).toBe("list");
+      expect(stale.reason).toBe("none");
+      expect(stale.tasks).toEqual(TASKS);
+      expect(JSON.parse(store.entries.get(SESSION_KEY) ?? "null")).toEqual({
+        kind: "node",
+        origin: ORIGIN,
+        token: TOKEN,
+      });
+    },
+    5_000,
+  );
+
+  it(
+    "KIN-MOBILE-001 R2: a retry after the pairing deadline still pairs",
+    async () => {
+      const store = memoryStore();
+      let first = true;
+      const impl = jest.fn((input: string) => {
+        if (first) {
+          first = false;
+          return new Promise<Response>(() => {});
+        }
+        return Promise.resolve(
+          input.endsWith("/api/pairing/exchange")
+            ? response(200, { token: DEVICE_TOKEN })
+            : response(200, TASKS),
+        );
+      });
+      const pairing = createPairing({
+        store,
+        fetchImpl: impl as unknown as typeof fetch,
+        deadlineMs: 50,
+      });
+
+      const stalled = await pairing.pairWithLink(QR_LINK);
+      expect(stalled.reason).toBe("unreachable");
+
+      // The deadline is per attempt: it leaves no stale abort or poisoned
+      // generation behind for the owner's next tap.
+      const paired = await pairing.pairWithLink(QR_LINK);
+
+      expect(paired.route).toBe("list");
+      expect(paired.tasks).toEqual(TASKS);
+      expect(JSON.parse(store.entries.get(SESSION_KEY) ?? "null")).toEqual({
+        kind: "node",
+        origin: ORIGIN,
+        token: DEVICE_TOKEN,
+      });
+    },
+    5_000,
+  );
+
+  it(
+    "KIN-MOBILE-001 R2: a late exchange after the pairing deadline cannot pair or write the Keychain",
+    async () => {
+      const store = memoryStore();
+      const releases: Array<(answer: Response) => void> = [];
+      const impl = jest.fn((input: string) => {
+        if (input.endsWith("/api/pairing/exchange")) {
+          return new Promise<Response>((resolve) => {
+            releases.push(resolve);
+          });
+        }
+        return Promise.resolve(response(200, TASKS));
+      });
+      const pairing = createPairing({
+        store,
+        fetchImpl: impl as unknown as typeof fetch,
+        deadlineMs: 50,
+      });
+
+      const settled = await pairing.pairWithLink(QR_LINK);
+      expect(settled).toMatchObject({ route: "pairing", reason: "unreachable" });
+
+      // The node finally answers after the screen settled: the late 2xx must
+      // not write a session or repaint the settled state (AGENTS.md §11).
+      expect(releases).toHaveLength(1);
+      releases[0](response(200, { token: DEVICE_TOKEN }));
+      await new Promise<void>((resolve) => {
+        setTimeout(() => resolve(), 20);
+      });
+
+      expect(store.entries.get(SESSION_KEY)).toBeUndefined();
+    },
+    5_000,
+  );
 });
 
 describe("R-rn-hub-signin hub expiry", () => {

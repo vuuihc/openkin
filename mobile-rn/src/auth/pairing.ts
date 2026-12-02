@@ -22,6 +22,14 @@ import {
 
 export type PairingReason = "none" | "expired" | "rejected" | "unreachable";
 
+/**
+ * One bound on the whole pairing attempt (AGENTS.md §13). The transport bounds
+ * each request at 15 s, but the exchange stacks two of them and a body that
+ * stalls after its headers is not covered at all; without this deadline a
+ * re-pair can leave the connect screen spinning for 30 s or forever.
+ */
+export const PAIRING_DEADLINE_MS = 20_000;
+
 export type AppRoute = "pairing" | "list";
 
 export type AppState = {
@@ -40,6 +48,8 @@ export type PairingOptions = {
   store?: SecureBackend;
   /** Tests inject a recording fetch. */
   fetchImpl?: typeof fetch;
+  /** Tests shrink the whole-attempt bound so a stalled host settles fast. */
+  deadlineMs?: number;
 };
 
 export type Pairing = {
@@ -93,6 +103,7 @@ export function createPairing(options: PairingOptions = {}): Pairing {
     origin: string,
     secret: string,
     recovery: boolean,
+    signal: AbortSignal,
   ): Promise<{ token: string | null; reason: PairingReason }> {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
@@ -103,6 +114,7 @@ export function createPairing(options: PairingOptions = {}): Pairing {
       headers,
       body: JSON.stringify({ secret }),
       fetchImpl: options.fetchImpl,
+      signal,
     });
     if (!result.ok) return { token: null, reason: result.reason };
     const body = result.data;
@@ -127,10 +139,11 @@ export function createPairing(options: PairingOptions = {}): Pairing {
   async function exchangeSecret(
     origin: string,
     secret: string,
+    signal: AbortSignal,
   ): Promise<{ token: string } | { reason: PairingReason }> {
-    const first = await exchangeOnce(origin, secret, false);
+    const first = await exchangeOnce(origin, secret, false, signal);
     if (first.token !== null) return { token: first.token };
-    const recovered = await exchangeOnce(origin, secret, true);
+    const recovered = await exchangeOnce(origin, secret, true, signal);
     if (recovered.token !== null) return { token: recovered.token };
     return { reason: first.reason };
   }
@@ -182,46 +195,76 @@ export function createPairing(options: PairingOptions = {}): Pairing {
     lastOrigin = origin;
     retired = false;
 
-    // A QR link carries a one-time secret; only the exchange yields the device
-    // token the API accepts. A plain `?token=` link already carries one.
-    let token = parsed.link.token;
-    if (oneTime) {
-      const exchanged = await exchangeSecret(origin, token);
-      if (myFlow !== flowId) return current;
-      if (!("token" in exchanged)) {
-        tasks = [];
-        return state("pairing", exchanged.reason, origin, []);
-      }
-      token = exchanged.token;
-    }
-
-    const result = await apiFetch<Task[]>(origin, listTasksPath(), {
-      token,
-      fetchImpl: options.fetchImpl,
+    // One abort for the whole attempt: both exchange calls and the list read
+    // share it, so the recovery retry cannot stack a second request bound on
+    // top of the first (the 30 s spinner this row removes).
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<"deadline">((resolve) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        resolve("deadline");
+      }, options.deadlineMs ?? PAIRING_DEADLINE_MS);
     });
-    if (myFlow !== flowId) return current;
 
-    if (result.ok) {
-      const store = await backend();
+    const attempt = (async (): Promise<AppState> => {
+      // A QR link carries a one-time secret; only the exchange yields the device
+      // token the API accepts. A plain `?token=` link already carries one.
+      let token = parsed.link.token;
+      if (oneTime) {
+        const exchanged = await exchangeSecret(origin, token, controller.signal);
+        if (myFlow !== flowId) return current;
+        if (!("token" in exchanged)) {
+          tasks = [];
+          return state("pairing", exchanged.reason, origin, []);
+        }
+        token = exchanged.token;
+      }
+
+      const result = await apiFetch<Task[]>(origin, listTasksPath(), {
+        token,
+        fetchImpl: options.fetchImpl,
+        signal: controller.signal,
+      });
       if (myFlow !== flowId) return current;
-      await writeSession({ kind: "node", origin, token }, store);
-      if (myFlow !== flowId) return current;
-      tasks = result.data;
-      return state("list", "none", origin, result.data);
-    }
-    if (result.reason === "expired") {
-      const store = await backend();
-      if (myFlow !== flowId) return current;
-      retired = true;
+
+      if (result.ok) {
+        const store = await backend();
+        if (myFlow !== flowId) return current;
+        await writeSession({ kind: "node", origin, token }, store);
+        if (myFlow !== flowId) return current;
+        tasks = result.data;
+        return state("list", "none", origin, result.data);
+      }
+      if (result.reason === "expired") {
+        const store = await backend();
+        if (myFlow !== flowId) return current;
+        retired = true;
+        tasks = [];
+        await clearSession(store);
+        if (myFlow !== flowId) return current;
+        return state("pairing", "expired", origin, []);
+      }
+      // An unproven token is never persisted: the owner keeps the typed link and
+      // can retry, and the app stays on the pairing entry.
       tasks = [];
-      await clearSession(store);
-      if (myFlow !== flowId) return current;
-      return state("pairing", "expired", origin, []);
+      return state("pairing", result.reason, origin, []);
+    })();
+
+    try {
+      const settled = await Promise.race([attempt, deadline]);
+      if (settled !== "deadline") return settled;
+    } finally {
+      clearTimeout(timer);
     }
-    // An unproven token is never persisted: the owner keeps the typed link and
-    // can retry, and the app stays on the pairing entry.
+
+    // A newer flow already owns the state: leave it untouched. Otherwise
+    // retire this generation, so a late answer after the deadline cannot
+    // write the Keychain or repaint the settled screen (AGENTS.md §11).
+    if (myFlow !== flowId) return current;
+    flowId += 1;
     tasks = [];
-    return state("pairing", result.reason, origin, []);
+    return state("pairing", "unreachable", origin, []);
   }
 
   async function resume(): Promise<AppState> {
