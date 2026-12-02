@@ -637,6 +637,18 @@ elif name == 'maestro':
                 for name, args in calls[erase:]),
             f'the erased appearance must reinstall Expo Go: {calls}',
         )
+        # Expo Go's floating dev button covers the header's new-conversation
+        # square, so each appearance seeds the preference before its launch.
+        dev_buttons = [index for index, (name, args) in enumerate(calls)
+                       if name == 'xcrun'
+                       and args[:5] == ['simctl', 'spawn', 'booted', 'defaults', 'write']
+                       and 'EXDevMenuShowFloatingActionButton' in args]
+        launches = [index for index, (name, args) in enumerate(calls)
+                    if name == 'xcrun' and args[:2] == ['simctl', 'launch']]
+        self.assertEqual(len(dev_buttons), 2, calls)
+        self.assertEqual(len(launches), 2, calls)
+        for button, launch in zip(dev_buttons, launches):
+            self.assertLess(button, launch)
 
     def test_failed_journey_redacts_secrets_and_cleans_processes(self):
         root, result, calls = self.runtime(fail=True)
