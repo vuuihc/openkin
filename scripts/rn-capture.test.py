@@ -228,7 +228,18 @@ class CaptureTests(unittest.TestCase):
             link_wait = next(
                 position for position, step in enumerate(steps)
                 if isinstance(step.get("extendedWaitUntil"), dict)
-                and "改用节点配对链接" in str(step["extendedWaitUntil"].get("visible", ""))
+                and isinstance(step["extendedWaitUntil"].get("visible"), dict)
+                and step["extendedWaitUntil"]["visible"].get("id") == "pair-segment-node"
+            )
+            link_tap = next(
+                position for position, step in enumerate(steps)
+                if isinstance(step.get("tapOn"), dict)
+                and step["tapOn"].get("id") == "pair-segment-node"
+            )
+            self.assertLess(
+                link_wait, link_tap,
+                f"{journey}.yaml: the node segment mounts behind the first-launch "
+                "sheet, so the tap must wait for it",
             )
             optional_before = [
                 step["tapOn"].get("text")

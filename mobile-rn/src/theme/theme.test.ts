@@ -270,7 +270,7 @@ describe("KIN-MOBILE-002 R1b screens", () => {
     const view = await render(createElement(PairScreen));
 
     // The heading is plain text on the screen's own surface.
-    expect(styleOf(view.getByText(t("pairing.hubTitle"))).color).toBe(
+    expect(styleOf(view.getByText(t("pairing.pairTitle"))).color).toBe(
       palette.dark.text,
     );
 
@@ -290,7 +290,7 @@ describe("KIN-MOBILE-002 R1b screens", () => {
     );
 
     // The node section's heading and address field take the same ink.
-    await fireEvent.press(view.getByText(t("pairing.hubNodeInstead")));
+    await fireEvent.press(view.getByTestId("pair-segment-node"));
     expect(styleOf(view.getByText(t("pairing.hubNodeTitle"))).color).toBe(
       palette.dark.text,
     );
