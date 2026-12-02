@@ -8,7 +8,6 @@ import ListScreen from "../src/screens/ListScreen";
 import { readStartHandoffState } from "../src/start/startModel";
 import { storedSession, task } from "../src/start/testSupport";
 
-/** KIN-START-003 §4 — the list hands the draft its read, and every later read. */
 const MACHINES: Machine[] = [{ id: "dev-a", label: "Laptop", isSelf: true, online: true, roots: [], agents: [] }];
 
 function ok(body: unknown, status = 200): Response {

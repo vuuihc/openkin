@@ -45,8 +45,7 @@ describe("KIN-START-003 the start route's read state", () => {
     expect(screen.getByTestId("start-device-skeleton")).toBeTruthy();
 
     // The list's read answers while the sheet is up: the draft must take the
-    // fresh state, not the snapshot it rendered with. The list's own write is
-    // pinned in list.startHandoff; this case only isolates the subscription.
+    // fresh state. The list's own write is pinned in list.startHandoff.
     await act(async () => {
       rememberStartHandoff(sheetDevices(), "ready", jest.fn());
     });
