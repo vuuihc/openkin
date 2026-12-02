@@ -26,5 +26,12 @@
     "test": "bash rsi/runtime/nas/tests/test-install-preflight.sh t_install_fetch_failure_ships_the_bundle",
     "old": "    fail) PATH=\"$(dirname \"$0\")/failgit:$PATH\"; export PATH; exec bash -c \"$cmd\";;",
     "new": "    fail) echo HAVE_BARE; exit 0;;"
+  },
+  {
+    "label": "the bundle temp name is literal again, so one stale file breaks every later install",
+    "file": "rsi/runtime/nas/install-nas.sh",
+    "test": "bash rsi/runtime/nas/tests/test-install-preflight.sh t_install_fetch_failure_ships_the_bundle",
+    "old": "BUNDLE=\"$(mktemp \"${TMPDIR:-/tmp}/openkin-origin-main.XXXXXX\")\"",
+    "new": "BUNDLE=\"$(mktemp /tmp/openkin-origin-main.XXXXXX.bundle)\""
   }
 ]
