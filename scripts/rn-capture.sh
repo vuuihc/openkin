@@ -66,10 +66,6 @@ cleanup() {
   }; then
     bounded_run 20 xcrun simctl shutdown "$DEVICE" >/dev/null 2>&1 || true
   fi
-  # Evidence-only, reverted before commit: keep the failed run's logs long
-  # enough to read the Maestro step that failed on the iPad.
-  rm -rf /tmp/kin-rn-last-run
-  cp -R "$BUILD_DIR" /tmp/kin-rn-last-run 2>/dev/null || true
   rm -rf "$BUILD_DIR"
 }
 trap cleanup EXIT
