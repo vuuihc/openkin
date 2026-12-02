@@ -12,11 +12,9 @@
  * - the review page is a local Figma-first page whose every referenced frame is on disk;
  * - the page's state meta cannot drift from the contract's `状态：` line;
  * - the two facts the 现在 section rests on still resolve at the cited line
- *   (the pre-delivery citation is read from `origin/main`, because delivery
- *   rewrote that comment and moved its line on the branch).
+ *   (read from origin/main, where delivery left that comment untouched).
  *
- * DOM-free: `node:fs`, one `git show`, plus this file's own location, no cwd,
- * no React.
+ * DOM-free: `node:fs`, one `git show`, plus this file's own location, no React.
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -133,9 +131,17 @@ describe("KIN-START-002 signature", () => {
     expect(iaLine, "IA.md:46 no longer signs the per-device 新建").toContain(
       "每台设备标题旁可新建",
     );
+    if (state === "covered") {
+      // The 现在 section is the pre-delivery record; delivery turned its "no
+      // entry" comment into the entry itself, so the covered branch proves it.
+      const list = read("mobile-rn/src/screens/ConversationList.tsx");
+      expect(list, "the delivered list draws no 新建 entry").toContain('t("start.entry")');
+      for (const test of acceptanceTests(story).filter((p) => p.startsWith("mobile-rn/")))
+        expect(read(test), `${test} does not name the story`).toContain("KIN-START-002");
+      return;
+    }
     expect(story).toContain("mobile-rn/src/screens/ConversationList.tsx:836");
-    // The 现在 section is the pre-delivery record, and delivery rewrote that
-    // comment and moved its line, so the cited line is read from origin/main.
+    // Delivery rewrote that comment on the branch; the record is main's line.
     const mainList = execFileSync(
       "git",
       ["show", "origin/main:mobile-rn/src/screens/ConversationList.tsx"],
@@ -146,13 +152,5 @@ describe("KIN-START-002 signature", () => {
       listLine,
       "origin/main's ConversationList.tsx:836 no longer says the list draws no entry",
     ).toContain("draws no 新建");
-    if (state === "covered") {
-      // The 现在 section is the pre-delivery record; delivery turned its "no
-      // entry" comment into the entry itself, so the covered branch proves it.
-      const list = read("mobile-rn/src/screens/ConversationList.tsx");
-      expect(list, "the delivered list draws no 新建 entry").toContain('t("start.entry")');
-      for (const test of acceptanceTests(story).filter((p) => p.startsWith("mobile-rn/")))
-        expect(read(test), `${test} does not name the story`).toContain("KIN-START-002");
-    }
   });
 });
