@@ -11,11 +11,14 @@
  * - the acceptance table's planned RN tests are still planned (or, once `covered`, real);
  * - the review page is a local Figma-first page whose every referenced frame is on disk;
  * - the page's state meta cannot drift from the contract's `状态：` line;
- * - the two facts the 现在 section rests on still resolve at the cited line.
+ * - the two facts the 现在 section rests on still resolve at the cited line
+ *   (read from origin/main, where delivery left that comment untouched).
  *
- * DOM-free: `node:fs` plus this file's own location, no cwd, no React.
+ * DOM-free: `node:fs`, one `git show`, plus this file's own location, no React.
  */
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const root = new URL("../../../", import.meta.url);
@@ -125,13 +128,30 @@ describe("KIN-START-002 signature", () => {
   it("rests the 现在 section on two facts that still resolve where cited", () => {
     expect(story).toContain("mobile-rn/src/screens/ConversationList.tsx:857");
     expect(story).toContain("docs/product/IA.md:46");
-    const listLine = read("mobile-rn/src/screens/ConversationList.tsx").split("\n")[856];
-    expect(listLine, "ConversationList.tsx:857 no longer says the list draws no entry").toContain(
-      "draws no 新建",
-    );
     const iaLine = read("docs/product/IA.md").split("\n")[45];
     expect(iaLine, "IA.md:46 no longer signs the per-device 新建").toContain(
       "每台设备标题旁可新建",
     );
+    if (state === "covered") {
+      // The 现在 section is the pre-delivery record; delivery turned its "no
+      // entry" comment into the entry itself, so the covered branch proves it.
+      const list = read("mobile-rn/src/screens/ConversationList.tsx");
+      expect(list, "the delivered list draws no 新建 entry").toContain('t("start.entry")');
+      for (const test of acceptanceTests(story).filter((p) => p.startsWith("mobile-rn/")))
+        expect(read(test), `${test} does not name the story`).toContain("KIN-START-002");
+      return;
+    }
+    expect(story).toContain("mobile-rn/src/screens/ConversationList.tsx:857");
+    // Delivery rewrote that comment on the branch; the record is main's line.
+    const mainList = execFileSync(
+      "git",
+      ["show", "origin/main:mobile-rn/src/screens/ConversationList.tsx"],
+      { cwd: fileURLToPath(root), encoding: "utf8" },
+    );
+    const listLine = mainList.split("\n")[856];
+    expect(
+      listLine,
+      "origin/main's ConversationList.tsx:857 no longer says the list draws no entry",
+    ).toContain("draws no 新建");
   });
 });
