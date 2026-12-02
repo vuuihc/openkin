@@ -452,7 +452,7 @@ describe("KIN-MOBILE-002 R2 plaintext Hub marker", () => {
  * keeps its own room, the search field is a bounded 196pt control, and the
  * new-conversation entry is a 44×44 elevated square with a hairline stroke.
  */
-describe("KIN-START-002 R3 bounded header", () => {
+describe("KIN-MOBILE-002 R3 bounded header", () => {
   it("KIN-MOBILE-002 R3: the nav bar bounds the search field instead of letting it take the title's room", async () => {
     const screen = await render(
       <ConversationList {...listProps({ onStart: () => {} })} />,
@@ -468,7 +468,8 @@ describe("KIN-START-002 R3 bounded header", () => {
     expect(field.flexShrink).toBe(1);
     expect(field.flexBasis).toBe(0);
     expect(field.maxWidth).toBe(196);
-    expect(field.width ?? field.maxWidth).toBeLessThanOrEqual(196);
+    expect(field.width ?? 0).toBeLessThanOrEqual(196);
+    expect(field.minWidth ?? 0).toBeLessThanOrEqual(196);
   });
 
   it("KIN-MOBILE-002 R3: the new-conversation entry paints the signed elevated 44pt square", async () => {

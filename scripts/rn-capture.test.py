@@ -642,7 +642,8 @@ elif name == 'maestro':
         dev_buttons = [index for index, (name, args) in enumerate(calls)
                        if name == 'xcrun'
                        and args[:5] == ['simctl', 'spawn', 'booted', 'defaults', 'write']
-                       and 'EXDevMenuShowFloatingActionButton' in args]
+                       and args[5:7] == ['host.exp.Exponent', 'EXDevMenuShowFloatingActionButton']
+                       and args[-2:] == ['-bool', 'false']]
         launches = [index for index, (name, args) in enumerate(calls)
                     if name == 'xcrun' and args[:2] == ['simctl', 'launch']]
         self.assertEqual(len(dev_buttons), 2, calls)

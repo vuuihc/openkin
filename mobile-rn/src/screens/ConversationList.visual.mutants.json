@@ -26,5 +26,12 @@
     "old": "    backgroundColor: colors.elevated,\n    borderColor: colors.hairlineStrong,\n    borderRadius: 10,\n    borderWidth: StyleSheet.hairlineWidth,",
     "new": "    backgroundColor: colors.elevated,\n    borderRadius: 10,",
     "test": "cd mobile-rn && npx jest src/screens/ConversationList.visual.test.tsx -t \"paints the signed elevated\""
+  },
+  {
+    "label": "the search field keeps a wide minimum below its signed cap (R-rn-visual-craft M4)",
+    "file": "mobile-rn/src/screens/ConversationList.tsx",
+    "old": "    maxWidth: 196,",
+    "new": "    maxWidth: 196,\n    minWidth: 320,",
+    "test": "cd mobile-rn && npx jest src/screens/ConversationList.visual.test.tsx -t \"bounds the search field\""
   }
 ]

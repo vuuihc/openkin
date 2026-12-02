@@ -208,5 +208,12 @@
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_capture_accepts_a_thread_focus_journey CaptureTests.test_each_flow_fits_its_journeys_maestro_bound",
     "old": "  thread-focus) MAESTRO_LIMIT=800 ;;",
     "new": "  thread-focus) MAESTRO_LIMIT=700 ;;"
+  },
+  {
+    "label": "the dev-button preference is written outside Expo Go, so the floating button still covers the entry",
+    "file": "scripts/rn-capture.sh",
+    "old": "bounded_run 60 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false\n# The first launch after a cold boot waits for SpringBoard",
+    "new": "bounded_run 60 xcrun simctl spawn booted defaults write com.example.other EXDevMenuShowFloatingActionButton -bool false\n# The first launch after a cold boot waits for SpringBoard",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_appearance_is_a_clean_install"
   }
 ]
