@@ -180,5 +180,12 @@
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_list_and_thread_flows_dismiss_the_first_run_notification_ask",
     "old": "    positions = []\n    for position in range(start + 1, stop):",
     "new": "    return []\n    positions = []\n    for position in range(start + 1, stop):"
+  },
+  {
+    "label": "second appearance re-pairs the same install instead of a clean install",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_appearance_is_a_clean_install",
+    "old": "bounded_run 60 xcrun simctl erase \"$DEVICE\"",
+    "new": ": xcrun simctl erase \"$DEVICE\""
   }
 ]

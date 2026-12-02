@@ -212,7 +212,22 @@ if [[ "$JOURNEY" == thread-focus ]]; then
   export CONVERSATION FOCUS
   TARGET_ENV=(-e CONVERSATION="$CONVERSATION" -e FOCUS="$FOCUS")
 fi
+FIRST_APPEARANCE=1
 for appearance in $SCHEMES; do
+  if [[ "$FIRST_APPEARANCE" == 0 ]]; then
+    # A second pairing against the same install never leaves the app's
+    # "connecting this device" state (measured on an erased iPhone 17e:
+    # 2026-12-02 09:21, still busy after 30s, so list-root never appeared).
+    # Every appearance is a clean install instead of a re-pair: erase, boot
+    # and reinstall Expo Go before its own one-time pairing.
+    bounded_run 30 xcrun simctl shutdown "$DEVICE"
+    bounded_run 60 xcrun simctl erase "$DEVICE"
+    bounded_run 45 xcrun simctl boot "$DEVICE"
+    bounded_run 60 xcrun simctl bootstatus "$DEVICE" -b
+    bounded_run 120 xcrun simctl install booted "$EXPO_APP"
+    bounded_run 60 xcrun simctl launch booted host.exp.Exponent
+  fi
+  FIRST_APPEARANCE=0
   bounded_run 30 xcrun simctl ui booted appearance "$appearance"
   PAIR_JSON="$(bounded_run 10 curl -fsS --max-time 8 -X POST -H "Authorization: Bearer $KIN_TOKEN" -H 'Content-Type: application/json' -d '{"label":"rn-capture"}' "$BASE/api/pairing/sessions")"
   SECRET="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["secret"])' <<<"$PAIR_JSON")"
