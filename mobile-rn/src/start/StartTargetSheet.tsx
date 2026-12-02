@@ -126,7 +126,7 @@ export default function StartTargetSheet({
       ) : null}
 
       <Text style={styles.section}>{t("start.devices")}</Text>
-      {ordered.length === 0 ? (
+      {read === "ready" && ordered.length === 0 ? (
         <Text style={styles.note}>{t("start.noDevicesPaired")}</Text>
       ) : (
         <View testID="start-device-list">
