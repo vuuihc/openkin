@@ -66,6 +66,10 @@ cleanup() {
   }; then
     bounded_run 20 xcrun simctl shutdown "$DEVICE" >/dev/null 2>&1 || true
   fi
+  # Evidence-only, reverted before commit: keep the failed run's logs long
+  # enough to read the Maestro step that failed on the iPad.
+  rm -rf /tmp/kin-rn-last-run
+  cp -R "$BUILD_DIR" /tmp/kin-rn-last-run 2>/dev/null || true
   rm -rf "$BUILD_DIR"
 }
 trap cleanup EXIT
@@ -202,12 +206,16 @@ wait_http "http://127.0.0.1:$METRO_PORT/" 90
 DEVICES="$(bounded_run 10 xcrun simctl list devices booted -j)"
 python3 -c 'import json,sys; sys.exit(0 if not any(d["state"] == "Booted" for ds in json.load(sys.stdin)["devices"].values() for d in ds) else 1)' <<<"$DEVICES" || precondition 'simulator: a device is already booted; leave its owner alone'
 SIM_ATTEMPTED=1
+bounded_run 60 xcrun simctl erase "$DEVICE"
 bounded_run 45 xcrun simctl boot "$DEVICE"
 bounded_run 60 xcrun simctl bootstatus "$DEVICE" -b
 # A freshly erased simulator settles system apps after bootstatus returns; install
 # blocks on that for ~45s on a cold first boot, so a 30s bound fails before Expo Go
 # ever lands. Still bounded, and the launch below stays on the same watchdog.
 bounded_run 120 xcrun simctl install booted "$EXPO_APP"
+# Evidence-only: hide Expo Go's floating dev button, which covers the header's
+# new-conversation square at the top right.
+bounded_run 10 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false
 # The first launch after a cold boot waits for SpringBoard and the app's own
 # first-run setup; a 10s bound fires before Expo Go ever draws, which is the
 # clean-install path this harness exists to photograph. Still bounded.
@@ -233,6 +241,7 @@ for appearance in $SCHEMES; do
     bounded_run 45 xcrun simctl boot "$DEVICE"
     bounded_run 60 xcrun simctl bootstatus "$DEVICE" -b
     bounded_run 120 xcrun simctl install booted "$EXPO_APP"
+    bounded_run 10 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false
     bounded_run 60 xcrun simctl launch booted host.exp.Exponent
   fi
   FIRST_APPEARANCE=0

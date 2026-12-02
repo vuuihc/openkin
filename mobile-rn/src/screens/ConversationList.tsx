@@ -1216,10 +1216,17 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   searchField: {
     alignItems: "center",
-    backgroundColor: colors.fill,
+    // The signed START-002 header paints the field as the elevated surface,
+    // not a wash over the page.
+    backgroundColor: colors.elevated,
     borderRadius: 10,
-    flex: 1,
+    // Bounded, not growing: 196pt is the frame's width at 390. It may shrink
+    // in the 304pt split column, but it never spends the title's room.
+    flexBasis: 0,
     flexDirection: "row",
+    flexGrow: 1,
+    flexShrink: 1,
+    maxWidth: 196,
     minHeight: ROW_MIN_HEIGHT,
     paddingLeft: 12,
   },
@@ -1237,15 +1244,22 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   startEntry: {
     alignItems: "center",
+    // The signed entry is an elevated square with a hairline stroke, not a
+    // bare glyph: it reads as a control beside the bounded search field.
+    backgroundColor: colors.elevated,
+    borderColor: colors.hairlineStrong,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
     justifyContent: "center",
-    // Secondary to the list's title: no solid fill, just the signed floor.
+    // The signed 44×44 square and the touch floor in one box.
     minHeight: ROW_MIN_HEIGHT,
     minWidth: ROW_MIN_HEIGHT,
   },
   startGlyph: {
     color: colors.blueInk,
-    fontSize: 22,
-    lineHeight: 24,
+    // The frame's 26pt plus; the 44pt square keeps it off the edges.
+    fontSize: 26,
+    lineHeight: 28,
   },
   startPressed: {
     backgroundColor: colors.fillStrong,

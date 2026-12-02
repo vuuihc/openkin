@@ -5,5 +5,26 @@
     "old": "          {insecure ? (",
     "new": "          {false ? (",
     "test": "cd mobile-rn && npx jest src/screens/ConversationList.visual.test.tsx -t \"KIN-MOBILE-002 R2: a plaintext Hub session shows the 不安全 line in the list header\""
+  },
+  {
+    "label": "the search field grows back to fill the header (R-rn-visual-craft M1)",
+    "file": "mobile-rn/src/screens/ConversationList.tsx",
+    "old": "    flexBasis: 0,\n    flexDirection: \"row\",\n    flexGrow: 1,\n    flexShrink: 1,\n    maxWidth: 196,",
+    "new": "    flex: 1,\n    flexDirection: \"row\",",
+    "test": "cd mobile-rn && npx jest src/screens/ConversationList.visual.test.tsx -t \"bounds the search field\""
+  },
+  {
+    "label": "the new-conversation entry loses its elevated fill (R-rn-visual-craft M2)",
+    "file": "mobile-rn/src/screens/ConversationList.tsx",
+    "old": "    backgroundColor: colors.elevated,\n    borderColor: colors.hairlineStrong,",
+    "new": "    borderColor: colors.hairlineStrong,",
+    "test": "cd mobile-rn && npx jest src/screens/ConversationList.visual.test.tsx -t \"paints the signed elevated\""
+  },
+  {
+    "label": "the new-conversation entry loses its hairline stroke (R-rn-visual-craft M3)",
+    "file": "mobile-rn/src/screens/ConversationList.tsx",
+    "old": "    backgroundColor: colors.elevated,\n    borderColor: colors.hairlineStrong,\n    borderRadius: 10,\n    borderWidth: StyleSheet.hairlineWidth,",
+    "new": "    backgroundColor: colors.elevated,\n    borderRadius: 10,",
+    "test": "cd mobile-rn && npx jest src/screens/ConversationList.visual.test.tsx -t \"paints the signed elevated\""
   }
 ]
