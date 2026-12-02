@@ -613,22 +613,23 @@ elif name == 'maestro':
     def test_each_appearance_is_a_clean_install(self):
         # A second pairing on the same install hangs in the app's exchange
         # ("connecting this device" never clears, measured on an erased
-        # iPhone 17e), so the runner must erase and reinstall for every
-        # appearance after the first instead of re-pairing a paired app.
+        # iPhone 17e), so both appearances must boot from a freshly erased
+        # device and reinstall Expo Go instead of the second re-pairing the
+        # app the first appearance left behind.
         root, result, calls = self.runtime()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         erases = [index for index, (name, args) in enumerate(calls)
                   if name == 'xcrun' and args[:2] == ['simctl', 'erase']]
-        self.assertEqual(len(erases), 1, calls)
-        erase = erases[0]
-        self.assertEqual(calls[erase - 1][1][:2], ['simctl', 'shutdown'], calls)
         boots = [index for index, (name, args) in enumerate(calls)
                  if name == 'xcrun' and args[:2] == ['simctl', 'boot']]
         maestros = [index for index, (name, _) in enumerate(calls) if name == 'maestro']
+        self.assertEqual(len(erases), 2, calls)
         self.assertEqual(len(boots), 2, calls)
         self.assertEqual(len(maestros), 2, calls)
-        self.assertLess(boots[0], erase)
-        self.assertLess(erase, boots[1])
+        for erase, boot in zip(erases, boots):
+            self.assertLess(erase, boot)
+        erase = erases[1]
+        self.assertEqual(calls[erase - 1][1][:2], ['simctl', 'shutdown'], calls)
         self.assertLess(maestros[0], erase)
         self.assertLess(erase, maestros[1])
         self.assertTrue(
@@ -636,6 +637,19 @@ elif name == 'maestro':
                 for name, args in calls[erase:]),
             f'the erased appearance must reinstall Expo Go: {calls}',
         )
+        # Expo Go's floating dev button covers the header's new-conversation
+        # square, so each appearance seeds the preference before its launch.
+        dev_buttons = [index for index, (name, args) in enumerate(calls)
+                       if name == 'xcrun'
+                       and args[:5] == ['simctl', 'spawn', 'booted', 'defaults', 'write']
+                       and args[5:7] == ['host.exp.Exponent', 'EXDevMenuShowFloatingActionButton']
+                       and args[-2:] == ['-bool', 'false']]
+        launches = [index for index, (name, args) in enumerate(calls)
+                    if name == 'xcrun' and args[:2] == ['simctl', 'launch']]
+        self.assertEqual(len(dev_buttons), 2, calls)
+        self.assertEqual(len(launches), 2, calls)
+        for button, launch in zip(dev_buttons, launches):
+            self.assertLess(button, launch)
 
     def test_failed_journey_redacts_secrets_and_cleans_processes(self):
         root, result, calls = self.runtime(fail=True)
