@@ -4,7 +4,7 @@ set -euo pipefail
 set +x
 umask 077
 SLUG= JOURNEY= SCHEME= DEVICE= OUT= DRY=0
-precondition() { printf 'PRECONDITION %s\n' "$*" >&2; exit 2; }
+precondition() { EVIDENCE_REASON="$*"; printf 'PRECONDITION %s\n' "$*" >&2; exit 2; }
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --slug|--journey|--scheme|--device|--out)
@@ -49,8 +49,39 @@ STATE="$BUILD_DIR/state"
 mkdir -p "$STATE"
 PIDS=()
 SIM_ATTEMPTED=0
+EVIDENCE_REASON=""
+# A failed run is exactly when the evidence matters: Maestro's debug output
+# carries the screen it could not get past, and the logs say whether the
+# daemon, Metro or the app was the one that stalled. A success may still
+# remove its temporary state; a failure copies a bounded, redacted bundle to
+# a deterministic path under the output directory first.
+preserve_evidence() {
+  local status="$1" dest="$OUT/diagnostics" log file
+  rm -rf "$dest"
+  mkdir -p "$dest"
+  printf 'status=%s\nreason=%s\n' "$status" "${EVIDENCE_REASON:-none}" >"$dest/failure.txt"
+  # The seed's tail names the fixtures the run expected; the logs carry the
+  # actual request/response. Tails only: a bundle is evidence, not an archive.
+  for log in java build daemon seed metro maestro; do
+    [[ -f "$BUILD_DIR/$log.log" ]] || continue
+    tail -n 300 "$BUILD_DIR/$log.log" | redact >"$dest/$log.log"
+  done
+  # Maestro writes the failing hierarchy and screenshot into its debug
+  # directory. The hierarchy carries the typed pairing link, so it is redacted
+  # like a log; the shot is binary and stays as Maestro wrote it.
+  if [[ -d "$BUILD_DIR/maestro" ]]; then
+    while IFS= read -r file; do
+      case "$file" in
+        *.png) cp "$file" "$dest/maestro-$(basename "$file")" ;;
+        *) redact <"$file" >"$dest/maestro-$(basename "$file")" ;;
+      esac
+    done < <(find "$BUILD_DIR/maestro" -type f \
+      \( -name '*.xml' -o -name '*.json' -o -name '*.png' \) -size -2M | head -20)
+  fi
+  printf 'diagnostics=%s\n' "$dest" >&2
+}
 cleanup() {
-  local pid
+  local status=$? pid
   for pid in "${PIDS[@]:-}"; do
     [[ -z "$pid" ]] && continue
     kill -TERM "$pid" 2>/dev/null || true
@@ -65,6 +96,9 @@ cleanup() {
       [[ "$(cat "$RSI_SIM_SLOT/pid" 2>/dev/null || true)" == "$RSI_LANE_PID" ]]
   }; then
     bounded_run 20 xcrun simctl shutdown "$DEVICE" >/dev/null 2>&1 || true
+  fi
+  if [[ "$status" != 0 && -n "${BUILD_DIR:-}" && -n "${OUT:-}" ]]; then
+    preserve_evidence "$status" || true
   fi
   rm -rf "$BUILD_DIR"
 }
@@ -81,9 +115,15 @@ bounded_run() {
   fi
   return "$rc"
 }
-# Redact even tool diagnostics; raw daemon/Metro/Maestro logs stay in the private temp dir.
-redact() { sed -E 's/(token=)[^[:space:]"<>]+/\1<redacted>/g'; }
+# Redact even tool diagnostics, in the terminal and in the preserved bundle:
+# a pairing link is a credential until it is spent, and the node token travels
+# in an Authorization header.
+redact() {
+  sed -E -e 's/(token=)[^[:space:]"<>]+/\1<redacted>/g' \
+    -e 's/(Bearer )[A-Za-z0-9._~+/=-]+/\1<redacted>/g'
+}
 fail() {
+  EVIDENCE_REASON="$*"
   printf 'FAIL: %s\n' "$*" >&2
   for log in "$BUILD_DIR"/*.log; do
     [[ -f "$log" ]] && tail -15 "$log" | redact >&2
@@ -202,12 +242,24 @@ wait_http "http://127.0.0.1:$METRO_PORT/" 90
 DEVICES="$(bounded_run 10 xcrun simctl list devices booted -j)"
 python3 -c 'import json,sys; sys.exit(0 if not any(d["state"] == "Booted" for ds in json.load(sys.stdin)["devices"].values() for d in ds) else 1)' <<<"$DEVICES" || precondition 'simulator: a device is already booted; leave its owner alone'
 SIM_ATTEMPTED=1
+# A simulator that still carries a previous run's install opens the app on its
+# stale stored session: the list route draws "对话列表读不出来" and the pairing
+# screen the flow waits for never appears (measured on a dirty iPad Air
+# 11-inch (M4), 2026-12-02). The first appearance needs the same clean device
+# every later one already gets, not the previous run's leftovers.
+bounded_run 60 xcrun simctl erase "$DEVICE"
 bounded_run 45 xcrun simctl boot "$DEVICE"
 bounded_run 60 xcrun simctl bootstatus "$DEVICE" -b
 # A freshly erased simulator settles system apps after bootstatus returns; install
 # blocks on that for ~45s on a cold first boot, so a 30s bound fails before Expo Go
 # ever lands. Still bounded, and the launch below stays on the same watchdog.
 bounded_run 120 xcrun simctl install booted "$EXPO_APP"
+# Evidence-only: hide Expo Go's floating dev button, which covers the header's
+# new-conversation square at the top right. The first `simctl spawn` after a
+# cold boot waits for launchd_sim inside the freshly erased device: measured on
+# an erased iPad Air 11-inch (M4) on 2026-12-03, a 10s bound killed the run
+# before Maestro ever started. Bound it like the launch below; still bounded.
+bounded_run 60 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false
 # The first launch after a cold boot waits for SpringBoard and the app's own
 # first-run setup; a 10s bound fires before Expo Go ever draws, which is the
 # clean-install path this harness exists to photograph. Still bounded.
@@ -233,6 +285,7 @@ for appearance in $SCHEMES; do
     bounded_run 45 xcrun simctl boot "$DEVICE"
     bounded_run 60 xcrun simctl bootstatus "$DEVICE" -b
     bounded_run 120 xcrun simctl install booted "$EXPO_APP"
+    bounded_run 60 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false
     bounded_run 60 xcrun simctl launch booted host.exp.Exponent
   fi
   FIRST_APPEARANCE=0

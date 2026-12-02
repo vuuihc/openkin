@@ -52,8 +52,8 @@
     "label": "partial simulator boot skips shutdown",
     "file": "scripts/rn-capture.sh",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_partial_simulator_boot_is_cleaned",
-    "old": "SIM_ATTEMPTED=1\nbounded_run 45",
-    "new": "SIM_ATTEMPTED=0\nbounded_run 45"
+    "old": "SIM_ATTEMPTED=1\n",
+    "new": "SIM_ATTEMPTED=0\n"
   },
   {
     "label": "capture gate job becomes a no-op",
@@ -199,8 +199,8 @@
     "label": "second appearance re-pairs the same install instead of a clean install",
     "file": "scripts/rn-capture.sh",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_appearance_is_a_clean_install",
-    "old": "bounded_run 60 xcrun simctl erase \"$DEVICE\"",
-    "new": ": xcrun simctl erase \"$DEVICE\""
+    "old": "    bounded_run 30 xcrun simctl shutdown \"$DEVICE\"\n    bounded_run 60 xcrun simctl erase \"$DEVICE\"",
+    "new": "    bounded_run 30 xcrun simctl shutdown \"$DEVICE\"\n    : xcrun simctl erase \"$DEVICE\""
   },
   {
     "label": "thread-focus journey bound shrinks below its flows' own waits, so a slow bundle dies as no verdict",
@@ -208,5 +208,54 @@
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_capture_accepts_a_thread_focus_journey CaptureTests.test_each_flow_fits_its_journeys_maestro_bound",
     "old": "  thread-focus) MAESTRO_LIMIT=800 ;;",
     "new": "  thread-focus) MAESTRO_LIMIT=700 ;;"
+  },
+  {
+    "label": "the dev-button preference is written outside Expo Go, so the floating button still covers the entry",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_appearance_is_a_clean_install",
+    "old": "bounded_run 60 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false\n# The first launch",
+    "new": "bounded_run 60 xcrun simctl spawn booted defaults write com.example.other EXDevMenuShowFloatingActionButton -bool false\n# The first launch"
+  },
+  {
+    "label": "the first appearance reuses the previous run's install instead of a clean device",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_appearance_is_a_clean_install",
+    "old": "bounded_run 60 xcrun simctl erase \"$DEVICE\"\nbounded_run 45 xcrun simctl boot",
+    "new": ": xcrun simctl erase \"$DEVICE\"\nbounded_run 45 xcrun simctl boot"
+  },
+  {
+    "label": "a failed run still deletes the evidence it was supposed to preserve",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_failed_journey_preserves_a_redacted_diagnostic_bundle",
+    "old": "if [[ \"$status\" != 0 && -n \"${BUILD_DIR:-}\" && -n \"${OUT:-}\" ]]; then",
+    "new": "if false; then"
+  },
+  {
+    "label": "the preserved bundle copies logs without redacting the pairing token",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_failed_journey_preserves_a_redacted_diagnostic_bundle",
+    "old": "tail -n 300 \"$BUILD_DIR/$log.log\" | redact >\"$dest/$log.log\"",
+    "new": "tail -n 300 \"$BUILD_DIR/$log.log\" >\"$dest/$log.log\""
+  },
+  {
+    "label": "the preserved bundle drops Maestro's failing hierarchy, so the failure cannot be read",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_failed_journey_preserves_a_redacted_diagnostic_bundle",
+    "old": "\\( -name '*.xml' -o -name '*.json' -o -name '*.png' \\) -size -2M",
+    "new": "\\( -name '*.json' -o -name '*.png' \\) -size -2M"
+  },
+  {
+    "label": "test fixture stops writing Maestro's hierarchy where a failing run leaves it",
+    "file": "scripts/rn-capture.test.py",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_failed_journey_preserves_a_redacted_diagnostic_bundle",
+    "old": "(debug/'hierarchy.xml').write_text(",
+    "new": "(debug/'hierarchy-skipped.xml').write_text("
+  },
+  {
+    "label": "thread flow types the pairing link before the field holds focus, dropping its first characters",
+    "file": "scripts/rn/flows/thread.yaml",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_thread_flow_clears_the_pair_field_before_typing",
+    "old": "- waitForAnimationToEnd:\n    timeout: 2000\n- eraseText: 200\n- inputText: \"${PAIR_URL}\"",
+    "new": "- inputText: \"${PAIR_URL}\""
   }
 ]
