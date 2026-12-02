@@ -42,6 +42,24 @@ const zh = {
     },
   },
   /**
+   * KIN-MOBILE-002 R2 — the signed connect screen's phone-only labels. The
+   * shared catalogue keeps the Hub-first wording the console uses; the phone
+   * frame names the screen 连接 and puts a label above every box.
+   */
+  pairing: {
+    ...sharedZh.pairing,
+    pairTitle: "连接",
+    pairSubtitle: "连到你的 Kin，接着昨天的对话。",
+    hubAccountSegment: "Hub 账号",
+    nodeSegment: "直连这台设备",
+    hubAddressLabel: "Hub 地址",
+    emailFieldLabel: "邮箱",
+    passwordFieldLabel: "密码",
+    nodeLinkLabel: "配对链接",
+    showPassword: "显示",
+    hidePassword: "隐藏",
+  },
+  /**
    * R-rn-qr-pair — phone-only, because the console pairs from the browser and
    * has no camera surface of its own. The secret is never interpolated into a
    * sentence; the origin is not shown here at all.
@@ -82,6 +100,19 @@ const en: typeof zh = {
       runningCalls: "{count} running",
       failedCalls: "{count} failed",
     },
+  },
+  pairing: {
+    ...sharedEn.pairing,
+    pairTitle: "Connect",
+    pairSubtitle: "Connect to your Kin and pick up yesterday's conversation.",
+    hubAccountSegment: "Hub account",
+    nodeSegment: "This device",
+    hubAddressLabel: "Hub address",
+    emailFieldLabel: "Email",
+    passwordFieldLabel: "Password",
+    nodeLinkLabel: "Pairing link",
+    showPassword: "Show",
+    hidePassword: "Hide",
   },
   scan: {
     title: "Scan the QR code",
