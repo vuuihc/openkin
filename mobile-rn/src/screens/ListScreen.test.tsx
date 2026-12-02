@@ -513,6 +513,34 @@ describe("KIN-MOBILE-001 R3 list route", () => {
     ).toBeTruthy();
   });
 
+  it("KIN-MOBILE-002 R2: a stored insecure plaintext Hub session reaches the list header", async () => {
+    const screen = await renderList({
+      readSessionImpl: () =>
+        Promise.resolve({
+          kind: "hub",
+          origin: "http://192.168.1.42:7777",
+          insecure: true,
+        }),
+    });
+
+    await waitFor(() =>
+      expect(screen.getByText("First conversation")).toBeTruthy(),
+    );
+    expect(screen.getByTestId("list-insecure-marker")).toBeTruthy();
+  });
+
+  it("KIN-MOBILE-002 R2: a stored https Hub session leaves the plaintext marker off", async () => {
+    const screen = await renderList({
+      readSessionImpl: () =>
+        Promise.resolve({ kind: "hub", origin: ORIGIN }),
+    });
+
+    await waitFor(() =>
+      expect(screen.getByText("First conversation")).toBeTruthy(),
+    );
+    expect(screen.queryByTestId("list-insecure-marker")).toBeNull();
+  });
+
   it("KIN-MOBILE-001 R3: tapping a row reports its task id", async () => {
     const onOpen = jest.fn();
     const screen = await renderList({ onOpen });
