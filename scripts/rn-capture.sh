@@ -210,8 +210,11 @@ bounded_run 60 xcrun simctl bootstatus "$DEVICE" -b
 # ever lands. Still bounded, and the launch below stays on the same watchdog.
 bounded_run 120 xcrun simctl install booted "$EXPO_APP"
 # Evidence-only: hide Expo Go's floating dev button, which covers the header's
-# new-conversation square at the top right.
-bounded_run 10 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false
+# new-conversation square at the top right. The first `simctl spawn` after a
+# cold boot waits for launchd_sim inside the freshly erased device: measured on
+# an erased iPad Air 11-inch (M4) on 2026-12-03, a 10s bound killed the run
+# before Maestro ever started. Bound it like the launch below; still bounded.
+bounded_run 60 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false
 # The first launch after a cold boot waits for SpringBoard and the app's own
 # first-run setup; a 10s bound fires before Expo Go ever draws, which is the
 # clean-install path this harness exists to photograph. Still bounded.
@@ -237,7 +240,7 @@ for appearance in $SCHEMES; do
     bounded_run 45 xcrun simctl boot "$DEVICE"
     bounded_run 60 xcrun simctl bootstatus "$DEVICE" -b
     bounded_run 120 xcrun simctl install booted "$EXPO_APP"
-    bounded_run 10 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false
+    bounded_run 60 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false
     bounded_run 60 xcrun simctl launch booted host.exp.Exponent
   fi
   FIRST_APPEARANCE=0
