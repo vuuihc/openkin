@@ -219,8 +219,7 @@ const en: MessageTree = {
     online: "Online",
     current: "Current",
     offlineUnavailable: "Offline, not selectable",
-    targetApplyHint:
-      "Changing the target recomputes the run settings from this device's defaults.",
+    targetApplyHint: "Changing the target recomputes the run settings from this device's defaults.",
     applyTarget: "Use this target",
     targetUpdated: "Target updated",
     defaultsApplied: "Updated to this device's defaults",
