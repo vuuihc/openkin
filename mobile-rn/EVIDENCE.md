@@ -330,7 +330,7 @@ App Store Connect，上传成功；Apple 仍在异步 processing，因此尚不�
 | marketing version | `1.0` |
 | build number | `202612021356`（脚本默认 `date -u +%Y%m%d%H%M`，未用 `KIN_BUILD_NUMBER` 覆盖） |
 | bundle id | `dev.openkin.ios` |
-| archive | 同一次运行产出 `mobile-rn/ios/build/Kin.xcarchive`（170 MB），在 gitignore 的 `ios/` 内；未复制到 `~/Library/Developer/Xcode/Archives/`，因此不是 durable archive——入库的产物以已上传的 `.ipa` 为准 |
+| 持久 archive | 同一次运行产出 `mobile-rn/ios/build/Kin.xcarchive`（170 MB，gitignored），随后已复制到 `~/Library/Developer/Xcode/Archives/2026-12-02/Kin-202612021356.xcarchive`；工作树回收后仍可指名 |
 | main.jsbundle | 有（archive 内，不依赖 Metro），3,175,510 字节，sha256 `9cf564de13777ad25b9bbb3b88aad7a41b140f6a5380ef70a33978d67c8733ab` |
 | 结果 | 上传成功：xcodebuild 打印 `Upload succeeded` 与 `EXPORT SUCCEEDED`，并打印 `Uploaded package is processing` |
 | delivery uuid | 未记录（xcodebuild 未打印 delivery 标识，上传日志未留作物件） |
@@ -339,8 +339,8 @@ App Store Connect，上传成功；Apple 仍在异步 processing，因此尚不�
 | 授权依据 | `rsi/DECISIONS.md` 2026-12-01 条：TestFlight 上传是否进行由 CEO 判断；本轮上传由 CEO 执行，不是 loop 执行 |
 | 未完成 | 未安装到任何真机，设备未记；四固定面走查属做 2/做 3，需真机，另行记录。本 build 取代 `202612021036`（18:36 上传，早于 #958 与 #965）成为最新已上传 build |
 
-数值取自上传当轮的本机 facts 文件（记录了 `rc=0`）；上传日志未保留，因此没有 delivery
-uuid。上传日志最后一段只给出上面引用的 xcodebuild 行。
+数值取自上传当轮的本机 facts 文件与 xcodebuild 输出（记录了 `rc=0`）；两者留在 loop
+本地状态，不入库。xcodebuild 输出没有 delivery uuid，最后一段给出上面引用的上传行。
 
 **证明什么。** 上传命令接受了这个 build，Apple 返回上传成功；build number 可以按
 `202612021356` 指名，并与 `202612021036`、`202612021246` 等更早的构建区分。
