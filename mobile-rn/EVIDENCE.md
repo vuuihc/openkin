@@ -8,6 +8,54 @@
 配对 / 连接页（帧 01）的视觉仍未拍，它的验收归 #825（owner 持有），本文件不认领。
 下方 2026-11-26 与 `14918d30` 的表仍是历史，不证明当前画面或真机表现。**
 
+## 2026-12-02 R-rn-stream-stability：真机「网络经常断连」
+
+**结论：装 TestFlight `202612021356` 后反馈的频繁断连，在代码层复现出四个叠加原因，
+并且都已用测试钉住：`connected` 在响应头到达时就发布（并非首字节）、首字节看门狗量的
+是响应头、SSE 被代理接受却永远不出字节时无限重试、自动重连的第一次重试立刻画
+「正在重连…」。现在 `connected` 只在首字节到达后发布，空闲看门狗对齐 web 的 45s
+（心跳 15s），两次「已接受但零字节」判定 SSE 不可用并交给既有的
+`GET /api/tasks/:id/events?since_seq=N` 做有界轮询；第一次瞬时重连不画横幅，只有
+「重试又失败」后的下一次尝试才画，重连成功（首字节）后立刻撤下。**未做真机验证：
+没有在物理 iPhone 或 TestFlight 上重走 Wi-Fi/蜂窝切换，本轮证据止于 Jest 与类型检查。**
+
+复现的失败形态（先写测试，在 `origin/main` 的 `stream.ts` / `threadModel.ts` 上全部变红，
+再用本分支实现转绿）：
+
+| 失败形态 | 钉住它的测试 |
+|---|---|
+| 响应头到达即 `connected`，零字节的代理连接看起来健康 | `R-rn-stream-stability: headers without bytes never report connected and hand over after two attempts`、`…: connected is published only when the first byte arrives` |
+| 两次「已接受、零字节」仍继续重试，没有回退通道 | `…: an accepted stream that delivers no bytes twice is non-viable` |
+| 重连回调不区分第一次与第 N 次，模型立刻画「正在重连…」 | `KIN-MOBILE-001 §8 慢: a single transient reconnect paints no reconnecting band`、`…: a retry that follows a failed one paints the band, and its first byte drops it` |
+| 回退轮询不存在；重连空窗里的 `result` 只能靠一次碰巧的 catch-up | `R-rn-stream-stability: falls back to the durable log without gaps or duplicates`、`…: close stops the poll and a late answer cannot repaint`、`…: a rewritten tail during the fallback is adopted and re-read from its start` |
+
+改动的传输行为（`mobile-rn/src/thread/stream.ts`、`mobile-rn/src/thread/threadModel.ts`）：
+
+- `SSE_IDLE_TIMEOUT_MS` 30s → 45s（与 `ui/src/api/client.ts` 的 `STREAM_IDLE_TIMEOUT`
+  一致，心跳 15s 允许漏三拍）；首字节看门狗在响应头之后才武装，第一段非空字节才撤销。
+- `startTaskStream` 用本次尝试是否收到字节决定 `connected`；`onReconnect` 增加第二个参数
+  （本次重连前已失败的重试数），`onUnavailable` 在 `SSE_MAX_BARREN_ATTEMPTS = 2`
+  次零字节接受后交给调用方，且不再自报 `offline`（避免与回退通道争同一个横幅）。
+- 模型第一次自动重连保持安静，`failedAttempts > 0` 才画 `resuming`；`connected`
+  （首字节）或回退接手时撤下。回退用既有 durable 端点，一次只飞一个请求、只在上一答案
+  落地后调度下一拍（默认 3s）、`close()` 停止、按 `(event_epoch, seq)` 由同一个
+  `mergeEventsBySeq` 去重与排序；回退期间发现更高的 `event_epoch` 会采纳新 epoch 并从
+  尾巴开头重读，避免旧游标过滤掉整个新尾巴。
+
+本轮运行过的检查（2026-12-02，`mobile-rn/`，Node v22.23.4）：
+
+```bash
+cd mobile-rn
+npx tsc --noEmit                                        # exit 0
+npx jest src/thread --runInBand                         # 7 suites, 90 tests, all pass
+npx jest src/thread/stream.test.ts --runInBand          # 15 tests, all pass
+npx jest src/thread/threadModel.test.ts --runInBand     # 54 tests, all pass
+```
+
+真机上仍未验证：iOS 对 `fetch` 流式响应的实际分块时机、Wi-Fi ↔ 蜂窝切换时
+`AbortController` 的回收、以及轮询回退在后台/前台切换下的耗电与延迟。这些需要
+装新构建后在物理 iPhone 上走一次「对话中切飞行模式 10 秒再恢复」。
+
 ## 2026-12-02 TestFlight durable re-archive（#962 之后）
 
 **结论：RN 构建在本机重新产出了签名 archive，并已复制到工作树之外的 Xcode Archives

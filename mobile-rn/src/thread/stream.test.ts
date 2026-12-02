@@ -377,6 +377,158 @@ describe("KIN-MOBILE-002 §3 慢 stream task rows", () => {
   });
 });
 
+describe("R-rn-stream-stability stream health", () => {
+  /**
+   * A buffering proxy: the response headers arrive, the body read never
+   * resolves, and only the stream's own first-byte bound ends the attempt.
+   */
+  function bufferedFetch() {
+    const opens: RequestInit[] = [];
+    const impl = jest.fn((_url: string, init?: RequestInit) => {
+      opens.push(init ?? {});
+      return Promise.resolve({
+        status: 200,
+        body: {
+          getReader() {
+            return {
+              read: () =>
+                new Promise((_resolve, reject) => {
+                  init?.signal?.addEventListener("abort", () =>
+                    reject(new Error("aborted")),
+                  );
+                }),
+              cancel: async () => undefined,
+            };
+          },
+        },
+      } as unknown as Response);
+    });
+    return { impl: impl as unknown as typeof fetch, opens };
+  }
+
+  it("R-rn-stream-stability: headers without bytes never report connected and hand over after two attempts", async () => {
+    const { impl, opens } = bufferedFetch();
+    const statuses: string[] = [];
+    const unavailable = jest.fn();
+    const stream = startTaskStream({
+      origin: ORIGIN,
+      token: "token",
+      taskId: TASK_ID,
+      source: createFetchStreamSource({
+        fetchImpl: impl,
+        firstByteTimeoutMs: 20,
+      }),
+      onEvent: () => undefined,
+      onStatus: (status) => statuses.push(status),
+      onUnavailable: unavailable,
+      schedule: immediate,
+      backoff: { baseMs: 1, maxMs: 1 },
+    });
+
+    const deadline = Date.now() + 2_000;
+    while (unavailable.mock.calls.length === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    stream.stop();
+
+    // Accepted is not connected: no byte ever arrived, so the stream must
+    // never claim it is live (`connected` would clear the offline sentence in
+    // the model and hide a dead transport).
+    expect(statuses).not.toContain("connected");
+    // The fallback owns the network state now; the stream does not also
+    // declare itself offline and paint a second, competing banner.
+    expect(statuses).not.toContain("offline");
+    // Two accepted-but-barren attempts are the evidence; a third retry would
+    // be retrying a buffering proxy that cannot heal.
+    expect(opens).toHaveLength(2);
+    expect(unavailable).toHaveBeenCalledTimes(1);
+  });
+
+  it("R-rn-stream-stability: connected is published only when the first byte arrives", async () => {
+    const fake = fakeStream();
+    const statuses: string[] = [];
+    const stream = startTaskStream({
+      origin: ORIGIN,
+      token: "token",
+      taskId: TASK_ID,
+      source: fake.source,
+      onEvent: () => undefined,
+      onStatus: (status) => statuses.push(status),
+    });
+    await settle();
+
+    expect(fake.requests).toHaveLength(1);
+    expect(statuses).toEqual(["connecting"]);
+
+    fake.connections[0].push(": ping\n\n");
+    await settle();
+
+    expect(statuses).toEqual(["connecting", "connected"]);
+    stream.stop();
+  });
+
+  it("R-rn-stream-stability: an accepted stream that delivers no bytes twice is non-viable", async () => {
+    // No fetch source here: the attempt itself is the evidence. A 200 that
+    // ends without a byte (or hangs until the reader's own bound) is barren.
+    const opens: StreamRequest[] = [];
+    const source: StreamSource = {
+      async open(request): Promise<StreamConnection> {
+        opens.push(request);
+        return { status: 200, chunks: (async function* empty() {})() };
+      },
+    };
+    const statuses: string[] = [];
+    const unavailable = jest.fn();
+    const stream = startTaskStream({
+      origin: ORIGIN,
+      token: "token",
+      taskId: TASK_ID,
+      source,
+      onEvent: () => undefined,
+      onStatus: (status) => statuses.push(status),
+      onUnavailable: unavailable,
+      schedule: immediate,
+      backoff: { baseMs: 1, maxMs: 1 },
+    });
+    await settle();
+    stream.stop();
+
+    expect(opens).toHaveLength(2);
+    expect(unavailable).toHaveBeenCalledTimes(1);
+    expect(statuses).toEqual(["connecting", "connecting"]);
+  });
+
+  it("R-rn-stream-stability: a retry reports how many attempts already failed", async () => {
+    const fake = fakeStream();
+    const reconnects: Array<[number, number]> = [];
+    const stream = startTaskStream({
+      origin: ORIGIN,
+      token: "token",
+      taskId: TASK_ID,
+      source: fake.source,
+      onEvent: () => undefined,
+      onReconnect: (afterSeq, failedAttempts) =>
+        reconnects.push([afterSeq, failedAttempts]),
+      schedule: immediate,
+      backoff: { baseMs: 1, maxMs: 1, maxAttempts: 3 },
+    });
+    await settle();
+    fake.connections[0].push(frame(event(2)));
+    await settle();
+
+    fake.failOpen();
+    fake.connections[0].end();
+    await settle();
+
+    // The first retry after a delivered byte is the transient case the model
+    // keeps quiet (0); the next one follows a failed attempt (1) and may say
+    // so. The stream reports the fact; the model owns the sentence.
+    expect(reconnects[0]).toEqual([2, 0]);
+    expect(reconnects[1]?.[1]).toBe(1);
+    stream.stop();
+  });
+});
+
 describe("R-rn-hub-signin stream auth", () => {
   function recording() {
     const calls: Array<{ url: string; init: RequestInit }> = [];
