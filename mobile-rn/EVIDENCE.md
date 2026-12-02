@@ -286,6 +286,36 @@ App Store Connect，上传成功；Apple 仍在异步 processing，因此尚不�
 **不证明什么。** 不证明 TestFlight 页面已出现或可安装（Apple 仍在 processing），
 不证明真机安装、配对或四固定面走查；这些仍是 `KIN-MOBILE-003` 做 1 的剩余步骤。
 
+## 2026-12-02 TestFlight upload — build 202612021036（KIN-MOBILE-003 做 1）
+
+**结论：RN 构建 `202612021036` 已从与 `origin/main` `cf39b368` 无差异的 mobile 代码树
+上传到 App Store Connect，上传成功；Apple 仍在异步 processing，因此尚不声称可安装，
+也还没有任何真机跑过它。**
+
+| 项 | 值 |
+|---|---|
+| 日期与时间 | 2026-12-02 18:36–18:43（本机；10:36–10:43 UTC） |
+| 代码树 | 主检出当时的 `mobile-rn` 与 `origin/main` `cf39b368` 无差异（含 #959；不含 18:44 才合入的 #958） |
+| 命令 | `cd mobile-rn && ./scripts/release-ios.sh`（不带 `--archive-only`；App Store Connect API key 认证，密钥与账号不入库） |
+| marketing version | `1.0` |
+| build number | `202612021036`（脚本默认 `date -u +%Y%m%d%H%M`，未用 `KIN_BUILD_NUMBER` 覆盖） |
+| bundle id | `dev.openkin.ios` |
+| main.jsbundle | 有（Release 包内嵌，不依赖 Metro），3,156,234 字节 |
+| 结果 | 上传成功：xcodebuild 打印 `Upload succeeded` 与 `EXPORT SUCCEEDED` |
+| delivery uuid | 未记录（本轮未保留 facts 文件） |
+| Apple 处理状态 | 异步 processing，尚未在 TestFlight 验证；不声称可安装 |
+| 非阻塞警告 | 4 个框架缺 dSYM（只影响崩溃符号化；具体框架名本轮未记录） |
+| 授权依据 | `rsi/DECISIONS.md` 2026-12-01 条：TestFlight 上传是否进行由 CEO 判断，不再逐项请示 Ethan |
+| 未完成 | 未安装到任何真机，设备未记；四固定面走查属做 2/做 3，需真机，另行记录。本 build 早于 #958/#962；更新的 `202612021246` 见上面 durable re-archive 一节（未上传） |
+
+数值取自上传当轮的本机记录；本轮未保留 facts 文件，因此没有 delivery uuid。
+
+**证明什么。** 上传命令接受了这个 build，Apple 返回上传成功；build number 可以按
+`202612021036` 指名，并与 `202612020902`、`202612021246` 区分。
+
+**不证明什么。** 不证明 TestFlight 页面已出现或可安装（Apple 仍在 processing），
+不证明真机安装、配对或四固定面走查；这些仍是 `KIN-MOBILE-003` 做 1 的剩余步骤。
+
 ## 2026-11-30 四态证据（R-rn-state-evidence）
 
 **结论：KIN-MOBILE-002 §设计 里四个此前没有设备读数的状态，在 iPhone 17e 上各有一张
