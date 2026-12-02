@@ -8,6 +8,77 @@
 配对 / 连接页（帧 01）的视觉仍未拍，它的验收归 #825（owner 持有），本文件不认领。
 下方 2026-11-26 与 `14918d30` 的表仍是历史，不证明当前画面或真机表现。**
 
+## 2026-12-02 TestFlight durable re-archive（#962 之后）
+
+**结论：RN 构建在本机重新产出了签名 archive，并已复制到工作树之外的 Xcode Archives
+目录，工作树被回收后仍可按 build `202612021246` 指名。身份与既有方案一致：bundle id
+`dev.openkin.ios`、marketing version `1.0`，Release 包内嵌 `main.jsbundle`。代码树为
+`5dca0568`（`b793f07d` 的后代；#962 的离线原因修复、#963/#964 的截图与 #966 的
+dogfood 复核都在内；#966 只动 `docs/plans/gap-log.md`，产品代码与 `b793f07d` 相同）。
+本轮只归档：未导出、未上传，`ios/` 与 archive 都不入库。**
+
+| 项 | 值 |
+|---|---|
+| 日期与时间 | 2026-12-02 20:46:01–21:15:02（本机；12:46:01–13:15:02 UTC） |
+| 代码树 | 分支 `rsi/rn-testflight-durable-archive`，HEAD `5dca056819fba77fa4c7bdd8a401b6e0d0d68e58`（`b793f07d` 的后代，含 #962/#963/#964/#966） |
+| 命令 | `cd mobile-rn && ./scripts/release-ios.sh --archive-only`（未设任何 `KIN_*` 覆盖；build number 由脚本默认的 `date -u +%Y%m%d%H%M` 生成） |
+| 工具链 | Xcode 27.2（27B52）、Node v22.23.4、Expo CLI 58.1.22（expo 包 58.0.26，本机 `mobile-rn/node_modules`）；`expo prebuild --clean` 重建 gitignored 的 `ios/` |
+| 内存门槛 | 启动前 12:45:32 UTC：`swap_free` 1696.50 MB、`vm_stat` free+speculative+inactive 5496 MiB，两项都过 ≥1500 MB / ≥4096 MB 的门槛；写入日志头的 12:46:00 UTC 读数为 1704.50 MB / 3796 MiB（一分钟内 inactive 页转为 active，`vm_stat` 项低于门槛），archive 仍 exit 0，日志没有内存压力错误 |
+| marketing version | `1.0` |
+| build number | `202612021246` |
+| bundle id | `dev.openkin.ios` |
+| archive（工作树） | `mobile-rn/ios/build/Kin.xcarchive`（171 MB；`ios/` 在 gitignore 内，不入库） |
+| 持久副本 | `~/Library/Developer/Xcode/Archives/2026-12-02/Kin-202612021246.xcarchive`（171 MB，`ditto` 自工作树 archive；工作树回收后仍在） |
+| main.jsbundle | 有：`Products/Applications/Kin.app/main.jsbundle`，3,175,517 字节（持久副本内 sha256 `82794d1445d778fa75e7920aba0cc84abe4383e61ba1bd3641ab419520685059`） |
+| 结果 | 成功（exit 0）：xcodebuild 打印 `** ARCHIVE SUCCEEDED **`，最后四行摘要见下 |
+| 上传状态 | 未上传：`--archive-only`，等待 CEO 决定 |
+
+归档器打印的身份（省略 team 行与绝对路径前缀）：
+
+```
+==> archived: …/mobile-rn/ios/build/Kin.xcarchive
+==> bundle:   dev.openkin.ios 1.0 (202612021246)
+==> js:       …/Products/Applications/Kin.app/main.jsbundle
+==> skipping export and upload (--archive-only)
+```
+
+持久副本由 `ditto` 生成；独立复核不依赖工作树，也不依赖脚本自己的判定：
+
+```bash
+DEST="$HOME/Library/Developer/Xcode/Archives/2026-12-02/Kin-202612021246.xcarchive"
+/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$DEST/Products/Applications/Kin.app/Info.plist"
+# dev.openkin.ios
+/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$DEST/Products/Applications/Kin.app/Info.plist"
+# 1.0
+/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$DEST/Products/Applications/Kin.app/Info.plist"
+# 202612021246
+stat -f '%z bytes' "$DEST/Products/Applications/Kin.app/main.jsbundle"
+# 3175517 bytes
+du -sh "$DEST"
+# 171M
+```
+
+签名在持久副本上校验通过：`codesign --verify --deep --strict` exit 0，包内带
+`embedded.mobileprovision`（只报结果，不打印身份细节）。
+
+发布脚本的契约套件保持绿色：`cd mobile-rn && npx jest src/release/exportArgs.test.ts`
+（8 passed），`npx jest src/shared/appConfig.test.ts`（7 passed，含 `dev.openkin.ios`
+的固定断言）。
+
+本轮没有启动模拟器（另一条 lane 正在使用），没有设置 `KIN_ASC_*`，没有导出或上传；
+`mobile-rn/package.json` 由脚本在 `expo prebuild` 后还原，归档结束时
+`git status --porcelain` 是空的。
+
+**这组证据证明什么。** 当前 `origin/main` 线上的代码树（`5dca0568`，含 #962 的离线原因
+修复）在这台 Mac 上产出了签名 archive，且工作树之外的持久副本可按 build number
+`202612021246` 指名；它证明签名身份、bundle id、版本与嵌入 JS 都属于这次 cut，并证明
+复制后的副本自身带有这些身份字段。
+
+**不证明什么。** 不证明已上传、不证明 TestFlight 出现该 build，也不证明真机安装与四个
+固定面的走查；上传是 CEO 判断后的独立步骤，真机走查属 `KIN-MOBILE-003` 做 2/做 3。
+archive 与构建日志都留在本机未入库路径，`mobile-rn/ios/` 由 `expo prebuild` 在每次运行时
+重建。
+
 ## 2026-12-02 TestFlight re-archive（#958/#959 之后）
 
 **结论：RN 构建在本机重新产出了签名 archive，身份与已发布方案一致：bundle id
