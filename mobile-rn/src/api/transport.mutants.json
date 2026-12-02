@@ -1,0 +1,16 @@
+[
+  {
+    "label": "the request timer is cleared once the headers arrive, so a stalled body is unbounded (R-rn-transport-body-bound)",
+    "file": "mobile-rn/src/api/transport.ts",
+    "old": "    if (!res.ok) {\n      const status = res.status;",
+    "new": "    clearTimeout(timer);\n    if (!res.ok) {\n      const status = res.status;",
+    "test": "cd mobile-rn && npx jest src/api/transport.test.ts -t \"settles at the request timeout\""
+  },
+  {
+    "label": "the success body is read without the abort race, so a late body turns a timed-out call into a success (R-rn-transport-body-bound)",
+    "file": "mobile-rn/src/api/transport.ts",
+    "old": "      const data = (await Promise.race([\n        res.json(),\n        aborted(controller.signal),\n      ])) as T;",
+    "new": "      const data = (await res.json()) as T;",
+    "test": "cd mobile-rn && npx jest src/api/transport.test.ts -t \"KIN-MOBILE-001 R2: a body that arrives after the timeout cannot turn into a success\""
+  }
+]
