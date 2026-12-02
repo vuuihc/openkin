@@ -316,6 +316,38 @@ App Store Connect，上传成功；Apple 仍在异步 processing，因此尚不�
 **不证明什么。** 不证明 TestFlight 页面已出现或可安装（Apple 仍在 processing），
 不证明真机安装、配对或四固定面走查；这些仍是 `KIN-MOBILE-003` 做 1 的剩余步骤。
 
+## 2026-12-02 TestFlight upload — build 202612021356（KIN-MOBILE-003 做 1）
+
+**结论：RN 构建 `202612021356` 已从与 `origin/main` `037a7a6e` 无差异的 RN 源码树上传到
+App Store Connect，上传成功；Apple 仍在异步 processing，因此尚不声称可安装，也还没有
+任何真机跑过它。**
+
+| 项 | 值 |
+|---|---|
+| 日期与时间 | 2026-12-02 21:56:12–22:04:15（本机 +08；08:56:12–09:04:15 -0500） |
+| 代码树 | 上传机检出 `main` 在 `37dc6d66`：一次本地合并，第二父为 `origin/main` `037a7a6e`；其 `mobile-rn` 与 `origin/main` 只差本轮才补上的 #969 上传记录（`mobile-rn/EVIDENCE.md` 的 30 行），因此产出该包的 RN 源码与 `origin/main` `037a7a6e` 相同（含 #958 `19bf618f`、#962 `5b9e6f4e`、#963 `e4287a70`、#964 `b793f07d`、#965 `f48f3b6c`；#966–#969 都是 docs-only） |
+| 命令 | `cd mobile-rn && ./scripts/release-ios.sh`（不带 `--archive-only`；App Store Connect API key 认证，密钥与账号不入库） |
+| marketing version | `1.0` |
+| build number | `202612021356`（脚本默认 `date -u +%Y%m%d%H%M`，未用 `KIN_BUILD_NUMBER` 覆盖） |
+| bundle id | `dev.openkin.ios` |
+| archive | 同一次运行产出 `mobile-rn/ios/build/Kin.xcarchive`（170 MB），在 gitignore 的 `ios/` 内；未复制到 `~/Library/Developer/Xcode/Archives/`，因此不是 durable archive——入库的产物以已上传的 `.ipa` 为准 |
+| main.jsbundle | 有（archive 内，不依赖 Metro），3,175,510 字节，sha256 `9cf564de13777ad25b9bbb3b88aad7a41b140f6a5380ef70a33978d67c8733ab` |
+| 结果 | 上传成功：xcodebuild 打印 `Upload succeeded` 与 `EXPORT SUCCEEDED`，并打印 `Uploaded package is processing` |
+| delivery uuid | 未记录（xcodebuild 未打印 delivery 标识，上传日志未留作物件） |
+| Apple 处理状态 | 异步 processing，尚未在 TestFlight 验证；不声称可安装 |
+| 非阻塞警告 | 4 个内嵌框架缺 dSYM：`ExpoCameraBarcodeScanning`、`React`、`ReactNativeDependencies`、`hermesvm`（只影响崩溃符号化） |
+| 授权依据 | `rsi/DECISIONS.md` 2026-12-01 条：TestFlight 上传是否进行由 CEO 判断；本轮上传由 CEO 执行，不是 loop 执行 |
+| 未完成 | 未安装到任何真机，设备未记；四固定面走查属做 2/做 3，需真机，另行记录。本 build 取代 `202612021036`（18:36 上传，早于 #958 与 #965）成为最新已上传 build |
+
+数值取自上传当轮的本机 facts 文件（记录了 `rc=0`）；上传日志未保留，因此没有 delivery
+uuid。上传日志最后一段只给出上面引用的 xcodebuild 行。
+
+**证明什么。** 上传命令接受了这个 build，Apple 返回上传成功；build number 可以按
+`202612021356` 指名，并与 `202612021036`、`202612021246` 等更早的构建区分。
+
+**不证明什么。** 不证明 TestFlight 页面已出现或可安装（Apple 仍在 processing），
+不证明真机安装、配对或四固定面走查；这些仍是 `KIN-MOBILE-003` 做 1 的剩余步骤。
+
 ## 2026-11-30 四态证据（R-rn-state-evidence）
 
 **结论：KIN-MOBILE-002 §设计 里四个此前没有设备读数的状态，在 iPhone 17e 上各有一张
