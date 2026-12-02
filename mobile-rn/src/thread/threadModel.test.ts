@@ -2223,6 +2223,54 @@ describe("R-rn-stream-stability durable fallback", () => {
     model.close();
   });
 
+  it("R-rn-stream-stability: resume during a working fallback keeps the poll alive", async () => {
+    const ticks: Array<() => void> = [];
+    const pollSchedule = (run: () => void): (() => void) => {
+      ticks.push(run);
+      return () => undefined;
+    };
+    let sinceReads = 0;
+    let streamOpens = 0;
+    const countingBarrenSource: StreamSource = {
+      async open(): Promise<StreamConnection> {
+        streamOpens += 1;
+        return { status: 200, chunks: (async function* empty() {})() };
+      },
+    };
+    const fetchImpl = routedFetch((url) => {
+      if (url.includes("since_seq=")) {
+        sinceReads += 1;
+        if (sinceReads === 1) return { status: 500, body: { code: "boom" } };
+        return { body: [message(4, "four")] };
+      }
+      if (url.endsWith("/events")) return { body: RUNNING };
+      return { body: task() };
+    });
+    const model = liveThread(fetchImpl, countingBarrenSource, { pollSchedule });
+    await model.start();
+    await settle();
+
+    expect(sinceReads).toBe(1);
+    expect(model.getState().banner).toBe("unreachable");
+    expect(ticks).toHaveLength(1);
+
+    const opensBeforeResume = streamOpens;
+    const stateBeforeResume = model.getState();
+    expect(await model.resume()).toBe(stateBeforeResume);
+    expect(streamOpens).toBe(opensBeforeResume);
+    expect(sinceReads).toBe(1);
+    expect(model.getState().banner).toBe("unreachable");
+
+    ticks[0]();
+    await settle();
+
+    expect(sinceReads).toBe(2);
+    expect(JSON.stringify(model.getState().turns)).toContain("four");
+    expect(model.getState().banner).toBeNull();
+    expect(streamOpens).toBe(opensBeforeResume);
+    model.close();
+  });
+
   it("R-rn-stream-stability: a rewritten tail during the fallback is adopted and re-read from its start", async () => {
     const ticks: Array<() => void> = [];
     const pollSchedule = (run: () => void): (() => void) => {

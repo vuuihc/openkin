@@ -894,13 +894,15 @@ export function createThread(options: ThreadOptions): Thread {
       // so two taps in one frame cannot open two streams or two catch-ups
       // (KIN-MOBILE-001 §8 慢).
       if (inFlightResume || state.banner === "resuming") return state;
-      // Healthy: a live stream is in the slot and nothing says offline. A
-      // foreground return must not open a second connection, and it must not
-      // paint a banner either — the refresh is silent.
+      // Healthy: a live stream is in the slot and nothing says offline, or
+      // the durable fallback is already polling. A foreground return must not
+      // open a second connection, and it must not paint a banner either — the
+      // refresh is silent.
       if (
-        state.banner !== "offline" &&
-        state.banner !== "unreachable" &&
-        stream
+        (state.banner !== "offline" &&
+          state.banner !== "unreachable" &&
+          stream) ||
+        polling
       ) {
         return state;
       }

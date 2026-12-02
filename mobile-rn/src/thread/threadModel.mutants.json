@@ -152,5 +152,12 @@
     "old": "      stopPolling();",
     "new": "",
     "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"close cancels the scheduled poll\""
+  },
+  {
+    "label": "a resume during fallback polling tears down the working durable read loop and restarts a stream that was already non-viable (R-rn-stream-stability)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "          stream) ||\n        polling\n",
+    "new": "          stream) ||\n        false\n",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"resume during a working fallback\""
   }
 ]
