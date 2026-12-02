@@ -194,8 +194,10 @@ describe("R-rn-offline-cause conversation banner", () => {
     await waitFor(() => expect(probe).toHaveBeenCalledTimes(1));
     expect(model.getState().banner).toBeNull();
 
-    // The reader's retry opens a new stream, which connects. The dead phone's
-    // answer now belongs to an older moment (AGENTS.md §11).
+    // The reader's retry opens a new stream, which connects and reports its own
+    // status. `close()` runs only after the assertions below, so a repaint here
+    // can only come from the epoch guard failing to drop the dead phone's older
+    // answer (AGENTS.md §11); deleting that guard repaints `offline` below.
     await model.start();
     await waitFor(() => expect(opens).toBe(2));
 
