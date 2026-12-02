@@ -445,3 +445,95 @@ describe("KIN-MOBILE-002 R2 plaintext Hub marker", () => {
     expect(secure.queryByTestId("list-insecure-marker")).toBeNull();
   });
 });
+
+/**
+ * KIN-START-002's signed header (frames/01-phone-list-entry.svg) is the newer
+ * of the two phone-list frames, so it decides the navigation bar: the title
+ * keeps its own room, the search field is a bounded 196pt control, and the
+ * new-conversation entry is a 44×44 elevated square with a hairline stroke.
+ */
+describe("KIN-MOBILE-002 R3 bounded header", () => {
+  it("KIN-MOBILE-002 R3: the nav bar bounds the search field instead of letting it take the title's room", async () => {
+    const screen = await render(
+      <ConversationList {...listProps({ onStart: () => {} })} />,
+    );
+
+    const field = StyleSheet.flatten(
+      screen.getByTestId("list-search-field").props.style,
+    );
+    // `flex: 1` is the measured defect: the filled bar eats every point the
+    // title and entry leave. The signed frame bounds it at 196pt instead.
+    expect(field.flex).not.toBe(1);
+    expect(field.flexGrow).toBe(1);
+    expect(field.flexShrink).toBe(1);
+    expect(field.flexBasis).toBe(0);
+    expect(field.maxWidth).toBe(196);
+    expect(field.backgroundColor).toBe(palette.light.elevated);
+    expect(field.borderRadius).toBe(10);
+    expect(field.width ?? 0).toBeLessThanOrEqual(196);
+    expect(field.minWidth ?? 0).toBeLessThanOrEqual(196);
+  });
+
+  it("KIN-MOBILE-002 R3: the new-conversation entry paints the signed elevated 44pt square", async () => {
+    const screen = await render(
+      <ConversationList {...listProps({ onStart: () => {} })} />,
+    );
+
+    const entry = StyleSheet.flatten(
+      screen.getByTestId("list-start").props.style,
+    );
+    expect(entry.minWidth).toBeGreaterThanOrEqual(44);
+    expect(entry.minHeight).toBeGreaterThanOrEqual(44);
+    expect(entry.borderRadius).toBe(10);
+    expect(entry.backgroundColor).toBe(palette.light.elevated);
+    expect(entry.borderWidth).toBe(StyleSheet.hairlineWidth);
+    expect(entry.borderColor).toBe(palette.light.hairlineStrong);
+
+    const glyph = StyleSheet.flatten(
+      within(screen.getByTestId("list-start")).getByText("＋").props.style,
+    );
+    expect(glyph.fontSize).toBeGreaterThanOrEqual(24);
+    expect(glyph.color).toBe(palette.light.blueInk);
+
+    // The square is a surface, so it takes the scheme's elevated step: the
+    // dark read is not the light fill.
+    systemScheme.mockReturnValue("dark");
+    const dark = await render(
+      <ConversationList {...listProps({ onStart: () => {} })} />,
+    );
+    const darkEntry = StyleSheet.flatten(
+      dark.getByTestId("list-start").props.style,
+    );
+    expect(darkEntry.backgroundColor).toBe(palette.dark.elevated);
+    expect(darkEntry.borderColor).toBe(palette.dark.hairlineStrong);
+    const darkGlyph = StyleSheet.flatten(
+      within(dark.getByTestId("list-start")).getByText("＋").props.style,
+    );
+    expect(darkGlyph.color).toBe(palette.dark.blueInk);
+    await dark.unmount();
+  });
+
+  it("KIN-MOBILE-002 R3: the header keeps one title, one bounded search and one entry", async () => {
+    const screen = await render(
+      <ConversationList {...listProps({ onStart: () => {} })} />,
+    );
+
+    const nav = screen.getByTestId("list-nav");
+    const title = StyleSheet.flatten(
+      within(nav).getByText("nav.sessions").props.style,
+    );
+    // The 28/700 title is the bar's hierarchy; the fix must not shrink it to
+    // buy the search bar room.
+    expect(title.fontSize).toBe(28);
+    expect(title.fontWeight).toBe("700");
+
+    // One of each surface: a passing fix cannot add a second search bar or a
+    // duplicate entry beside the signed ones.
+    expect(within(nav).getAllByTestId("list-search")).toHaveLength(1);
+    expect(within(nav).getAllByTestId("list-start")).toHaveLength(1);
+    const field = StyleSheet.flatten(
+      within(nav).getByTestId("list-search-field").props.style,
+    );
+    expect(field.maxWidth).toBe(196);
+  });
+});

@@ -8,6 +8,54 @@
 配对 / 连接页（帧 01）的视觉仍未拍，它的验收归 #825（owner 持有），本文件不认领。
 下方 2026-11-26 与 `14918d30` 的表仍是历史，不证明当前画面或真机表现。**
 
+## 2026-12-03 TestFlight upload — build 202612022225（KIN-MOBILE-003 做 1）
+
+**结论：RN 构建 `202612022225` 已从 `origin/main` `e4c1f280` 上传到 App Store Connect，
+上传成功；这是第一个同时带上 #971/#974 网络修复、#972 首屏视觉修复与 #976 阅读页
+Keychain 卡住修复的 TestFlight 构建。Apple 仍在异步 processing，因此尚不声称可安装，
+也还没有任何真机跑过它。**
+
+| 项 | 值 |
+|---|---|
+| 日期与时间 | 2026-12-03 06:25–06:35（本机 +08；2026-12-02 22:25–22:35 UTC） |
+| 代码树 | 临时 detached 检出 `origin/main` `e4c1f280a7050901fc31b9ac4dbb8ddaee3e1090`，上传前 `git status` 干净；包含 #971、#972、#974、#975、#976，#973 仍未合入 |
+| 命令 | `cd mobile-rn && ./scripts/release-ios.sh`（不带 `--archive-only`；App Store Connect API key 认证，密钥与账号不入库） |
+| marketing version | `1.0` |
+| build number | `202612022225`（脚本默认 `date -u +%Y%m%d%H%M`，未用 `KIN_BUILD_NUMBER` 覆盖） |
+| bundle id | `dev.openkin.ios` |
+| archive | 同一次运行产出 `mobile-rn/ios/build/Kin.xcarchive`（约 171 MB），在上传检出的 gitignore `ios/` 内；未复制到 `~/Library/Developer/Xcode/Archives/`，因此不是 durable archive——入库的产物以已上传的 `.ipa` 为准 |
+| main.jsbundle | Release app 内存在，3,182,465 bytes，sha256 `61da9e0e1a8c78269103de9d0c528b5b9d49471019a56e5074f569246c34b37c` |
+| 结果 | xcodebuild 打印 `Upload succeeded`、`Uploaded package is processing`、`Uploaded Kin`、`EXPORT SUCCEEDED`；辅助脚本 exit 0 |
+| delivery uuid | xcodebuild 未打印，未记录 |
+| Apple 处理状态 | 异步 processing，未验证 TestFlight 页面已出现或可安装 |
+| 非阻塞警告 | 四个 `Upload Symbols Failed` dSYM 警告（ExpoCameraBarcodeScanning、React、ReactNativeDependencies、hermesvm）；只影响崩溃符号化，不阻塞上传 |
+| 授权依据 | `rsi/DECISIONS.md` 2026-12-01 授权：TestFlight 上传由 CEO 判断并走仓库 release flow |
+| 未完成 | 没有设备安装它，没有真机配对、阅读、断连恢复或四固定面走查 |
+
+**证明什么。** 上传命令接受了 build `202612022225`，Apple 返回上传成功；这个 build
+可以按号指名，并区别于 `202612022103`、`202612021356`、`202612021036`、`202612020902`。
+它是目前最新上传构建，Ethan 真机反馈指向的两类修复（视觉与断连/阅读卡住）都在包里。
+
+**不证明什么。** 不证明 Apple 已 processing 完成，不证明 TestFlight 可安装，不证明真机
+网络恢复、视觉达标或阅读页不再卡住；这些仍需要实体 iPhone 安装后重走。
+
+## 2026-12-03 R-rn-session-read-stall：阅读页不再等 Keychain 到永远
+
+**结论：配对写入还在落盘时，打开对话的第二次读取可能永远停在加载骨架。现在
+`tokenStore.ts` 用「本运行时写入的内存答案」和「单飞读取」回答下一次读取；
+`ConversationScreen.tsx` 把读取限制在 `SESSION_READ_TIMEOUT_MS`（8 秒），到点说出
+`loadErrorHint` 并给一次重试，迟到的答案仍会接管。重试走 `readSession` 的 `fresh`
+选项，绕开已经卡住的单飞 promise，真正再发一次 Keychain 读取。Jest 两个套件 11 例
+（本行新增 8 例）与 9 个 mutant 均通过。模拟器截图未拍：`origin/main` 仍无 #975 的
+capture harness 修复，留给后续行。**
+
+| 项 | 值 |
+|---|---|
+| 代码 | 提交 `d30299a4`：`mobile-rn/src/auth/tokenStore.ts`、`mobile-rn/src/screens/ConversationScreen.tsx` |
+| 测试 | `mobile-rn/src/auth/tokenStore.test.ts`（本行 4 例）、`mobile-rn/src/screens/Conversation.session.test.tsx`（4 例） |
+| 截图 | 未拍（等待 #975 合入后按 390 / 820 thread 流程补拍） |
+| 判定 | 代码与测试通过；本轮不认领模拟器画面 |
+
 ## 2026-12-02 R-rn-stream-stability：真机「网络经常断连」
 
 **结论：装 TestFlight `202612021356` 后反馈的频繁断连，在代码层复现出四个叠加原因，
@@ -85,6 +133,40 @@ npx jest src/thread/threadModel.test.ts --runInBand     # 57 tests, all pass
 真机上仍未验证：iOS 对 `fetch` 流式响应的实际分块时机、Wi-Fi ↔ 蜂窝切换时
 `AbortController` 的回收、以及轮询回退在后台/前台切换下的耗电与延迟。这些需要
 装新构建后在物理 iPhone 上走一次「对话中切飞行模式 10 秒再恢复」。
+
+## 2026-12-03 TestFlight upload — build 202612022103（KIN-MOBILE-003 做 1）
+
+**结论：RN 构建 `202612022103` 已从与 `origin/main` `4beb84c0` 逐字节相同的代码树
+（含 #971 的流稳定性修复与 #974 的重连横幅重试修复）上传到 App Store Connect，上传
+成功；Apple 仍在异步 processing，因此尚不声称可安装，也还没有任何真机跑过它。**
+
+| 项 | 值 |
+|---|---|
+| 日期与时间 | 2026-12-03 05:03:09–05:11:09（本机 +08；2026-12-02 21:03:09–21:10:09 UTC） |
+| 代码树 | 上传检出 `main` HEAD `25d5e3ed`（一次本地合并，上传前 `git status` 干净）；上传开始时 `origin/main` 为 `4beb84c0`，`git diff --stat 4beb84c0 25d5e3ed` 为空，因此产出该包的树与 `origin/main` `4beb84c0` 逐字节相同（含 #971 `1e9b056f`、#974 `4beb84c0`；#972/#973/#975/#976 未合入） |
+| 命令 | `cd mobile-rn && ./scripts/release-ios.sh`（不带 `--archive-only`；App Store Connect API key 认证，密钥与账号不入库） |
+| marketing version | `1.0` |
+| build number | `202612022103`（脚本默认 `date -u +%Y%m%d%H%M`，未用 `KIN_BUILD_NUMBER` 覆盖） |
+| bundle id | `dev.openkin.ios` |
+| archive | 同一次运行产出 `mobile-rn/ios/build/Kin.xcarchive`（约 170 MB），在上传检出的 gitignore `ios/` 内；未复制到 `~/Library/Developer/Xcode/Archives/`，因此不是 durable archive——入库的产物以已上传的 `.ipa` 为准 |
+| main.jsbundle | 有（Release 包内嵌，不依赖 Metro），3,179,237 字节，sha256 `0f6bd9d03eedfbd247476f5c41b4243d45201df021ea2e3d1d326fd4a0aac277` |
+| 结果 | 上传成功：xcodebuild 打印 `Upload succeeded`、`Uploaded package is processing`、`Uploaded Kin` 与 `EXPORT SUCCEEDED`；helper exit 0 |
+| delivery uuid | 未记录（xcodebuild 未打印 delivery 标识） |
+| Apple 处理状态 | 异步 processing，尚未在 TestFlight 验证；不声称可安装 |
+| 非阻塞警告 | 4 个内嵌框架缺 dSYM：`ExpoCameraBarcodeScanning`、`React`、`ReactNativeDependencies`、`hermesvm`（只影响崩溃符号化，未阻塞上传） |
+| 授权依据 | `rsi/DECISIONS.md` 2026-12-01 条：TestFlight 上传是否进行由 CEO 判断；本轮上传由 CEO 执行，不是 loop 执行 |
+| 未完成 | 未安装到任何真机，设备未记；四固定面走查属做 2/做 3，需真机，另行记录。本 build 取代 `202612021356` 成为最新已上传 build，也是第一个带 #971/#974 网络修复的上传构建 |
+
+数值取自上传当轮的本机 facts 文件与上传日志；归档与日志都留在 gitignore 路径，未入库。
+
+**证明什么。** 上传命令接受了这个 build，Apple 返回上传成功；build number 可以按
+`202612022103` 指名，并与 `202612021356`、`202612021036`、`202612020902` 及未上传的
+`202612021246` 区分；产出该包的代码树与 `origin/main` `4beb84c0` 逐字节相同，所以它是
+第一个带 #971/#974 网络修复的上传构建。
+
+**不证明什么。** 不证明 TestFlight 页面已出现或可安装（Apple 仍在 processing），
+不证明真机安装、配对或四固定面走查；这些仍需实体 iPhone，属 `KIN-MOBILE-003`
+做 2/做 3。
 
 ## 2026-12-02 TestFlight durable re-archive（#962 之后）
 

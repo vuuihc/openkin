@@ -2223,6 +2223,112 @@ describe("R-rn-stream-stability durable fallback", () => {
     model.close();
   });
 
+  it("KIN-MOBILE-001 §8 失败: the retry during a failed fallback poll reads at once instead of on the next tick", async () => {
+    const ticks: Array<() => void> = [];
+    const pollSchedule = (run: () => void): (() => void) => {
+      ticks.push(run);
+      return () => undefined;
+    };
+    let sinceReads = 0;
+    const fetchImpl = routedFetch((url) => {
+      if (url.includes("since_seq=")) {
+        sinceReads += 1;
+        if (sinceReads === 1) return { status: 500, body: { code: "boom" } };
+        return { body: [message(4, "four")] };
+      }
+      if (url.endsWith("/events")) return { body: RUNNING };
+      return { body: task() };
+    });
+    const model = liveThread(fetchImpl, barrenSource(), { pollSchedule });
+    const banners: Array<string | null> = [];
+    model.subscribe((next) => banners.push(next.banner));
+    await model.start();
+    await settle();
+
+    // The first fallback read failed: the sentence is up, the 重试 is drawn,
+    // and the next read is parked on the armed tick.
+    expect(sinceReads).toBe(1);
+    expect(model.getState().banner).toBe("unreachable");
+    expect(ticks).toHaveLength(1);
+
+    // The press, with the armed tick never advanced: it must read now.
+    await model.resume();
+    await settle();
+
+    expect(sinceReads).toBe(2);
+    expect(JSON.stringify(model.getState().turns)).toContain("four");
+    expect(model.getState().banner).toBeNull();
+    // The immediate read is a durable read, not a reconnect: no band.
+    expect(banners).not.toContain("resuming");
+    model.close();
+  });
+
+  it("KIN-MOBILE-001 §8 失败: a retry while a fallback read is in flight adds no second read and no stream", async () => {
+    type Armed = { run: () => void; cancelled: boolean };
+    const armed: Armed[] = [];
+    const pollSchedule = (run: () => void): (() => void) => {
+      const entry: Armed = { run, cancelled: false };
+      armed.push(entry);
+      return () => {
+        if (entry.cancelled) return;
+        entry.cancelled = true;
+      };
+    };
+    const pendingRead = deferred<Reply>();
+    let sinceReads = 0;
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const fetchImpl = routedFetch(async (url) => {
+      if (url.includes("since_seq=")) {
+        sinceReads += 1;
+        if (sinceReads === 1) return { status: 500, body: { code: "boom" } };
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        try {
+          return await pendingRead.promise;
+        } finally {
+          inFlight -= 1;
+        }
+      }
+      if (url.endsWith("/events")) return { body: RUNNING };
+      return { body: task() };
+    });
+    let streamOpens = 0;
+    const countingBarrenSource: StreamSource = {
+      async open(): Promise<StreamConnection> {
+        streamOpens += 1;
+        return { status: 200, chunks: (async function* empty() {})() };
+      },
+    };
+    const model = liveThread(fetchImpl, countingBarrenSource, { pollSchedule });
+    await model.start();
+    await settle();
+
+    expect(sinceReads).toBe(1);
+    expect(model.getState().banner).toBe("unreachable");
+    const opensBeforeRetry = streamOpens;
+
+    // Two presses while the retry's read is still unanswered: the in-flight
+    // read already is the retry, so neither may add another.
+    await model.resume();
+    await model.resume();
+    await settle();
+
+    expect(sinceReads).toBe(2);
+    expect(maxInFlight).toBe(1);
+    expect(streamOpens).toBe(opensBeforeRetry);
+
+    pendingRead.resolve({ body: [message(4, "four")] });
+    await settle();
+
+    expect(model.getState().banner).toBeNull();
+    // The cancelled tick never runs: exactly one loop continues.
+    expect(armed.filter((entry) => !entry.cancelled)).toHaveLength(1);
+    expect(sinceReads).toBe(2);
+    expect(streamOpens).toBe(opensBeforeRetry);
+    model.close();
+  });
+
   it("R-rn-stream-stability: resume during a working fallback keeps the poll alive", async () => {
     const ticks: Array<() => void> = [];
     const pollSchedule = (run: () => void): (() => void) => {
@@ -2240,7 +2346,6 @@ describe("R-rn-stream-stability durable fallback", () => {
     const fetchImpl = routedFetch((url) => {
       if (url.includes("since_seq=")) {
         sinceReads += 1;
-        if (sinceReads === 1) return { status: 500, body: { code: "boom" } };
         return { body: [message(4, "four")] };
       }
       if (url.endsWith("/events")) return { body: RUNNING };
@@ -2250,16 +2355,19 @@ describe("R-rn-stream-stability durable fallback", () => {
     await model.start();
     await settle();
 
+    // The fallback is working: the first read succeeded, so no sentence is up
+    // and the next tick is armed.
     expect(sinceReads).toBe(1);
-    expect(model.getState().banner).toBe("unreachable");
+    expect(model.getState().banner).toBeNull();
     expect(ticks).toHaveLength(1);
 
     const opensBeforeResume = streamOpens;
     const stateBeforeResume = model.getState();
     expect(await model.resume()).toBe(stateBeforeResume);
+    await settle();
     expect(streamOpens).toBe(opensBeforeResume);
     expect(sinceReads).toBe(1);
-    expect(model.getState().banner).toBe("unreachable");
+    expect(model.getState().banner).toBeNull();
 
     ticks[0]();
     await settle();
