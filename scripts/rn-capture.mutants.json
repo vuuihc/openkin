@@ -156,7 +156,7 @@
   {
     "label": "capture refuses the thread-focus journey, so a push landing can never be walked",
     "file": "scripts/rn-capture.sh",
-    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_capture_accepts_a_thread_focus_journey",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_capture_accepts_a_thread_focus_journey CaptureTests.test_each_flow_fits_its_journeys_maestro_bound",
     "old": "case \"$JOURNEY\" in list|thread|thread-focus) ;; *) precondition 'journey: choose list, thread or thread-focus' ;; esac",
     "new": "case \"$JOURNEY\" in list|thread) ;; *) precondition 'journey: choose list or thread' ;; esac"
   },
@@ -198,7 +198,7 @@
   {
     "label": "thread-focus journey bound shrinks below its flows' own waits, so a slow bundle dies as no verdict",
     "file": "scripts/rn-capture.sh",
-    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_flow_fits_its_journeys_maestro_bound",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_capture_accepts_a_thread_focus_journey CaptureTests.test_each_flow_fits_its_journeys_maestro_bound",
     "old": "  thread-focus) MAESTRO_LIMIT=800 ;;",
     "new": "  thread-focus) MAESTRO_LIMIT=700 ;;"
   }
