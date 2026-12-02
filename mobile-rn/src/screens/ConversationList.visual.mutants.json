@@ -33,5 +33,12 @@
     "old": "    maxWidth: 196,",
     "new": "    maxWidth: 196,\n    minWidth: 320,",
     "test": "cd mobile-rn && npx jest src/screens/ConversationList.visual.test.tsx -t \"bounds the search field\""
+  },
+  {
+    "label": "the search field loses its elevated fill (R-rn-visual-craft M5)",
+    "file": "mobile-rn/src/screens/ConversationList.tsx",
+    "old": "    backgroundColor: colors.elevated,\n    borderRadius: 10,\n    // Bounded, not growing",
+    "new": "    backgroundColor: colors.fill,\n    borderRadius: 10,\n    // Bounded, not growing",
+    "test": "cd mobile-rn && npx jest src/screens/ConversationList.visual.test.tsx -t \"bounds the search field\""
   }
 ]

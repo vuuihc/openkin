@@ -468,6 +468,8 @@ describe("KIN-MOBILE-002 R3 bounded header", () => {
     expect(field.flexShrink).toBe(1);
     expect(field.flexBasis).toBe(0);
     expect(field.maxWidth).toBe(196);
+    expect(field.backgroundColor).toBe(palette.light.elevated);
+    expect(field.borderRadius).toBe(10);
     expect(field.width ?? 0).toBeLessThanOrEqual(196);
     expect(field.minWidth ?? 0).toBeLessThanOrEqual(196);
   });
