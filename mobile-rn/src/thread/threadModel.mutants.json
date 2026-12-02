@@ -77,25 +77,25 @@
     "test": "cd mobile-rn && npx jest src/screens/Conversation.queueReturn.test.tsx -t \"KIN-MOBILE-001 §5 离开再回来: the queued rows are still drawn after the conversation remounts\""
   },
   {
-    "label": "an automatic reconnect paints no band, so the transcript just freezes until the retry budget runs out (R-rn-reconnect-band)",
+    "label": "a repeated retry paints no band, so a real outage looks like a frozen transcript until give-up (R-rn-stream-stability)",
     "file": "mobile-rn/src/thread/threadModel.ts",
-    "old": "        if (state.banner !== \"offline\" && state.banner !== \"unreachable\") {\n          publish({ banner: \"resuming\" });\n        }",
-    "new": "        /* the retry paints no band */",
-    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"paints the reconnecting band\""
+    "old": "          failedAttempts > 0 &&",
+    "new": "          failedAttempts < 0 &&",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"a retry that follows a failed one paints the band\""
   },
   {
     "label": "a connected stream no longer clears the pending line, so the band sticks after the retry lands (R-rn-reconnect-band)",
     "file": "mobile-rn/src/thread/threadModel.ts",
     "old": "      (state.banner === \"offline\" ||\n        state.banner === \"unreachable\" ||\n        state.banner === \"resuming\")",
     "new": "      (state.banner === \"offline\" || state.banner === \"unreachable\")",
-    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"the band drops when the retry connects\""
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"its first byte drops it\""
   },
   {
-    "label": "the queue a reconnect band stranded is never sent, so an idle conversation's words wait forever (R-rn-reconnect-band)",
+    "label": "a catch-up that recovers the round's result never flushes the queue, so an idle conversation's words wait forever (R-rn-stream-stability)",
     "file": "mobile-rn/src/thread/threadModel.ts",
-    "old": "      // would come to flush it. Mirror `start()`: the reconnected stream is the\n      // send. A running round already gets its flush from its own `result`.\n      if (!state.running && state.sendQueue.length > 0) void flushQueue();",
-    "new": "      // would come to flush it. Mirror `start()`: the reconnected stream is the\n      // send. A running round already gets its flush from its own `result`.\n      if (!state.running && state.sendQueue.length < 0) void flushQueue();",
-    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"stranded by the reconnect band\""
+    "old": "    if (ended) void flushQueue();",
+    "new": "    if (ended) void 0;",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"a quiet reconnect whose catch-up ends the round flushes the queue\""
   },
   {
     "label": "a task_update row never reaches the count, so the activity line freezes at the read's number (R-rn-activity-tokens)",
@@ -138,5 +138,26 @@
     "old": "          if (closed || myEpoch !== streamStatusEpoch) return;",
     "new": "          if (closed) return;",
     "test": "cd mobile-rn && npx jest src/screens/Conversation.offlineCause.test.tsx -t \"R-rn-offline-cause: a probe answer that lands after the stream reconnected does not repaint the banner\""
+  },
+  {
+    "label": "a successful fallback poll never clears the outage banner, so the composer stays closed after the network recovers (R-rn-stream-stability)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "      if (\n        outcome === \"ok\" &&\n        (state.banner === \"offline\" || state.banner === \"unreachable\")\n      ) {\n        publish({ banner: null });\n        if (!state.running && state.sendQueue.length > 0) {\n          void flushQueue();\n        }\n      }",
+    "new": "      if (\n        outcome === \"ok\" &&\n        (state.banner === \"offline\" || state.banner === \"unreachable\")\n      ) {\n        if (!state.running && state.sendQueue.length > 0) {\n          void flushQueue();\n        }\n      }",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"a failed fallback poll keeps the loop alive\""
+  },
+  {
+    "label": "close leaves the fallback poll scheduled, so a closed conversation keeps reading and its late answer can repaint (R-rn-stream-stability)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "      stopPolling();",
+    "new": "",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"close cancels the scheduled poll\""
+  },
+  {
+    "label": "a resume during fallback polling tears down the working durable read loop and restarts a stream that was already non-viable (R-rn-stream-stability)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "          stream) ||\n        polling\n",
+    "new": "          stream) ||\n        false\n",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"resume during a working fallback\""
   }
 ]
