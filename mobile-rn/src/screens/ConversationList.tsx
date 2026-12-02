@@ -918,10 +918,10 @@ export default function ConversationList({
               </Text>
             ) : null
           ) : state.status === "empty" ? (
-            // The phone client draws no 新建 entry, so the empty list names
-            // none (KIN-MOBILE-001 §2 空; the entry is a separate start story).
-            // Frame 06's two centred lines: the state, then where a chat comes
-            // from, in the catalogue's own words.
+            // The empty list names the state and where a chat comes from
+            // (KIN-MOBILE-001 §2 空), then points at the header's 新建
+            // (KIN-START-002 §1). Frame 06's two centred lines, in the
+            // catalogue's own words, plus the start hint when it is there.
             <>
               <Text style={styles.emptyTitle}>{t("sessions.empty")}</Text>
               <Text style={styles.emptyHint}>{t("sessions.deviceEmpty")}</Text>

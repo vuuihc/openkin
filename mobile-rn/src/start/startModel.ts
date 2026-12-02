@@ -14,7 +14,7 @@
 import type { Task } from "../../../ui/src/api/contract";
 import type { Machine } from "../../../ui/src/lib/devices";
 import { bucketKeyFor } from "../../../ui/src/lib/phoneSessionBuckets";
-import type { DeviceGroup } from "../list/listModel";
+import type { DeviceGroup, ProjectGroup } from "../list/listModel";
 
 export type StartAgent = {
   id: string;
@@ -124,15 +124,23 @@ function agentsOf(machine: Machine | undefined): StartAgent[] {
 
 /**
  * The path as a task spelled it: the list keys a heading by its normalised
- * cwd, but a case-sensitive filesystem would refuse the lower-cased key.
+ * cwd, but a case-sensitive filesystem would refuse the lower-cased key. A
+ * multi-root record files rows from every root under one heading, so the
+ * bucket's own rows answer first; the page's tasks are the fallback, and the
+ * key is the last resort when no task names a real path.
  */
-function cwdOf(key: string, tasks: readonly Task[]): string {
+function cwdOf(project: ProjectGroup, tasks: readonly Task[]): string {
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  for (const row of project.rows) {
+    const cwd = byId.get(row.id)?.cwd;
+    if (typeof cwd === "string" && cwd !== "") return cwd;
+  }
   for (const task of tasks) {
-    if (typeof task.cwd === "string" && bucketKeyFor(task.cwd) === key) {
+    if (typeof task.cwd === "string" && bucketKeyFor(task.cwd) === project.key) {
       return task.cwd;
     }
   }
-  return key;
+  return project.key;
 }
 
 /**
@@ -155,7 +163,7 @@ export function buildStartDevices(
       projects: group.projects.map((project) => ({
         key: project.key,
         label: project.label,
-        cwd: cwdOf(project.key, tasks),
+        cwd: cwdOf(project, tasks),
       })),
       agents: agentsOf(machine),
     };

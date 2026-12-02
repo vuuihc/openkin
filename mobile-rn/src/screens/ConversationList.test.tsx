@@ -320,7 +320,7 @@ describe("KIN-MOBILE-001 R3 conversation list screen", () => {
 
     const empty = await renderList({ status: "empty", groups: [] });
     expect(empty.getByText("sessions.empty")).toBeTruthy();
-    // The phone client draws no 新建 entry, so the empty list must not name one.
+    // This caller draws no 新建 entry, so its empty list must not name one.
     expect(empty.queryByText("sessions.emptyHint")).toBeNull();
 
     const expired = await renderList({
@@ -334,7 +334,7 @@ describe("KIN-MOBILE-001 R3 conversation list screen", () => {
   });
 
   it("KIN-MOBILE-001 §2 空: the empty list names no entry the client does not draw", async () => {
-    // The phone client draws no 新建 entry — no bottom bar, no + row — so the
+    // This caller draws no 新建 entry — no bottom bar, no + row — so the
     // empty list must not tell the reader to tap one. The real catalogue is
     // used here: the identity `t` other cases pass would never carry the words.
     const screen = await renderList(
