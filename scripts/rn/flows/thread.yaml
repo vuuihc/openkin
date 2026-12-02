@@ -37,6 +37,13 @@ appId: host.exp.Exponent
 - tapOn:
     text: "粘贴节点打印的链接|Paste the link the node printed"
     index: 1
+# The keyboard mounts with the tap, and Maestro types the first characters
+# before the field holds focus: measured 2026-12-03, `inputText` dropped
+# "http://127.0." and the field rejected the link. Let the focus settle and
+# clear the field before typing the one-time link.
+- waitForAnimationToEnd:
+    timeout: 2000
+- eraseText: 200
 - inputText: "${PAIR_URL}"
 - pressKey: Enter
 # The one-time ask can mount as soon as the list route does and is modal over

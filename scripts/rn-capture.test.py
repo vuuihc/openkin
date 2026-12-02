@@ -269,6 +269,33 @@ class CaptureTests(unittest.TestCase):
                 "paste tap must wait for the section to render",
             )
 
+    def test_thread_flow_clears_the_pair_field_before_typing(self):
+        # Measured 2026-12-03 on an erased iPad Air 11-inch (M4): Maestro typed
+        # the first 11 characters of the pairing URL before the field held
+        # focus and the app rejected "h.0.1:64614/pair?...". The flow must let
+        # the keyboard settle and clear the field before `inputText`.
+        steps = parse_flow(ROOT / "scripts/rn/flows/thread.yaml")
+        tap = next(
+            position for position, step in enumerate(steps)
+            if isinstance(step.get("tapOn"), dict)
+            and "粘贴节点打印的链接" in str(step["tapOn"].get("text", ""))
+        )
+        erase = next(
+            position for position, step in enumerate(steps)
+            if "eraseText" in step
+        )
+        typed = next(
+            position for position, step in enumerate(steps)
+            if step.get("inputText") == "${PAIR_URL}"
+        )
+        self.assertLess(tap, erase, "clear the field only after selecting it")
+        self.assertLess(erase, typed, "clear the field before typing the link")
+        self.assertTrue(
+            any(isinstance(step.get("waitForAnimationToEnd"), dict)
+                for step in steps[tap:erase]),
+            "the keyboard mounts with the tap; wait for focus before typing",
+        )
+
     def test_list_and_thread_flows_dismiss_the_first_run_notification_ask(self):
         list_steps = list_flow_steps()
         first_expansion = project_expansions(list_steps)[0][0]
@@ -534,6 +561,7 @@ elif name == 'go':
         'import os,pathlib,time\n'+
         'pathlib.Path(os.environ["KIN_STATE_DIR"],"token").write_text("test-master")\n'+
         'pathlib.Path(os.environ["FIXTURE_ROOT"],"daemon.pid").write_text(str(os.getpid()))\n'+
+        'print("Authorization: Bearer test-master", flush=True)\n'+
         'time.sleep(120)\n')
     binary.chmod(0o755)
 elif name == 'curl':
@@ -565,8 +593,19 @@ elif name == 'xcrun':
         pathlib.Path(args[-1]).write_bytes(b'\x89PNG\r\n\x1a\n'+b'\0'*8+struct.pack('>II',1170,2532))
 elif name == 'maestro':
     assert ('pairing=1&token=example-' + 'code') in os.environ['PAIR_URL']
+    debug = pathlib.Path(args[args.index('--debug-output')+1])
+    debug.mkdir(parents=True, exist_ok=True)
     if os.environ['FAIL_JOURNEY'] == '1':
         print(os.environ['PAIR_URL'])
+        # Maestro's own failure artifacts: the hierarchy it matched against
+        # (carrying the typed pairing link) and the shot it took.
+        for step in range(25):
+            step_file = debug/('step-%03d.json' % step)
+            step_file.write_text('{"step":%d}' % step)
+            os.utime(step_file, (1700000000 + step, 1700000000 + step))
+        (debug/'hierarchy.xml').write_text(
+            '<hierarchy><node text="' + os.environ['PAIR_URL'] + '"/></hierarchy>')
+        (debug/'screen.png').write_bytes(b'\x89PNG\r\n\x1a\n' + b'\0'*8)
         sys.exit(9)
 """)
         dispatcher.chmod(0o755)
@@ -611,11 +650,15 @@ elif name == 'maestro':
         self.assert_cleaned(root)
 
     def test_each_appearance_is_a_clean_install(self):
-        # A second pairing on the same install hangs in the app's exchange
-        # ("connecting this device" never clears, measured on an erased
-        # iPhone 17e), so both appearances must boot from a freshly erased
-        # device and reinstall Expo Go instead of the second re-pairing the
-        # app the first appearance left behind.
+        # A simulator that still carries a previous run's app opens it on that
+        # run's stored session: the list route draws "对话列表读不出来" and the
+        # pairing screen the flow waits for never appears (measured on a dirty
+        # iPad Air 11-inch (M4), 2026-12-02). A second pairing on the same
+        # install also hangs in the app's exchange ("connecting this device"
+        # never clears, measured on an erased iPhone 17e). Both appearances —
+        # including the first — must boot from a freshly erased device and
+        # reinstall Expo Go instead of re-pairing the app the first appearance
+        # left behind.
         root, result, calls = self.runtime()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         erases = [index for index, (name, args) in enumerate(calls)
@@ -627,7 +670,8 @@ elif name == 'maestro':
         self.assertEqual(len(boots), 2, calls)
         self.assertEqual(len(maestros), 2, calls)
         for erase, boot in zip(erases, boots):
-            self.assertLess(erase, boot)
+            self.assertLess(erase, boot, calls)
+        # The second appearance shuts the first install down before erasing it.
         erase = erases[1]
         self.assertEqual(calls[erase - 1][1][:2], ['simctl', 'shutdown'], calls)
         self.assertLess(maestros[0], erase)
@@ -650,6 +694,37 @@ elif name == 'maestro':
         self.assertEqual(len(launches), 2, calls)
         for button, launch in zip(dev_buttons, launches):
             self.assertLess(button, launch)
+
+    def test_failed_journey_preserves_a_redacted_diagnostic_bundle(self):
+        # A timeout is exactly when the evidence matters, and cleanup used to
+        # delete the one directory holding it. A failed run keeps a bounded
+        # bundle under the output directory: the logs, the seed tail and the
+        # hierarchy Maestro failed on — with every pairing secret redacted.
+        root, result, calls = self.runtime(fail=True)
+        self.assertNotEqual(result.returncode, 0)
+        dest = root/'rsi/state/shots/fixture/rn/diagnostics'
+        self.assertTrue(dest.is_dir(), result.stdout + result.stderr)
+        names = sorted(path.name for path in dest.iterdir())
+        for name in ('daemon.log', 'metro.log', 'maestro.log', 'seed.log',
+                     'failure.txt', 'maestro-hierarchy.xml', 'maestro-screen.png'):
+            self.assertIn(name, names)
+        texts = {path.name: path.read_text(errors='replace')
+                 for path in dest.iterdir() if path.suffix != '.png'}
+        for name, text in texts.items():
+            self.assertNotIn('example-' + 'code', text, name)
+            self.assertNotIn('test-master', text, name)
+        self.assertIn('maestro-step-024.json', names)
+        self.assertNotIn('maestro-step-000.json', names)
+        self.assertIn('token=<redacted>', texts['maestro.log'])
+        self.assertIn('token=<redacted>', texts['maestro-hierarchy.xml'])
+        self.assertIn('Bearer <redacted>', texts['daemon.log'])
+        self.assertIn('status=1', texts['failure.txt'])
+        self.assertIn('Maestro journey', texts['failure.txt'])
+
+    def test_successful_journey_leaves_no_diagnostic_bundle(self):
+        root, result, calls = self.runtime()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((root/'rsi/state/shots/fixture/rn/diagnostics').exists())
 
     def test_failed_journey_redacts_secrets_and_cleans_processes(self):
         root, result, calls = self.runtime(fail=True)
