@@ -8,6 +8,63 @@
 配对 / 连接页（帧 01）的视觉仍未拍，它的验收归 #825（owner 持有），本文件不认领。
 下方 2026-11-26 与 `14918d30` 的表仍是历史，不证明当前画面或真机表现。**
 
+## 2026-12-02 TestFlight re-archive（#958/#959 之后）
+
+**结论：RN 构建在本机重新产出了签名 archive，身份与已发布方案一致：bundle id
+`dev.openkin.ios`、marketing version `1.0`、build `202612021114`，Release 包内嵌
+`main.jsbundle`。archive 取自包含 #959（`cf39b368`，三种网络原因）与 #958
+（`19bf618f`，START-003 目标/运行设置）的 `origin/main`；此前上传的 `202612020902`
+取自 `cb53c186`，早于这两个修复。本轮仍只归档，不导出、不上传。**
+
+| 项 | 值 |
+|---|---|
+| 日期与时间 | 2026-12-02 19:14:22–19:20:04（本机；11:14:22–11:20:04 UTC） |
+| 代码树 | 分支 `rsi/rn-testflight-rearchive`，archive 时 HEAD `19bf618f5f3e898ae9f859f21922d579747fd859`（与 `origin/main` 同点；本文件随后以仅文档提交落库，该提交是它的子提交） |
+| 命令 | `cd mobile-rn && ./scripts/release-ios.sh --archive-only` |
+| 工具链 | Xcode 27.2（27B52）、Node v22.23.4、Expo CLI 58.1.22（本机实测；脚本不打印版本）；`expo prebuild --clean` 重建 gitignored 的 `ios/` |
+| 内存门槛 | 启动前（11:14:14 UTC）`swap_free` 1506.75 MB、`vm_stat` free+speculative+inactive 5164 MiB；满足本行 ≥1500 MB / ≥4096 MB 的门槛 |
+| marketing version | `1.0` |
+| build number | `202612021114`（脚本默认 `date -u +%Y%m%d%H%M`，未用 `KIN_BUILD_NUMBER` 覆盖） |
+| bundle id | `dev.openkin.ios` |
+| archive | `mobile-rn/ios/build/Kin.xcarchive`（174,592 KB，约 171 MB；`ios/` 在 gitignore 内，不入库） |
+| main.jsbundle | 有：`Products/Applications/Kin.app/main.jsbundle`，3,175,497 字节 |
+| 结果 | 成功（exit 0）：xcodebuild 打印 `** ARCHIVE SUCCEEDED **`，最后四行摘要见下 |
+| 上传状态 | 未上传：`--archive-only`，等待 CEO 判断 |
+
+归档器打印的身份（为避免把 team id 写进公开仓库，这里省略 team 行与绝对路径前缀）：
+
+```
+==> archived: …/mobile-rn/ios/build/Kin.xcarchive
+==> bundle:   dev.openkin.ios 1.0 (202612021114)
+==> js:       …/Products/Applications/Kin.app/main.jsbundle
+==> skipping export and upload (--archive-only)
+```
+
+独立复核，不依赖脚本自己的判定：
+
+```bash
+/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' mobile-rn/ios/build/Kin.xcarchive/Products/Applications/Kin.app/Info.plist
+# dev.openkin.ios
+/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' mobile-rn/ios/build/Kin.xcarchive/Products/Applications/Kin.app/Info.plist
+# 1.0
+/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' mobile-rn/ios/build/Kin.xcarchive/Products/Applications/Kin.app/Info.plist
+# 202612021114
+stat -f '%z bytes' mobile-rn/ios/build/Kin.xcarchive/Products/Applications/Kin.app/main.jsbundle
+# 3175497 bytes
+```
+
+发布脚本的契约套件保持绿色：`cd mobile-rn && npx jest src/release/exportArgs.test.ts`
+（8 passed），`npx jest src/shared/appConfig.test.ts`（7 passed，含 `dev.openkin.ios`
+的固定断言）。
+
+**这组证据证明什么。** 当前 `origin/main`（含 #959 与 #958）在这台 Mac 上产出了与
+Capacitor 已发布方案同 bundle id、同版本方案的签名 archive，Release 包嵌入 JS、不依赖
+Metro，可以按 build number `202612021114` 指名；它是下一次上传的候选，包含这两个修复。
+
+**不证明什么。** 不证明已上传、不证明 TestFlight 出现该 build，也不证明真机安装与四个
+固定面的走查；上传是 CEO 判断后的独立步骤，真机走查属 `KIN-MOBILE-003` 做 2/做 3。
+归档日志与 `ios/` 构建产物都留在本机 gitignore 路径，未入库。
+
 ## 2026-12-02 TestFlight archive（KIN-MOBILE-003 做 1）
 
 **结论：RN 构建在本机产出了签名 archive，身份与 Capacitor 已发布的方案一致：bundle id
