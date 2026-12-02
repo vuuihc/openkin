@@ -22,6 +22,7 @@ import {
   type EdgeInsets,
 } from "react-native-safe-area-context";
 import { focusNode } from "../a11y/focus";
+import { isDisconnected } from "../api/transport";
 import { headerTopInset } from "../native/insets";
 import { useTheme } from "../theme/useTheme";
 import { palette, type, wash, type Palette } from "../theme/tokens";
@@ -350,6 +351,8 @@ function errorKey(reason: ListViewState["olderError"]): string {
       return "pairing.expired";
     case "rejected":
       return "pairing.rejected";
+    case "offline":
+      return "pairing.deviceOffline";
     case "unreachable":
       return "pairing.unreachable";
     default:
@@ -962,7 +965,7 @@ export default function ConversationList({
                 */}
                 {resume.status === "offline" &&
                 state.error !== null &&
-                state.error !== "unreachable" ? (
+                !isDisconnected(state.error) ? (
                   <Text style={styles.emptyHint}>{t(errorKey(state.error))}</Text>
                 ) : null}
               </>

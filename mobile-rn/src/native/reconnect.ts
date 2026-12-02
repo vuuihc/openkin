@@ -72,5 +72,10 @@ export function canRetry(state: {
   banner: ThreadBanner;
   status: ThreadStatus;
 }): boolean {
-  return state.banner === "offline" && state.status !== "error";
+  // Both network causes offer the one retry: the phone's network may be back,
+  // or the node awake, and neither is knowable without trying (R-rn-offline-cause).
+  return (
+    (state.banner === "offline" || state.banner === "unreachable") &&
+    state.status !== "error"
+  );
 }

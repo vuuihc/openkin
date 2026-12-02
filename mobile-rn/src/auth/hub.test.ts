@@ -189,6 +189,29 @@ describe("R-rn-hub-signin password sign-in", () => {
     expect(store.entries.has(SESSION_KEY)).toBe(false);
   });
 
+  it("R-rn-offline-cause: a Hub request that fails with the phone offline reads as offline", async () => {
+    const store = memoryStore();
+    const fetch = recordingFetch(() => {
+      throw new TypeError("Network request failed");
+    });
+    const signIn = createHubSignIn({
+      store,
+      fetchImpl: fetch.impl,
+      networkProbe: async () => ({ isConnected: false }),
+    });
+
+    const result = await signIn.signInWithPassword(
+      HUB,
+      EMAIL,
+      "fixture-password",
+    );
+
+    // The pair screen's offline row is reachable: the Hub did not refuse,
+    // the phone has no radio, and nothing was written to the Keychain.
+    expect(result).toEqual({ ok: false, reason: "offline", origin: HUB });
+    expect(store.entries.has(SESSION_KEY)).toBe(false);
+  });
+
   it("R-rn-hub-signin: an http Hub off loopback is refused before any request", async () => {
     const { fetch, signIn } = hubSignIn(() => response(200, {}));
 

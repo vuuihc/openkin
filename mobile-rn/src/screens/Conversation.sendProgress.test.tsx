@@ -249,7 +249,7 @@ describe("KIN-MOBILE-001 §5 slow sends", () => {
     );
     expect(
       screen.getByTestId("conversation:sendFailure"),
-    ).toHaveTextContent(t("pairing.unreachable"));
+    ).toHaveTextContent(t("pairing.nodeUnreachable"));
     expect(screen.getByTestId("conversation:composer").props.value).toBe(
       "next thought",
     );

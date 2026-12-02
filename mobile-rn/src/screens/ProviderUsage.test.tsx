@@ -435,6 +435,29 @@ describe("KIN-MOBILE-001 R6 provider/usage screen", () => {
     expect(offline.queryAllByTestId(/^tile:/)).toHaveLength(0);
   });
 
+  it("R-rn-offline-cause: a first read on a phone with no network names the device, not the node", async () => {
+    const screen = await render(
+      <ProviderUsage
+        onRefresh={() => {}}
+        onSelectWindow={() => {}}
+        state={view({
+          status: "offline",
+          providers: [],
+          usage: [],
+          error: { reason: "offline", stale: false },
+        })}
+        t={t}
+      />,
+    );
+
+    // The reason is the phone's own, so the one sentence names the fix the
+    // reader can make; the node sentence would send them to the wrong place
+    // (R-rn-offline-cause).
+    expect(screen.getByText("pairing.deviceOffline")).toBeTruthy();
+    expect(screen.queryByText("pairing.unreachable")).toBeNull();
+    expect(screen.queryByText("pairing.nodeUnreachable")).toBeNull();
+  });
+
   it("KIN-MOBILE-001 R6: a device token still reads its usage tiles", async () => {
     const onRefresh = jest.fn();
     const screen = await render(

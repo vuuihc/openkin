@@ -270,6 +270,33 @@ describe("KIN-MOBILE-001 R3 list model — request state", () => {
     expect(state.error).toBe("unreachable");
   });
 
+  it("R-rn-offline-cause: a device-offline refresh keeps the rows and reads offline, not failed", async () => {
+    let call = 0;
+    const controller = createListController({
+      origin: "http://kin.example.com",
+      selfDeviceId: "dev-a",
+      t,
+      formatTime,
+      networkProbe: async () => ({ isConnected: false }),
+      fetchImpl: (() => {
+        call += 1;
+        return call === 1
+          ? Promise.resolve(response(fixture()))
+          : Promise.reject(new TypeError("Network request failed"));
+      }) as unknown as typeof fetch,
+    });
+
+    await controller.load();
+    const before = controller.state().groups;
+
+    const state = await controller.load();
+    // No network on the phone is not the node refusing: the cached rows stay
+    // and the surface says 离线 rather than blaming the read.
+    expect(state.groups).toBe(before);
+    expect(state.status).toBe("offline");
+    expect(state.error).toBe("offline");
+  });
+
   it("KIN-MOBILE-001 R3: an empty page is the empty state, not a failure", async () => {
     const controller = createListController({
       origin: "http://kin.example.com",

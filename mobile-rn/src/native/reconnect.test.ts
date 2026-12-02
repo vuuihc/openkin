@@ -281,11 +281,11 @@ describe("KIN-MOBILE-001 R7 reconnect", () => {
     const before = model.getState().turns;
     expect(count(JSON.stringify(before), "first answer")).toBe(1);
 
-    // The stream gives up for good and the banner says offline.
+    // The stream gives up for good and the banner says the node is gone.
     fake.failOpen();
     fake.opened[0].end();
     await settle();
-    expect(model.getState().banner).toBe("offline");
+    expect(model.getState().banner).toBe("unreachable");
 
     fake.allowOpen();
     await model.resume();
@@ -336,7 +336,7 @@ describe("KIN-MOBILE-001 R7 reconnect", () => {
     fake.failOpen();
     fake.opened[0].end();
     await settle();
-    expect(model.getState().banner).toBe("offline");
+    expect(model.getState().banner).toBe("unreachable");
     const beforeTurns = model.getState().turns;
     const beforeQueue = model.getState().sendQueue;
 
@@ -349,7 +349,7 @@ describe("KIN-MOBILE-001 R7 reconnect", () => {
     expect(state.turns).toBe(beforeTurns);
     expect(state.sendQueue).toBe(beforeQueue);
     expect(state.sendQueue).toEqual([{ id: expect.any(String), text: "keep this draft" }]);
-    expect(state.banner).toBe("offline");
+    expect(state.banner).toBe("unreachable");
     expect(fake.opened).toHaveLength(1);
     model.close();
   });
@@ -383,6 +383,9 @@ describe("KIN-MOBILE-001 R7 reconnect", () => {
 
   it("KIN-MOBILE-001 R7: the offline banner offers one retry that reopens the stream", async () => {
     expect(canRetry({ banner: "offline", status: "ready" })).toBe(true);
+    // R-rn-offline-cause: a node that stopped answering offers the same one
+    // retry as a phone with no network.
+    expect(canRetry({ banner: "unreachable", status: "ready" })).toBe(true);
     expect(canRetry({ banner: null, status: "ready" })).toBe(false);
     // KIN-MOBILE-001 §8 慢: a resume already in flight offers no control, so a
     // second press cannot open a second catch-up.
@@ -418,7 +421,7 @@ describe("KIN-MOBILE-001 R7 reconnect", () => {
       }),
     );
     // The sentence the reader already had stays beside the one retry.
-    expect(down.getByText(t("pairing.unreachable"))).toBeTruthy();
+    expect(down.getByText(t("pairing.deviceOffline"))).toBeTruthy();
     expect(down.getByText(t("pairing.retry"))).toBeTruthy();
     await fireEvent.press(down.getByTestId("conversation:reconnect"));
     expect(onReconnect).toHaveBeenCalledTimes(1);

@@ -32,7 +32,13 @@ import {
   settlePendingSends,
   type PendingSend,
 } from "../../../ui/src/lib/pendingSend";
-import { apiFetch, type TransportReason } from "../api/transport";
+import {
+  apiFetch,
+  isDisconnected,
+  phoneIsOffline,
+  type NetworkProbe,
+  type TransportReason,
+} from "../api/transport";
 import { createQueueMemory, type QueueMemory } from "./queueMemory";
 import {
   createFetchStreamSource,
@@ -46,14 +52,26 @@ import {
 export type ThreadStatus = "loading" | "ready" | "error";
 
 /**
- * The network sentence above the transcript: `offline` when the stream gave
- * up, `resuming` while one resume's stream and catch-up are still in flight.
- * It never outlives the resume that published it (KIN-MOBILE-001 §8 慢).
+ * The network sentence above the transcript: `offline` when the phone itself
+ * has no network, `unreachable` when the node does not answer, `resuming`
+ * while one resume's stream and catch-up are still in flight. It never
+ * outlives the resume that published it (KIN-MOBILE-001 §8 慢).
  */
-export type ThreadBanner = "offline" | "resuming" | null;
+export type ThreadBanner = "offline" | "unreachable" | "resuming" | null;
 
 /** What one durable catch-up did; `resume()` settles its pending band on it. */
-type GapFillOutcome = "ok" | "unreachable" | "failed" | "stale";
+type GapFillOutcome = "ok" | "offline" | "unreachable" | "failed" | "stale";
+
+/**
+ * The banner a transport reason names. HTTP answers and network failures both
+ * arrive as a reason, so this is the one place the two causes become the two
+ * sentences the screen draws (R-rn-offline-cause).
+ */
+function bannerForReason(reason: TransportReason | null): ThreadBanner {
+  if (reason === "offline") return "offline";
+  if (reason === "unreachable") return "unreachable";
+  return null;
+}
 
 /**
  * The banner a resume ends on, or `undefined` when it must leave the state
@@ -69,7 +87,8 @@ function bannerAfterResume(
   current: ThreadBanner,
 ): ThreadBanner | undefined {
   if (outcome === "stale") return undefined;
-  if (outcome === "unreachable") return "offline";
+  if (outcome === "offline") return "offline";
+  if (outcome === "unreachable") return "unreachable";
   return current === "resuming" ? null : undefined;
 }
 
@@ -196,6 +215,8 @@ export type LoadThreadOptions = {
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** Tests inject the phone's connectivity; production uses expo-network. */
+  networkProbe?: NetworkProbe;
 };
 
 /** The view state plus the snapshot it was projected from. */
@@ -234,6 +255,7 @@ export async function loadThread(
     fetchImpl: options.fetchImpl,
     signal: options.signal,
     timeoutMs: options.timeoutMs,
+    networkProbe: options.networkProbe,
   };
   // The events are the transcript; the task row rides along because its status
   // is the durable running/stopped fact the projection needs (a canceled task
@@ -249,7 +271,7 @@ export async function loadThread(
     return {
       ...emptyState(taskId),
       status: "error",
-      banner: reason === "unreachable" ? "offline" : null,
+      banner: bannerForReason(reason),
       reason,
       task: null,
       events: [],
@@ -275,7 +297,7 @@ export async function loadThread(
 
 export type SendOutcome =
   | { ok: true; queued: boolean }
-  | { ok: false; reason: TransportReason | "offline" | "empty" | "stale" };
+  | { ok: false; reason: TransportReason | "empty" | "stale" };
 
 export type StopOutcome =
   | { ok: true }
@@ -295,6 +317,8 @@ export type ThreadOptions = {
   firstByteTimeoutMs?: number;
   idleTimeoutMs?: number;
   timeoutMs?: number;
+  /** Tests inject the phone's connectivity; production uses expo-network. */
+  networkProbe?: NetworkProbe;
   newId?: () => string;
   /**
    * What the queue must not forget when the route unmounts (KIN-MOBILE-001
@@ -408,7 +432,7 @@ export function createThread(options: ThreadOptions): Thread {
   const project = (previous: readonly Turn[], current: Task | null = task): Turn[] =>
     projectThread(events, current, previous, pending);
 
-  const request = { session, token, fetchImpl, timeoutMs };
+  const request = { session, token, fetchImpl, timeoutMs, networkProbe: options.networkProbe };
 
   // One read, generation-guarded, through the same `loadThread` the tests call
   // so the model and the pure read cannot disagree about the projection.
@@ -419,6 +443,7 @@ export function createThread(options: ThreadOptions): Thread {
       session,
       fetchImpl,
       timeoutMs,
+      networkProbe: options.networkProbe,
     });
     if (myGeneration !== generation) return state;
     if (snapshot.status === "error") {
@@ -472,8 +497,14 @@ export function createThread(options: ThreadOptions): Thread {
     );
     if (myGeneration !== generation) return "stale";
     if (!result.ok) {
-      if (result.reason === "unreachable") publish({ banner: "offline" });
-      return result.reason === "unreachable" ? "unreachable" : "failed";
+      if (isDisconnected(result.reason)) {
+        publish({ banner: bannerForReason(result.reason) });
+      }
+      return result.reason === "offline"
+        ? "offline"
+        : result.reason === "unreachable"
+          ? "unreachable"
+          : "failed";
     }
     const incoming = result.data.filter((event) => event.event_epoch === epoch);
     if (incoming.length === 0) return "ok";
@@ -560,15 +591,39 @@ export function createThread(options: ThreadOptions): Thread {
     if (roundEnded) void flushQueue();
   };
 
+  // The stream names the connection, not the phone: only the probe can tell
+  // 设备离线 from 网络不可达. Every status bumps the epoch, so an answer that
+  // outlives its own offline event — a stream that reconnected meanwhile —
+  // cannot repaint the newer fact (AGENTS.md §11).
+  let streamStatusEpoch = 0;
   const onStreamStatus = (status: StreamStatus): void => {
-    if (status === "offline") publish({ banner: "offline" });
+    const myEpoch = ++streamStatusEpoch;
+    if (status === "offline") {
+      if (state.banner === null) {
+        // Nothing has named a cause yet: ask the phone before blaming the
+        // node, and settle 设备离线 when it has no network (R-rn-offline-cause).
+        void phoneIsOffline(options.networkProbe).then((offline) => {
+          if (closed || myEpoch !== streamStatusEpoch) return;
+          publish({ banner: offline ? "offline" : "unreachable" });
+        });
+      } else {
+        // A precise 设备离线 cause an HTTP read already published outranks
+        // this guess; otherwise the live connection to the node died (or a
+        // resume is pending), which is 网络不可达.
+        publish({
+          banner: state.banner === "offline" ? "offline" : "unreachable",
+        });
+      }
+    }
     // A connection that came back clears either network sentence: the pending
-    // one while the catch-up is still reading, the offline one after a failed
+    // one while the catch-up is still reading, the failure one after a dead
     // stream. A resume's own failure publishes after this, so the final word
     // is the failure, not a stale success.
     if (
       status === "connected" &&
-      (state.banner === "offline" || state.banner === "resuming")
+      (state.banner === "offline" ||
+        state.banner === "unreachable" ||
+        state.banner === "resuming")
     ) {
       publish({ banner: null });
       // A reconnect band held the queue back (`flushQueue` posts nothing while
@@ -608,7 +663,9 @@ export function createThread(options: ThreadOptions): Thread {
         // before (`stream.ts` guards it with `everConnected`), so a first
         // connect can never paint the band. A give-up is the newer, stronger
         // fact: it is not overwritten by a retry that follows it.
-        if (state.banner !== "offline") publish({ banner: "resuming" });
+        if (state.banner !== "offline" && state.banner !== "unreachable") {
+          publish({ banner: "resuming" });
+        }
         // Web parity: a reconnect catches up through the durable cursor
         // (`listEvents(since_seq)`) before the new connection replays anything.
         void recoverGap(afterSeq);
@@ -656,7 +713,9 @@ export function createThread(options: ThreadOptions): Thread {
         inFlightId = null;
         if (myGeneration !== generation) return;
         if (!result.ok) {
-          if (result.reason === "unreachable") publish({ banner: "offline" });
+          if (isDisconnected(result.reason)) {
+            publish({ banner: bannerForReason(result.reason) });
+          }
           return;
         }
         task = result.data;
@@ -729,7 +788,13 @@ export function createThread(options: ThreadOptions): Thread {
       // Healthy: a live stream is in the slot and nothing says offline. A
       // foreground return must not open a second connection, and it must not
       // paint a banner either — the refresh is silent.
-      if (state.banner !== "offline" && stream) return state;
+      if (
+        state.banner !== "offline" &&
+        state.banner !== "unreachable" &&
+        stream
+      ) {
+        return state;
+      }
 
       // Resume from the last applied seq, not from zero: replaying would
       // redraw what the reader already read. The dead stream is replaced (a
@@ -770,7 +835,12 @@ export function createThread(options: ThreadOptions): Thread {
       // Neither an offline node nor one still reconnecting takes a prompt; a
       // POST now would only fail. The composer is closed in both states, so
       // this guard is the model's own copy of the same rule.
-      if (state.banner !== null) return { ok: false, reason: "offline" };
+      if (state.banner !== null) {
+        return {
+          ok: false,
+          reason: state.banner === "unreachable" ? "unreachable" : "offline",
+        };
+      }
       // A queue that still holds items (a failed flush keeps them) must keep
       // its order: a direct post here would jump ahead of the queue.
       if (state.running || flushing || state.sendQueue.length > 0) {
@@ -792,7 +862,9 @@ export function createThread(options: ThreadOptions): Thread {
         pending = pending.filter((item) => item.id !== local.id);
         publish({
           turns: project(state.turns),
-          banner: result.reason === "unreachable" ? "offline" : state.banner,
+          banner: isDisconnected(result.reason)
+            ? bannerForReason(result.reason)
+            : state.banner,
           reason: result.reason,
         });
         return { ok: false, reason: result.reason };
@@ -817,7 +889,9 @@ export function createThread(options: ThreadOptions): Thread {
       if (!result.ok) {
         if (myGeneration !== generation) return { ok: false, reason: "stale" };
         publish({
-          banner: result.reason === "unreachable" ? "offline" : state.banner,
+          banner: isDisconnected(result.reason)
+            ? bannerForReason(result.reason)
+            : state.banner,
           reason: result.reason,
         });
         return { ok: false, reason: result.reason };

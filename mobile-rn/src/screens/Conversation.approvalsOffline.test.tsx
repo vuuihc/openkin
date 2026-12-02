@@ -207,10 +207,12 @@ type Screen = Awaited<ReturnType<typeof render>>;
 async function renderScreen(
   fetchImpl: typeof fetch,
   stream: HeldStream,
+  networkProbe?: () => Promise<{ isConnected: boolean }>,
 ): Promise<Screen> {
   return render(
     <ConversationScreen
       fetchImpl={fetchImpl}
+      networkProbe={networkProbe}
       onBack={jest.fn()}
       readSessionImpl={storedSession}
       source={stream.source}
@@ -271,6 +273,32 @@ describe("KIN-MOBILE-001 R5 approvals offline", () => {
     // ... and the card says why, in the catalogue's one sentence, as an alert.
     const reason = within(dock).getByText(t("pairing.unreachable"));
     expect(reason.props.accessibilityRole).toBe("alert");
+  });
+
+  it("R-rn-offline-cause: an unreachable banner also disables the approval card", async () => {
+    const catchUp = deferredReply();
+    const stream = heldStream();
+    // The refused prompt is a 500: the node answered, so the transport keeps
+    // 网络不可达 without asking the phone's probe.
+    const { fetchImpl } = routedFetch((url) => route(url, catchUp.promise));
+    const screen = await renderScreen(fetchImpl, stream);
+    await waitForCard(screen);
+
+    await goOffline(screen);
+
+    // The conversation names the node — the banner and the failed send's line
+    // both draw it — and the card that blocks the next turn is closed by the
+    // same fact (KIN-MOBILE-001 §6 断线).
+    expect(
+      screen.getAllByText(t("pairing.nodeUnreachable")).length,
+    ).toBeGreaterThan(0);
+    const dock = screen.getByTestId("conversation:approvalDock");
+    expect(
+      within(dock).getByTestId(APPROVE).props.accessibilityState.disabled,
+    ).toBe(true);
+    expect(
+      within(dock).getByTestId(DENY).props.accessibilityState.disabled,
+    ).toBe(true);
   });
 
   it("KIN-MOBILE-001 R5: an offline press sends no decision and keeps the card pending", async () => {
@@ -361,6 +389,38 @@ describe("KIN-MOBILE-001 R5 approvals offline", () => {
     ).toBe(false);
     // The offline sentence is gone from the card; the conversation's pending
     // line owns the wait.
+    expect(within(dock).queryByText(t("pairing.unreachable"))).toBeNull();
+  });
+
+  it("R-rn-offline-cause: an offline phone's dock names the device, not the node", async () => {
+    const catchUp = deferredReply();
+    const stream = heldStream();
+    // A thrown fetch is a network-layer failure, so the phone's own probe is
+    // what names the cause — and it says the radio is off.
+    const { fetchImpl } = routedFetch((url) => {
+      if (url.endsWith(`/api/tasks/${TASK_ID}/prompt`)) {
+        throw new TypeError("Network request failed");
+      }
+      return route(url, catchUp.promise);
+    });
+    const screen = await renderScreen(fetchImpl, stream, async () => ({
+      isConnected: false,
+    }));
+    await waitForCard(screen);
+
+    await fireEvent.changeText(
+      screen.getByTestId("conversation:composer"),
+      "keep this draft",
+    );
+    await fireEvent.press(screen.getByTestId("conversation:send"));
+    await waitFor(() =>
+      expect(screen.getByTestId("conversation:reconnect")).toBeTruthy(),
+    );
+
+    // The card that blocks the next turn follows the thread's own cause: the
+    // dock tells the reader to restore the network, not to wake the node.
+    const dock = screen.getByTestId("conversation:approvalDock");
+    expect(within(dock).getByText(t("pairing.deviceOffline"))).toBeTruthy();
     expect(within(dock).queryByText(t("pairing.unreachable"))).toBeNull();
   });
 

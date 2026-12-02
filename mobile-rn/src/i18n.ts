@@ -45,6 +45,10 @@ const zh = {
    * KIN-MOBILE-002 R2 — the signed connect screen's phone-only labels. The
    * shared catalogue keeps the Hub-first wording the console uses; the phone
    * frame names the screen 连接 and puts a label above every box.
+   *
+   * R-rn-offline-cause: the shared `unreachable` sentence keeps its generic
+   * "no network, or node offline" wording; the phone can tell the two apart
+   * with expo-network, so these two name one cause and one action each.
    */
   pairing: {
     ...sharedZh.pairing,
@@ -58,6 +62,8 @@ const zh = {
     nodeLinkLabel: "配对链接",
     showPassword: "显示",
     hidePassword: "隐藏",
+    deviceOffline: "手机没有网络，请恢复网络后再试",
+    nodeUnreachable: "节点没有响应，请确认节点在线后再试",
   },
   /**
    * R-rn-qr-pair — phone-only, because the console pairs from the browser and
@@ -113,6 +119,8 @@ const en: typeof zh = {
     nodeLinkLabel: "Pairing link",
     showPassword: "Show",
     hidePassword: "Hide",
+    deviceOffline: "The phone has no network; reconnect and try again",
+    nodeUnreachable: "The node is not answering; check that it is online and try again",
   },
   scan: {
     title: "Scan the QR code",

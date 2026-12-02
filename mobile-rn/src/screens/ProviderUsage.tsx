@@ -107,6 +107,8 @@ function failureKey(reason: ProvidersReason): string {
       return "pairing.expired";
     case "rejected":
       return "pairing.rejected";
+    case "offline":
+      return "pairing.deviceOffline";
     default:
       return "pairing.unreachable";
   }

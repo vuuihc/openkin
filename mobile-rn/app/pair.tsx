@@ -40,6 +40,8 @@ const HUB_REASON_KEYS: Record<HubReason, string> = {
   // `rejected` on this screen is the Hub refusing a sign-in, not a dead
   // pairing link.
   rejected: "pairing.hubRejected",
+  offline: "pairing.deviceOffline",
+  // A Hub is not a node: keep the shared generic sentence for its silence.
   unreachable: "pairing.unreachable",
   insecure: "pairing.hubInsecure",
   "no-accounts": "pairing.hubNoAccounts",

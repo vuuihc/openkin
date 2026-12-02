@@ -47,6 +47,14 @@ export type Translate = (
 export type ApprovalsScreenProps = {
   state: ApprovalsState;
   t: Translate;
+  /**
+   * The conversation's own banner named the phone as the cause. The dock's
+   * disabled sentence then names the device, not the node
+   * (R-rn-offline-cause; `ConversationView` passes `state.banner ===
+   * "offline"`). Absent on the standalone screen, which keeps the shared
+   * generic sentence.
+   */
+  offline?: boolean;
   onApprove: (id: string) => void;
   onDeny: (id: string) => void;
   onAnswer: (id: string, text: string) => void;
@@ -167,6 +175,8 @@ function failureKey(failure: EntryFailure): string {
       return "pairing.expired";
     case "rejected":
       return "pairing.rejected";
+    case "offline":
+      return "pairing.deviceOffline";
     default:
       return "pairing.unreachable";
   }
@@ -523,6 +533,7 @@ export function ApprovalsSection({
   onAnswer,
   onRetry,
   onRefresh,
+  offline = false,
   embedded = false,
   reveal,
 }: ApprovalsSectionProps) {
@@ -608,7 +619,7 @@ export function ApprovalsSection({
       {!state.online ? (
         <View style={styles.banner}>
           <Text accessibilityRole="alert" style={styles.bannerText}>
-            {t("pairing.unreachable")}
+            {t(offline ? "pairing.deviceOffline" : "pairing.unreachable")}
           </Text>
         </View>
       ) : null}
