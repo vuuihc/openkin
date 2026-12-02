@@ -27,9 +27,10 @@ function hangingFetch() {
 }
 
 /**
- * A host whose headers arrive at once but whose body is the test's to control.
+ * A runtime whose `fetch()` resolves as soon as the headers arrive — the
+ * browser / Node-undici shape, not React Native's (see `bodyCompleteFetch`).
  * The signal is ignored on purpose: a synthetic `json()` that never settles is
- * exactly the stall the request timer must bound.
+ * exactly the stall the request timer must bound in that shape.
  */
 function stalledBodyFetch(status: number, json: () => Promise<unknown>) {
   return jest.fn(
@@ -40,6 +41,27 @@ function stalledBodyFetch(status: number, json: () => Promise<unknown>) {
         json,
       }) as unknown as Response,
   );
+}
+
+/**
+ * The shape the phone actually runs: React Native's `fetch` is whatwg-fetch
+ * 3.6.20, which resolves on `xhr.onload` — after the whole body has arrived.
+ * A body that stalls therefore keeps `fetch()` itself pending, never a
+ * post-headers `json()`, so only the request timer's abort ends the call.
+ * This test is a guard for that production path, not red-first evidence for
+ * the `aborted()` race: `main` already bounds the pending fetch.
+ */
+function bodyCompleteFetch() {
+  const calls: Array<{ url: string; init: RequestInit }> = [];
+  const impl = jest.fn((input: string, init?: RequestInit) => {
+    calls.push({ url: input, init: init ?? {} });
+    return new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () =>
+        reject(new Error("aborted")),
+      );
+    });
+  });
+  return { impl: impl as unknown as typeof fetch, calls };
 }
 
 describe("KIN-MOBILE-001 R2 transport bounds", () => {
@@ -56,6 +78,29 @@ describe("KIN-MOBILE-001 R2 transport bounds", () => {
     const init = (impl.mock.calls[0] as [string, RequestInit])[1];
     expect(init.signal?.aborted).toBe(true);
   });
+
+  it(
+    "KIN-MOBILE-001 R2: the React Native fetch shape stays pending until the timeout aborts it",
+    async () => {
+      const { impl, calls } = bodyCompleteFetch();
+      const started = Date.now();
+
+      const result = await apiFetch<unknown>(ORIGIN, listTasksPath(), {
+        token: TOKEN,
+        fetchImpl: impl,
+        timeoutMs: 20,
+      });
+
+      // The request left the client; the body never completed, so the fetch
+      // promise never resolved at headers (as it would on a browser). Only
+      // the timer's abort ended it, and the caller got a bounded reason.
+      expect(calls).toHaveLength(1);
+      expect(calls[0].init.signal?.aborted).toBe(true);
+      expect(result).toEqual({ ok: false, status: null, reason: "unreachable" });
+      expect(Date.now() - started).toBeLessThan(2000);
+    },
+    2000,
+  );
 
   it("KIN-MOBILE-001 R2: an outer abort cancels the request and reads as unreachable", async () => {
     const controller = new AbortController();
