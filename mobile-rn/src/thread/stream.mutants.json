@@ -12,5 +12,12 @@
     "old": "            message.data.id === taskId",
     "new": "            message.data.id !== taskId",
     "test": "cd mobile-rn && npx jest src/thread/stream.test.ts -t \"a task_update frame for another task is dropped\""
+  },
+  {
+    "label": "a silent reconnect after delivered bytes is counted as barren, so a slow network is parked on polling (R-rn-stream-stability)",
+    "file": "mobile-rn/src/thread/stream.ts",
+    "old": "    if (!sawBytes && !everConnected) {",
+    "new": "    if (!sawBytes) {",
+    "test": "cd mobile-rn && npx jest src/thread/stream.test.ts -t \"a silent reconnect after bytes stays a retry, not a barren stream\""
   }
 ]

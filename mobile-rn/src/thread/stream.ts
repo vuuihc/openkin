@@ -54,10 +54,21 @@ export interface StreamSource {
 }
 
 export const SSE_FIRST_BYTE_TIMEOUT_MS = 10_000;
-export const SSE_IDLE_TIMEOUT_MS = 30_000;
+/**
+ * The daemon writes a heartbeat comment every 15s (`internal/api/realtime.go`).
+ * The web console allows three missed beats; matching it keeps a jittery phone
+ * network from being declared dead at the second beat.
+ */
+export const SSE_IDLE_TIMEOUT_MS = 45_000;
 export const RECONNECT_BASE_MS = 500;
 export const RECONNECT_MAX_MS = 15_000;
 export const RECONNECT_MAX_ATTEMPTS = 5;
+/**
+ * Accepted streams that deliver no bytes before we stop trusting SSE on this
+ * network. A proxy that buffers the response looks exactly like this: headers
+ * arrive, the opening frame never does. Web parity (`ui/src/api/client.ts`).
+ */
+export const SSE_MAX_BARREN_ATTEMPTS = 2;
 
 /** `/api/events` with the shared URL builder; `after_seq` only when resuming. */
 export function eventsStreamUrl(origin: string, afterSeq = 0): string {
@@ -158,21 +169,34 @@ export function createFetchStreamSource(options: FetchStreamOptions = {}): Strea
       return {
         status: response.status,
         chunks: (async function* readChunks(): AsyncGenerator<string> {
+          // Headers were received above; this timer is the *first byte* bound.
+          // Arming it here, not before `fetch`, is what makes it measure the
+          // claim: a proxy can accept the response and then say nothing, and
+          // that silence must not look like a healthy connection.
+          const firstByteTimer = setTimeout(() => controller.abort(), firstByteMs);
+          let sawBytes = false;
           try {
             for (;;) {
-              const idleTimer = setTimeout(() => controller.abort(), idleMs);
+              const idleTimer = sawBytes
+                ? setTimeout(() => controller.abort(), idleMs)
+                : null;
               let next: { done: boolean; value?: Uint8Array };
               try {
                 next = await reader.read();
               } finally {
-                clearTimeout(idleTimer);
+                if (idleTimer !== null) clearTimeout(idleTimer);
               }
               if (next.done) return;
               if (next.value && next.value.length > 0) {
+                if (!sawBytes) {
+                  sawBytes = true;
+                  clearTimeout(firstByteTimer);
+                }
                 yield decoder.decode(next.value, { stream: true });
               }
             }
           } finally {
+            clearTimeout(firstByteTimer);
             request.signal.removeEventListener("abort", forwardAbort);
             controller.abort();
             try {
@@ -189,7 +213,7 @@ export function createFetchStreamSource(options: FetchStreamOptions = {}): Strea
 
 export type Scheduler = (run: () => void, delayMs: number) => () => void;
 
-const defaultSchedule: Scheduler = (run, delayMs) => {
+export const defaultSchedule: Scheduler = (run, delayMs) => {
   const timer = setTimeout(run, delayMs);
   return () => clearTimeout(timer);
 };
@@ -212,8 +236,15 @@ export type TaskStreamOptions = {
    */
   onTask?: (task: Task) => void;
   onStatus?: (status: StreamStatus) => void;
-  /** Before a reconnect opens, with the seq to resume after. */
-  onReconnect?: (afterSeq: number) => void;
+  /** Before a reconnect opens, with the seq to resume after and how many
+   * consecutive retries already failed before this one (0 = the first retry). */
+  onReconnect?: (afterSeq: number, failedAttempts: number) => void;
+  /**
+   * The stream is accepted but delivers no bytes on this network (a buffering
+   * proxy). The stream stops retrying; the caller owns the fallback. Without
+   * this handler the stream keeps its ordinary retry/offline behaviour.
+   */
+  onUnavailable?: () => void;
   backoff?: {
     baseMs?: number;
     maxMs?: number;
@@ -261,6 +292,7 @@ export function startTaskStream(options: TaskStreamOptions): TaskStream {
   let stopped = false;
   let generation = 0;
   let failures = 0;
+  let barrenAttempts = 0;
   let everConnected = false;
   // `event_epoch >= 0` in the contract (`ui/src/api/contract.ts`), so 0 is the
   // first epoch: starting at -1 would treat a normal first event as a rewritten
@@ -286,7 +318,10 @@ export function startTaskStream(options: TaskStreamOptions): TaskStream {
     if (stopped) return;
     const myGeneration = ++generation;
     cancelTimer = null;
-    if (everConnected) onReconnect?.(lastSeq);
+    // `failures` counts this attempt too (it was incremented when the retry
+    // was scheduled), so one less is the number of retries already spent on
+    // this outage: 0 on the first retry after a drop.
+    if (everConnected) onReconnect?.(lastSeq, Math.max(0, failures - 1));
     onStatus?.("connecting");
 
     const controller = new AbortController();
@@ -324,16 +359,27 @@ export function startTaskStream(options: TaskStreamOptions): TaskStream {
       return;
     }
 
-    onStatus?.("connected");
-    everConnected = true;
-
+    // Accepted (2xx), but not yet connected: `connected` is published when
+    // the first byte arrives below. Until then the reader is in the same
+    // state as the opening handshake.
     let buffer = "";
+    let sawBytes = false;
     try {
       for await (const chunk of connection.chunks) {
         // A closed stream's late chunk carries an older generation and is
         // dropped before it can touch the transcript.
         if (stopped || myGeneration !== generation) return;
-        failures = 0;
+        // A zero-length chunk is not a delivered byte.
+        if (chunk.length > 0 && !sawBytes) {
+          // `connected` means bytes arrived, not that the response was
+          // accepted: a buffering proxy answers with headers and then nothing,
+          // and claiming `connected` there is the bug this guards.
+          sawBytes = true;
+          failures = 0;
+          barrenAttempts = 0;
+          everConnected = true;
+          onStatus?.("connected");
+        }
         buffer += chunk;
         let boundary = buffer.indexOf("\n\n");
         while (boundary !== -1) {
@@ -357,6 +403,17 @@ export function startTaskStream(options: TaskStreamOptions): TaskStream {
       // Aborted by a bound, offline, or the node closed: all retried the same.
     }
     if (stopped || myGeneration !== generation) return;
+    if (!sawBytes && !everConnected) {
+      // The response was accepted and then produced no byte: a buffering
+      // proxy, not a transient drop. Two attempts are enough evidence, and
+      // retrying cannot fix it — hand the caller its polling fallback.
+      barrenAttempts += 1;
+      if (barrenAttempts >= SSE_MAX_BARREN_ATTEMPTS && options.onUnavailable) {
+        stopped = true;
+        options.onUnavailable();
+        return;
+      }
+    }
     scheduleRetry();
   };
 

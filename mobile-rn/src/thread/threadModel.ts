@@ -42,6 +42,7 @@ import {
 import { createQueueMemory, type QueueMemory } from "./queueMemory";
 import {
   createFetchStreamSource,
+  defaultSchedule,
   startTaskStream,
   type Scheduler,
   type StreamSource,
@@ -50,6 +51,14 @@ import {
 } from "./stream";
 
 export type ThreadStatus = "loading" | "ready" | "error";
+
+/**
+ * How often the durable-log fallback reads when SSE is accepted but cannot
+ * deliver bytes. The log read is the whole transcript repair, so it is also
+ * the fallback's liveness; three seconds keeps a live round readable without
+ * hammering the node.
+ */
+const STREAM_POLL_INTERVAL_MS = 3_000;
 
 /**
  * The network sentence above the transcript: `offline` when the phone itself
@@ -313,6 +322,9 @@ export type ThreadOptions = {
   /** Tests inject a chunk source; production builds the fetch reader. */
   source?: StreamSource;
   schedule?: Scheduler;
+  /** Drives the durable-log poll when SSE is not viable; tests inject one. */
+  pollSchedule?: Scheduler;
+  pollIntervalMs?: number;
   backoff?: { baseMs?: number; maxMs?: number; maxAttempts?: number };
   firstByteTimeoutMs?: number;
   idleTimeoutMs?: number;
@@ -376,6 +388,11 @@ export function createThread(options: ThreadOptions): Thread {
   // the shared memory for the next visit to post again.
   let inFlightId: string | null = null;
   let recovering: Promise<GapFillOutcome> | null = null;
+  // The durable-log fallback that takes over when SSE is not viable on this
+  // network (accepted, then silent — a buffering proxy). One poll at a time,
+  // stopped by `close()` or by a stream that opens again.
+  let polling = false;
+  let cancelPoll: (() => void) | null = null;
   // One resume at a time: a second press during the first flight must not open
   // a second stream or a second catch-up (KIN-MOBILE-001 §8 慢).
   let inFlightResume = false;
@@ -486,6 +503,20 @@ export function createThread(options: ThreadOptions): Thread {
   // The outcome is returned because `resume()` owns the pending banner: a
   // successful catch-up with nothing to merge publishes no state of its own,
   // so a caller that only awaited this would leave 「正在重连…」 up forever.
+  // One failure mapping for both reads of a catch-up: the first at the live
+  // cursor, the second (after an epoch rewrite) from the tail's start. A lost
+  // network names the banner; a rejection does not.
+  const gapFailure = (reason: TransportReason): GapFillOutcome => {
+    if (isDisconnected(reason)) {
+      publish({ banner: bannerForReason(reason) });
+    }
+    return reason === "offline"
+      ? "offline"
+      : reason === "unreachable"
+        ? "unreachable"
+        : "failed";
+  };
+
   const applyGapFill = async (
     afterSeq: number,
     myGeneration: number,
@@ -496,17 +527,33 @@ export function createThread(options: ThreadOptions): Thread {
       request,
     );
     if (myGeneration !== generation) return "stale";
-    if (!result.ok) {
-      if (isDisconnected(result.reason)) {
-        publish({ banner: bannerForReason(result.reason) });
-      }
-      return result.reason === "offline"
-        ? "offline"
-        : result.reason === "unreachable"
-          ? "unreachable"
-          : "failed";
+    if (!result.ok) return gapFailure(result.reason);
+    let data = result.data;
+    let topEpoch = epoch;
+    for (const entry of data) {
+      if (entry.event_epoch > topEpoch) topEpoch = entry.event_epoch;
     }
-    const incoming = result.data.filter((event) => event.event_epoch === epoch);
+    if (topEpoch > epoch) {
+      // The tail was rewritten while this read was in flight. Seqs from the
+      // old epoch cannot be merged into the new one, and a cursor taken under
+      // the old epoch does not address the new tail, so adopt the epoch and
+      // read the rewritten tail from its start. This is the one rewrite the
+      // fallback can recover without a live stream to announce it.
+      adoptEpoch(topEpoch);
+      events = [];
+      const reread = await apiFetch<TaskEvent[]>(
+        origin,
+        taskEventsPath(taskId, 0),
+        request,
+      );
+      if (myGeneration !== generation) return "stale";
+      if (!reread.ok) return gapFailure(reread.reason);
+      data = reread.data;
+    }
+    // Only the epoch the screen is on may merge: a lower one is a stale
+    // answer, a higher one was adopted above, and (event_epoch, seq) stays the
+    // identity because the merge runs inside one epoch.
+    const incoming = data.filter((event) => event.event_epoch === epoch);
     if (incoming.length === 0) return "ok";
     const merged = mergeEventsBySeq(events, incoming);
     // Nothing new: do not repaint a transcript that is already correct.
@@ -547,6 +594,47 @@ export function createThread(options: ThreadOptions): Thread {
     });
     recovering = pending;
     return pending;
+  };
+
+  const stopPolling = (): void => {
+    polling = false;
+    cancelPoll?.();
+    cancelPoll = null;
+  };
+
+  /**
+   * SSE is an accelerant, never the only truth. When the stream is accepted
+   * but delivers no bytes, the same durable log that repairs a gap becomes
+   * the live channel: one bounded read at the contiguous cursor, then the
+   * next tick only after that read settles, so requests never overlap. The
+   * merge owns order and `(event_epoch, seq)` dedupe — there is no second
+   * event applier here.
+   */
+  const startPolling = (): void => {
+    if (closed || polling) return;
+    polling = true;
+    const pollSchedule = options.pollSchedule ?? defaultSchedule;
+    const pollIntervalMs = options.pollIntervalMs ?? STREAM_POLL_INTERVAL_MS;
+    const tick = async (): Promise<void> => {
+      cancelPoll = null;
+      if (closed || !polling) return;
+      const myGeneration = generation;
+      const outcome = await recoverGap(highestContiguousSeq(events));
+      // A closed screen, a newer flow, or a stream that reopened the channel
+      // outranks this answer: it must not schedule another read.
+      if (closed || !polling || myGeneration !== generation) return;
+      if (
+        outcome === "ok" &&
+        (state.banner === "offline" || state.banner === "unreachable")
+      ) {
+        publish({ banner: null });
+        if (!state.running && state.sendQueue.length > 0) {
+          void flushQueue();
+        }
+      }
+      cancelPoll = pollSchedule(() => void tick(), pollIntervalMs);
+    };
+    void tick();
   };
 
   const applyEvent = (event: TaskEvent): void => {
@@ -634,8 +722,22 @@ export function createThread(options: ThreadOptions): Thread {
     }
   };
 
+  // The stream cannot deliver bytes on this network; the durable log is the
+  // live channel now. A retry band that was up belongs to the dead stream, so
+  // it comes down — the fallback's own reads are what name a failure from
+  // here, and a silent working poll must not leave a sentence stuck on.
+  const onStreamUnavailable = (): void => {
+    if (state.banner === "resuming") {
+      publish({ banner: null });
+      if (!state.running && state.sendQueue.length > 0) void flushQueue();
+    }
+    startPolling();
+  };
+
   const startStream = (afterSeq = highestContiguousSeq(events)): void => {
     if (stream) return;
+    // A real stream takes the channel back from the polling fallback.
+    stopPolling();
     stream = startTaskStream({
       origin,
       session,
@@ -656,20 +758,27 @@ export function createThread(options: ThreadOptions): Thread {
       onTask: (next) =>
         publish({ tokensUsed: next.tokens_in + next.tokens_out }),
       onStatus: onStreamStatus,
-      onReconnect: (afterSeq) => {
-        // A reconnect is a retry the reader did not ask for, so it says so at
-        // once instead of freezing the transcript until the budget runs out
-        // (KIN-MOBILE-001 §8 慢). This only fires on a stream that connected
-        // before (`stream.ts` guards it with `everConnected`), so a first
-        // connect can never paint the band. A give-up is the newer, stronger
-        // fact: it is not overwritten by a retry that follows it.
-        if (state.banner !== "offline" && state.banner !== "unreachable") {
+      onReconnect: (afterSeq, failedAttempts) => {
+        // The first retry after a drop is usually a Wi-Fi flap that heals at
+        // once; catching up quietly is then invisible, which is the point. A
+        // retry that follows a failed retry is a network state the person
+        // needs to read, so only that one paints the band. This still only
+        // fires on a stream that delivered bytes before (`stream.ts` guards
+        // it with `everConnected`), so a first connect can never paint it. A
+        // give-up is the newer, stronger fact: it is not overwritten by a
+        // retry that follows it.
+        if (
+          failedAttempts > 0 &&
+          state.banner !== "offline" &&
+          state.banner !== "unreachable"
+        ) {
           publish({ banner: "resuming" });
         }
         // Web parity: a reconnect catches up through the durable cursor
         // (`listEvents(since_seq)`) before the new connection replays anything.
         void recoverGap(afterSeq);
       },
+      onUnavailable: onStreamUnavailable,
       schedule,
       backoff: options.backoff,
     });
@@ -785,13 +894,15 @@ export function createThread(options: ThreadOptions): Thread {
       // so two taps in one frame cannot open two streams or two catch-ups
       // (KIN-MOBILE-001 §8 慢).
       if (inFlightResume || state.banner === "resuming") return state;
-      // Healthy: a live stream is in the slot and nothing says offline. A
-      // foreground return must not open a second connection, and it must not
-      // paint a banner either — the refresh is silent.
+      // Healthy: a live stream is in the slot and nothing says offline, or
+      // the durable fallback is already polling. A foreground return must not
+      // open a second connection, and it must not paint a banner either — the
+      // refresh is silent.
       if (
-        state.banner !== "offline" &&
-        state.banner !== "unreachable" &&
-        stream
+        (state.banner !== "offline" &&
+          state.banner !== "unreachable" &&
+          stream) ||
+        polling
       ) {
         return state;
       }
@@ -941,6 +1052,7 @@ export function createThread(options: ThreadOptions): Thread {
       }
       stream?.stop();
       stream = null;
+      stopPolling();
       listeners.clear();
     },
   };
