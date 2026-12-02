@@ -8,6 +8,55 @@
 配对 / 连接页（帧 01）的视觉仍未拍，它的验收归 #825（owner 持有），本文件不认领。
 下方 2026-11-26 与 `14918d30` 的表仍是历史，不证明当前画面或真机表现。**
 
+## 2026-12-02 TestFlight archive（KIN-MOBILE-003 做 1）
+
+**结论：RN 构建在本机产出了签名 archive，身份与 Capacitor 已发布的方案一致：bundle id
+`dev.openkin.ios`、marketing version `1.0`、build `202612020522`，Release 包内嵌
+`main.jsbundle`。本轮只归档，不导出、不上传；从 TestFlight 装机与按 build number 的
+四固定面走查属于同一条 `做 1` 的后续步骤，另行记录。**
+
+| 项 | 值 |
+|---|---|
+| 日期与时间 | 2026-12-02 13:22–13:28（本机；05:22–05:28 UTC） |
+| 代码树 | 分支 `rsi/rn-testflight-archive`，HEAD `1c50c073f64c812446fdeb89355bfdde668393c7`（与 `origin/main` 同点） |
+| 命令 | `cd mobile-rn && ./scripts/release-ios.sh --archive-only` |
+| 工具链 | Xcode 27.2（27B52）、Node v22.23.4、Expo 58.1.22；`expo prebuild --clean` 重建 gitignored 的 `ios/` |
+| marketing version | `1.0` |
+| build number | `202612020522`（脚本默认 `date -u +%Y%m%d%H%M`，未用 `KIN_BUILD_NUMBER` 覆盖） |
+| bundle id | `dev.openkin.ios` |
+| archive | `mobile-rn/ios/build/Kin.xcarchive`（约 170 MB；`ios/` 在 gitignore 内，不入库） |
+| main.jsbundle | 有：`Products/Applications/Kin.app/main.jsbundle`，3,113,984 字节 |
+| 结果 | 成功（exit 0），最后四行摘要见下 |
+| 上传状态 | 未上传：`--archive-only`，等待显式授权 |
+
+归档器打印的身份（为避免把 team id 写进公开仓库，这里省略 team 行与绝对路径前缀）：
+
+```
+==> archived: …/mobile-rn/ios/build/Kin.xcarchive
+==> bundle:   dev.openkin.ios 1.0 (202612020522)
+==> js:       …/Products/Applications/Kin.app/main.jsbundle
+==> skipping export and upload (--archive-only)
+```
+
+独立复核，不依赖脚本自己的判定：
+
+```bash
+/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' mobile-rn/ios/build/Kin.xcarchive/Products/Applications/Kin.app/Info.plist
+# dev.openkin.ios
+/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' mobile-rn/ios/build/Kin.xcarchive/Products/Applications/Kin.app/Info.plist
+# 202612020522
+```
+
+发布脚本的契约套件保持绿色：`cd mobile-rn && npx jest src/release/exportArgs.test.ts`
+（8 passed），`npx jest src/shared/appConfig.test.ts`（7 passed，含 `dev.openkin.ios` 的固定断言）。
+
+**这组证据证明什么。** 做 1 的归档一半已在本机完成：与 Capacitor 同 bundle id、同版本方案的
+签名 archive 存在，Release 包嵌入 JS、不依赖 Metro，可以按 build number 指名。
+
+**不证明什么。** 不证明已上传、不证明 TestFlight 出现该 build，也不证明真机安装与四个固定面
+的走查；这些要等 owner 显式授权上传后按 `KIN-MOBILE-003` 做 1 的剩余步骤记录。归档日志与
+`ios/` 构建产物都留在本机 gitignore 路径，未入库。
+
 ## 2026-11-30 四态证据（R-rn-state-evidence）
 
 **结论：KIN-MOBILE-002 §设计 里四个此前没有设备读数的状态，在 iPhone 17e 上各有一张

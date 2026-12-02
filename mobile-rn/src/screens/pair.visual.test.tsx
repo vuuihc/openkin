@@ -6,7 +6,13 @@ import {
   it,
   jest,
 } from "@jest/globals";
-import { fireEvent, render, waitFor } from "@testing-library/react-native";
+import { fireEvent, render, waitFor, within } from "@testing-library/react-native";
+import {
+  StyleSheet,
+  useColorScheme,
+  type TextStyle,
+  type ViewStyle,
+} from "react-native";
 import {
   createHubSignIn,
   normalizeHubOrigin,
@@ -18,6 +24,7 @@ import {
   type SecureBackend,
 } from "../auth/tokenStore";
 import { t } from "../i18n";
+import { palette } from "../theme/tokens";
 
 /**
  * KIN-MOBILE-002 R2 (D3) — a LAN http Hub asks once, explicitly.
@@ -33,10 +40,25 @@ import { t } from "../i18n";
  * is counted at the network rather than argued from a mock's arguments.
  */
 
+/**
+ * `useTheme()` reads the platform module below, exactly as the R5/R6 visual
+ * suites mock it: both schemes are real renders of the screen, not a second
+ * palette guess.
+ */
+jest.mock("react-native/Libraries/Utilities/useColorScheme", () => ({
+  __esModule: true,
+  default: jest.fn(),
+}));
+
+const systemScheme = jest.mocked(useColorScheme) as jest.MockedFunction<
+  () => ReturnType<typeof useColorScheme> | undefined
+>;
+
 const PLAIN = "http://192.168.1.42:7777";
 const EDITED = "http://192.168.1.42:7778";
 const HTTPS = "https://h.example";
 const EMAIL = "owner@example.com";
+const NODE_LINK = "kin://pair?token=not-a-real-token";
 
 let mockParams: { hub?: string; reason?: string } = {};
 const mockRouter = { replace: jest.fn(), push: jest.fn() };
@@ -366,5 +388,261 @@ describe("KIN-MOBILE-002 R2 normalizer allowance", () => {
 
     // A link only pre-fills the screen: it can never carry the opt-in.
     expect(parseHubConnectLink(`kin://connect?hub=${PLAIN}`)).toBeNull();
+  });
+});
+
+// ---- The signed frame 01 --------------------------------------------------
+
+type Screen = Awaited<ReturnType<typeof render>>;
+
+/** The rendered style of one testID, flattened the way RN resolves it. */
+function style(screen: Screen, id: string): ViewStyle {
+  return StyleSheet.flatten(screen.getByTestId(id).props.style) as ViewStyle;
+}
+
+/** The same, for a text element whose ink and size are the assertion. */
+function textStyle(screen: Screen, id: string): TextStyle {
+  return StyleSheet.flatten(screen.getByTestId(id).props.style) as TextStyle;
+}
+
+/**
+ * Every control inside `pair-root`, found by role rather than by the known
+ * testIDs: a new control that gained the brand fill would fail the one-primary
+ * check too.
+ */
+function buttonsIn(
+  screen: Screen,
+  rootID: string,
+): { id: string; style: ViewStyle }[] {
+  const found: { id: string; style: ViewStyle }[] = [];
+  const walk = (node: unknown): void => {
+    if (!node || typeof node !== "object") return;
+    const element = node as {
+      props?: {
+        accessibilityRole?: string;
+        style?: unknown;
+        testID?: string;
+      };
+      children?: unknown[];
+    };
+    const props = element.props ?? {};
+    if (props.accessibilityRole === "button") {
+      found.push({
+        id: props.testID ?? "",
+        style: (StyleSheet.flatten(props.style as never) ?? {}) as ViewStyle,
+      });
+    }
+    const children = Array.isArray(element.children) ? element.children : [];
+    for (const child of children) walk(child);
+  };
+  walk(screen.getByTestId(rootID));
+  return found;
+}
+
+/** The document-order index of each testID under `pair-root`. */
+function testIDOrder(screen: Screen, ids: string[]): number[] {
+  const seen: string[] = [];
+  const walk = (node: unknown): void => {
+    if (!node || typeof node !== "object") return;
+    const element = node as {
+      props?: { testID?: string };
+      children?: unknown[];
+    };
+    const id = element.props?.testID;
+    if (id !== undefined && ids.includes(id)) seen.push(id);
+    const children = Array.isArray(element.children) ? element.children : [];
+    for (const child of children) walk(child);
+  };
+  walk(screen.getByTestId("pair-root"));
+  return ids.map((id) => seen.indexOf(id));
+}
+
+describe("KIN-MOBILE-002 R2 pair screen visual", () => {
+  it("pins the signed 连接 heading, subtitle and the two-option segment with Hub selected", async () => {
+    systemScheme.mockReturnValue("dark");
+    const screen = await render(<PairScreen />);
+
+    // The signed frame's 28pt title and its subtitle, not the old Hub-first
+    // sentence.
+    expect(screen.getByText(t("pairing.pairTitle"))).toBeTruthy();
+    expect(screen.getByText(t("pairing.pairSubtitle"))).toBeTruthy();
+    expect(style(screen, "pair-root")).toBeDefined();
+
+    // Both options exist; Hub is the default one.
+    expect(
+      screen.getByText(t("pairing.hubAccountSegment")),
+    ).toBeTruthy();
+    expect(screen.getByText(t("pairing.nodeSegment"))).toBeTruthy();
+    expect(
+      screen.getByTestId("pair-segment-hub").props.accessibilityState,
+    ).toEqual({ selected: true });
+    expect(
+      screen.getByTestId("pair-segment-node").props.accessibilityState,
+    ).toEqual({ selected: false });
+
+    // Hub is the default segment: its address field is the one on screen, and
+    // the node section is not mounted at all.
+    expect(screen.getByTestId("pair-address")).toBeTruthy();
+    expect(screen.queryByTestId("pair-node-link")).toBeNull();
+  });
+
+  it("puts a label above every field and keeps each control at least 44pt tall", async () => {
+    systemScheme.mockReturnValue("dark");
+    const screen = await render(<PairScreen />);
+
+    // Hub 地址 is labelled on the first frame, at the frame's 13pt secondary
+    // ink and above its box inside the same field.
+    const addressBox = screen.getByTestId("pair-field-address");
+    expect(within(addressBox).getByTestId("pair-label-address")).toBeTruthy();
+    expect(within(addressBox).getByTestId("pair-address")).toBeTruthy();
+    expect(screen.getByText(t("pairing.hubAddressLabel"))).toBeTruthy();
+    expect(textStyle(screen, "pair-label-address").color).toBe(
+      palette.dark.secondary,
+    );
+    const labelSize = textStyle(screen, "pair-label-address").fontSize ?? 0;
+    expect(labelSize).toBeGreaterThanOrEqual(13);
+    expect(labelSize).toBeLessThanOrEqual(15);
+
+    // A password Hub lists the other two fields.
+    await fireEvent.changeText(addressField(screen), HTTPS);
+    await pressContinue(screen);
+    await waitFor(() => expect(screen.getByTestId("pair-label-email")).toBeTruthy());
+
+    const fields = [
+      ["pair-field-address", "pair-label-address", "pair-address", "pairing.hubAddressLabel"],
+      ["pair-field-email", "pair-label-email", "pair-email", "pairing.emailFieldLabel"],
+      ["pair-field-password", "pair-label-password", "pair-password", "pairing.passwordFieldLabel"],
+    ] as const;
+    for (const [fieldID, labelID, inputID, key] of fields) {
+      const field = screen.getByTestId(fieldID);
+      expect(within(field).getByTestId(labelID)).toBeTruthy();
+      expect(within(field).getByTestId(inputID)).toBeTruthy();
+      expect(within(field).getByText(t(key))).toBeTruthy();
+      const order = testIDOrder(screen, [labelID, inputID]);
+      expect(order[0]).toBeGreaterThanOrEqual(0);
+      expect(order[0]).toBeLessThan(order[1]!);
+      expect(style(screen, inputID).minHeight).toBeGreaterThanOrEqual(44);
+    }
+
+    // The segment capsule stays 32pt inside a touch area that does not shrink
+    // below the signed floor.
+    for (const id of ["pair-segment-hub", "pair-segment-node"]) {
+      expect(style(screen, id).minHeight).toBeGreaterThanOrEqual(44);
+    }
+  });
+
+  it("reveals the password only while 显示 is on and hides it again", async () => {
+    systemScheme.mockReturnValue("dark");
+    const screen = await render(<PairScreen />);
+
+    await fireEvent.changeText(addressField(screen), HTTPS);
+    await pressContinue(screen);
+    const password = await screen.findByTestId("pair-password");
+    await fireEvent.changeText(password, "not-a-real-password");
+
+    // Starts obscured, with 显示 at its trailing edge.
+    expect(screen.getByTestId("pair-password").props.secureTextEntry).toBe(true);
+    expect(screen.getByLabelText(t("pairing.showPassword"))).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId("pair-reveal"));
+    expect(screen.getByTestId("pair-password").props.secureTextEntry).toBe(false);
+    expect(screen.getByTestId("pair-password").props.value).toBe(
+      "not-a-real-password",
+    );
+    expect(screen.getByLabelText(t("pairing.hidePassword"))).toBeTruthy();
+    expect(screen.queryByLabelText(t("pairing.showPassword"))).toBeNull();
+
+    // 隐藏 puts it back without losing what was typed.
+    await fireEvent.press(screen.getByTestId("pair-reveal"));
+    expect(screen.getByTestId("pair-password").props.secureTextEntry).toBe(true);
+    expect(screen.getByTestId("pair-password").props.value).toBe(
+      "not-a-real-password",
+    );
+    expect(screen.getByLabelText(t("pairing.showPassword"))).toBeTruthy();
+  });
+
+  it("keeps exactly one filled primary per segment and outlines the rest", async () => {
+    systemScheme.mockReturnValue("dark");
+    const screen = await render(<PairScreen />);
+
+    const blue = palette.dark.blue;
+    const hubButtons = buttonsIn(screen, "pair-root");
+    const hubFilled = hubButtons.filter(
+      (button) => button.style.backgroundColor === blue,
+    );
+    expect(hubFilled.map((button) => button.id)).toEqual(["pair-continue"]);
+    for (const button of hubButtons) {
+      if (button.id === "pair-continue") continue;
+      expect(button.style.backgroundColor).not.toBe(blue);
+    }
+
+    // The switch is state, not a route: the node form replaces the Hub one and
+    // still has exactly one filled primary.
+    await fireEvent.press(screen.getByTestId("pair-segment-node"));
+    const nodeButtons = buttonsIn(screen, "pair-root");
+    const nodeFilled = nodeButtons.filter(
+      (button) => button.style.backgroundColor === blue,
+    );
+    expect(nodeFilled.map((button) => button.id)).toEqual(["pair-submit"]);
+    for (const button of nodeButtons) {
+      if (button.id === "pair-submit") continue;
+      expect(button.style.backgroundColor).not.toBe(blue);
+    }
+    expect(
+      screen.getByTestId("pair-segment-node").props.accessibilityState,
+    ).toEqual({ selected: true });
+    expect(
+      screen.getByTestId("pair-segment-hub").props.accessibilityState,
+    ).toEqual({ selected: false });
+  });
+
+  it("keeps typed values when the segment is switched in both directions", async () => {
+    systemScheme.mockReturnValue("dark");
+    const screen = await render(<PairScreen />);
+
+    await fireEvent.changeText(addressField(screen), HTTPS);
+    await pressContinue(screen);
+    const email = await screen.findByTestId("pair-email");
+    await fireEvent.changeText(email, EMAIL);
+
+    await fireEvent.press(screen.getByTestId("pair-segment-node"));
+    await fireEvent.changeText(screen.getByTestId("pair-node-link"), NODE_LINK);
+
+    // Hub address and email survive the round trip.
+    await fireEvent.press(screen.getByTestId("pair-segment-hub"));
+    expect(screen.getByTestId("pair-address").props.value).toBe(HTTPS);
+    expect(screen.getByTestId("pair-email").props.value).toBe(EMAIL);
+
+    // And the node link survives the other direction.
+    await fireEvent.press(screen.getByTestId("pair-segment-node"));
+    expect(screen.getByTestId("pair-node-link").props.value).toBe(NODE_LINK);
+  });
+
+  it("paints the screen from the dark and light token sets", async () => {
+    for (const scheme of ["dark", "light"] as const) {
+      systemScheme.mockReturnValue(scheme);
+      const screen = await render(<PairScreen />);
+
+      // Track, selected capsule, field border and the one filled primary all
+      // come from the scheme's palette, not from a literal.
+      expect(style(screen, "pair-segment").backgroundColor).toBe(
+        palette[scheme].fill,
+      );
+      expect(style(screen, "pair-segment-hub-capsule").backgroundColor).toBe(
+        palette[scheme].elevated,
+      );
+      expect(style(screen, "pair-address").borderColor).toBe(
+        palette[scheme].hairlineStrong,
+      );
+      expect(style(screen, "pair-continue").backgroundColor).toBe(
+        palette[scheme].blue,
+      );
+      const label = StyleSheet.flatten(
+        within(screen.getByTestId("pair-continue")).getByText(
+          t("pairing.hubContinue"),
+        ).props.style,
+      ) as TextStyle;
+      expect(label.color).toBe(palette[scheme].onBrand);
+    }
   });
 });

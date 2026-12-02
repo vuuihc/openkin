@@ -162,8 +162,27 @@ iOS 27.2，一次只启动一台。
 描边）；用量 `mobile-rn/src/screens/ProviderUsage.visual.test.tsx:130`（身份圆点、
 右对齐金额、占比条）、`:254`（明暗两套取自 token）。
 
-**仍未拍：** 配对 / 连接页（帧 01）的视觉不在本轮；它的验收随 #825（owner 持有）
-走，不在这里认领。390 亮色四格与 820 列表 / 对话已由同日 rn-evidence-capture 补证轮覆盖（证据表记作 `cc9c2d78`）。
+390 亮色四格与 820 列表 / 对话已由同日 rn-evidence-capture 补证轮覆盖（证据表记作 `cc9c2d78`）。
+
+### 2026-12-02 · 配对 / 连接页（帧 01）
+
+拍摄于分支 `rsi/rn-pair-visual` HEAD `0ffb3758`，本节的文档提交紧随其后。截图保存在仓库外
+`rsi/state/shots/rn-pair-visual/`（本地，不入库），每张在提交前都重新打开读过像素。
+设备：iPhone 17e（390×844 逻辑）与 iPad Air 11-inch (M4)（820×1180 逻辑），一次只启动一台；
+Metro + Expo Go 直接打开 `/pair`，无需种子数据，两套外观各拍一次。
+
+| 面 | 设备 | 外观 | 提交 | 文件（本地） | 像素 宽×高 | 当前判定 |
+|---|---|---|---|---|---|---|
+| 连接（Hub 分段） | 390 / 820 | 亮 + 暗 | `0ffb3758` | `390-pair-hub-light.png`、`390-pair-hub-dark.png`、`820-pair-hub-light.png`、`820-pair-hub-dark.png` | 1170×2532 / 1640×2360 | 连接大标题与副标题；Hub 账号 / 直连这台设备 分段默认选中 Hub；Hub 地址 标签在 44pt 框上；继续 是唯一实心蓝主按钮。暗色轨道取 fill、选中 capsule 取 elevated、框线取 hairlineStrong、主按钮取 blue + onBrand；820 是同一列居中（maxWidth 420） |
+
+直连分段另拍 `390-pair-node-light.png`、`390-pair-node-dark.png`、`820-pair-node-light.png`、
+`820-pair-node-dark.png`（同设备同外观）：直连这台设备 选中，配对单个节点 标题、配对链接 标签、
+空输入时半透明的 连接 主按钮，扫描二维码 为文字次级动作。
+
+判定对应的当前 head 锚点：`mobile-rn/src/screens/pair.visual.test.tsx` 的六条视觉用例
+（`pins the signed …`、`puts a label …`、`reveals the password …`、`keeps exactly one filled primary …`、
+`keeps typed values …`、`paints the screen …`）以及同文件的 KIN-MOBILE-002 R2 consent 用例；
+mutants 见 `mobile-rn/src/screens/pair.visual.mutants.json`。行为半边仍由 #825 `271100b1` 持有。
 
 **缺陷 D5（已修复）：** 列表导航头曾画在 iOS 状态栏下面（标题压住时钟 / 日期），由 #849 `9f895e3e` 修复；唯一证据条目是 `mobile-rn/EVIDENCE.md` §已知 的「本轮修复」行，回归为 `mobile-rn/src/screens/ConversationList.safearea.test.tsx`。
 
