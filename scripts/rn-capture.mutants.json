@@ -98,10 +98,108 @@
     "new": "    return found[:3]\n"
   },
   {
-    "label": "list flow drops the second guarded pass that proves open projects stay open",
+    "label": "list flow drops the guarded second pass for Project Beta",
     "file": "scripts/rn/flows/list.yaml",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_list_flow_runs_a_second_guarded_pass",
     "old": "- runFlow:\n    when:\n      notVisible: \".*Phone review.*\"\n    commands:\n      - tapOn: \".*\\\\[seed\\\\] Project Beta.*\"\n      - extendedWaitUntil:\n          visible: \".*\\\\[seed\\\\] Phone review.*\"\n          timeout: 10000\n",
     "new": "# mutant: second guarded pass removed for Project Beta\n"
+  },
+  {
+    "label": "list flow waits for the pairing link behind the first-launch sheet that covers it",
+    "file": "scripts/rn/flows/list.yaml",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_pairing_flows_wait_for_the_first_run_screen_before_tapping_it",
+    "old": "- waitForAnimationToEnd:\n    timeout: 8000\n- tapOn:\n    text: \"Continue\"\n    optional: true\n- tapOn:\n    text: \"Close\"\n    optional: true\n- extendedWaitUntil:\n    visible: \"改用节点配对链接|Pair with a node link instead\"\n    timeout: 180000\n",
+    "new": "- extendedWaitUntil:\n    visible: \"改用节点配对链接|Pair with a node link instead\"\n    timeout: 180000\n"
+  },
+  {
+    "label": "list flow taps the paste field before the node form has mounted",
+    "file": "scripts/rn/flows/list.yaml",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_pairing_flows_wait_for_the_first_run_screen_before_tapping_it",
+    "old": "# The node form mounts after the toggle's state change; on a cold first bundle\n# the paste tap can run before the section renders, when only the toggle exists.\n- extendedWaitUntil:\n    visible: \"粘贴节点打印的链接|Paste the link the node printed\"\n    timeout: 30000\n",
+    "new": "# mutant: the node section wait is removed\n"
+  },
+  {
+    "label": "list flow stops dismissing the one-time notification ask, so the first project tap is swallowed",
+    "file": "scripts/rn/flows/list.yaml",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_list_and_thread_flows_dismiss_the_first_run_notification_ask",
+    "old": "- waitForAnimationToEnd:\n    timeout: 8000\n- tapOn:\n    text: \"关闭|Close\"\n    optional: true\n# The ask's probe reads the Keychain and the notification module after the\n# list mounts, so on a cold device the card can land after the optional tap\n# above has given up. Wait for it (optional: a decided phone never shows it),\n# then dismiss by testID before the first row tap.\n- extendedWaitUntil:\n    visible:\n      id: \"push-ask-card\"\n    timeout: 30000\n    optional: true\n- tapOn:\n    id: \"push-ask-dismiss\"\n    optional: true\n- assertVisible:\n    text: \".*\\\\[seed\\\\] reading.*\"\n",
+    "new": "- assertVisible:\n    text: \".*\\\\[seed\\\\] reading.*\"\n"
+  },
+  {
+    "label": "thread flow stops dismissing the one-time notification ask, so the first conversation tap is swallowed",
+    "file": "scripts/rn/flows/thread.yaml",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_list_and_thread_flows_dismiss_the_first_run_notification_ask",
+    "old": "- waitForAnimationToEnd:\n    timeout: 8000\n- tapOn:\n    text: \"关闭|Close\"\n    optional: true\n# The ask's probe reads the Keychain and the notification module after the\n# list mounts, so on a cold device the card can land after the optional tap\n# above has given up. Wait for it (optional: a decided phone never shows it),\n# then dismiss by testID before the first conversation tap.\n- extendedWaitUntil:\n    visible:\n      id: \"push-ask-card\"\n    timeout: 30000\n    optional: true\n- tapOn:\n    id: \"push-ask-dismiss\"\n    optional: true\n- assertVisible:\n    text: \".*\\\\[seed\\\\] reading.*\"\n",
+    "new": "- assertVisible:\n    text: \".*\\\\[seed\\\\] reading.*\"\n"
+  },
+  {
+    "label": "focus landing opens the conversation without the card id a push names",
+    "file": "scripts/rn/flows/thread-focus.yaml",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_thread_focus_flow_opens_the_seeded_focus_link",
+    "old": "- openLink: \"${EXP_URL}/--/thread/${CONVERSATION}?focus=${FOCUS}\"",
+    "new": "- openLink: \"${EXP_URL}/--/thread/${CONVERSATION}\""
+  },
+  {
+    "label": "focus landing waits for an approval card instead of the named question card",
+    "file": "scripts/rn/flows/thread-focus.yaml",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_thread_focus_flow_opens_the_seeded_focus_link",
+    "old": "- assertVisible:\n    id: \"card:question:${FOCUS}\"",
+    "new": "- assertVisible:\n    id: \"card:approval:${FOCUS}\""
+  },
+  {
+    "label": "composer wait is zeroed by Maestro's interaction-adjusted timeout",
+    "file": "scripts/rn/flows/thread-focus.yaml",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_thread_focus_flow_opens_the_seeded_focus_link",
+    "old": "      id: \"conversation:composer\"\n    timeout: 240000",
+    "new": "      id: \"conversation:composer\"\n    timeout: 30000"
+  },
+  {
+    "label": "capture refuses the thread-focus journey, so a push landing can never be walked",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_capture_accepts_a_thread_focus_journey CaptureTests.test_each_flow_fits_its_journeys_maestro_bound",
+    "old": "case \"$JOURNEY\" in list|thread|thread-focus) ;; *) precondition 'journey: choose list, thread or thread-focus' ;; esac",
+    "new": "case \"$JOURNEY\" in list|thread) ;; *) precondition 'journey: choose list or thread' ;; esac"
+  },
+  {
+    "label": "seed target parses to a bogus conversation, so the landing link is invented",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_thread_focus_runner_reads_the_seeded_target",
+    "old": "s/^j15 target conversation=\\([^ ]*\\) focus=\\([^ ]*\\)$/\\1 \\2/p",
+    "new": "s/^j15 target conversation=\\([^ ]*\\) focus=\\([^ ]*\\)$/MISSING/p"
+  },
+  {
+    "label": "Maestro never receives the seeded conversation and focus",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_thread_focus_runner_reads_the_seeded_target",
+    "old": "${TARGET_ENV[@]+\"${TARGET_ENV[@]}\"} --debug-output",
+    "new": "--debug-output"
+  },
+  {
+    "label": "every journey demands the j15 fixture, so the list and thread captures refuse a plain seed",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_runtime_pairs_captures_and_cleans_owned_processes",
+    "old": "if [[ \"$JOURNEY\" == thread-focus && ( -z \"$CONVERSATION\" || -z \"$FOCUS\" ) ]]; then",
+    "new": "if [[ -z \"$CONVERSATION\" || -z \"$FOCUS\" ]]; then"
+  },
+  {
+    "label": "dismissal helper finds nothing, hiding a missing ask-card step",
+    "file": "scripts/rn-capture.test.py",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_list_and_thread_flows_dismiss_the_first_run_notification_ask",
+    "old": "    positions = []\n    for position in range(start + 1, stop):",
+    "new": "    return []\n    positions = []\n    for position in range(start + 1, stop):"
+  },
+  {
+    "label": "second appearance re-pairs the same install instead of a clean install",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_appearance_is_a_clean_install",
+    "old": "bounded_run 60 xcrun simctl erase \"$DEVICE\"",
+    "new": ": xcrun simctl erase \"$DEVICE\""
+  },
+  {
+    "label": "thread-focus journey bound shrinks below its flows' own waits, so a slow bundle dies as no verdict",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_capture_accepts_a_thread_focus_journey CaptureTests.test_each_flow_fits_its_journeys_maestro_bound",
+    "old": "  thread-focus) MAESTRO_LIMIT=800 ;;",
+    "new": "  thread-focus) MAESTRO_LIMIT=700 ;;"
   }
 ]

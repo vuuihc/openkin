@@ -114,6 +114,51 @@ def seen_text(commands, command):
     return out
 
 
+def flow_timeouts_ms(steps):
+    """Every `timeout:` value in a flow, including nested runFlow commands."""
+    total = 0
+    stack = [steps]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "timeout":
+                    total += int(value)
+                else:
+                    stack.append(value)
+        elif isinstance(node, list):
+            stack.extend(node)
+    return total
+
+
+def root_assertion(steps):
+    """The index of the `assertVisible: {id: list-root}` step."""
+    return next(
+        position for position, step in enumerate(steps)
+        if isinstance(step.get("assertVisible"), dict)
+        and step["assertVisible"].get("id") == "list-root"
+    )
+
+
+def ask_dismissals(steps, start, stop):
+    """Conditional taps between `start` and `stop` that dismiss the one-time ask.
+
+    The card is modal and its dismiss control is labelled `t("app.close")`
+    (关闭 / Close), so a step qualifies only when it is optional and names
+    both locales — an unconditional or single-locale tap would either fold a
+    list row or stall on an English device.
+    """
+    positions = []
+    for position in range(start + 1, stop):
+        spec = steps[position].get("tapOn")
+        if not isinstance(spec, dict) or spec.get("optional") != "true":
+            continue
+        text = spec.get("text") or ""
+        if "关闭" in text and "Close" in text:
+            positions.append(position)
+    return positions
+
+
 class CaptureTests(unittest.TestCase):
     def run_capture(self, *args, env=None):
         return subprocess.run(
@@ -167,11 +212,159 @@ class CaptureTests(unittest.TestCase):
     def test_pairing_flow_keeps_the_pairing_flag(self):
         plan = self.plan()
         self.assertIn("/pair?pairing=1&token=<redacted>", plan)
-        for journey in ("list", "thread"):
+        for journey in ("list", "thread", "thread-focus"):
             flow = (ROOT / f"scripts/rn/flows/{journey}.yaml").read_text()
             self.assertIn("${PAIR_URL}", flow)
             self.assertIn("timeout:", flow)
             self.assertIn("assertVisible:", flow)
+
+    def test_pairing_flows_wait_for_the_first_run_screen_before_tapping_it(self):
+        # On a freshly erased simulator the first-launch developer-menu sheet
+        # covers the pairing screen while it loads, and the node form mounts
+        # only after the toggle's state change. A tap that runs before either
+        # is on screen is swallowed, so both waits must precede their tap.
+        for journey in ("list", "thread", "thread-focus"):
+            steps = parse_flow(ROOT / f"scripts/rn/flows/{journey}.yaml")
+            link_wait = next(
+                position for position, step in enumerate(steps)
+                if isinstance(step.get("extendedWaitUntil"), dict)
+                and "改用节点配对链接" in str(step["extendedWaitUntil"].get("visible", ""))
+            )
+            optional_before = [
+                step["tapOn"].get("text")
+                for step in steps[:link_wait]
+                if isinstance(step.get("tapOn"), dict)
+                and step["tapOn"].get("optional") == "true"
+            ]
+            for label in ("Continue", "Close"):
+                self.assertIn(
+                    label, optional_before,
+                    f"{journey}.yaml: the first-launch sheet must be dismissed "
+                    f"before waiting for the pairing link (saw {optional_before})",
+                )
+            paste_wait = next(
+                position for position, step in enumerate(steps)
+                if isinstance(step.get("extendedWaitUntil"), dict)
+                and "粘贴节点打印的链接" in str(step["extendedWaitUntil"].get("visible", ""))
+            )
+            paste_tap = next(
+                position for position, step in enumerate(steps)
+                if isinstance(step.get("tapOn"), dict)
+                and "粘贴节点打印的链接" in str(step["tapOn"].get("text", ""))
+            )
+            self.assertLess(
+                paste_wait, paste_tap,
+                f"{journey}.yaml: the node form mounts after the toggle, so the "
+                "paste tap must wait for the section to render",
+            )
+
+    def test_list_and_thread_flows_dismiss_the_first_run_notification_ask(self):
+        list_steps = list_flow_steps()
+        first_expansion = project_expansions(list_steps)[0][0]
+        self.assertTrue(
+            ask_dismissals(list_steps, root_assertion(list_steps), first_expansion),
+            "list.yaml: a fresh install's one-time notification ask is modal and "
+            "swallows the first project tap; dismiss it (optional, 关闭|Close) "
+            "after the list appears and before expanding a project",
+        )
+        thread_steps = parse_flow(ROOT / "scripts/rn/flows/thread.yaml")
+        first_conversation_tap = next(
+            position for position, step in enumerate(thread_steps)
+            if "reading" in (step.get("tapOn") if isinstance(step.get("tapOn"), str)
+                             else (step.get("tapOn") or {}).get("text", ""))
+        )
+        self.assertTrue(
+            ask_dismissals(thread_steps, root_assertion(thread_steps),
+                           first_conversation_tap),
+            "thread.yaml: the same ask card covers the list, so the first "
+            "conversation tap needs the same conditional dismissal",
+        )
+
+    def test_capture_accepts_a_thread_focus_journey(self):
+        plan = self.plan(journey="thread-focus")
+        files = re.findall(r"^output=(.+)$", plan, re.M)
+        self.assertEqual([Path(path).name for path in files],
+                         ["390-thread-focus-light.png", "390-thread-focus-dark.png"])
+        result = self.run_capture("--journey", "no-such-journey", "--scheme", "both",
+                                  "--device", "iPhone 17e", "--dry-run")
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("PRECONDITION journey", result.stdout)
+
+    def test_thread_focus_flow_opens_the_seeded_focus_link(self):
+        flow_path = ROOT / "scripts/rn/flows/thread-focus.yaml"
+        self.assertTrue(flow_path.exists(), "the push landing has no committed flow")
+        steps = parse_flow(flow_path)
+        links = [step["openLink"] for step in steps if isinstance(step.get("openLink"), str)]
+        landing = next(
+            (link for link in links
+             if "?focus=" in link and "${FOCUS}" in link and "${CONVERSATION}" in link),
+            None,
+        )
+        self.assertIsNotNone(
+            landing,
+            "the flow must open /thread/${CONVERSATION}?focus=${FOCUS} — the link "
+            "a waiting-card push builds (mobile-rn/src/push/route.ts:170)",
+        )
+        landing_index = steps.index(next(step for step in steps
+                                         if step.get("openLink") == landing))
+        # The ask card is still mounted when the deep link lands, so the flow
+        # must dismiss it before opening the link.
+        self.assertTrue(
+            ask_dismissals(steps, root_assertion(steps), landing_index),
+            "thread-focus.yaml: the one-time ask must be dismissed before the "
+            "deep link, or its modal swallows the landing",
+        )
+        self.assertTrue(
+            any(isinstance(step.get("assertVisible"), dict)
+                and step["assertVisible"].get("id") == "card:question:${FOCUS}"
+                for step in steps[landing_index:]),
+            "the flow must assert the named question card is on screen "
+            "(the dock keys entries as question:<record-id>)",
+        )
+        # Maestro deducts the time since the last interaction from an
+        # extendedWaitUntil timeout. The landing openLink is that interaction,
+        # and Expo Go restarts the experience for the deep link (measured: 41s
+        # from openLink to the first screen), so a 30s composer bound fails in
+        # ~0.3s while the bundle is still loading.
+        composer_waits = [
+            int(step["extendedWaitUntil"]["timeout"])
+            for step in steps[landing_index:]
+            if isinstance(step.get("extendedWaitUntil"), dict)
+            and isinstance(step["extendedWaitUntil"].get("visible"), dict)
+            and step["extendedWaitUntil"]["visible"].get("id") == "conversation:composer"
+        ]
+        self.assertTrue(
+            composer_waits and composer_waits[0] > 30000,
+            "thread-focus.yaml: the composer wait after the landing must stay "
+            "well past Expo Go's reload of the experience, or Maestro's "
+            "interaction-adjusted timeout zeroes it before the first screen",
+        )
+
+    def test_thread_focus_runner_reads_the_seeded_target(self):
+        seed = ('print("seeded")\n'
+                'print("j15 target conversation=task-9 focus=q-2")\n')
+        root, result, calls = self.runtime(journey="thread-focus", seed=seed)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        maestro = [args for name, args in calls if name == "maestro"]
+        self.assertEqual(len(maestro), 2)
+        for args in maestro:
+            self.assertIn("CONVERSATION=task-9", args)
+            self.assertIn("FOCUS=q-2", args)
+        self.assertEqual(
+            sorted(p.name for p in (root / "rsi/state/shots/fixture/rn").glob("*.png")),
+            ["390-thread-focus-dark.png", "390-thread-focus-light.png"],
+        )
+        self.assert_cleaned(root)
+
+    def test_thread_focus_runner_refuses_a_seed_without_the_target(self):
+        root, result, calls = self.runtime(journey="thread-focus")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("PRECONDITION seed", result.stderr)
+        self.assertIn("j15 target", result.stderr)
+        self.assertIn("seed.log", result.stderr)
+        self.assertFalse(any(name == "maestro" for name, _ in calls),
+                         "a seed without the fixture must not run a made-up link")
+        self.assert_cleaned(root)
 
     def test_list_flow_expands_every_folded_project_before_the_screenshot(self):
         steps = list_flow_steps()
@@ -253,6 +446,25 @@ class CaptureTests(unittest.TestCase):
                 )
         self.assertGreater(seen, 5, "the production capture path must exist")
 
+    def test_each_flow_fits_its_journeys_maestro_bound(self):
+        # The flow's own `timeout:` values are the real deadline, so their sum
+        # must fit inside the runner's outer Maestro bound. Otherwise a slow
+        # bundle is killed as `no verdict: command exceeded Ns` before the flow
+        # can fail at the step whose bound it actually blew.
+        bounds = dict(re.findall(
+            r"^\s*(\S+)\) MAESTRO_LIMIT=(\d+) ;;$", RUNNER.read_text(), re.M))
+        self.assertEqual(bounds.get("*"), "420", "list and thread keep the 420s bound")
+        for journey in ("list", "thread", "thread-focus"):
+            total_ms = flow_timeouts_ms(parse_flow(ROOT / f"scripts/rn/flows/{journey}.yaml"))
+            limit_ms = int(bounds.get(journey, bounds["*"])) * 1000
+            self.assertLessEqual(
+                total_ms, limit_ms,
+                f"{journey}.yaml waits sum to {total_ms}ms, past its {limit_ms}ms "
+                "Maestro bound; a slow run would die as `no verdict`",
+            )
+        self.assertGreaterEqual(int(bounds.get("thread-focus", "0")), 800,
+                                "thread-focus needs its own bound past its 746s of waits")
+
     def test_output_files_are_named_by_width_journey_scheme(self):
         for device, width in DEVICES:
             for journey in ("list", "thread"):
@@ -279,7 +491,7 @@ class CaptureTests(unittest.TestCase):
         self.assertRegex(result.stdout, r"ok\s+rn-capture")
 
 
-    def runtime(self, *, fail=False, memory=5000, swap=1000, dry=False, missing=None, boot_fail=False, foreign_slot=False):
+    def runtime(self, *, fail=False, memory=5000, swap=1000, dry=False, missing=None, boot_fail=False, foreign_slot=False, journey="list", seed='print("seeded")\n'):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -292,7 +504,7 @@ class CaptureTests(unittest.TestCase):
             (root / 'home/.expo/ios-simulator-app-cache/Expo-Go-58.0.7.tar.app').rmdir()
         shutil.copy(RUNNER, root / 'scripts/rn-capture.sh')
         shutil.copytree(ROOT / 'scripts/rn/flows', root / 'scripts/rn/flows', dirs_exist_ok=True)
-        (root / 'scripts/journeys_seed.py').write_text('print("seeded")\n')
+        (root / 'scripts/journeys_seed.py').write_text(seed)
         dispatcher = root / 'bin/tool'
         dispatcher.write_text('#!' + sys.executable + '\n' + r"""
 import json, os, pathlib, struct, sys, time
@@ -361,7 +573,7 @@ elif name == 'maestro':
             (slot/'pid').write_text('other-lane')
             env.update(RSI_LANE_PID='this-lane', RSI_SIM_SLOT=str(slot))
         args = ['/bin/bash', str(root/'scripts/rn-capture.sh'), '--slug', 'fixture',
-                '--journey', 'list', '--scheme', 'both', '--device', 'iPhone 17e']
+                '--journey', journey, '--scheme', 'both', '--device', 'iPhone 17e']
         if dry:
             args.append('--dry-run')
         result = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True, timeout=20)
@@ -386,6 +598,33 @@ elif name == 'maestro':
         self.assertIn(['xcrun', ['simctl', 'shutdown', 'iPhone 17e']], calls)
         self.assertNotIn('example-' + 'code', result.stdout + result.stderr)
         self.assert_cleaned(root)
+
+    def test_each_appearance_is_a_clean_install(self):
+        # A second pairing on the same install hangs in the app's exchange
+        # ("connecting this device" never clears, measured on an erased
+        # iPhone 17e), so the runner must erase and reinstall for every
+        # appearance after the first instead of re-pairing a paired app.
+        root, result, calls = self.runtime()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        erases = [index for index, (name, args) in enumerate(calls)
+                  if name == 'xcrun' and args[:2] == ['simctl', 'erase']]
+        self.assertEqual(len(erases), 1, calls)
+        erase = erases[0]
+        self.assertEqual(calls[erase - 1][1][:2], ['simctl', 'shutdown'], calls)
+        boots = [index for index, (name, args) in enumerate(calls)
+                 if name == 'xcrun' and args[:2] == ['simctl', 'boot']]
+        maestros = [index for index, (name, _) in enumerate(calls) if name == 'maestro']
+        self.assertEqual(len(boots), 2, calls)
+        self.assertEqual(len(maestros), 2, calls)
+        self.assertLess(boots[0], erase)
+        self.assertLess(erase, boots[1])
+        self.assertLess(maestros[0], erase)
+        self.assertLess(erase, maestros[1])
+        self.assertTrue(
+            any(name == 'xcrun' and args[:2] == ['simctl', 'install']
+                for name, args in calls[erase:]),
+            f'the erased appearance must reinstall Expo Go: {calls}',
+        )
 
     def test_failed_journey_redacts_secrets_and_cleans_processes(self):
         root, result, calls = self.runtime(fail=True)
