@@ -52,8 +52,8 @@
     "label": "partial simulator boot skips shutdown",
     "file": "scripts/rn-capture.sh",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_partial_simulator_boot_is_cleaned",
-    "old": "SIM_ATTEMPTED=1\nbounded_run 45",
-    "new": "SIM_ATTEMPTED=0\nbounded_run 45"
+    "old": "SIM_ATTEMPTED=1\nbounded_run 60 xcrun simctl erase \"$DEVICE\"\nbounded_run 45",
+    "new": "SIM_ATTEMPTED=0\nbounded_run 60 xcrun simctl erase \"$DEVICE\"\nbounded_run 45"
   },
   {
     "label": "capture gate job becomes a no-op",
@@ -199,8 +199,8 @@
     "label": "second appearance re-pairs the same install instead of a clean install",
     "file": "scripts/rn-capture.sh",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_appearance_is_a_clean_install",
-    "old": "bounded_run 60 xcrun simctl erase \"$DEVICE\"",
-    "new": ": xcrun simctl erase \"$DEVICE\""
+    "old": "    bounded_run 30 xcrun simctl shutdown \"$DEVICE\"\n    bounded_run 60 xcrun simctl erase \"$DEVICE\"",
+    "new": "    bounded_run 30 xcrun simctl shutdown \"$DEVICE\"\n    : xcrun simctl erase \"$DEVICE\""
   },
   {
     "label": "thread-focus journey bound shrinks below its flows' own waits, so a slow bundle dies as no verdict",
@@ -208,5 +208,12 @@
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_capture_accepts_a_thread_focus_journey CaptureTests.test_each_flow_fits_its_journeys_maestro_bound",
     "old": "  thread-focus) MAESTRO_LIMIT=800 ;;",
     "new": "  thread-focus) MAESTRO_LIMIT=700 ;;"
+  },
+  {
+    "label": "the dev-button preference is written outside Expo Go, so the floating button still covers the entry",
+    "file": "scripts/rn-capture.sh",
+    "old": "bounded_run 60 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false\n# The first launch after a cold boot waits for SpringBoard",
+    "new": "bounded_run 60 xcrun simctl spawn booted defaults write com.example.other EXDevMenuShowFloatingActionButton -bool false\n# The first launch after a cold boot waits for SpringBoard",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_appearance_is_a_clean_install"
   }
 ]
