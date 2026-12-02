@@ -12,5 +12,12 @@
     "old": "confirmed.current === origin",
     "new": "false",
     "test": "cd mobile-rn && npx jest src/screens/pair.visual.test.tsx -t \"KIN-MOBILE-002 R2: a confirmed plaintext Hub signs in through the screen\""
+  },
+  {
+    "label": "the pair screen asks again for an already-confirmed plaintext origin (R-rn-lan-http-confirm)",
+    "file": "mobile-rn/app/pair.tsx",
+    "old": "    if (confirmed.current === plaintext) {\n      void runProbe(plaintext, true);\n      return;\n    }",
+    "new": "",
+    "test": "cd mobile-rn && npx jest src/screens/pair.visual.test.tsx -t \"KIN-MOBILE-002 R2: returning to the same confirmed plaintext origin does not ask again\""
   }
 ]

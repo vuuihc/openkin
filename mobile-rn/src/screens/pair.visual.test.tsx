@@ -212,6 +212,28 @@ describe("KIN-MOBILE-002 R2 plaintext Hub confirmation", () => {
     );
   });
 
+  it("KIN-MOBILE-002 R2: returning to the same confirmed plaintext origin does not ask again", async () => {
+    const screen = await render(<PairScreen />);
+    await fireEvent.changeText(addressField(screen), PLAIN);
+    await pressContinue(screen);
+    await fireEvent.press(
+      screen.getByText(t("pairing.hubPlaintextConfirm") as string),
+    );
+    await waitFor(() =>
+      expect(screen.getByText(t("pairing.hubPasswordHint") as string)).toBeTruthy(),
+    );
+    expect(harness.__calls).toHaveLength(1);
+
+    await fireEvent.press(screen.getByText(t("pairing.hubBack") as string));
+    await pressContinue(screen);
+
+    // The exact-origin confirmation is still the consent for this retry: no
+    // second card, and the status probe leaves immediately with the opt-in.
+    expect(screen.queryByText(t("pairing.hubPlaintextTitle"))).toBeNull();
+    await waitFor(() => expect(harness.__calls).toHaveLength(2));
+    expect(harness.__calls[1]!.url).toBe(`${PLAIN}/api/auth/status`);
+  });
+
   it("KIN-MOBILE-002 R2: editing the address clears the previous Hub failure before the next try", async () => {
     const screen = await render(<PairScreen />);
     await fireEvent.changeText(addressField(screen), HTTPS);
