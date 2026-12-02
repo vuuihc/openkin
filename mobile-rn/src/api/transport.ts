@@ -60,6 +60,20 @@ export type ApiFetchOptions = {
 /** Every request is bounded; a dead host maps to `unreachable`, not a hang. */
 export const DEFAULT_TIMEOUT_MS = 15_000;
 
+/**
+ * Rejects when `signal` aborts, including one that already has. The request
+ * timer is the whole-exchange bound, but a synthetic `Response` (and some
+ * polyfills) never observes the signal on a body read, so the read is raced
+ * against the abort instead of trusted to reject on its own.
+ */
+function aborted(signal: AbortSignal): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    const rejectNow = (): void => reject(new Error("aborted"));
+    if (signal.aborted) rejectNow();
+    else signal.addEventListener("abort", rejectNow, { once: true });
+  });
+}
+
 /** `${origin}${path}` with exactly one slash at the seam. */
 export function apiUrl(origin: string, path: string): string {
   const base = origin.replace(/\/+$/, "");
@@ -153,47 +167,60 @@ export async function apiFetch<T>(
     else outer.addEventListener("abort", forwardAbort);
   }
 
-  let res: Response;
   try {
-    res = await doFetch(apiUrl(origin, path), {
-      method: options.method ?? "GET",
-      headers,
-      body: options.body,
-      signal: controller.signal,
-      ...(credentials === undefined ? {} : { credentials }),
-    });
-  } catch {
-    // A rejected fetch (TypeError on RN), a timeout, and an unreachable node
-    // look the same without expo-network, which ADR 0036 does not pin.
-    return { ok: false, status: null, reason: "unreachable" };
+    let res: Response;
+    try {
+      res = await doFetch(apiUrl(origin, path), {
+        method: options.method ?? "GET",
+        headers,
+        body: options.body,
+        signal: controller.signal,
+        ...(credentials === undefined ? {} : { credentials }),
+      });
+    } catch {
+      // A rejected fetch (TypeError on RN), a timeout, and an unreachable node
+      // look the same without expo-network, which ADR 0036 does not pin.
+      return { ok: false, status: null, reason: "unreachable" };
+    }
+
+    if (!res.ok) {
+      const status = res.status;
+      const reason: TransportReason =
+        status === 401
+          ? "expired"
+          : status >= 500
+            ? "unreachable"
+            : "rejected";
+      // A refusal carries the server's stable `code`; read the body while it is
+      // still available. A body that does not parse leaves the code absent.
+      let data: unknown;
+      try {
+        data = await Promise.race([res.json(), aborted(controller.signal)]);
+      } catch {
+        data = undefined;
+      }
+      return data === undefined
+        ? { ok: false, status, reason }
+        : { ok: false, status, reason, data };
+    }
+    if (res.status === 204) {
+      return { ok: true, status: 204, data: undefined as T };
+    }
+    try {
+      const data = (await Promise.race([
+        res.json(),
+        aborted(controller.signal),
+      ])) as T;
+      return { ok: true, status: res.status, data };
+    } catch {
+      // An abort during the body read, or a 2xx whose body cannot be read, is
+      // not a usable answer.
+      return { ok: false, status: res.status, reason: "unreachable" };
+    }
   } finally {
+    // The timer bounds the whole exchange — headers and body — and is cleared
+    // only once the last read has settled (the `ui/src/api/client.ts` shape).
     clearTimeout(timer);
     outer?.removeEventListener("abort", forwardAbort);
-  }
-
-  if (!res.ok) {
-    const status = res.status;
-    const reason: TransportReason =
-      status === 401 ? "expired" : status >= 500 ? "unreachable" : "rejected";
-    // A refusal carries the server's stable `code`; read the body while it is
-    // still available. A body that does not parse leaves the code absent.
-    let data: unknown;
-    try {
-      data = await res.json();
-    } catch {
-      data = undefined;
-    }
-    return data === undefined
-      ? { ok: false, status, reason }
-      : { ok: false, status, reason, data };
-  }
-  if (res.status === 204) {
-    return { ok: true, status: 204, data: undefined as T };
-  }
-  try {
-    return { ok: true, status: res.status, data: (await res.json()) as T };
-  } catch {
-    // A 2xx whose body cannot be read is not a usable answer.
-    return { ok: false, status: res.status, reason: "unreachable" };
   }
 }
