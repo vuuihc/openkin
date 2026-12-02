@@ -243,6 +243,34 @@ describe("KIN-MOBILE-001 R2 pairing", () => {
     },
   );
 
+  it("R-rn-offline-cause: a stored session read while the phone is offline stays on the list", async () => {
+    const store = memoryStore();
+    await store.setItemAsync(
+      SESSION_KEY,
+      JSON.stringify({ origin: ORIGIN, token: TOKEN }),
+    );
+    const { impl } = recordingFetch(() => {
+      throw new TypeError("Network request failed");
+    });
+    const pairing = createPairing({
+      store,
+      fetchImpl: impl,
+      networkProbe: async () => ({ isConnected: false }),
+    });
+
+    const resumed = await pairing.resume();
+
+    // The token is still good: a boot read on a phone with no radio is a
+    // disconnected list, not a rejected session that sends the owner back to
+    // pairing.
+    expect(resumed.route).toBe("list");
+    expect(resumed.reason).toBe("offline");
+    expect(JSON.parse(store.entries.get(SESSION_KEY) ?? "null")).toEqual({
+      origin: ORIGIN,
+      token: TOKEN,
+    });
+  });
+
   it("KIN-MOBILE-001 R2: a ?pairing=1 secret is exchanged for a device token before the list read", async () => {
     const store = memoryStore();
     const { impl, calls } = recordingFetch((url) =>

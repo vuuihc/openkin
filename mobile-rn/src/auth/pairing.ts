@@ -1,6 +1,7 @@
 import type { Task } from "@ui/api/contract";
 import {
   apiFetch,
+  isDisconnected,
   listTasksPath,
   pairingExchangePath,
   type NetworkProbe,
@@ -186,10 +187,11 @@ export function createPairing(options: PairingOptions = {}): Pairing {
       if (myFlow !== flowId) return current;
       return state("pairing", "expired", session.origin, []);
     }
-    if (result.reason === "unreachable") {
-      // The token is still good; the node is not answering. Keep the cached
-      // rows so the list surface can stay readable while disconnected.
-      return state("list", "unreachable", session.origin, tasks);
+    if (isDisconnected(result.reason)) {
+      // The token is still good; the network is not answering. Keep the cached
+      // rows so the list surface can stay readable while disconnected, and
+      // report the cause the transport settled on (offline or unreachable).
+      return state("list", result.reason, session.origin, tasks);
     }
     return state("list", "rejected", session.origin, tasks);
   }

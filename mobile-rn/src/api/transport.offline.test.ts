@@ -2,6 +2,15 @@ import { afterEach, describe, expect, it, jest } from "@jest/globals";
 import { apiFetch, NETWORK_PROBE_TIMEOUT_MS } from "./transport";
 
 /**
+ * The production default probe reads `expo-network`. Every case below that
+ * cares about the split injects its own probe; the one case that names the
+ * default mocks the module, because its native side does not exist under Jest.
+ */
+jest.mock("expo-network", () => ({
+  getNetworkStateAsync: async () => ({ isConnected: false }),
+}));
+
+/**
  * R-rn-offline-cause — one network-layer failure, two sentences.
  *
  * A rejected fetch, a timeout and a body-read abort are the same at the
@@ -54,6 +63,14 @@ describe("R-rn-offline-cause transport reasons", () => {
 
     expect(result).toEqual({ ok: false, status: null, reason: "unreachable" });
     expect(probe).toHaveBeenCalledTimes(1);
+  });
+
+  it("R-rn-offline-cause: with no injected probe the transport reads expo-network, so a phone with no radio reports offline", async () => {
+    // No `networkProbe`: this is the path production uses, where the screen
+    // passes nothing and `readNetworkState` consults the platform module.
+    const result = await apiFetch(ORIGIN, PATH, { fetchImpl: failingFetch() });
+
+    expect(result).toEqual({ ok: false, status: null, reason: "offline" });
   });
 
   it("R-rn-offline-cause: a 401 stays expired without asking the network probe", async () => {

@@ -1,4 +1,8 @@
-import { apiFetch, type TransportReason } from "../api/transport";
+import {
+  apiFetch,
+  type NetworkProbe,
+  type TransportReason,
+} from "../api/transport";
 import {
   clearSession,
   isHubOrigin,
@@ -66,6 +70,12 @@ export type HubSignInOptions = {
   fetchImpl?: typeof fetch;
   /** Bound for every request; the transport default applies when omitted. */
   timeoutMs?: number;
+  /**
+   * Tests inject the phone's connectivity; production omits it and the
+   * transport reads `expo-network`. Without this seam the offline refusal
+   * below is not reachable from a test.
+   */
+  networkProbe?: NetworkProbe;
 };
 
 /**
@@ -209,6 +219,7 @@ export function createHubSignIn(options: HubSignInOptions = {}): HubSignIn {
     const result = await apiFetch<StatusBody>(origin, "/api/auth/status", {
       credentials: "include",
       fetchImpl: options.fetchImpl,
+      networkProbe: options.networkProbe,
       timeoutMs: options.timeoutMs,
     });
     if (!result.ok) {
@@ -232,6 +243,7 @@ export function createHubSignIn(options: HubSignInOptions = {}): HubSignIn {
       body: JSON.stringify({ email, password }),
       credentials: "include",
       fetchImpl: options.fetchImpl,
+      networkProbe: options.networkProbe,
       timeoutMs: options.timeoutMs,
     });
     if (!login.ok) {
@@ -251,6 +263,7 @@ export function createHubSignIn(options: HubSignInOptions = {}): HubSignIn {
     const me = await apiFetch<unknown>(origin, "/api/auth/me", {
       credentials: "include",
       fetchImpl: options.fetchImpl,
+      networkProbe: options.networkProbe,
       timeoutMs: options.timeoutMs,
     });
     if (!me.ok) {
