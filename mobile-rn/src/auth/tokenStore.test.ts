@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@jest/globals";
 import {
   SESSION_KEY,
+  clearSession,
   readSession,
   writeSession,
   type SecureBackend,
@@ -74,5 +75,101 @@ describe("R-rn-hub-signin token store", () => {
       store.entries.set(SESSION_KEY, raw);
       await expect(readSession(store)).resolves.toBeNull();
     }
+  });
+});
+
+/**
+ * R-rn-session-read-stall — the read path a freshly paired phone takes.
+ *
+ * Pairing writes the session, the list reads it, and the conversation opened
+ * next reads it again. That second native call is what stalled behind the
+ * pairing write. These cases pin the two in-memory answers — what this run
+ * wrote, and one shared read in flight — without touching the stored shape.
+ */
+function countingStore(): {
+  store: SecureBackend & { entries: Map<string, string> };
+  reads: () => number;
+} {
+  const entries = new Map<string, string>();
+  let reads = 0;
+  return {
+    store: {
+      entries,
+      getItemAsync: async (key) => {
+        reads += 1;
+        return entries.get(key) ?? null;
+      },
+      setItemAsync: async (key, value) => {
+        entries.set(key, value);
+      },
+      deleteItemAsync: async (key) => {
+        entries.delete(key);
+      },
+    },
+    reads: () => reads,
+  };
+}
+
+const NODE = { kind: "node", origin: ORIGIN, token: "device-token" } as const;
+
+describe("R-rn-session-read-stall token store", () => {
+  it("KIN-MOBILE-001 R2: a session written this run answers the next read without another Keychain call", async () => {
+    const { store, reads } = countingStore();
+    let releaseWrite!: () => void;
+    const writeGate = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
+    });
+    const nativeWrite = store.setItemAsync;
+    store.setItemAsync = async (key, value) => {
+      await writeGate;
+      return nativeWrite(key, value);
+    };
+
+    // The pairing write is still settling when the conversation asks for the
+    // session: the answer is the one this run just wrote, not a second
+    // Keychain read that can queue behind the write.
+    const write = writeSession(NODE, store);
+    await expect(readSession(store)).resolves.toEqual(NODE);
+    expect(reads()).toBe(0);
+
+    releaseWrite();
+    await write;
+  });
+
+  it("KIN-MOBILE-001 R2: two concurrent reads share one Keychain call", async () => {
+    const { store, reads } = countingStore();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const native = store.getItemAsync;
+    store.getItemAsync = async (key) => {
+      await gate;
+      return native(key);
+    };
+
+    const first = readSession(store);
+    const second = readSession(store);
+    // Both callers are in flight before the platform answers: the second
+    // joined the first read instead of starting its own.
+    release();
+
+    await expect(Promise.all([first, second])).resolves.toEqual([null, null]);
+    // `native` is the counting call; the gate wrapper does not count itself.
+    expect(reads()).toBe(1);
+  });
+
+  it("KIN-MOBILE-001 R2: clearing a session forgets the written answer", async () => {
+    const { store, reads } = countingStore();
+    await writeSession(NODE, store);
+    await expect(readSession(store)).resolves.toEqual(NODE);
+    expect(reads()).toBe(0);
+
+    await clearSession(store);
+
+    // The post-clear read asks the Keychain again and finds nothing; the
+    // written answer cannot be resurrected into a signed-out screen.
+    await expect(readSession(store)).resolves.toBeNull();
+    expect(reads()).toBe(1);
   });
 });

@@ -67,6 +67,16 @@ async function readStoredSession(): Promise<Session | null> {
 }
 
 /**
+ * How long the reading surface waits for the Keychain before it stops
+ * claiming to be loading. The read is not cancelled — a late answer still
+ * opens the conversation — but at the bound the screen names the failure and
+ * offers one retry, so a native call that never settles cannot leave a
+ * freshly paired phone on the skeleton forever (AGENTS.md §13,
+ * R-rn-session-read-stall).
+ */
+export const SESSION_READ_TIMEOUT_MS = 8_000;
+
+/**
  * A conversation opened with no stored session has nothing to read: the honest
  * state is the pairing sentence, and there is no read to retry.
  */
@@ -80,6 +90,26 @@ function expiredState(taskId: string): ThreadState {
     sendQueue: [],
     banner: null,
     reason: "expired",
+  };
+}
+
+/**
+ * A session read that never answered. There is no transport answer to name,
+ * so `reason` stays null and the view speaks the same read hint a failed list
+ * read uses; `expired` would claim the stored session was refused, which is
+ * the one thing this failure does not know. The retry is real: the Keychain
+ * read is asked again.
+ */
+function readTimeoutState(taskId: string): ThreadState {
+  return {
+    taskId,
+    title: "",
+    status: "error",
+    turns: [],
+    running: false,
+    sendQueue: [],
+    banner: null,
+    reason: null,
   };
 }
 
@@ -167,6 +197,14 @@ export default function ConversationScreen({
   appState,
 }: ConversationScreenProps) {
   const [state, setState] = useState<ThreadState | null>(null);
+  // The session read's attempt. A retry after a timed-out Keychain call
+  // re-runs the effect; nothing else about the screen is a read to retry
+  // while no thread exists.
+  const [readAttempt, setReadAttempt] = useState(0);
+  // The failure on screen is a read that never answered (not a missing
+  // session), so the retry control stays wired even though there is no
+  // thread to restart.
+  const [readTimedOut, setReadTimedOut] = useState(false);
   // The node-wide pending lists, scoped to this conversation at render time
   // by `entriesForTask`: the model keeps the whole list because decisions
   // address cards by id. The task the snapshot was read for is kept beside
@@ -213,6 +251,11 @@ export default function ConversationScreen({
 
   useEffect(() => {
     let live = true;
+    // The read settled (answered, failed, or was replaced by a retry): a
+    // deadline that fires after that must not paint over the answer.
+    let settled = false;
+    let timedOut = false;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
     // The platform's app-state emitter, or the test's. The subscription is
     // created below, after the session answers, and removed by this run's
     // cleanup (a return after the screen is gone must resume nothing).
@@ -221,11 +264,25 @@ export default function ConversationScreen({
     // meantime — and an expired session shows no old approval at all.
     setApprovals(null);
     setProviders(null);
+    // Bound the native read. A Keychain call that never answers used to leave
+    // the skeleton up with no error and no way back; a late answer is still
+    // adopted below (AGENTS.md §11/§13).
+    deadline = setTimeout(() => {
+      if (!live || settled) return;
+      timedOut = true;
+      setReadTimedOut(true);
+      setState(readTimeoutState(taskId));
+    }, SESSION_READ_TIMEOUT_MS);
     const read = readSessionImpl ?? readStoredSession;
     void read()
       .then((session) => {
+        settled = true;
+        clearTimeout(deadline);
         // The screen unmounted while the Keychain answered: build no thread.
         if (!live) return;
+        // A late answer replaces the failure the deadline painted; the
+        // screen is still the one that asked (AGENTS.md §11).
+        setReadTimedOut(false);
         if (session === null) {
           setState(expiredState(taskId));
           return;
@@ -322,10 +379,17 @@ export default function ConversationScreen({
         setProviders(providersModel.getState());
       })
       .catch(() => {
-        if (live) setState(expiredState(taskId));
+        // A rejection after the deadline adds nothing: the screen already
+        // named the read failure, and `expired` would now claim the session
+        // was refused.
+        if (!live || timedOut) return;
+        settled = true;
+        clearTimeout(deadline);
+        setState(expiredState(taskId));
       });
     return () => {
       live = false;
+      clearTimeout(deadline);
       appStateSubscription?.remove();
       appStateSubscription = null;
       // Drop the listeners first, then dispose/close: each model bumps its own
@@ -345,6 +409,7 @@ export default function ConversationScreen({
     };
   }, [
     taskId,
+    readAttempt,
     readSessionImpl,
     fetchImpl,
     source,
@@ -414,9 +479,18 @@ export default function ConversationScreen({
   }, [revealed, state, moveReader, onFocusConsumed]);
 
   const retry = useCallback(() => {
-    // A retry after a failed read must also (re)open the subscription: a
-    // load-only retry would leave the recovered screen unable to update.
-    void threadRef.current?.start();
+    const thread = threadRef.current;
+    if (thread !== null) {
+      // A retry after a failed read must also (re)open the subscription: a
+      // load-only retry would leave the recovered screen unable to update.
+      void thread.start();
+      return;
+    }
+    // No thread means the session read is what failed. A fresh attempt is a
+    // fresh read, and the skeleton returns while it runs.
+    setReadTimedOut(false);
+    setState(null);
+    setReadAttempt((attempt) => attempt + 1);
   }, []);
   // The offline banner's one manual retry: reopen the stream without the
   // visible re-read `start()` does, keeping the transcript and the draft.
@@ -560,10 +634,13 @@ export default function ConversationScreen({
       approvals={approvalsProps}
       draftMemory={draftMemory}
       onBack={onBack}
-      // With no thread there is no read to retry, so the control is absent
-      // rather than a button that does nothing. The same rule draws no
-      // composer: a box that cannot post is not a composer.
-      onRetry={threadRef.current === null ? undefined : retry}
+      // With no thread there is no conversation read to retry — unless the
+      // session read itself timed out, which is exactly a read to ask again.
+      // The same rule draws no composer: a box that cannot post is not a
+      // composer.
+      onRetry={
+        threadRef.current === null && !readTimedOut ? undefined : retry
+      }
       onReconnect={threadRef.current === null ? undefined : reconnect}
       onSend={threadRef.current === null ? undefined : send}
       onStop={threadRef.current === null ? undefined : stop}

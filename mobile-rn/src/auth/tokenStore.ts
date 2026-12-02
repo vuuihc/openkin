@@ -134,10 +134,63 @@ function normalizeSession(value: unknown): Session | null {
     : { kind: "node", origin: record.origin as string, token };
 }
 
+/**
+ * What this runtime already knows, keyed by backend. A pairing write leaves
+ * its session here, so the conversation opened right after pairing answers
+ * without a second Keychain call — that call is what used to stall behind the
+ * write (R-rn-session-read-stall). A null read is never remembered: a later
+ * write in the same run must still be seen.
+ */
+const writtenSessions = new WeakMap<SecureBackend, Session>();
+
+/**
+ * One Keychain read per backend at a time. A cold boot's list read and the
+ * conversation read then share one native call instead of racing two that
+ * can settle out of order.
+ */
+const pendingReads = new WeakMap<SecureBackend, Promise<Session | null>>();
+
+/**
+ * Bumped by every write and every clear. A read that was in flight across
+ * one of those no longer speaks for the store: a sign-out cannot be
+ * resurrected by an answer that was already on its way when it happened.
+ */
+const storeGenerations = new WeakMap<SecureBackend, number>();
+
+function generationOf(backend: SecureBackend): number {
+  return storeGenerations.get(backend) ?? 0;
+}
+
+function bumpGeneration(backend: SecureBackend): void {
+  storeGenerations.set(backend, generationOf(backend) + 1);
+}
+
 /** Read the stored session, or null when there is none or it is malformed. */
 export async function readSession(
   backend: SecureBackend,
 ): Promise<Session | null> {
+  const written = writtenSessions.get(backend);
+  if (written !== undefined) return written;
+  const shared = pendingReads.get(backend);
+  if (shared !== undefined) return shared;
+  const generation = generationOf(backend);
+  const read = readKeychain(backend).then((session) =>
+    // A write or a sign-out landed while the Keychain was thinking: this
+    // answer no longer speaks for the store. A write's session is the newer
+    // truth; after a clear there is none.
+    generationOf(backend) === generation
+      ? session
+      : (writtenSessions.get(backend) ?? null),
+  );
+  pendingReads.set(backend, read);
+  try {
+    return await read;
+  } finally {
+    if (pendingReads.get(backend) === read) pendingReads.delete(backend);
+  }
+}
+
+async function readKeychain(backend: SecureBackend): Promise<Session | null> {
   const raw = await backend.getItemAsync(SESSION_KEY);
   if (raw === null) return null;
   let parsed: unknown;
@@ -153,9 +206,30 @@ export async function writeSession(
   session: Session,
   backend: SecureBackend,
 ): Promise<void> {
-  await backend.setItemAsync(SESSION_KEY, JSON.stringify(session));
+  // Seed before the platform write settles: the conversation opened while
+  // pairing is still writing must ask memory, not make the second native
+  // call that used to stall behind that write (R-rn-session-read-stall).
+  writtenSessions.set(backend, session);
+  pendingReads.delete(backend);
+  bumpGeneration(backend);
+  try {
+    await backend.setItemAsync(SESSION_KEY, JSON.stringify(session));
+  } catch (error) {
+    // The write did not land: stop answering with a session the store does
+    // not hold. A newer write has already replaced this seed and keeps it.
+    if (writtenSessions.get(backend) === session) {
+      writtenSessions.delete(backend);
+      bumpGeneration(backend);
+    }
+    throw error;
+  }
 }
 
 export async function clearSession(backend: SecureBackend): Promise<void> {
+  // A sign-out drops what this run remembered before the platform delete:
+  // a read that answers afterwards must not resurrect the session.
+  writtenSessions.delete(backend);
+  pendingReads.delete(backend);
+  bumpGeneration(backend);
   await backend.deleteItemAsync(SESSION_KEY);
 }
