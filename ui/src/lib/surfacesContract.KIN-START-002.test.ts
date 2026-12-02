@@ -123,10 +123,10 @@ describe("KIN-START-002 signature", () => {
   });
 
   it("rests the 现在 section on two facts that still resolve where cited", () => {
-    expect(story).toContain("mobile-rn/src/screens/ConversationList.tsx:836");
+    expect(story).toContain("mobile-rn/src/screens/ConversationList.tsx:857");
     expect(story).toContain("docs/product/IA.md:46");
-    const listLine = read("mobile-rn/src/screens/ConversationList.tsx").split("\n")[835];
-    expect(listLine, "ConversationList.tsx:836 no longer says the list draws no entry").toContain(
+    const listLine = read("mobile-rn/src/screens/ConversationList.tsx").split("\n")[856];
+    expect(listLine, "ConversationList.tsx:857 no longer says the list draws no entry").toContain(
       "draws no 新建",
     );
     const iaLine = read("docs/product/IA.md").split("\n")[45];

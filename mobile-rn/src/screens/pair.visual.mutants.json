@@ -1,0 +1,23 @@
+[
+  {
+    "label": "the pair screen skips the plaintext card and probes straight away (R-rn-lan-http-confirm)",
+    "file": "mobile-rn/app/pair.tsx",
+    "old": "    setPlaintextOrigin(plaintext);",
+    "new": "    void runProbe(plaintext, true);",
+    "test": "cd mobile-rn && npx jest src/screens/pair.visual.test.tsx --runInBand"
+  },
+  {
+    "label": "the pair screen drops the plaintext opt-in when signing in (R-rn-lan-http-confirm)",
+    "file": "mobile-rn/app/pair.tsx",
+    "old": "confirmed.current === origin",
+    "new": "false",
+    "test": "cd mobile-rn && npx jest src/screens/pair.visual.test.tsx --runInBand"
+  },
+  {
+    "label": "the pair screen asks again for an already-confirmed plaintext origin (R-rn-lan-http-confirm)",
+    "file": "mobile-rn/app/pair.tsx",
+    "old": "    if (confirmed.current === plaintext) {\n      void runProbe(plaintext, true);\n      return;\n    }",
+    "new": "",
+    "test": "cd mobile-rn && npx jest src/screens/pair.visual.test.tsx --runInBand"
+  }
+]
