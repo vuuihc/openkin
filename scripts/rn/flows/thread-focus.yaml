@@ -87,10 +87,16 @@ appId: host.exp.Exponent
 - tapOn:
     id: "push-ask-dismiss"
     optional: true
+# Maestro measures an extendedWaitUntil's timeout from the last interaction,
+# not from the command's own start: the openLink above is that interaction and
+# the optional ask wait already spends 30s of it, so a 30s bound here resolves
+# to 0 and fails in ~0.3s while Expo Go is still reloading the experience
+# (measured: 41s from openLink to the first screen). Stay well past the reload
+# and the ask wait; the command is still bounded.
 - extendedWaitUntil:
     visible:
       id: "conversation:composer"
-    timeout: 30000
+    timeout: 240000
 - assertVisible:
     id: "conversation:title"
 # The dock keys entries as question:<record-id> and leads with the one the
@@ -99,7 +105,7 @@ appId: host.exp.Exponent
 - extendedWaitUntil:
     visible:
       id: "card:question:${FOCUS}"
-    timeout: 30000
+    timeout: 180000
 - assertVisible:
     id: "card:question:${FOCUS}"
 - assertVisible:

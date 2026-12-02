@@ -147,6 +147,13 @@
     "new": "- assertVisible:\n    id: \"card:approval:${FOCUS}\""
   },
   {
+    "label": "composer wait is zeroed by Maestro's interaction-adjusted timeout",
+    "file": "scripts/rn/flows/thread-focus.yaml",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_thread_focus_flow_opens_the_seeded_focus_link",
+    "old": "      id: \"conversation:composer\"\n    timeout: 240000",
+    "new": "      id: \"conversation:composer\"\n    timeout: 30000"
+  },
+  {
     "label": "capture refuses the thread-focus journey, so a push landing can never be walked",
     "file": "scripts/rn-capture.sh",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_capture_accepts_a_thread_focus_journey",

@@ -304,6 +304,24 @@ class CaptureTests(unittest.TestCase):
             "the flow must assert the named question card is on screen "
             "(the dock keys entries as question:<record-id>)",
         )
+        # Maestro deducts the time since the last interaction from an
+        # extendedWaitUntil timeout. The landing openLink is that interaction
+        # and the 30s optional ask wait already spends it, so a 30s composer
+        # bound resolves to 0 and fails in ~0.3s while Expo Go reloads the
+        # experience (measured: 41s from openLink to the first screen).
+        composer_waits = [
+            int(step["extendedWaitUntil"]["timeout"])
+            for step in steps[landing_index:]
+            if isinstance(step.get("extendedWaitUntil"), dict)
+            and isinstance(step["extendedWaitUntil"].get("visible"), dict)
+            and step["extendedWaitUntil"]["visible"].get("id") == "conversation:composer"
+        ]
+        self.assertTrue(
+            composer_waits and composer_waits[0] > 30000,
+            "thread-focus.yaml: the composer wait after the landing must exceed "
+            "the 30s ask wait, or Maestro's interaction-adjusted timeout zeroes "
+            "it while Expo Go is still reloading",
+        )
 
     def test_thread_focus_runner_reads_the_seeded_target(self):
         seed = ('print("seeded")\n'
