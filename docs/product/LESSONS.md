@@ -2076,3 +2076,14 @@ seen: 1
 规则：任何以“版本太新 / 没有数据源 / 不可用”停住一行的决定，必须在同一行写出所量的那一条（`npm view <pkg> time` 的哪条 dist-tag 线、哪个字段与文件、哪次命令输出）；点不出来就不停行，先量。撤回时保留原行并注明量错了什么。
 
 证据：`rsi/state/archive/2026-12-01-decisions-pending.md`（18:38 与 18:47、15:52 与 19:37 各行）；`npm view expo-camera time`；`ui/src/api/contract.ts:67-68`、`:193`；`mobile-rn/src/thread/threadModel.ts:235`。
+
+## 2026-12-02 · 证据行只能引用已经落盘的文件
+seen: 1
+
+发生了什么：#944 的返工把「820 / 1180×820 的前后截图」写进 `docs/product/stories/KIN-START-002.md:148` 的证据，实际只有两张 390×844 after 图；08:37 的复审逐条 `ls` 后以 major 打回（`state/merge/rn-start-entry.review.txt.new`），同一行引用的 `:921` 行号也已失效（真实注释在 `:915-917`）。
+
+为什么没拦住：返工按 brief 里“应拍的五个文件名”写证据，没有在写之前列目录核对；合并门的截图义务只问“有没有截图或缺口理由”，不会替作者验证路径存在，于是一个不存在的路径可以一路走到复审。
+
+规则：PR 正文与合同里的每一行证据只引用已经落盘的文件；写之前对该目录跑 `ls -R`，把实际文件与证据行逐个对齐。拍不到时写缺口种类与解除条件（`simulator floor: …`、`device unavailable: …`、`capture pending: <命令>`），不得用预期文件名占位。行号引用同样在 HEAD 上重读，失效就改。
+
+证据：`rsi/state/merge/rn-start-entry.review.txt.new`、`rsi/state/merge/rn-start-entry.strong.txt`（VERDICT: FAIL）；`docs/product/stories/KIN-START-002.md:148`；`rsi/state/sendback/rn-capture-flows.md`（同夜的第二条纯证据返工）。
