@@ -205,8 +205,7 @@ export default function ListScreen({
     setState(next);
     rememberStartHandoff(
       buildStartDevices(next.groups, next.tasks ?? [], machinesRef.current),
-      next.status,
-      refreshRef.current,
+      next.status, refreshRef.current,
     );
   }, []);
 

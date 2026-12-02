@@ -52,9 +52,7 @@ describe("KIN-START-003 the start route's read state", () => {
     });
 
     expect(screen.queryByTestId("start-device-skeleton")).toBeNull();
-    expect(
-      screen.getByTestId("start-target-apply").props.accessibilityState?.disabled,
-    ).toBe(false);
+    expect(screen.getByTestId("start-target-apply").props.accessibilityState?.disabled).toBe(false);
   });
 
   it("KIN-START-003 §4: an offline list read reaches both sheets as 可能已过期", async () => {
