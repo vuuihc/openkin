@@ -145,7 +145,7 @@ Mac 不是这一条的面：Mac 的新建页已经由 `KIN-START-001` 交付并�
 
 ## 证据
 
-- 之前：`mobile-rn/src/screens/ConversationList.tsx:836`（交付前 main 的行号；交付后同一条注释在 `:921`）的注释与 `:841`、`:842` 的两行空态就是交付前手机上的全部；RN 列表上没有入口可点。main 的 390×844 与 820×1180 列表截图见 `rsi/state/shots/rn-start-entry/before/`。
+- 之前：`mobile-rn/src/screens/ConversationList.tsx:836`（交付前 main 的行号；交付后同一条注释在 `:915`）的注释与 `:841`、`:842` 的两行空态就是交付前手机上的全部；RN 列表上没有入口可点。main 的 390×844 与 820×1180 列表截图见 `rsi/state/shots/rn-start-entry/before/`。
 - 之后：交付分支的 390×844 与 820×1180 列表截图（列表头 44×44「＋」、每台在线设备标题旁的「新建」、空态第三行）见 `rsi/state/shots/rn-start-entry/after/`；`Start.entry` / `Start.send` / `Start.failure` 三个测试的通过输出见交付 PR 的 Verification。
 
 ## 变更记录
