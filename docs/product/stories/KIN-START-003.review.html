@@ -328,7 +328,7 @@
       </div>
       <figure class="frame fig-phone">
         <div class="frame-scroll" role="region" aria-label="运行设置 sheet 的 Figma 帧" tabindex="0">
-          <img src="KIN-START-003.figma/frames/02-phone-run-settings.svg" alt="底部运行设置 sheet：Agent 行显示 Claude Code，模型行展开三个选项且 Opus 5 打勾，权限行显示默认权限，底部一个实心按钮「完成」。" loading="lazy">
+          <img src="KIN-START-003.figma/frames/02-phone-run-settings.svg" alt="底部运行设置 sheet 上盖着「模型」第二层：三行各显示当前值与 ›，点模型行后第二层列出三个模型选项且 Opus 5 打勾；第一层高度不变，底部一个实心按钮「完成」。" loading="lazy">
         </div>
         <figcaption>
           <span>390×844 · 手机帧</span>
@@ -338,10 +338,10 @@
       <h4>用户流程</h4>
       <ol class="flow">
         <li><b>起点</b><span>草稿底行「Agent · 模型 · 权限」入口显示三个当前值；点它，底部推出同名 sheet，三行各显示标签、当前值与 ›。</span></li>
-        <li><b>动作</b><span>点「模型」行，行内展开该 agent 的模型选项（只展开这一行）；点一个模型；再点「权限」行改权限；最后点唯一实心按钮「完成」。</span></li>
-        <li><b>立刻看到</b><span>选中的选项打勾，行上当前值立即变，其他两行不变；「完成」收起 sheet，底行入口显示新值，说明句跟着更新（模型属于哪个 agent、权限意味着什么）。</span></li>
+        <li><b>动作</b><span>点「模型」行，在这张 sheet 上盖出「模型」第二层选项；点一个模型，第二层收起、模型行显示新值；再点「权限」行同样改权限；最后点唯一实心按钮「完成」。</span></li>
+        <li><b>立刻看到</b><span>选中的选项打勾，第二层收起后行上当前值立即变，其他两行不变，sheet 高度始终不变；「完成」收起 sheet，底行入口显示新值，说明句跟着更新（模型属于哪个 agent、权限意味着什么）。</span></li>
         <li><b>慢 / 空 / 失败 / 断线</b><span>慢：行上先显示当前值和「加载中」，已完成的行仍可读；空：这台设备没有可用 agent 时三行禁用并写「这台设备还没有可用的 agent」，「完成」仍可关闭；失败：保留上次的值 + 「刚刚更新失败 · 重试」，不清空已选；断线：保留已选值并写「可能已过期」，恢复后可重试。</span></li>
-        <li><b>键盘与焦点</b><span>打开后焦点落在 sheet 标题；Tab 依次到三行，Enter 展开 / 收起，↑↓ 在选项间移动，Enter 选定；Esc 关闭并把焦点还给底行入口；选项行读屏读出「已选 / 未选」。</span></li>
+        <li><b>键盘与焦点</b><span>打开后焦点落在 sheet 标题；Tab 依次到三行，Enter 在该行上盖出第二层并把焦点移到选项；↑↓ 在选项间移动，Enter 选定并回到该行；Esc 先关第二层、再按一次关 sheet 并把焦点还给底行入口；选项行读屏读出「已选 / 未选」。</span></li>
         <li><b>离开再回来</b><span>关闭 = 保留已选值（本次会话内）；换目标后三个值按新设备默认重算，旧模型不在新设备上时说明并回到默认；不写新的本地存储键。</span></li>
       </ol>
     </article>
@@ -401,10 +401,10 @@
       <p class="rec"><strong>推荐：</strong>点项目只是选中，点唯一的实心按钮才应用并关闭。误触不改变目标，× / 背景 / 下滑就是取消。</p>
       <p class="tradeoff"><strong>代价：</strong>多一次点击；换来一个明确的取消路径和唯一主按钮（TASTE：一个 sheet 一个主操作，安全选项是默认）。</p>
     </div>
-    <div class="decision">
-      <h3>D3 运行设置：同一张 sheet 内就地展开一行</h3>
-      <p class="rec"><strong>推荐：</strong>点哪一行就在行下展开该行的选项，同时只展开一行；不套第二张 sheet。每行只改自己那一项。</p>
-      <p class="tradeoff"><strong>代价：</strong>展开时 sheet 变高，长模型列表要滚动；换来 Esc 只关一层、焦点不跨两层模态。</p>
+    <div class="decision settled">
+      <h3>D3 运行设置：点一行，在 sheet 上盖出第二层选项</h3>
+      <p class="rec"><strong>已定：</strong>运行设置 sheet 的高度不变；点「Agent」「模型」「权限」任一行，只在这一行上盖出该行的选项层（第二层），同时只开一层；选一个值后第二层收起、该行显示新值。这是已签的 <code>TASTE.md:70</code> §14「选择器外弹，不撑高容器」与 <code>TASTE.md:90</code> §19「点开是面板，面板里再点一行才出现选项（第二层）」的形态，不内嵌展开。</p>
+      <p class="tradeoff"><strong>代价：</strong>比行内展开多一层模态；换来选择前后 sheet 高度不变、背后内容不移动，Esc 先关第二层再关 sheet，焦点回到被改的那一行。</p>
     </div>
   </section>
 
@@ -413,8 +413,7 @@
     <div class="card reply">
       <p class="note">长按下面这段复制，改掉不同意的；都同意就回「全部同意」。</p>
       <pre>D2 同意
-D3 同意
-（按实际条数增删；D1 已定，不用回）</pre>
+（D1、D3 已定，不用回；按实际条数增删）</pre>
     </div>
   </section>
 

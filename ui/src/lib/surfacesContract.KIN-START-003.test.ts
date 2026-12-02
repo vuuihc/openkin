@@ -72,11 +72,20 @@ describe("KIN-START-003 signature", () => {
     const scope = section(story, "## 范围");
     const doing = scope.slice(scope.indexOf("做："), scope.indexOf("不做"));
 
-    // The two controls this story exists for.
-    expect(doing, "范围 做 does not own the 目标 sheet").toContain("目标");
-    expect(doing, "范围 做 does not own the target bottom sheet").toContain("底部");
-    expect(doing, "范围 做 does not own the Agent · 模型 · 权限 sheet").toContain(
-      "Agent · 模型 · 权限",
+    // The two controls this story exists for, pinned by the design's own
+    // wording: a bare 目标/底部/Agent substring would survive deleting the
+    // sheet bullets or falling back to a native ActionSheet or a read-only row.
+    expect(doing, "范围 做 does not open the 目标 bottom sheet").toContain(
+      "打开「目标」底部 sheet",
+    );
+    expect(doing, "范围 做 does not apply the target through its one primary button").toContain(
+      "点唯一的实心按钮「用这个目标」",
+    );
+    expect(doing, "范围 做 does not open the run-settings bottom sheet").toContain(
+      "「Agent · 模型 · 权限」入口可点，打开同名底部 sheet",
+    );
+    expect(doing, "范围 做 does not open a row's options as a second layer").toContain(
+      "盖出该行的选项层（第二层），同时只盖一层",
     );
 
     // Every cut-out names the story that now owns it.
