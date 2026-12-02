@@ -50,7 +50,7 @@ export type RunSettings = {
 /**
  * KIN-START-003: what the device read behind a sheet is doing. `offline` is
  * not a failure: the cached devices or values stay readable and are marked
- * stale. The route produces `ready`; tests inject the other states.
+ * stale. The route follows the list's live handoff; tests inject a state.
  */
 export type StartReadState = "ready" | "loading" | "failed" | "offline";
 
