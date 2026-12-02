@@ -8,6 +8,37 @@
 配对 / 连接页（帧 01）的视觉仍未拍，它的验收归 #825（owner 持有），本文件不认领。
 下方 2026-11-26 与 `14918d30` 的表仍是历史，不证明当前画面或真机表现。**
 
+## 2026-12-03 TestFlight upload — build 202612022225（KIN-MOBILE-003 做 1）
+
+**结论：RN 构建 `202612022225` 已从 `origin/main` `e4c1f280` 上传到 App Store Connect，
+上传成功；这是第一个同时带上 #971/#974 网络修复、#972 首屏视觉修复与 #976 阅读页
+Keychain 卡住修复的 TestFlight 构建。Apple 仍在异步 processing，因此尚不声称可安装，
+也还没有任何真机跑过它。**
+
+| 项 | 值 |
+|---|---|
+| 日期与时间 | 2026-12-03 06:25–06:35（本机 +08；2026-12-02 22:25–22:35 UTC） |
+| 代码树 | 临时 detached 检出 `origin/main` `e4c1f280a7050901fc31b9ac4dbb8ddaee3e1090`，上传前 `git status` 干净；包含 #971、#972、#974、#975、#976，#973 仍未合入 |
+| 命令 | `cd mobile-rn && ./scripts/release-ios.sh`（不带 `--archive-only`；App Store Connect API key 认证，密钥与账号不入库） |
+| marketing version | `1.0` |
+| build number | `202612022225`（脚本默认 `date -u +%Y%m%d%H%M`，未用 `KIN_BUILD_NUMBER` 覆盖） |
+| bundle id | `dev.openkin.ios` |
+| archive | 同一次运行产出 `mobile-rn/ios/build/Kin.xcarchive`（约 171 MB），在上传检出的 gitignore `ios/` 内；未复制到 `~/Library/Developer/Xcode/Archives/`，因此不是 durable archive——入库的产物以已上传的 `.ipa` 为准 |
+| main.jsbundle | Release app 内存在，3,182,465 bytes，sha256 `61da9e0e1a8c78269103de9d0c528b5b9d49471019a56e5074f569246c34b37c` |
+| 结果 | xcodebuild 打印 `Upload succeeded`、`Uploaded package is processing`、`Uploaded Kin`、`EXPORT SUCCEEDED`；辅助脚本 exit 0 |
+| delivery uuid | xcodebuild 未打印，未记录 |
+| Apple 处理状态 | 异步 processing，未验证 TestFlight 页面已出现或可安装 |
+| 非阻塞警告 | 四个 `Upload Symbols Failed` dSYM 警告（ExpoCameraBarcodeScanning、React、ReactNativeDependencies、hermesvm）；只影响崩溃符号化，不阻塞上传 |
+| 授权依据 | `rsi/DECISIONS.md` 2026-12-01 授权：TestFlight 上传由 CEO 判断并走仓库 release flow |
+| 未完成 | 没有设备安装它，没有真机配对、阅读、断连恢复或四固定面走查 |
+
+**证明什么。** 上传命令接受了 build `202612022225`，Apple 返回上传成功；这个 build
+可以按号指名，并区别于 `202612022103`、`202612021356`、`202612021036`、`202612020902`。
+它是目前最新上传构建，Ethan 真机反馈指向的两类修复（视觉与断连/阅读卡住）都在包里。
+
+**不证明什么。** 不证明 Apple 已 processing 完成，不证明 TestFlight 可安装，不证明真机
+网络恢复、视觉达标或阅读页不再卡住；这些仍需要实体 iPhone 安装后重走。
+
 ## 2026-12-03 R-rn-session-read-stall：阅读页不再等 Keychain 到永远
 
 **结论：配对写入还在落盘时，打开对话的第二次读取可能永远停在加载骨架。现在
