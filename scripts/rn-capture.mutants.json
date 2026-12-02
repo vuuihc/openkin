@@ -122,14 +122,14 @@
     "label": "list flow stops dismissing the one-time notification ask, so the first project tap is swallowed",
     "file": "scripts/rn/flows/list.yaml",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_list_and_thread_flows_dismiss_the_first_run_notification_ask",
-    "old": "- waitForAnimationToEnd:\n    timeout: 8000\n- tapOn:\n    text: \"关闭|Close\"\n    optional: true\n- assertVisible:\n    text: \".*\\\\[seed\\\\] reading.*\"\n",
+    "old": "- waitForAnimationToEnd:\n    timeout: 8000\n- tapOn:\n    text: \"关闭|Close\"\n    optional: true\n# The ask's probe reads the Keychain and the notification module after the\n# list mounts, so on a cold device the card can land after the optional tap\n# above has given up. Wait for it (optional: a decided phone never shows it),\n# then dismiss by testID before the first row tap.\n- extendedWaitUntil:\n    visible:\n      id: \"push-ask-card\"\n    timeout: 30000\n    optional: true\n- tapOn:\n    id: \"push-ask-dismiss\"\n    optional: true\n- assertVisible:\n    text: \".*\\\\[seed\\\\] reading.*\"\n",
     "new": "- assertVisible:\n    text: \".*\\\\[seed\\\\] reading.*\"\n"
   },
   {
     "label": "thread flow stops dismissing the one-time notification ask, so the first conversation tap is swallowed",
     "file": "scripts/rn/flows/thread.yaml",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_list_and_thread_flows_dismiss_the_first_run_notification_ask",
-    "old": "- waitForAnimationToEnd:\n    timeout: 8000\n- tapOn:\n    text: \"关闭|Close\"\n    optional: true\n- assertVisible:\n    text: \".*\\\\[seed\\\\] reading.*\"\n",
+    "old": "- waitForAnimationToEnd:\n    timeout: 8000\n- tapOn:\n    text: \"关闭|Close\"\n    optional: true\n# The ask's probe reads the Keychain and the notification module after the\n# list mounts, so on a cold device the card can land after the optional tap\n# above has given up. Wait for it (optional: a decided phone never shows it),\n# then dismiss by testID before the first conversation tap.\n- extendedWaitUntil:\n    visible:\n      id: \"push-ask-card\"\n    timeout: 30000\n    optional: true\n- tapOn:\n    id: \"push-ask-dismiss\"\n    optional: true\n- assertVisible:\n    text: \".*\\\\[seed\\\\] reading.*\"\n",
     "new": "- assertVisible:\n    text: \".*\\\\[seed\\\\] reading.*\"\n"
   },
   {
