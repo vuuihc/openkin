@@ -72,7 +72,7 @@ if [ "$sync_rc" != 0 ]; then
     echo "NAS git $sync_stage failed (exit $sync_rc)"
   fi
   echo "NAS git clone/fetch failed; shipping origin/main bundle from this Mac"
-  BUNDLE="$(mktemp /tmp/openkin-origin-main.XXXXXX.bundle)"
+  BUNDLE="$(mktemp "${TMPDIR:-/tmp}/openkin-origin-main.XXXXXX")"
   git -C "$(cd "$HERE/../../.." && pwd)" bundle create "$BUNDLE" origin/main
   COPYFILE_DISABLE=1 tar czf - -C "$(dirname "$BUNDLE")" "$(basename "$BUNDLE")" | ssh -o BatchMode=yes "$NAS_HOST" "tar xzf - -C /tmp"
   ssh -o BatchMode=yes "$NAS_HOST" "
