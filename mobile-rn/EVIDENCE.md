@@ -64,6 +64,54 @@ composer」，亮暗两种外观都如此；截图是 Maestro 退出后由 `simc
 系统键盘）；没有拍 820，也没有覆盖硬件键盘连接时的行为；画面读数是像素目测，不是
 元素 bounds。真机键盘表现仍留在 parked device 清单上。
 
+## 2026-12-03 TestFlight upload — build 202612022225（KIN-MOBILE-003 做 1）
+
+**结论：RN 构建 `202612022225` 已从 `origin/main` `e4c1f280` 上传到 App Store Connect，
+上传成功；这是第一个同时带上 #971/#974 网络修复、#972 首屏视觉修复与 #976 阅读页
+Keychain 卡住修复的 TestFlight 构建。Apple 仍在异步 processing，因此尚不声称可安装，
+也还没有任何真机跑过它。**
+
+| 项 | 值 |
+|---|---|
+| 日期与时间 | 2026-12-03 06:25–06:35（本机 +08；2026-12-02 22:25–22:35 UTC） |
+| 代码树 | 临时 detached 检出 `origin/main` `e4c1f280a7050901fc31b9ac4dbb8ddaee3e1090`，上传前 `git status` 干净；包含 #971、#972、#974、#975、#976，#973 仍未合入 |
+| 命令 | `cd mobile-rn && ./scripts/release-ios.sh`（不带 `--archive-only`；App Store Connect API key 认证，密钥与账号不入库） |
+| marketing version | `1.0` |
+| build number | `202612022225`（脚本默认 `date -u +%Y%m%d%H%M`，未用 `KIN_BUILD_NUMBER` 覆盖） |
+| bundle id | `dev.openkin.ios` |
+| archive | 同一次运行产出 `mobile-rn/ios/build/Kin.xcarchive`（约 171 MB），在上传检出的 gitignore `ios/` 内；未复制到 `~/Library/Developer/Xcode/Archives/`，因此不是 durable archive——入库的产物以已上传的 `.ipa` 为准 |
+| main.jsbundle | Release app 内存在，3,182,465 bytes，sha256 `61da9e0e1a8c78269103de9d0c528b5b9d49471019a56e5074f569246c34b37c` |
+| 结果 | xcodebuild 打印 `Upload succeeded`、`Uploaded package is processing`、`Uploaded Kin`、`EXPORT SUCCEEDED`；辅助脚本 exit 0 |
+| delivery uuid | xcodebuild 未打印，未记录 |
+| Apple 处理状态 | 异步 processing，未验证 TestFlight 页面已出现或可安装 |
+| 非阻塞警告 | 四个 `Upload Symbols Failed` dSYM 警告（ExpoCameraBarcodeScanning、React、ReactNativeDependencies、hermesvm）；只影响崩溃符号化，不阻塞上传 |
+| 授权依据 | `rsi/DECISIONS.md` 2026-12-01 授权：TestFlight 上传由 CEO 判断并走仓库 release flow |
+| 未完成 | 没有设备安装它，没有真机配对、阅读、断连恢复或四固定面走查 |
+
+**证明什么。** 上传命令接受了 build `202612022225`，Apple 返回上传成功；这个 build
+可以按号指名，并区别于 `202612022103`、`202612021356`、`202612021036`、`202612020902`。
+它是目前最新上传构建，Ethan 真机反馈指向的两类修复（视觉与断连/阅读卡住）都在包里。
+
+**不证明什么。** 不证明 Apple 已 processing 完成，不证明 TestFlight 可安装，不证明真机
+网络恢复、视觉达标或阅读页不再卡住；这些仍需要实体 iPhone 安装后重走。
+
+## 2026-12-03 R-rn-session-read-stall：阅读页不再等 Keychain 到永远
+
+**结论：配对写入还在落盘时，打开对话的第二次读取可能永远停在加载骨架。现在
+`tokenStore.ts` 用「本运行时写入的内存答案」和「单飞读取」回答下一次读取；
+`ConversationScreen.tsx` 把读取限制在 `SESSION_READ_TIMEOUT_MS`（8 秒），到点说出
+`loadErrorHint` 并给一次重试，迟到的答案仍会接管。重试走 `readSession` 的 `fresh`
+选项，绕开已经卡住的单飞 promise，真正再发一次 Keychain 读取。Jest 两个套件 11 例
+（本行新增 8 例）与 9 个 mutant 均通过。模拟器截图未拍：`origin/main` 仍无 #975 的
+capture harness 修复，留给后续行。**
+
+| 项 | 值 |
+|---|---|
+| 代码 | 提交 `d30299a4`：`mobile-rn/src/auth/tokenStore.ts`、`mobile-rn/src/screens/ConversationScreen.tsx` |
+| 测试 | `mobile-rn/src/auth/tokenStore.test.ts`（本行 4 例）、`mobile-rn/src/screens/Conversation.session.test.tsx`（4 例） |
+| 截图 | 未拍（等待 #975 合入后按 390 / 820 thread 流程补拍） |
+| 判定 | 代码与测试通过；本轮不认领模拟器画面 |
+
 ## 2026-12-02 R-rn-stream-stability：真机「网络经常断连」
 
 **结论：装 TestFlight `202612021356` 后反馈的频繁断连，在代码层复现出四个叠加原因，
