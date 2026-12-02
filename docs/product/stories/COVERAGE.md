@@ -17,7 +17,7 @@
 | `KIN-MOBILE-001` | approved | P0 | J1、J2、J4 | 手机 | 手机用 Expo/RN 客户端承接固定面 | 1 |
 | `KIN-MOBILE-002` | covered | P0 | J1、J2、J4 | 手机 | RN 视觉系统与五屏设计 | 9 |
 | `KIN-MOBILE-003` | approved | P0 | J6 | 手机 | 手机装的是自己的包：TestFlight 安装与 Capacitor 壳退场 | 1 |
-| `KIN-NOTIFY-001` | approved | P0 | J7 | Mac/手机 | 离开时被叫回来 | 14 |
+| `KIN-NOTIFY-001` | approved | P0 | J7 | Mac/手机 | 离开时被叫回来 | 16 |
 | `KIN-PROJECT-002` | covered | P0 | J4 | Mac/手机 | 项目的工作目录：看清这几个目录为什么在一起，并能增删 | 4 |
 | `KIN-QUALITY-001` | covered | P0 | J1、J2 | Mac/手机 | 读完整条回答，再接着问（820 优先） | 4 |
 | `KIN-RESULT-002` | covered | P0 | J4 | Mac/手机 | 读懂文件、预览并返回原对话 | 10 |

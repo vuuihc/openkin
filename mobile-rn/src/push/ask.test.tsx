@@ -8,6 +8,7 @@ import { PUSH_KEY, type PushApi, type PushRecord } from "./register";
 
 /**
  * KIN-MOBILE-001 §8 / R7 — the one-time ask, and the honest alternatives.
+ * KIN-NOTIFY-001 — this sheet is the iPhone surface's only notification UI.
  *
  * Never prompt on load: the system dialog may only follow the tap on 开启通知.
  * A dismissed ask stays dismissed; a denied permission offers 打开系统设置
