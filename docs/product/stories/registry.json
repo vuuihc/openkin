@@ -851,7 +851,7 @@
     },
     {
       "id": "KIN-START-002",
-      "state": "approved",
+      "state": "covered",
       "priority": "P0",
       "journeys": [
         "J3"
@@ -871,7 +871,10 @@
         "ui/src/i18n/locales/zh.ts"
       ],
       "tests": [
-        "ui/src/lib/surfacesContract.KIN-START-002.test.ts"
+        "ui/src/lib/surfacesContract.KIN-START-002.test.ts",
+        "mobile-rn/src/screens/Start.entry.test.tsx",
+        "mobile-rn/src/screens/Start.send.test.tsx",
+        "mobile-rn/src/screens/Start.failure.test.tsx"
       ],
       "blockedReason": null
     },
