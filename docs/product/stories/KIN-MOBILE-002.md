@@ -1,6 +1,6 @@
 # KIN-MOBILE-002 · RN 手机端的视觉系统与五屏重画
 
-状态：approved
+状态：covered
 优先级：P0
 旅程：J1、J2、J4
 归属面：`IA.md`「手机（390 宽）」
@@ -183,6 +183,8 @@ Metro + Expo Go 直接打开 `/pair`，无需种子数据，两套外观各拍�
 （`pins the signed …`、`puts a label …`、`reveals the password …`、`keeps exactly one filled primary …`、
 `keeps typed values …`、`paints the screen …`）以及同文件的 KIN-MOBILE-002 R2 consent 用例；
 mutants 见 `mobile-rn/src/screens/pair.visual.mutants.json`。行为半边仍由 #825 `271100b1` 持有。
+
+2026-12-02 · R2 视觉半边作为 #953 `cb53c186` 合入 main，与行为半边 #825 `271100b1` 合流；上表 390 / 820 明暗配对照即该合入所交付的证据。
 
 **缺陷 D5（已修复）：** 列表导航头曾画在 iOS 状态栏下面（标题压住时钟 / 日期），由 #849 `9f895e3e` 修复；唯一证据条目是 `mobile-rn/EVIDENCE.md` §已知 的「本轮修复」行，回归为 `mobile-rn/src/screens/ConversationList.safearea.test.tsx`。
 
