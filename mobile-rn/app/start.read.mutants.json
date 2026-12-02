@@ -1,4 +1,4 @@
 [
-  {"label": "the route forgets the list's read and mounts both sheets as ready (R-start-settings-impl)", "file": "mobile-rn/app/start.tsx", "old": "      deviceRead={read}", "new": "      deviceRead=\"ready\"", "test": "cd mobile-rn && npx jest app/start.read.test.tsx -t \"a handoff with no answer yet reads loading\""},
-  {"label": "the route drops the list's refresh, so both 重试 controls do nothing (R-start-settings-impl)", "file": "mobile-rn/app/start.tsx", "old": "  const retry = useCallback(() => handoff.refresh(), [handoff]);", "new": "  const retry = useCallback(() => {}, [handoff]);", "test": "cd mobile-rn && npx jest app/start.read.test.tsx -t \"each asks the list to refresh\""}
+  {"label": "the route forgets the list's read and mounts both sheets as ready (R-start-settings-impl)", "file": "mobile-rn/app/start.tsx", "old": "      deviceRead={read}", "new": "      deviceRead=\"ready\"", "test": "cd mobile-rn && npx jest app/start.read.test.tsx --runInBand"},
+  {"label": "the route drops the list's refresh, so both 重试 controls do nothing (R-start-settings-impl)", "file": "mobile-rn/app/start.tsx", "old": "  const retry = useCallback(() => handoff.refresh(), [handoff]);", "new": "  const retry = useCallback(() => {}, [handoff]);", "test": "cd mobile-rn && npx jest app/start.read.test.tsx --runInBand"}
 ]
