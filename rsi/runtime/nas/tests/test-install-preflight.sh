@@ -322,8 +322,13 @@ t_nas_scripts_name_no_account() {
 t_install_fetch_failure_ships_the_bundle() {
   local T; sandbox; T=$T
   check "t_install_fetch_failure_ships_the_bundle: the sandbox bare seeds" seed_bare "$T"
-  local rc=0
+  local stale="/tmp/openkin-origin-main.XXXXXX.bundle" created_stale=0 rc=0
+  if [ ! -e "$stale" ]; then
+    : > "$stale"
+    created_stale=1
+  fi
   run_install_capped 30 "$T" "$T/out.log" NAS_REMOTE="$T/nas" FAKE_BARE_MODE=fail || rc=$?
+  [ "$created_stale" = 0 ] || rm -f "$stale"
   check "t_install_fetch_failure_ships_the_bundle: the installer recovers and exits 0" [ "$rc" = 0 ]
   check "t_install_fetch_failure_ships_the_bundle: the failure is named" \
     grep -q 'fetch failed' "$T/out.log"
@@ -331,6 +336,8 @@ t_install_fetch_failure_ships_the_bundle() {
     grep -q 'shipping origin/main bundle' "$T/out.log"
   check "t_install_fetch_failure_ships_the_bundle: the bundle transfer ran" \
     grep -q 'openkin-origin-main' "$T/ssh.log"
+  check "t_install_fetch_failure_ships_the_bundle: the transfer used a randomized name" \
+    bash -c "! grep -q 'openkin-origin-main\\.XXXXXX\\.bundle' '$T/ssh.log'"
   check "t_install_fetch_failure_ships_the_bundle: the bare repo moved to origin/main" \
     [ "$(bare_main "$T")" = "$ORIGIN_MAIN" ]
 }
