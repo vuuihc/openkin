@@ -653,8 +653,12 @@ elif name == 'maestro':
         # A simulator that still carries a previous run's app opens it on that
         # run's stored session: the list route draws "对话列表读不出来" and the
         # pairing screen the flow waits for never appears (measured on a dirty
-        # iPad Air 11-inch (M4), 2026-12-02). Both appearances — including the
-        # first — must boot from a freshly erased device and reinstall Expo Go.
+        # iPad Air 11-inch (M4), 2026-12-02). A second pairing on the same
+        # install also hangs in the app's exchange ("connecting this device"
+        # never clears, measured on an erased iPhone 17e). Both appearances —
+        # including the first — must boot from a freshly erased device and
+        # reinstall Expo Go instead of re-pairing the app the first appearance
+        # left behind.
         root, result, calls = self.runtime()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         erases = [index for index, (name, args) in enumerate(calls)
