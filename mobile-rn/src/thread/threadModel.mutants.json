@@ -154,10 +154,31 @@
     "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"close cancels the scheduled poll\""
   },
   {
-    "label": "a resume during fallback polling tears down the working durable read loop and restarts a stream that was already non-viable (R-rn-stream-stability)",
+    "label": "a resume during a working fallback no longer treats the live durable read loop as healthy and reads again (R-rn-stream-stability)",
     "file": "mobile-rn/src/thread/threadModel.ts",
-    "old": "          stream) ||\n        polling\n",
-    "new": "          stream) ||\n        false\n",
+    "old": "      if (!failedBanner && (stream || polling)) {\n        return state;\n      }",
+    "new": "      if (false) {\n        return state;\n      }",
     "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"resume during a working fallback\""
+  },
+  {
+    "label": "the failed fallback's retry still counts the dead poll as live, so the banner's 重试 returns without reading (R-rn-poll-retry)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "      if (!failedBanner && (stream || polling)) {",
+    "new": "      if (stream || polling) {",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"the retry during a failed fallback poll reads at once\""
+  },
+  {
+    "label": "the retry ignores a fallback read already in flight, so a second press starts another poll loop (R-rn-poll-retry)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "      if (closed || !polling || pollReading) return;",
+    "new": "      if (closed || !polling) return;",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"a retry while a fallback read is in flight\""
+  },
+  {
+    "label": "the retry leaves the armed tick running, so the immediate read and the old timer both schedule a loop (R-rn-poll-retry)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "      cancelPoll?.();\n      cancelPoll = null;\n      void tick();",
+    "new": "      cancelPoll = null;\n      void tick();",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"a retry while a fallback read is in flight\""
   }
 ]
