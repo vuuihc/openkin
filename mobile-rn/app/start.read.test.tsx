@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
-import { fireEvent, render } from "@testing-library/react-native";
+import { act, fireEvent, render } from "@testing-library/react-native";
 import { t } from "../src/i18n";
 import { rememberStartHandoff } from "../src/start/startModel";
 import { sheetDevices } from "../src/start/testSupport";
@@ -36,6 +36,24 @@ describe("KIN-START-003 the start route's read state", () => {
     const screen = await render(<StartRoute />);
     await fireEvent.press(screen.getByTestId("start-target"));
     expect(screen.getByTestId("start-device-skeleton")).toBeTruthy();
+  });
+
+  it("KIN-START-003 §4: the draft follows the list's read while the target sheet is open", async () => {
+    rememberStartHandoff(sheetDevices(), "loading", jest.fn());
+    const screen = await render(<StartRoute />);
+    await fireEvent.press(screen.getByTestId("start-target"));
+    expect(screen.getByTestId("start-device-skeleton")).toBeTruthy();
+
+    // The list's read answers while the sheet is up: the draft must take the
+    // fresh state, not the snapshot it rendered with.
+    await act(async () => {
+      rememberStartHandoff(sheetDevices(), "ready", jest.fn());
+    });
+
+    expect(screen.queryByTestId("start-device-skeleton")).toBeNull();
+    expect(
+      screen.getByTestId("start-target-apply").props.accessibilityState?.disabled,
+    ).toBe(false);
   });
 
   it("KIN-START-003 §4: an offline list read reaches both sheets as 可能已过期", async () => {

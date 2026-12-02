@@ -99,11 +99,13 @@ export type StartHandoff = {
   refresh: () => void;
 };
 
+/** KIN-START-003 §4: a live handoff store; no write yet reads ready, no devices. */
 let handoff: StartHandoff = {
   devices: [],
-  status: "loading",
+  status: "ready",
   refresh: () => {},
 };
+const handoffListeners = new Set<() => void>();
 
 export function rememberStartHandoff(
   devices: readonly StartDevice[],
@@ -111,6 +113,14 @@ export function rememberStartHandoff(
   refresh: () => void = () => {},
 ): void {
   handoff = { devices, status, refresh };
+  for (const listener of [...handoffListeners]) listener();
+}
+
+export function subscribeStartHandoff(listener: () => void): () => void {
+  handoffListeners.add(listener);
+  return () => {
+    handoffListeners.delete(listener);
+  };
 }
 
 export function readStartHandoff(): readonly StartDevice[] {
@@ -119,6 +129,20 @@ export function readStartHandoff(): readonly StartDevice[] {
 
 export function readStartHandoffState(): StartHandoff {
   return handoff;
+}
+
+/** The list's read as the draft's read state: only an answered page is ready. */
+export function startReadState(status: ListStatus): StartReadState {
+  switch (status) {
+    case "failed":
+      return "failed";
+    case "offline":
+      return "offline";
+    case "loading":
+      return "loading";
+    default:
+      return "ready";
+  }
 }
 
 function agentsOf(machine: Machine | undefined): StartAgent[] {

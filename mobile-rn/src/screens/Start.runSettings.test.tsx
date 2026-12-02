@@ -1,5 +1,5 @@
 import { describe, expect, it, jest } from "@jest/globals";
-import { fireEvent, render, within } from "@testing-library/react-native";
+import { fireEvent, render, waitFor, within } from "@testing-library/react-native";
 import { StyleSheet } from "react-native";
 import { t } from "../i18n";
 import { createStartDraftMemory } from "../start/startModel";
@@ -25,6 +25,17 @@ async function renderDraft(overrides: Record<string, unknown> = {}) {
 
 async function openRunSheet(screen: Awaited<ReturnType<typeof renderDraft>>["screen"]) {
   await fireEvent.press(screen.getByTestId("start-run-settings"));
+}
+
+/** The card's current downward travel, read off its rendered transform. */
+function cardTranslateY(
+  screen: Awaited<ReturnType<typeof renderDraft>>["screen"],
+): number {
+  const card = screen.getByTestId("start-sheet-card");
+  const style = StyleSheet.flatten(card.props.style) as {
+    transform?: { translateY: number }[];
+  };
+  return style.transform?.[0]?.translateY ?? Number.NaN;
 }
 
 function rowValue(
@@ -112,6 +123,11 @@ describe("KIN-START-003 the run-settings sheet", () => {
     await fireEvent(handle, "responderRelease", { nativeEvent: { pageY: 300 } });
     expect(screen.queryByTestId("start-run-layer")).toBeNull();
     expect(screen.getByTestId("start-row-agent")).toBeTruthy();
+    // The layer closed instead of the sheet, so the card is still on screen:
+    // it must have sprung back from where the finger let go, not stay there.
+    // A spring rests inside its own displacement threshold, so the position
+    // is zero to a hundredth of a point rather than exactly zero.
+    await waitFor(() => expect(cardTranslateY(screen)).toBeCloseTo(0, 2));
     // The Modal's back handler reaches the same layer-first gate.
     await fireEvent.press(screen.getByTestId("start-row-agent"));
     const sheet = screen.getByTestId("start-sheet", {

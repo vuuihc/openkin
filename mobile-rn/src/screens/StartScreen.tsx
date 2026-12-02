@@ -11,6 +11,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   AccessibilityInfo,
@@ -39,8 +40,10 @@ import {
   defaultTarget,
   permissionLabelKey,
   settingsFor,
-  readStartHandoff,
+  readStartHandoffState,
   sharedStartDraft,
+  startReadState,
+  subscribeStartHandoff,
   targetFor,
   type RunSettings,
   type StartDevice,
@@ -69,7 +72,7 @@ export type StartScreenProps = {
   onCreated: (taskId: string) => void;
   readSessionImpl?: () => Promise<Session | null>;
   fetchImpl?: typeof fetch;
-  /** KIN-START-003 read-state seams; the route always produces "ready". */
+  /** KIN-START-003 read seams; omitted means the draft follows the live handoff. */
   deviceRead?: StartReadState;
   runRead?: StartReadState;
   onRetryDevices?: () => void;
@@ -115,8 +118,8 @@ export default function StartScreen({
   onCreated,
   readSessionImpl,
   fetchImpl,
-  deviceRead = "ready",
-  runRead = "ready",
+  deviceRead,
+  runRead,
   onRetryDevices,
   onRetryRunSettings,
 }: StartScreenProps) {
@@ -124,10 +127,20 @@ export default function StartScreen({
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const memory = draft ?? sharedStartDraft;
-  const devices = useMemo(
-    () => (injected ?? readStartHandoff()) as readonly StartDevice[],
-    [injected],
+  // Both sheets read the live handoff: the list writes it on open and on
+  // every later read, so they see the read the list is in right now.
+  const handoff = useSyncExternalStore(
+    subscribeStartHandoff,
+    readStartHandoffState,
+    readStartHandoffState,
   );
+  const devices = useMemo(
+    () => (injected ?? handoff.devices) as readonly StartDevice[],
+    [injected, handoff.devices],
+  );
+  const storeRead = startReadState(handoff.status);
+  const deviceReadState = deviceRead ?? storeRead;
+  const runReadState = runRead ?? storeRead;
   const remembered = useRef(memory.read()).current;
   const [target, setTarget] = useState<StartTarget | null>(() =>
     initialTarget(devices, deviceId, remembered),
@@ -405,7 +418,7 @@ export default function StartScreen({
             onApply={applyTarget}
             onClose={closeSheet}
             onRetry={() => onRetryDevices?.()}
-            read={deviceRead}
+            read={deviceReadState}
             target={target}
           />
         ) : null}
@@ -416,7 +429,7 @@ export default function StartScreen({
             onClose={closeSheet}
             onDone={closeSheet}
             onRetry={() => onRetryRunSettings?.()}
-            read={runRead}
+            read={runReadState}
             recomputed={recomputed}
             registerDismiss={registerRunDismiss}
             settings={settings}
