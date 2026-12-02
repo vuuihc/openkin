@@ -194,5 +194,12 @@
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_appearance_is_a_clean_install",
     "old": "bounded_run 60 xcrun simctl erase \"$DEVICE\"",
     "new": ": xcrun simctl erase \"$DEVICE\""
+  },
+  {
+    "label": "thread-focus journey bound shrinks below its flows' own waits, so a slow bundle dies as no verdict",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_flow_fits_its_journeys_maestro_bound",
+    "old": "  thread-focus) MAESTRO_LIMIT=800 ;;",
+    "new": "  thread-focus) MAESTRO_LIMIT=700 ;;"
   }
 ]

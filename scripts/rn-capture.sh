@@ -20,6 +20,14 @@ while [[ $# -gt 0 ]]; do
 done
 [[ "$SLUG" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || precondition 'slug: use letters, digits, _ or -'
 case "$JOURNEY" in list|thread|thread-focus) ;; *) precondition 'journey: choose list, thread or thread-focus' ;; esac
+# The flow's own `timeout:` values are the real deadline; this outer bound only
+# catches a wedged Maestro, so it must exceed their sum. thread-focus waits up
+# to 746s across its steps (240s composer + 180s card after the landing); list
+# and thread fit inside 420s.
+case "$JOURNEY" in
+  thread-focus) MAESTRO_LIMIT=800 ;;
+  *) MAESTRO_LIMIT=420 ;;
+esac
 case "$SCHEME" in light|dark|both) ;; *) precondition 'scheme: choose light, dark or both' ;; esac
 case "$DEVICE" in
   'iPhone 17e') WIDTH=390; PIXELS=1170x2532 ;;
@@ -236,7 +244,7 @@ for appearance in $SCHEMES; do
   # A cold first appearance rebuilds the JS bundle before the pairing screen
   # answers; measured at over a minute on an erased simulator, and 60s inside
   # the flow was not enough on its own. Every wait stays bounded.
-  bounded_run 420 maestro test -e PAIR_URL="$PAIR_URL" -e EXP_URL="$EXP_URL" ${TARGET_ENV[@]+"${TARGET_ENV[@]}"} --debug-output "$BUILD_DIR/maestro" "$ROOT/scripts/rn/flows/$JOURNEY.yaml" >"$BUILD_DIR/maestro.log" 2>&1 || fail 'Maestro journey'
+  bounded_run "$MAESTRO_LIMIT" maestro test -e PAIR_URL="$PAIR_URL" -e EXP_URL="$EXP_URL" ${TARGET_ENV[@]+"${TARGET_ENV[@]}"} --debug-output "$BUILD_DIR/maestro" "$ROOT/scripts/rn/flows/$JOURNEY.yaml" >"$BUILD_DIR/maestro.log" 2>&1 || fail 'Maestro journey'
   FILE="$OUT/$WIDTH-$JOURNEY-$appearance.png"
   bounded_run 15 xcrun simctl io booted screenshot "$FILE" >"$BUILD_DIR/screenshot.log" 2>&1
   SIZE="$(python3 - "$FILE" <<'PY'

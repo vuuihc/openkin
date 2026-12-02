@@ -114,6 +114,23 @@ def seen_text(commands, command):
     return out
 
 
+def flow_timeouts_ms(steps):
+    """Every `timeout:` value in a flow, including nested runFlow commands."""
+    total = 0
+    stack = [steps]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "timeout":
+                    total += int(value)
+                else:
+                    stack.append(value)
+        elif isinstance(node, list):
+            stack.extend(node)
+    return total
+
+
 def root_assertion(steps):
     """The index of the `assertVisible: {id: list-root}` step."""
     return next(
@@ -305,10 +322,10 @@ class CaptureTests(unittest.TestCase):
             "(the dock keys entries as question:<record-id>)",
         )
         # Maestro deducts the time since the last interaction from an
-        # extendedWaitUntil timeout. The landing openLink is that interaction
-        # and the 30s optional ask wait already spends it, so a 30s composer
-        # bound resolves to 0 and fails in ~0.3s while Expo Go reloads the
-        # experience (measured: 41s from openLink to the first screen).
+        # extendedWaitUntil timeout. The landing openLink is that interaction,
+        # and Expo Go restarts the experience for the deep link (measured: 41s
+        # from openLink to the first screen), so a 30s composer bound fails in
+        # ~0.3s while the bundle is still loading.
         composer_waits = [
             int(step["extendedWaitUntil"]["timeout"])
             for step in steps[landing_index:]
@@ -318,9 +335,9 @@ class CaptureTests(unittest.TestCase):
         ]
         self.assertTrue(
             composer_waits and composer_waits[0] > 30000,
-            "thread-focus.yaml: the composer wait after the landing must exceed "
-            "the 30s ask wait, or Maestro's interaction-adjusted timeout zeroes "
-            "it while Expo Go is still reloading",
+            "thread-focus.yaml: the composer wait after the landing must stay "
+            "well past Expo Go's reload of the experience, or Maestro's "
+            "interaction-adjusted timeout zeroes it before the first screen",
         )
 
     def test_thread_focus_runner_reads_the_seeded_target(self):
@@ -428,6 +445,25 @@ class CaptureTests(unittest.TestCase):
                     line,
                 )
         self.assertGreater(seen, 5, "the production capture path must exist")
+
+    def test_each_flow_fits_its_journeys_maestro_bound(self):
+        # The flow's own `timeout:` values are the real deadline, so their sum
+        # must fit inside the runner's outer Maestro bound. Otherwise a slow
+        # bundle is killed as `no verdict: command exceeded Ns` before the flow
+        # can fail at the step whose bound it actually blew.
+        bounds = dict(re.findall(
+            r"^\s*(\S+)\) MAESTRO_LIMIT=(\d+) ;;$", RUNNER.read_text(), re.M))
+        self.assertEqual(bounds.get("*"), "420", "list and thread keep the 420s bound")
+        for journey in ("list", "thread", "thread-focus"):
+            total_ms = flow_timeouts_ms(parse_flow(ROOT / f"scripts/rn/flows/{journey}.yaml"))
+            limit_ms = int(bounds.get(journey, bounds["*"])) * 1000
+            self.assertLessEqual(
+                total_ms, limit_ms,
+                f"{journey}.yaml waits sum to {total_ms}ms, past its {limit_ms}ms "
+                "Maestro bound; a slow run would die as `no verdict`",
+            )
+        self.assertGreaterEqual(int(bounds.get("thread-focus", "0")), 800,
+                                "thread-focus needs its own bound past its 746s of waits")
 
     def test_output_files_are_named_by_width_journey_scheme(self):
         for device, width in DEVICES:

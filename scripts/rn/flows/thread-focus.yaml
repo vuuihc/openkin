@@ -76,23 +76,11 @@ appId: host.exp.Exponent
 # CONVERSATION and FOCUS come from the seed's `j15 target` line, never from
 # this file — a walk must never open a made-up id.
 - openLink: "${EXP_URL}/--/thread/${CONVERSATION}?focus=${FOCUS}"
-# The list route stays mounted under the thread, so an ask that mounted late
-# is a modal over the landing. Give it the same bounded optional wait, then
-# dismiss by testID before asserting the thread.
-- extendedWaitUntil:
-    visible:
-      id: "push-ask-card"
-    timeout: 30000
-    optional: true
-- tapOn:
-    id: "push-ask-dismiss"
-    optional: true
 # Maestro measures an extendedWaitUntil's timeout from the last interaction,
-# not from the command's own start: the openLink above is that interaction and
-# the optional ask wait already spends 30s of it, so a 30s bound here resolves
-# to 0 and fails in ~0.3s while Expo Go is still reloading the experience
-# (measured: 41s from openLink to the first screen). Stay well past the reload
-# and the ask wait; the command is still bounded.
+# not from the command's own start: the openLink above is that interaction, and
+# Expo Go restarts the experience for the deep link (measured: 41s from openLink
+# to the first screen), so a 30s bound fails in ~0.3s while the bundle is still
+# loading. Stay well past the reload; the command is still bounded.
 - extendedWaitUntil:
     visible:
       id: "conversation:composer"
