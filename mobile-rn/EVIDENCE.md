@@ -59,14 +59,27 @@
 `cd mobile-rn && npx jest src/thread/stream.test.ts src/thread/threadModel.test.ts --runInBand`
 为 2 suites / 72 tests 全绿，`npm run typecheck` exit 0；物理 iPhone 仍未验。
 
-本轮运行过的检查（2026-12-02，`mobile-rn/`，Node v22.23.4）：
+复审第二轮补修（2026-12-03 00:25 +08）：独立复审在修正后的 delta 上又指出一处真实风险：
+回退轮询已经接管时，一次失败读会放上 `unreachable` 横幅；此时用户点重试或 app 回前台
+触发 `resume()`，旧逻辑只看 SSE slot，不看 polling，于是停掉可工作的轮询、重开一条刚被判
+不可用的流。新增 `R-rn-stream-stability: resume during a working fallback keeps the poll alive`
+先在旧实现上变红，再把 `resume()` 的健康早退扩展到 polling 通道后转绿：不新开流、不多发
+catch-up，已排程的下一拍仍能读取并在成功后撤下横幅。对应 mutant（删除 polling 早退）经
+`python3 scripts/mutants.py /tmp/rn-stream-resume-mutant.json --timeout 120` 验证为
+`1/1 mutants red; 0 problem(s)`，恢复逐字节一致。第二轮补修后运行
+`cd mobile-rn && npx tsc --noEmit` exit 0，`npx jest src/thread --runInBand` 为
+7 suites / 94 tests 全绿；物理 iPhone 仍未验。本分支全量 `npx jest --maxWorkers=2`
+为 108 suites / 882 tests 全绿（10.1s），前次闸门里 `ListScreen` 搜索用例的红未复现，
+按机器高压抖动处理，不改本分支产品代码。
+
+本轮运行过的检查（2026-12-02/03，`mobile-rn/`，Node v22.23.4）：
 
 ```bash
 cd mobile-rn
 npx tsc --noEmit                                        # exit 0
-npx jest src/thread --runInBand                         # 7 suites, 90 tests, all pass
-npx jest src/thread/stream.test.ts --runInBand          # 15 tests, all pass
-npx jest src/thread/threadModel.test.ts --runInBand     # 54 tests, all pass
+npx jest src/thread --runInBand                         # 7 suites, 94 tests, all pass
+npx jest src/thread/stream.test.ts --runInBand          # 16 tests, all pass
+npx jest src/thread/threadModel.test.ts --runInBand     # 57 tests, all pass
 ```
 
 真机上仍未验证：iOS 对 `fetch` 流式响应的实际分块时机、Wi-Fi ↔ 蜂窝切换时
