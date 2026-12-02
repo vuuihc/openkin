@@ -37,6 +37,63 @@ export function devices(online = true): StartDevice[] {
   ];
 }
 
+/** KIN-START-003: a second agent with its own models and default permission. */
+export const CODEX: StartDevice["agents"][number] = {
+  id: "codex",
+  label: "Codex",
+  models: ["gpt-6.1-sol"],
+  defaultModel: "gpt-6.1-sol",
+  permissionModes: ["yolo"],
+  defaultPermission: "yolo",
+};
+
+/**
+ * KIN-START-003 fixtures: an offline device listed first, two online devices
+ * with different defaults, one device with no projects and one with no agent.
+ */
+export function sheetDevices(): StartDevice[] {
+  return [
+    {
+      id: "dev-c",
+      label: "Old tower",
+      online: false,
+      projects: [{ key: "/work/gamma", label: "Gamma", cwd: "/work/gamma" }],
+      agents: AGENTS,
+    },
+    {
+      id: "dev-a",
+      label: "Laptop",
+      online: true,
+      projects: [
+        { key: "/work/alpha", label: "Alpha", cwd: "/work/alpha" },
+        { key: "/work/reports", label: "Reports", cwd: "/work/reports" },
+      ],
+      agents: [...AGENTS, CODEX],
+    },
+    {
+      id: "dev-b",
+      label: "Studio",
+      online: true,
+      projects: [{ key: "/work/beta", label: "Beta", cwd: "/work/beta" }],
+      agents: [CODEX],
+    },
+    {
+      id: "dev-d",
+      label: "Tablet",
+      online: true,
+      projects: [],
+      agents: AGENTS,
+    },
+    {
+      id: "dev-e",
+      label: "Empty node",
+      online: true,
+      projects: [{ key: "/work/epsilon", label: "Epsilon", cwd: "/work/epsilon" }],
+      agents: [],
+    },
+  ];
+}
+
 export function storedSession(): Promise<Session | null> {
   return Promise.resolve({ kind: "node", origin: ORIGIN, token: TOKEN });
 }

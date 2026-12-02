@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import StartScreen from "../src/screens/StartScreen";
+import { readStartHandoffState } from "../src/start/startModel";
 
 /**
  * KIN-START-002 — the pushed draft. Success replaces it with the conversation,
@@ -23,11 +24,18 @@ export default function StartRoute() {
     [router],
   );
 
+  // Both sheet retries ask the list to read again; the draft never pretends a
+  // failed or disconnected list is current. The read itself is subscribed in
+  // StartScreen, so a list read landing behind the sheet also lands here.
+  const retry = useCallback(() => readStartHandoffState().refresh(), []);
+
   return (
     <StartScreen
       deviceId={deviceId === "" ? undefined : deviceId}
       onClose={close}
       onCreated={created}
+      onRetryDevices={retry}
+      onRetryRunSettings={retry}
     />
   );
 }

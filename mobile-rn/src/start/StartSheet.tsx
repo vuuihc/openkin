@@ -29,6 +29,12 @@ export type StartSheetProps = {
   visible: boolean;
   t: Translate;
   onClose: () => void;
+  /**
+   * Consulted before every dismissal (×, scrim, drag, Android back). Returning
+   * true means the sheet's content consumed it — a second layer closed — and
+   * the sheet itself stays open.
+   */
+  dismiss?: () => boolean;
   children: React.ReactNode;
 };
 
@@ -36,6 +42,7 @@ export default function StartSheet({
   visible,
   t,
   onClose,
+  dismiss,
   children,
 }: StartSheetProps) {
   const translateY = useRef(new Animated.Value(0)).current;
@@ -57,6 +64,22 @@ export default function StartSheet({
     if (visible) translateY.setValue(0);
   }, [visible, translateY]);
 
+  function requestClose(): boolean {
+    // The content's open layer is dismissed first; only a second close (or a
+    // close with no layer open) reaches the sheet itself. True means the
+    // sheet is still on screen because a layer was closed instead.
+    if (dismiss?.() === true) return true;
+    onClose();
+    return false;
+  }
+  function springBack() {
+    // JS-driven: its resting position stays readable in the suite.
+    Animated.spring(translateY, {
+      bounciness: 0,
+      toValue: 0,
+      useNativeDriver: false,
+    }).start();
+  }
   function handleGrant(event: GestureResponderEvent) {
     startPageY.current = event.nativeEvent.pageY;
   }
@@ -70,14 +93,13 @@ export default function StartSheet({
     const offset =
       start === null ? 0 : dragOffset(start, event.nativeEvent.pageY);
     if (shouldDismiss(offset)) {
-      onClose();
+      // A layer closed instead of the sheet: the card is still on screen, so
+      // it springs back exactly as it does for a drag under the threshold
+      // rather than staying where the finger let go.
+      if (requestClose()) springBack();
       return;
     }
-    Animated.spring(translateY, {
-      bounciness: 0,
-      toValue: 0,
-      useNativeDriver: true,
-    }).start();
+    springBack();
   }
   function handleTerminate() {
     startPageY.current = null;
@@ -87,7 +109,9 @@ export default function StartSheet({
   return (
     <Modal
       animationType="slide"
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        requestClose();
+      }}
       testID="start-sheet"
       transparent
       visible={visible}
@@ -96,7 +120,7 @@ export default function StartSheet({
         <Pressable
           accessibilityLabel={t("app.close")}
           accessibilityRole="button"
-          onPress={onClose}
+          onPress={requestClose}
           style={styles.scrim}
           testID="start-sheet-scrim"
         />

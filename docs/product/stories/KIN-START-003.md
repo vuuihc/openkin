@@ -1,6 +1,6 @@
 # KIN-START-003 · 草稿里的目标与运行设置
 
-状态：draft
+状态：covered
 优先级：P0
 旅程：J3
 归属面：`IA.md`「手机（390 宽）」
@@ -157,9 +157,15 @@ Mac 不是这一条的面：Mac 的新建页与运行设置面板已经由 `KIN-
 ## 证据
 
 - 之前：手机上还没有草稿面（`ui/src/lib/surfacesContract.KIN-START-002.test.ts:58` 仍要求它的三个 RN 验收测试保持计划），因此今天没有可选的目标或运行设置；本 PR 的 390×844 帧是这两个 sheet 的第一版设计。
-- 之后：交付时补 RN 的 390×844 与 820×1180 截图，以及 `Start.targetSheet` 与 `Start.runSettings` 两个测试的通过输出。
+- 之后：`cd mobile-rn && npx jest src/screens/Start.targetSheet.test.tsx src/screens/Start.runSettings.test.tsx --runInBand` → `Tests: 21 passed, 21 total`；两张新 sheet 的 390×844 与 820×1180 截图见下表（本轮未捕获）。
+
+| 证据 | 设备 / 尺寸 | 看到什么 |
+|---|---|---|
+| 截图待补 | iPhone 17e 390×844、iPad Air 11-inch M4 820×1180 | 计划文件名 `390-target.png`、`820-target.png`、`390-runsheet-model.png`、`820-runsheet-model.png`。本次未能捕获：`mem_avail 5011 MB < 6144 MB` 且 `swap_free 1682 MB < 2048 MB`（lane 1 正在交付，无空闲窗口）；未读取的截图不作证据。 |
 
 ## 变更记录
 
 - 2026-12-01 创建（draft）。范围从 `KIN-START-002` 切出（#946）：草稿里的目标选择面与 agent / 模型 / 权限逐项编辑独立成这一条；入口、草稿面、默认目标算法与发送仍归 `KIN-START-002`。本 PR 只写合同、Figma 帧、审阅页与签字守卫；CEO 读页后签字，交付 PR 才写 `mobile-rn/` 代码。
 - 2026-12-02 返工：D3 定为已签的第二层形态（`TASTE.md:70` §14、`TASTE.md:90` §19）——点一行在运行设置 sheet 上盖出该行的选项层，sheet 高度不变；范围、步骤 4/5、验收行与图 02 同步。
+- 2026-12-02 · CEO 签字 approved（见 `rsi/DECISIONS.md` 同日）。
+- 2026-12-02 · 交付 covered：目标 sheet、运行设置第二层与两份验收套件。

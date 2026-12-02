@@ -11,8 +11,10 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
+  AccessibilityInfo,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -38,24 +40,29 @@ import {
   defaultTarget,
   permissionLabelKey,
   settingsFor,
-  readStartHandoff,
+  readStartHandoffState,
   sharedStartDraft,
+  startReadState,
+  subscribeStartHandoff,
   targetFor,
   type RunSettings,
   type StartDevice,
   type StartDraftMemory,
+  type StartReadState,
   type StartTarget,
 } from "../start/startModel";
 import { useTheme } from "../theme/useTheme";
 import { type Palette } from "../theme/tokens";
 import StartSheet from "../start/StartSheet";
+import StartRunSheet from "../start/StartRunSheet";
+import StartTargetSheet from "../start/StartTargetSheet";
 
 const NO_INSETS: EdgeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 
 /** Every wait is bounded; a dead node must not leave the draft sending forever. */
 export const START_SEND_TIMEOUT_MS = 15_000;
 
-type SheetMode = null | "settings";
+type SheetMode = null | "settings" | "target";
 
 export type StartScreenProps = {
   deviceId?: string;
@@ -65,6 +72,11 @@ export type StartScreenProps = {
   onCreated: (taskId: string) => void;
   readSessionImpl?: () => Promise<Session | null>;
   fetchImpl?: typeof fetch;
+  /** KIN-START-003 read seams; omitted means the draft follows the live handoff. */
+  deviceRead?: StartReadState;
+  runRead?: StartReadState;
+  onRetryDevices?: () => void;
+  onRetryRunSettings?: () => void;
 };
 
 async function readStoredSession(): Promise<Session | null> {
@@ -79,8 +91,16 @@ function initialTarget(
   if (deviceId !== undefined && deviceId !== "") {
     const device = devices.find((item) => item.id === deviceId);
     if (device) {
-      const project = device.projects[0];
-      return targetFor(devices, device.id, project?.key ?? "");
+      // The list's device heading names only the device. A project this
+      // session already applied on that device is the reader's target; the
+      // device's first project is only the fallback.
+      const kept =
+        remembered !== null &&
+        remembered.deviceId === device.id &&
+        device.projects.some((item) => item.key === remembered.projectKey)
+          ? remembered.projectKey
+          : device.projects[0]?.key ?? "";
+      return targetFor(devices, device.id, kept);
     }
   }
   if (remembered !== null && remembered.deviceId !== "") {
@@ -98,15 +118,29 @@ export default function StartScreen({
   onCreated,
   readSessionImpl,
   fetchImpl,
+  deviceRead,
+  runRead,
+  onRetryDevices,
+  onRetryRunSettings,
 }: StartScreenProps) {
   const insets = useContext(SafeAreaInsetsContext) ?? NO_INSETS;
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const memory = draft ?? sharedStartDraft;
-  const devices = useMemo(
-    () => (injected ?? readStartHandoff()) as readonly StartDevice[],
-    [injected],
+  // Both sheets read the live handoff: the list writes it on open and on
+  // every later read, so they see the read the list is in right now.
+  const handoff = useSyncExternalStore(
+    subscribeStartHandoff,
+    readStartHandoffState,
+    readStartHandoffState,
   );
+  const devices = useMemo(
+    () => (injected ?? handoff.devices) as readonly StartDevice[],
+    [injected, handoff.devices],
+  );
+  const storeRead = startReadState(handoff.status);
+  const deviceReadState = deviceRead ?? storeRead;
+  const runReadState = runRead ?? storeRead;
   const remembered = useRef(memory.read()).current;
   const [target, setTarget] = useState<StartTarget | null>(() =>
     initialTarget(devices, deviceId, remembered),
@@ -126,6 +160,8 @@ export default function StartScreen({
   });
   const [prompt, setPrompt] = useState(remembered?.prompt ?? "");
   const [sheet, setSheet] = useState<SheetMode>(null);
+  const [recomputed, setRecomputed] = useState(false);
+  const [announcement, setAnnouncement] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [session, setSession] = useState<Session | null>(null);
@@ -133,6 +169,18 @@ export default function StartScreen({
   const mounted = useRef(true);
   const attempt = useRef(0);
   const sendRef = useRef<PressableInstance | null>(null);
+  const targetRef = useRef<PressableInstance | null>(null);
+  const runRef = useRef<PressableInstance | null>(null);
+  // The run sheet's layer-first dismiss, registered while it is mounted. The
+  // sheet shell asks it before closing so a second layer closes alone.
+  const runDismiss = useRef<(() => boolean) | null>(null);
+  const gateRunDismiss = useCallback(() => runDismiss.current?.() ?? false, []);
+  const registerRunDismiss = useCallback(
+    (next: (() => boolean) | null) => {
+      runDismiss.current = next;
+    },
+    [],
+  );
 
   useEffect(() => {
     mounted.current = true;
@@ -210,6 +258,36 @@ export default function StartScreen({
     });
   }, [fetchImpl, memory, onCreated, prompt, sending, session, settings, target]);
 
+  const closeSheet = useCallback(() => {
+    const closed = sheet;
+    setSheet(null);
+    // Esc and every close control return reader focus to the row that opened
+    // the sheet; a sheet that was never open moves nothing.
+    if (closed === "target") focusNode(targetRef);
+    if (closed === "settings") focusNode(runRef);
+  }, [sheet]);
+
+  const applyTarget = useCallback(
+    (next: StartTarget) => {
+      const nextDevice = devices.find((item) => item.id === next.deviceId);
+      setTarget(next);
+      // KIN-START-003 §6: the three values converge on the new device's
+      // defaults; the reader's old model is not carried across devices.
+      setSettings(nextDevice ? defaultSettings(nextDevice) : null);
+      setRecomputed(true);
+      setAnnouncement(appT("start.targetUpdated"));
+      AccessibilityInfo.announceForAccessibility(appT("start.targetUpdated"));
+      setSheet(null);
+      focusNode(targetRef);
+    },
+    [devices],
+  );
+
+  const changeSettings = useCallback((next: RunSettings) => {
+    setSettings(next);
+    setRecomputed(false);
+  }, []);
+
   const agentLabel = agent?.label ?? settings?.agentId ?? appT("start.noAgents");
   const modelLabel = settings?.model || appT("start.defaultModel");
   const permissionLabel = appT(permissionLabelKey(settings?.permissionMode));
@@ -239,15 +317,28 @@ export default function StartScreen({
         </Text>
       </View>
 
-      <View
+      <Pressable
         accessibilityLabel={targetLabel}
-        style={styles.target}
+        accessibilityRole="button"
+        onPress={() => setSheet("target")}
+        ref={targetRef}
+        style={({ pressed }) => [styles.target, pressed && styles.pressed]}
         testID="start-target"
       >
         <View style={styles.targetText}>
           <Text style={styles.targetLabel}>{targetLabel}</Text>
         </View>
-      </View>
+        <Text style={styles.chevron}>{">"}</Text>
+      </Pressable>
+      {announcement !== null ? (
+        <Text
+          accessibilityLiveRegion="polite"
+          style={styles.announcement}
+          testID="start-announce"
+        >
+          {announcement}
+        </Text>
+      ) : null}
 
       <ScrollView
         contentContainerStyle={styles.body}
@@ -280,6 +371,7 @@ export default function StartScreen({
           accessibilityLabel={`${appT("start.runSettings")}: ${agentLabel} · ${modelLabel} · ${permissionLabel}`}
           accessibilityRole="button"
           onPress={() => setSheet("settings")}
+          ref={runRef}
           style={({ pressed }) => [
             styles.runSettings,
             pressed && styles.pressed,
@@ -315,32 +407,34 @@ export default function StartScreen({
       </View>
 
       <StartSheet
-        onClose={() => setSheet(null)}
+        dismiss={gateRunDismiss}
+        onClose={closeSheet}
         t={appT}
         visible={sheet !== null}
       >
+        {sheet === "target" ? (
+          <StartTargetSheet
+            devices={devices}
+            onApply={applyTarget}
+            onClose={closeSheet}
+            onRetry={() => onRetryDevices?.()}
+            read={deviceReadState}
+            target={target}
+          />
+        ) : null}
         {sheet === "settings" ? (
-              <>
-                <View style={styles.sheetRow} testID="start-row-agent">
-                  <Text style={styles.sheetRowText}>
-                    {appT("start.agent")} · {agentLabel}
-                  </Text>
-                </View>
-                <View style={styles.sheetRow} testID="start-row-model">
-                  <Text style={styles.sheetRowText}>
-                    {appT("start.model")} · {modelLabel}
-                  </Text>
-                </View>
-                <View style={styles.sheetRow} testID="start-row-permission">
-                  <Text style={styles.sheetRowText}>
-                    {appT("start.permission")} · {permissionLabel}
-                  </Text>
-                </View>
-                <Text style={styles.sheetNote}>
-                  {appT("start.runSettingsHint")}
-                </Text>
-              </>
-            ) : null}
+          <StartRunSheet
+            device={device}
+            onChange={changeSettings}
+            onClose={closeSheet}
+            onDone={closeSheet}
+            onRetry={() => onRetryRunSettings?.()}
+            read={runReadState}
+            recomputed={recomputed}
+            registerDismiss={registerRunDismiss}
+            settings={settings}
+          />
+        ) : null}
       </StartSheet>
     </View>
   );
@@ -348,6 +442,12 @@ export default function StartScreen({
 
 const makeStyles = (colors: Palette) =>
   StyleSheet.create({
+    announcement: {
+      color: colors.greenInk,
+      fontSize: 13,
+      paddingHorizontal: 16,
+      paddingVertical: 6,
+    },
     back: {
       alignItems: "center",
       justifyContent: "center",

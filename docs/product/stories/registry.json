@@ -914,7 +914,7 @@
     },
     {
       "id": "KIN-START-003",
-      "state": "draft",
+      "state": "covered",
       "priority": "P0",
       "journeys": [
         "J3"
@@ -927,7 +927,9 @@
       "surface": "手机 · 草稿里的目标与运行设置",
       "ownerPaths": [],
       "tests": [
-        "ui/src/lib/surfacesContract.KIN-START-003.test.ts"
+        "ui/src/lib/surfacesContract.KIN-START-003.test.ts",
+        "mobile-rn/src/screens/Start.targetSheet.test.tsx",
+        "mobile-rn/src/screens/Start.runSettings.test.tsx"
       ],
       "blockedReason": null
     }

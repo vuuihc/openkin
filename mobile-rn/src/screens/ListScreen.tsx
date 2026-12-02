@@ -183,12 +183,13 @@ export default function ListScreen({
   const machinesRef = useRef<readonly Machine[]>(machines ?? []);
 
   /**
-   * The one place a model state reaches both React and the route's memory.
-   * Only a page is worth remembering: a failure or an offline state is a
-   * network fact about the moment, not rows. The page is written only while
-   * this mount still owns the memory, so a late answer from an older
-   * generation cannot become the page a later remount restores
-   * (AGENTS.md rule 11).
+   * The one place a model state reaches React, the route's memory and the
+   * draft's handoff. Only a page is worth remembering: a failure or an
+   * offline state is a network fact about the moment, not rows. The page is
+   * written only while this mount still owns the memory, so a late answer
+   * from an older generation cannot become the page a later remount restores
+   * (AGENTS.md rule 11). The handoff is written on every read, so an open
+   * sheet follows a retry, not the state it mounted with.
    */
   const publish = useCallback((next: ListViewState) => {
     const origin = sessionRef.current?.origin;
@@ -202,6 +203,10 @@ export default function ListScreen({
       memoryRef.current.writeSnapshot(origin, next);
     }
     setState(next);
+    rememberStartHandoff(
+      buildStartDevices(next.groups, next.tasks ?? [], machinesRef.current),
+      next.status, refreshRef.current,
+    );
   }, []);
 
   const stopSearchTimer = useCallback(() => {
@@ -561,6 +566,13 @@ export default function ListScreen({
   }, []);
 
   /**
+   * The draft's 重试 controls call the list's own reload. `start` keeps empty
+   * deps and reads refs, so the latest refresh rides in a ref too.
+   */
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+
+  /**
    * Open the draft with the devices the list already knows, so the two
    * surfaces cannot disagree and the read is not repeated.
    */
@@ -572,6 +584,8 @@ export default function ListScreen({
         current?.tasks ?? [],
         machinesRef.current,
       ),
+      current?.status ?? "loading",
+      refreshRef.current,
     );
     callbacks.current.onStart?.(deviceId);
   }, []);

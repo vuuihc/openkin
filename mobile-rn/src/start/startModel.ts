@@ -7,7 +7,7 @@
 import type { Task } from "../../../ui/src/api/contract";
 import type { Machine } from "../../../ui/src/lib/devices";
 import { bucketKeyFor } from "../../../ui/src/lib/phoneSessionBuckets";
-import type { DeviceGroup, ProjectGroup } from "../list/listModel";
+import type { DeviceGroup, ListStatus, ProjectGroup } from "../list/listModel";
 
 export type StartAgent = {
   id: string;
@@ -47,6 +47,13 @@ export type RunSettings = {
   permissionMode: string;
 };
 
+/**
+ * KIN-START-003: what the device read behind a sheet is doing. `offline` is
+ * not a failure: the cached devices or values stay readable and are marked
+ * stale. The route follows the list's live handoff; tests inject a state.
+ */
+export type StartReadState = "ready" | "loading" | "failed" | "offline";
+
 export type StartDraftState = {
   deviceId: string;
   projectKey: string;
@@ -80,15 +87,62 @@ export function createStartDraftMemory(
 /** The one draft the phone keeps for this app session. */
 export const sharedStartDraft: StartDraftMemory = createStartDraftMemory();
 
-/** What the list hands the draft route: devices it has already read. */
-let handoff: readonly StartDevice[] = [];
+/**
+ * What the list hands the draft route: the devices it has already read, how
+ * that read went, and the list's own refresh. The draft's loading, failed and
+ * offline states are therefore the list's real ones, and 重试 re-reads the
+ * list instead of pretending a fresh read happened.
+ */
+export type StartHandoff = {
+  devices: readonly StartDevice[];
+  status: ListStatus;
+  refresh: () => void;
+};
 
-export function rememberStartHandoff(devices: readonly StartDevice[]): void {
-  handoff = devices;
+/** KIN-START-003 §4: a live handoff store; no write yet reads ready, no devices. */
+let handoff: StartHandoff = {
+  devices: [],
+  status: "ready",
+  refresh: () => {},
+};
+const handoffListeners = new Set<() => void>();
+
+export function rememberStartHandoff(
+  devices: readonly StartDevice[],
+  status: ListStatus = "ready",
+  refresh: () => void = () => {},
+): void {
+  handoff = { devices, status, refresh };
+  for (const listener of [...handoffListeners]) listener();
+}
+
+export function subscribeStartHandoff(listener: () => void): () => void {
+  handoffListeners.add(listener);
+  return () => {
+    handoffListeners.delete(listener);
+  };
 }
 
 export function readStartHandoff(): readonly StartDevice[] {
+  return handoff.devices;
+}
+
+export function readStartHandoffState(): StartHandoff {
   return handoff;
+}
+
+/** The list's read as the draft's read state: only an answered page is ready. */
+export function startReadState(status: ListStatus): StartReadState {
+  switch (status) {
+    case "failed":
+      return "failed";
+    case "offline":
+      return "offline";
+    case "loading":
+      return "loading";
+    default:
+      return "ready";
+  }
 }
 
 function agentsOf(machine: Machine | undefined): StartAgent[] {
@@ -191,6 +245,42 @@ export function settingsFor(
     permissionMode: agent.permissionModes.includes(current.permissionMode)
       ? current.permissionMode
       : agent.defaultPermission,
+  };
+}
+
+/**
+ * KIN-START-003: the target sheet lists online devices first. The list is
+ * already activity-ordered, so the partition is stable: two online devices
+ * keep their relative order, and an offline device never moves above one.
+ */
+export function orderDevicesForTarget(
+  devices: readonly StartDevice[],
+): StartDevice[] {
+  return [
+    ...devices.filter((device) => device.online),
+    ...devices.filter((device) => !device.online),
+  ];
+}
+
+/**
+ * KIN-START-003 step 5: picking another agent re-reads that agent's models and
+ * permissions. A value the new agent does not offer falls back to its default;
+ * the previous agent's model is never silently carried over.
+ */
+export function runSettingsForAgent(
+  agent: StartAgent,
+  current: RunSettings | null,
+): RunSettings {
+  return {
+    agentId: agent.id,
+    model:
+      current !== null && agent.models.includes(current.model)
+        ? current.model
+        : agent.defaultModel,
+    permissionMode:
+      current !== null && agent.permissionModes.includes(current.permissionMode)
+        ? current.permissionMode
+        : agent.defaultPermission,
   };
 }
 
