@@ -14,9 +14,9 @@
 
 ## 现在
 
-- RN 列表的标题行只有标题和搜索：`mobile-rn/src/screens/ConversationList.tsx:537` 的导航条是 `navTitle` + `searchField` 两个子节点，没有任何入口。
-- 设备标题行只有名字和计数：`mobile-rn/src/screens/ConversationList.tsx:642` 的 `deviceHeading` 里是 `deviceLabel` 与 `deviceCount`，没有每台设备的「新建」。
-- 空列表自己承认这一点：`mobile-rn/src/screens/ConversationList.tsx:836` 的注释写着「The phone client draws no 新建 entry, so the empty list names none」，空态因此只说「还没有对话」与「这台机器上还没有对话」（`:841`、`:842`），不说对话从哪里来。
+- RN 列表的标题行只有标题和搜索：`mobile-rn/src/screens/ConversationList.tsx:547` 的导航条是 `navTitle` + `searchField` 两个子节点，没有任何入口。
+- 设备标题行只有名字和计数：`mobile-rn/src/screens/ConversationList.tsx:649` 的 `deviceHeading` 里是 `deviceLabel` 与 `deviceCount`，没有每台设备的「新建」。
+- 空列表自己承认这一点：`mobile-rn/src/screens/ConversationList.tsx:857` 的注释写着「The phone client draws no 新建 entry, so the empty list names none」，空态因此只说「还没有对话」与「这台机器上还没有对话」（`:862`、`:863`），不说对话从哪里来。
 - 已签的 IA 行要求手机列表每台设备标题旁可新建（离线禁用）：`docs/product/IA.md:46`「每台设备标题旁可新建（离线禁用）」。
 - 入口被两次推迟到本条：`docs/product/stories/KIN-MOBILE-001.md:68`「该入口另立 start 故事」；`docs/product/stories/KIN-MOBILE-002.md:37` 把「新建对话入口」列为不在该条的范围。
 - RN 的传输层没有创建任务的方法：`mobile-rn/src/api/transport.ts:63` 到 `:101` 只导出 `apiUrl`、`listTasksPath`、`pushDevicePath` 与 `apiFetch`；创建对话今天只有 web 的 `createTask`（`ui/src/api/client.ts:1011`，`POST /api/tasks`），RN 要复用它背后的同一个端点与载荷。
@@ -45,7 +45,7 @@
 
 | 项 | 预期 |
 |---|---|
-| 起点 | 已配对，落在手机列表；标题行是「对话」+ 搜索（`ConversationList.tsx:537`） |
+| 起点 | 已配对，落在手机列表；标题行是「对话」+ 搜索（`ConversationList.tsx:547`） |
 | 动作 | 看标题行最右，点 44×44 的「＋」 |
 | 立刻看到 | 按下有可见反馈，0.2 秒内推出草稿面；读屏名是「新建对话」，不是「＋」 |
 | 慢 / 空 / 失败 / 断线 | 列表加载中、读失败、为空时入口都在且可用：它是本地动作，不依赖列表数据；断线时能打开草稿面，发送禁用并写一行原因 |
@@ -145,8 +145,8 @@ Mac 不是这一条的面：Mac 的新建页已经由 `KIN-START-001` 交付并�
 
 ## 证据
 
-- 之前：`mobile-rn/src/screens/ConversationList.tsx:836`（交付前 main 的行号；交付后同一条注释在 `:915`）的注释与 `:841`、`:842` 的两行空态就是交付前手机上的全部；RN 列表上没有入口可点。`origin/main` 的 390×844 与 820×1180 列表截图见 `rsi/state/shots/rn-start-entry/before/390-list-before.png` 与 `rsi/state/shots/rn-start-entry/before/820-list-before.png`（同名 `.aria.txt` 是同一帧的可读性转储；两张里都没有 `list-start`，也没有 `device-start:`）：标题行只有「对话」+ 搜索，设备标题行只有名字与计数。
-- 之后：同一台在线设备（`Studio`，`/api/machines` 报 `reachability: online` 且带一个可用的 `claude-code`）上的 390×844、820×1180 与 1180×820 截图：列表 `rsi/state/shots/rn-start-entry/after/390-list-after.png`、`rsi/state/shots/rn-start-entry/after/820-list-after.png`、`rsi/state/shots/rn-start-entry/after/1180x820-list-after.png`，草稿 `rsi/state/shots/rn-start-entry/after/390-start-after.png`、`rsi/state/shots/rn-start-entry/after/820-start-after.png`。三张列表都有标题行的「新建对话」与在线设备的「新建」（`device-start:desktop_f3529c110ad3b186`，enabled）；两张草稿的目标行显示读到的在线设备与项目（390 是 `Studio · [seed] Project Alpha`，820 是 `Studio · [seed] Project Beta`），输入后发送可用（`start-send` enabled=true）。1180×820 是 iPad Air 11 横屏，即 ≥1100 类的 RN 版式（RN 没有 1100pt 设备）。`Start.entry` / `Start.send` / `Start.failure` 三个测试的通过输出见交付 PR 的 Verification。
+- 之前：`mobile-rn/src/screens/ConversationList.tsx:857`（`origin/main` 合并 #825 后的行号；本分支交付后同一位置是 `:936`-`:938`）的注释与 `:862`、`:863` 的两行空态就是交付前手机上的全部；RN 列表上没有入口可点。`origin/main` 的 390×844 与 820×1180 列表截图见 `rsi/state/shots/rn-start-entry/before/390-list-before.png` 与 `rsi/state/shots/rn-start-entry/before/820-list-before.png`（同名 `.aria.txt` 是同一帧的可读性转储；两张里都没有 `list-start`，也没有 `device-start:`）：标题行只有「对话」+ 搜索，设备标题行只有名字与计数。
+- 之后：同一台在线设备（`Studio`，`/api/machines` 报 `reachability: online` 且带一个可用的 `claude-code`）上的 390×844、820×1180 与 1180×820 截图：列表 `rsi/state/shots/rn-start-entry/after/390-list-after.png`、`rsi/state/shots/rn-start-entry/after/820-list-after.png`、`rsi/state/shots/rn-start-entry/after/1180x820-list-after.png`，草稿 `rsi/state/shots/rn-start-entry/after/390-start-after.png`、`rsi/state/shots/rn-start-entry/after/820-start-after.png`。三张列表都有标题行的「新建对话」与在线设备的「新建」（`device-start:<device-id>`，enabled；390 的标题行按钮被 Expo Go 开发菜单遮住，按同帧 `.aria.txt` 与 `walk.json` 判定）；两张草稿的目标行显示读到的在线设备与项目（390 是 `Studio · [seed] Project Alpha`，820 是 `Studio · [seed] Project Beta`），输入后发送可用（`start-send` enabled=true）。1180×820 是 iPad Air 11 横屏，即 ≥1100 类的 RN 版式（RN 没有 1100pt 设备）。`Start.entry` / `Start.send` / `Start.failure` 三个测试的通过输出见交付 PR 的 Verification。
 
 ## 变更记录
 

@@ -23,8 +23,8 @@
   {
     "label": "the container hands the data epoch down as the return epoch, so a split switch steals the reader (R-rn-list-focus-return)",
     "file": "mobile-rn/src/screens/ListScreen.tsx",
-    "old": "      initialOffset={initialOffset}\n      returnFocusEpoch={returnFocusEpoch}",
-    "new": "      initialOffset={initialOffset}\n      returnFocusEpoch={focusEpoch}",
+    "old": "      initialOffset={initialOffset}\n      insecure={insecure}\n      returnFocusEpoch={returnFocusEpoch}",
+    "new": "      initialOffset={initialOffset}\n      insecure={insecure}\n      returnFocusEpoch={focusEpoch}",
     "test": "cd mobile-rn && npx jest src/screens/ListScreen.returnFocus.test.tsx -t \"KIN-MOBILE-001 \u00a72: a data refresh alone does not move the reader\" --runInBand"
   },
   {
@@ -68,5 +68,12 @@
     "old": "      setReturnFocusEpoch((epoch) => epoch + 1);",
     "new": "      void setReturnFocusEpoch;",
     "test": "cd mobile-rn && npx jest app/list.focus.test.tsx -t \"KIN-MOBILE-001 \u00a72: the list route bumps the return-focus epoch when the screen regains focus, and not at mount\" --runInBand"
+  },
+  {
+    "label": "the list container drops the stored plaintext Hub flag before the header (R-rn-lan-http-confirm)",
+    "file": "mobile-rn/src/screens/ListScreen.tsx",
+    "old": "        setInsecure(session.kind === \"hub\" && session.insecure === true);",
+    "new": "        setInsecure(false);",
+    "test": "cd mobile-rn && npx jest src/screens/ListScreen.test.tsx -t \"KIN-MOBILE-002 R2: a stored insecure plaintext Hub session reaches the list header\" --runInBand"
   }
 ]

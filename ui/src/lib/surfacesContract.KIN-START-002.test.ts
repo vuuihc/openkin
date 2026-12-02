@@ -126,6 +126,7 @@ describe("KIN-START-002 signature", () => {
   });
 
   it("rests the 现在 section on two facts that still resolve where cited", () => {
+    expect(story).toContain("mobile-rn/src/screens/ConversationList.tsx:857");
     expect(story).toContain("docs/product/IA.md:46");
     const iaLine = read("docs/product/IA.md").split("\n")[45];
     expect(iaLine, "IA.md:46 no longer signs the per-device 新建").toContain(
@@ -140,17 +141,17 @@ describe("KIN-START-002 signature", () => {
         expect(read(test), `${test} does not name the story`).toContain("KIN-START-002");
       return;
     }
-    expect(story).toContain("mobile-rn/src/screens/ConversationList.tsx:836");
+    expect(story).toContain("mobile-rn/src/screens/ConversationList.tsx:857");
     // Delivery rewrote that comment on the branch; the record is main's line.
     const mainList = execFileSync(
       "git",
       ["show", "origin/main:mobile-rn/src/screens/ConversationList.tsx"],
       { cwd: fileURLToPath(root), encoding: "utf8" },
     );
-    const listLine = mainList.split("\n")[835];
+    const listLine = mainList.split("\n")[856];
     expect(
       listLine,
-      "origin/main's ConversationList.tsx:836 no longer says the list draws no entry",
+      "origin/main's ConversationList.tsx:857 no longer says the list draws no entry",
     ).toContain("draws no 新建");
   });
 });
