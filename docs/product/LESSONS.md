@@ -2136,3 +2136,36 @@ seen: 1
 规则：读取会随后台任务、网络或列表状态变化的 UI，不能把源数据拷贝成挂载时快照；要么订阅 store/事件源，要么在每次状态变化后显式写入同一份可读源。测试至少覆盖「打开后发生一次 loading→ready/failed 变化」与「打开后重试」，并证明迟到更新落在当前读者上。
 
 证据：`19bf618f`（#958）
+
+## 2026-12-03 · 永不 settle 的安全存储读取要有截止时间与单飞
+seen: 1
+
+发生了什么：手机阅读面在冷启动时对 Keychain 的第二次读取永不返回，屏幕可以无限停在骨架/等待态，用户看到的是「打不开会话」。#975 的 820 证据先拍到这个空白等待，产品侧 #976 才把根因修掉：写过的 session 先由内存回答、同一 backend 同时只允许一个读、读有 8 s 上限并允许一次 `fresh` 重试，写入/登出用 generation 让在途读失效（`mobile-rn/src/auth/tokenStore.ts:144-199`、`mobile-rn/src/screens/ConversationScreen.tsx:89`、`:294-295`）。
+
+为什么没拦住：既有测试只覆盖读取成功、返回 null 与抛错三种终态，没有覆盖「Promise 永不 settle」；这个 native 卡读只能在 Jest 里注入，模拟器截图只能证明它发生了，不能防它复发（`rsi/state/STATUS.md` 2026-12-03 07:49 的候选行记录）。
+
+规则：任何在用户可见路径上 await 的安全存储/网络读取都要有截止时间、同一资源的单飞与一次可用的重试；测试必须注入一个永不 settle 的读，断言页面进入带重试的错误态而不是无限 loading，并断言写入后新值立即生效。
+
+证据：#976 `e4c1f280`（7 文件 +682/−15，7 条行为测试与 7 个 mutant）；`mobile-rn/src/auth/tokenStore.test.ts`、`mobile-rn/src/screens/Conversation.session.test.tsx`。
+
+## 2026-12-03 · 一个控制存在不等于它有效：重试必须证明它改变了下一次读取
+seen: 1
+
+发生了什么：断线横幅上的「重试」是一个死按钮：`resume()` 在 fallback poll 还挂着时提前返回，按下去不会发起任何读取，横幅也不消失。#974 把「失败的 fallback 不算活着」写进分支判断，并在按下时取消已排的 tick、立即读取；用户看到的是按下即有反应（`mobile-rn/src/thread/threadModel.ts:396-402`、`:651-655`）。
+
+为什么没拦住：旧测试只断言横幅出现、按钮可见与可点，没有断言按下后的读取次数与竞态；按钮的「存在」被当成了「有效」。
+
+规则：重试/刷新类控件的测试必须断言下一次读取真实发生（计数 1→2）、第二次按下不并发多读、已排的定时器被取消；只断言按钮可见、可用或用例快照不算证明。
+
+证据：#974 `4beb84c0`（4 文件 +177/−17）；`mobile-rn/src/thread/threadModel.test.ts` 的「the retry during a failed fallback poll reads at once」与「a retry while a fallback read is in flight」；3 个对应 mutant。
+
+## 2026-12-03 · 证据截图要点名它拍的是哪个提交；把 base 钉在 PR head 会拍旧树
+seen: 1
+
+发生了什么：keyboard capture 的 lane 分支停在 #975、不含 #976；第一次 dark capture 拍的是旧树，直到 CEO 在 07:00 发现并备份证据、要求同步 `origin/main` 后才在新树上重拍（`rsi/state/decisions-pending.md` 2026-12-03 07:00 行；`rsi/runtime/runs/2026-12-03-070335-pulse.jsonl.result.txt`）。
+
+为什么没拦住：brief 把 base 写成一个具体 PR 的 head（#975），lane 照做；证据段只写「拍了什么」，没有写「拍的是哪个 commit」，所以旧树截图与合并树截图无法区分。
+
+规则：capture/证据 brief 必须要求在拍摄前同步 `origin/main`，证据段必须记录拍到的 `origin/main` SHA；把 base 钉在某个 PR head 上的 brief 视为已过期，不得据此收证据。
+
+证据：#979 的 `mobile-rn/EVIDENCE.md` 与 `scripts/rn-capture.sh`（390 keyboard light/dark 两张，记录拍摄树）；`rsi/state/decisions-pending.md` 2026-12-03 07:00 行。
