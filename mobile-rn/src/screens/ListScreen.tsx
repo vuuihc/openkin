@@ -175,8 +175,7 @@ export default function ListScreen({
   // folds the reader has already changed.
   const options = useRef({ selfDeviceId, machines, formatTime, store });
   options.current = { selfDeviceId, machines, formatTime, store };
-  // The machines the draft hands to its route, with their agents. Kept beside
-  // the controller because the sheet reads the same answer the headings did.
+  // The machines the draft hands to its route, kept beside the controller.
   const machinesRef = useRef<readonly Machine[]>(machines ?? []);
 
   /**
@@ -305,8 +304,8 @@ export default function ListScreen({
           store: folds,
         } = options.current;
         // Production has no machine list yet: read the node's own answer so
-        // the headings can say which device is online and the draft can name
-        // its agents. A failed read is not a failed list (rule 13).
+        // the headings and the draft can name online state and agents. A
+        // failed read is not a failed list (rule 13).
         const machinesAnswer =
           injectedMachines === undefined
             ? await readMachines(session.origin, {
@@ -316,8 +315,7 @@ export default function ListScreen({
               })
             : null;
         const devices = injectedMachines ?? machinesAnswer?.machines ?? [];
-        // The daemon names itself in /api/version; without that answer the
-        // list keys its local rows under the declared id as before.
+        // The daemon names itself in /api/version; without it, the declared id.
         const self =
           declaredSelf !== "" ? declaredSelf : (machinesAnswer?.selfId ?? "");
         machinesRef.current = devices;
@@ -558,12 +556,8 @@ export default function ListScreen({
   }, []);
 
   /**
-   * Open the draft with the devices the list already knows.
-   *
-   * The route is a second screen; handing it the same groups, raw rows and
-   * machines keeps the two surfaces from disagreeing and costs no extra read.
-   * A list that has not answered yet hands the machines it has, so the draft
-   * still names a target.
+   * Open the draft with the devices the list already knows, so the two
+   * surfaces cannot disagree and the read is not repeated.
    */
   const start = useCallback((deviceId?: string) => {
     const current = stateRef.current;

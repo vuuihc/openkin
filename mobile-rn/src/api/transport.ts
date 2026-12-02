@@ -100,11 +100,8 @@ export function pushDevicePath(id: string): string {
 }
 
 /**
- * KIN-START-002 — creating a conversation is the web console's own endpoint.
- *
- * The path and the body are the ones `ui/src/api/client.ts`'s `createTask`
- * sends (`CreateTaskRequest`); the phone adds no field and no second endpoint.
- * The answer is the created `Task`, whose id the route pushes.
+ * KIN-START-002 — `POST /api/tasks`, the web console's own endpoint and body
+ * (`CreateTaskRequest`); the answer is the created `Task`.
  */
 export const createTaskPath = "/api/tasks";
 

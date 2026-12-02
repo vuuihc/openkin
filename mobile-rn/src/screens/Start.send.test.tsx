@@ -1,9 +1,13 @@
 import { describe, expect, it, jest } from "@jest/globals";
 import { fireEvent, render, waitFor } from "@testing-library/react-native";
-import type { Machine } from "../../../ui/src/lib/devices";
 import { t } from "../i18n";
-import type { DeviceGroup } from "../list/listModel";
-import { buildStartDevices, createStartDraftMemory } from "../start/startModel";
+import { buildListGroups } from "../list/listModel";
+import {
+  buildStartDevices,
+  createStartDraftMemory,
+  createTaskBody,
+  defaultTarget,
+} from "../start/startModel";
 import {
   ORIGIN,
   answeringFetch,
@@ -13,11 +17,7 @@ import {
 } from "../start/testSupport";
 import StartScreen from "./StartScreen";
 
-/**
- * KIN-START-002 §3/§5 — the draft sends once, with the target and the run
- * settings the device reported. The session read and fetch are injected, so
- * the POST under inspection is the one production would make.
- */
+/** KIN-START-002 §3/§5 — the draft sends once with the target and settings. */
 
 async function renderDraft(overrides: Record<string, unknown> = {}) {
   const onCreated = jest.fn();
@@ -97,74 +97,20 @@ describe("KIN-START-002 §3/§5 the draft sends once", () => {
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
   });
 
-  it("KIN-START-002 §5: a multi-root project sends the row's real cwd, not the lower-cased key", async () => {
-    // A project record whose heading key is its first root, lower-cased, with
-    // the only row living in a second root: the draft must post that row's
-    // real path, which the heading key cannot spell.
-    const secondRoot = "/Work/Gamma";
-    const groups: DeviceGroup[] = [
-      {
-        id: "dev-a",
-        label: "Laptop",
-        isSelf: true,
-        online: true,
-        count: 1,
-        projects: [
-          {
-            key: "/work/alpha",
-            label: "Alpha",
-            open: true,
-            lastActivityAt: 1000,
-            rows: [
-              {
-                id: "task-1",
-                title: "Report",
-                agentId: "claude",
-                at: 1000,
-                timeLabel: "now",
-                statusKey: null,
-                status: "running",
-                pending: 0,
-                remote: false,
-              },
-            ],
-          },
-        ],
-      },
-    ];
-    const machines: Machine[] = [
-      {
-        id: "dev-a",
-        label: "Laptop",
-        isSelf: true,
-        online: true,
-        roots: ["/Work/Alpha", secondRoot],
-        agents: [
-          {
-            id: "claude",
-            name: "Claude Code",
-            installed: true,
-            available: true,
-            models: ["opus"],
-            defaultModel: "opus",
-            permissionModes: ["default"],
-          },
-        ],
-      },
-    ];
-    const built = buildStartDevices(
-      groups,
-      [{ ...task(), cwd: secondRoot }],
-      machines,
-    );
-    const { impl, calls } = answeringFetch();
-    const { screen, onCreated } = await renderDraft({ devices: built, fetchImpl: impl });
-    await fireEvent.changeText(screen.getByTestId("start-prompt"), "Summarise the report");
-    await waitFor(() =>
-      expect(screen.getByTestId("start-send").props.accessibilityState?.disabled).toBe(false),
-    );
-    await fireEvent.press(screen.getByTestId("start-send"));
-    await waitFor(() => expect(onCreated).toHaveBeenCalledWith("task-1"));
-    expect(JSON.parse(String(calls[0]!.init?.body))).toMatchObject({ cwd: secondRoot });
+  it("KIN-START-002 §5: a multi-root project sends the row's real cwd, not the lower-cased key", () => {
+    // Heading key = first root, lower-cased; the only row lives in a second.
+    const signed = { ...task(), cwd: "/Work/Gamma" };
+    const machine = { ...devices()[0]!, isSelf: true, roots: [], agents: [] };
+    const groups = buildListGroups([signed], {
+      selfDeviceId: machine.id,
+      machines: [machine],
+      projects: [
+        { id: "p1", name: "Alpha", roots: ["/Work/Alpha", "/Work/Gamma"] },
+      ],
+      t,
+    });
+    const target = defaultTarget(buildStartDevices(groups, [signed], [machine]))!;
+    const settings = { agentId: "a", model: "m", permissionMode: "p" };
+    expect(createTaskBody("hi", target, settings).cwd).toBe("/Work/Gamma");
   });
 });

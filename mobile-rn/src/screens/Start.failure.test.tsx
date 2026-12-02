@@ -8,11 +8,7 @@ import { answeringFetch, devices, storedSession } from "../start/testSupport";
 import ListScreen from "./ListScreen";
 import StartScreen from "./StartScreen";
 
-/**
- * KIN-START-002 §5/§6 — a failed create keeps the draft and names one reason;
- * an offline target disables send; a failed list read never takes the list's
- * local 新建 entry away.
- */
+/** KIN-START-002 §5/§6 — a failure keeps the draft; no entry ever disappears. */
 
 async function renderDraft(overrides: Record<string, unknown> = {}) {
   const draft = createStartDraftMemory();

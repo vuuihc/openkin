@@ -1,9 +1,7 @@
 /**
- * KIN-START-002 — the machines a phone can send to. `/api/machines` names the
- * machines, their reachability and their agents; `/api/version` names the
- * daemon serving this phone. Both reads are bounded by `apiFetch` and both
- * are supporting: a failed read keeps the list and offers no device as online
- * (AGENTS.md rule 13).
+ * KIN-START-002 — the machines a phone can send to, from `/api/machines` and
+ * `/api/version` through the bounded `apiFetch`; a failed read is supporting,
+ * never the list's failure (AGENTS.md rule 13).
  */
 
 import type { MachineInfo } from "../../../ui/src/api/client";
@@ -21,11 +19,7 @@ export type MachinesRead = {
   selfId: string;
 };
 
-/**
- * The phone's view of the machines: same shape as the web console's
- * `machineList`, without the local-agent merge the browser does from a second
- * endpoint. An unreadable answer is null, never a thrown error.
- */
+/** The phone's view of the machines: the web console's `machineList` shape. */
 export async function readMachines(
   origin: string,
   options: Omit<ApiFetchOptions, "method" | "body"> = {},

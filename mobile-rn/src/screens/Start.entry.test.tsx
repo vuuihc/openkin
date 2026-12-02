@@ -8,11 +8,7 @@ import { devices, storedSession } from "../start/testSupport";
 import ConversationList, { ROW_MIN_HEIGHT } from "./ConversationList";
 import StartScreen from "./StartScreen";
 
-/**
- * KIN-START-002 §1/§4 — the list's two 新建 entries and the draft's one
- * run-settings entry. `onStart` is the route seam; `focusNode` is mocked so
- * the suite proves which control a return asks for, not that iOS lands there.
- */
+/** KIN-START-002 §1/§4 — the list's 新建 entries and the draft's one footer entry. */
 
 jest.mock("../a11y/focus", () => ({ focusNode: jest.fn(() => true) }));
 const focusMock = jest.mocked(focusNode);

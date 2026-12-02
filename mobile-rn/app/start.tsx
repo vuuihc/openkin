@@ -3,12 +3,8 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import StartScreen from "../src/screens/StartScreen";
 
 /**
- * KIN-START-002 — the pushed new-conversation draft.
- *
- * The list opens it at `/start`, or `/start?device=<id>` from a device
- * heading; the id only preselects that device. Success replaces the draft with
- * the conversation, so Back from a freshly created chat lands on the list and
- * never on an empty draft the reader has already left (D5/§6 离开再回来).
+ * KIN-START-002 — the pushed draft. Success replaces it with the conversation,
+ * so Back from a new chat lands on the list (D5/§6 离开再回来).
  */
 export default function StartRoute() {
   const router = useRouter();

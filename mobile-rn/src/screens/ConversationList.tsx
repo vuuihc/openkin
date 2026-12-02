@@ -104,11 +104,7 @@ export type ConversationListProps = {
   state: ListViewState;
   t: (key: string, params?: Record<string, string | number>) => string;
   onOpen: (taskId: string) => void;
-  /**
-   * Open the new-conversation draft (KIN-START-002). A device id preselects
-   * that device; the header entry opens no particular one. Absent on callers
-   * that have no draft route, so the list never draws a dead control.
-   */
+  /** Open the draft (KIN-START-002); a device id preselects it. */
   onStart?: (deviceId?: string) => void;
   onRefresh: () => void;
   onToggleProject?: (deviceId: string, projectKey: string) => void;
@@ -465,8 +461,7 @@ export default function ConversationList({
   // The epoch this list mounted with is the baseline: only a later change is a
   // return, so the first paint (including a restored ring) moves nothing.
   const returnBaseline = useRef(returnFocusEpoch);
-  // The 新建 entries are not rows: a return from the draft must land on the
-  // control that opened it, and a row return must not steal that landing.
+  // A draft return lands on the entry that opened it, never on a row.
   const headerStartRef = useRef<PressableInstance | null>(null);
   const deviceStartRefs = useRef(new Map<string, PressableInstance>());
   const startReturn = useRef<string | null>(null);
@@ -478,8 +473,7 @@ export default function ConversationList({
   useEffect(() => {
     if (returnBaseline.current === returnFocusEpoch) return;
     returnBaseline.current = returnFocusEpoch;
-    // Back from the draft lands on the entry that opened it. A reader who
-    // opened a draft never ringed a row, so this runs before the row rule.
+    // The draft's return runs before the row rule: it ringed no row.
     const fromStart = startReturn.current;
     if (fromStart !== null) {
       startReturn.current = null;
@@ -920,8 +914,7 @@ export default function ConversationList({
           ) : state.status === "empty" ? (
             // The empty list names the state and where a chat comes from
             // (KIN-MOBILE-001 §2 空), then points at the header's 新建
-            // (KIN-START-002 §1). Frame 06's two centred lines, in the
-            // catalogue's own words, plus the start hint when it is there.
+            // (KIN-START-002 §1), in the catalogue's own words.
             <>
               <Text style={styles.emptyTitle}>{t("sessions.empty")}</Text>
               <Text style={styles.emptyHint}>{t("sessions.deviceEmpty")}</Text>

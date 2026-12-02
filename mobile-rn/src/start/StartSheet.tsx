@@ -1,8 +1,6 @@
 /**
- * KIN-START-002 — the draft's one bottom-sheet shell: same form as the
- * conversation's usage sheet (Modal, closing scrim, glass card, 44pt grabber
- * on `sheetDrag`'s shared math). It owns only the shell; every row and
- * sentence belongs to the caller.
+ * KIN-START-002 — the draft's bottom-sheet shell, same form as the usage
+ * sheet. It owns only the shell; every row belongs to the caller.
  */
 
 import { useEffect, useMemo, useRef } from "react";

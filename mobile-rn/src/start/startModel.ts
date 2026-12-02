@@ -1,14 +1,7 @@
 /**
- * KIN-START-002 — the phone's new-conversation draft, headless.
- *
- * The list already groups device → project → conversation (`listModel`), and
- * the node already names each machine's agents (`/api/machines`). This module
- * only answers the draft's own questions: which target the draft opens on
- * (D4), which agent / model / permission that device offers, whether send is
- * allowed and why not, and what the app session remembers between visits (D3).
- *
- * It is pure: no React, no fetch, no storage. The screen injects the devices,
- * the draft memory and the transport.
+ * KIN-START-002 — the phone's new-conversation draft, headless: the target
+ * (D4), the device's agent / model / permission, whether send is allowed and
+ * why not, and the app-session draft (D3). Pure: no React, fetch or storage.
  */
 
 import type { Task } from "../../../ui/src/api/contract";
@@ -98,7 +91,6 @@ export function readStartHandoff(): readonly StartDevice[] {
   return handoff;
 }
 
-/** The agents one machine reported, narrowed to what the draft asks. */
 function agentsOf(machine: Machine | undefined): StartAgent[] {
   if (!machine) return [];
   return machine.agents
@@ -123,11 +115,9 @@ function agentsOf(machine: Machine | undefined): StartAgent[] {
 }
 
 /**
- * The path as a task spelled it: the list keys a heading by its normalised
- * cwd, but a case-sensitive filesystem would refuse the lower-cased key. A
- * multi-root record files rows from every root under one heading, so the
- * bucket's own rows answer first; the page's tasks are the fallback, and the
- * key is the last resort when no task names a real path.
+ * The path as a task spelled it, not the lower-cased heading key a
+ * case-sensitive filesystem would refuse. A multi-root record's rows answer
+ * first; the page's tasks and finally the key are the fallbacks.
  */
 function cwdOf(project: ProjectGroup, tasks: readonly Task[]): string {
   const byId = new Map(tasks.map((task) => [task.id, task]));
@@ -174,7 +164,6 @@ function firstAgent(device: StartDevice): StartAgent | null {
   return device.agents[0] ?? null;
 }
 
-/** The run settings a device starts on: its default agent, model and mode. */
 export function defaultSettings(device: StartDevice): RunSettings | null {
   const agent = firstAgent(device);
   if (agent === null) return null;

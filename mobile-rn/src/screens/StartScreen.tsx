@@ -1,11 +1,7 @@
 /**
- * KIN-START-002 — the phone's full-screen new-conversation draft: target,
- * prompt, and the footer's one run-settings entry with send. Devices and their
- * agents come from the list's grouping and the node's machine answer; the run
- * settings open in one bottom sheet (`StartSheet`).
- *
- * The draft lives in this app session only (D3). Nothing is created before
- * send (D5); a failure keeps the draft with one reason and the same send (D6).
+ * KIN-START-002 — the phone's full-screen draft: target, prompt, one
+ * run-settings sheet entry, send. D3: session-only; D5/D6: nothing is created
+ * before send and a failure keeps the draft.
  */
 
 import {
@@ -75,7 +71,6 @@ async function readStoredSession(): Promise<Session | null> {
   return readSession(await secureStoreBackend());
 }
 
-/** The first project of the device a per-device entry names. */
 function initialTarget(
   devices: readonly StartDevice[],
   deviceId: string | undefined,
