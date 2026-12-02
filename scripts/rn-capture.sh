@@ -76,7 +76,8 @@ preserve_evidence() {
         *) redact <"$file" >"$dest/maestro-$(basename "$file")" ;;
       esac
     done < <(find "$BUILD_DIR/maestro" -type f \
-      \( -name '*.xml' -o -name '*.json' -o -name '*.png' \) -size -2M | head -20)
+      \( -name '*.xml' -o -name '*.json' -o -name '*.png' \) -size -2M -print0 \
+      | xargs -0 stat -f '%m %N' 2>/dev/null | sort -n | tail -20 | cut -d' ' -f2-)
   fi
   printf 'diagnostics=%s\n' "$dest" >&2
 }

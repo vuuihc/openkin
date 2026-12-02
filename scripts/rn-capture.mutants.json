@@ -257,5 +257,12 @@
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_thread_flow_clears_the_pair_field_before_typing",
     "old": "- waitForAnimationToEnd:\n    timeout: 2000\n- eraseText: 200\n- inputText: \"${PAIR_URL}\"",
     "new": "- inputText: \"${PAIR_URL}\""
+  },
+  {
+    "label": "failure bundle keeps the oldest Maestro artifacts instead of the failing tail",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_failed_journey_preserves_a_redacted_diagnostic_bundle",
+    "old": "| xargs -0 stat -f '%m %N' 2>/dev/null | sort -n | tail -20 | cut -d' ' -f2-)",
+    "new": "| xargs -0 stat -f '%m %N' 2>/dev/null | sort -n | head -20 | cut -d' ' -f2-)"
   }
 ]

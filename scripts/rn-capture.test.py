@@ -599,6 +599,10 @@ elif name == 'maestro':
         print(os.environ['PAIR_URL'])
         # Maestro's own failure artifacts: the hierarchy it matched against
         # (carrying the typed pairing link) and the shot it took.
+        for step in range(25):
+            step_file = debug/('step-%03d.json' % step)
+            step_file.write_text('{"step":%d}' % step)
+            os.utime(step_file, (1700000000 + step, 1700000000 + step))
         (debug/'hierarchy.xml').write_text(
             '<hierarchy><node text="' + os.environ['PAIR_URL'] + '"/></hierarchy>')
         (debug/'screen.png').write_bytes(b'\x89PNG\r\n\x1a\n' + b'\0'*8)
@@ -705,6 +709,8 @@ elif name == 'maestro':
         for name, text in texts.items():
             self.assertNotIn('example-' + 'code', text, name)
             self.assertNotIn('test-master', text, name)
+        self.assertIn('maestro-step-024.json', names)
+        self.assertNotIn('maestro-step-000.json', names)
         self.assertIn('token=<redacted>', texts['maestro.log'])
         self.assertIn('token=<redacted>', texts['maestro-hierarchy.xml'])
         self.assertIn('Bearer <redacted>', texts['daemon.log'])
