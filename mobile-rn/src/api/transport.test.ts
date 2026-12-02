@@ -26,6 +26,22 @@ function hangingFetch() {
   );
 }
 
+/**
+ * A host whose headers arrive at once but whose body is the test's to control.
+ * The signal is ignored on purpose: a synthetic `json()` that never settles is
+ * exactly the stall the request timer must bound.
+ */
+function stalledBodyFetch(status: number, json: () => Promise<unknown>) {
+  return jest.fn(
+    async (_input: string, _init?: RequestInit) =>
+      ({
+        ok: status >= 200 && status < 300,
+        status,
+        json,
+      }) as unknown as Response,
+  );
+}
+
 describe("KIN-MOBILE-001 R2 transport bounds", () => {
   it("KIN-MOBILE-001 R2: a request that outlives its timeout reads as unreachable", async () => {
     const impl = hangingFetch();
@@ -58,6 +74,88 @@ describe("KIN-MOBILE-001 R2 transport bounds", () => {
       reason: "unreachable",
     });
   });
+
+  it(
+    "KIN-MOBILE-001 R2: a body that stalls after the headers settles at the request timeout",
+    async () => {
+      const impl = stalledBodyFetch(200, () => new Promise(() => {}));
+      const started = Date.now();
+
+      const result = await apiFetch<unknown>(ORIGIN, listTasksPath(), {
+        token: TOKEN,
+        fetchImpl: impl as unknown as typeof fetch,
+        timeoutMs: 20,
+      });
+
+      expect(result).toEqual({
+        ok: false,
+        status: 200,
+        reason: "unreachable",
+      });
+      expect(Date.now() - started).toBeLessThan(2000);
+    },
+    2000,
+  );
+
+  it(
+    "KIN-MOBILE-001 R2: a stalled refusal body still settles at the request timeout",
+    async () => {
+      const impl = stalledBodyFetch(422, () => new Promise(() => {}));
+      const started = Date.now();
+
+      const result = await apiFetch<unknown>(ORIGIN, listTasksPath(), {
+        token: TOKEN,
+        fetchImpl: impl as unknown as typeof fetch,
+        timeoutMs: 20,
+      });
+
+      expect(result).toEqual({ ok: false, status: 422, reason: "rejected" });
+      expect(Date.now() - started).toBeLessThan(2000);
+    },
+    2000,
+  );
+
+  it(
+    "KIN-MOBILE-001 R2: a body that arrives after the timeout cannot turn into a success",
+    async () => {
+      const impl = stalledBodyFetch(
+        200,
+        () =>
+          new Promise((resolve) => {
+            setTimeout(() => resolve({ late: true }), 60);
+          }),
+      );
+
+      const result = await apiFetch<unknown>(ORIGIN, listTasksPath(), {
+        token: TOKEN,
+        fetchImpl: impl as unknown as typeof fetch,
+        timeoutMs: 20,
+      });
+
+      expect(result).toEqual({
+        ok: false,
+        status: 200,
+        reason: "unreachable",
+      });
+    },
+    2000,
+  );
+
+  it(
+    "KIN-MOBILE-001 R2: a body that arrives before the timeout still parses",
+    async () => {
+      const impl = stalledBodyFetch(200, async () => ({ id: "t1" }));
+
+      const result = await apiFetch<unknown>(ORIGIN, listTasksPath(), {
+        token: TOKEN,
+        fetchImpl: impl as unknown as typeof fetch,
+        timeoutMs: 20,
+      });
+
+      expect(result).toEqual({ ok: true, status: 200, data: { id: "t1" } });
+    },
+    2000,
+  );
 });
 
 /**
