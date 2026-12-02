@@ -415,9 +415,9 @@ describe("KIN-MOBILE-001 §2 list search — the screen asks the node", () => {
     await fireEvent.changeText(screen.getByTestId("list-search"), "beta");
     await settle();
 
-    // A node the phone cannot reach is the offline sentence, not "this search
-    // was refused"; the match the reader already had stays painted.
-    expect(screen.getByText(t("pairing.unreachable"))).toBeTruthy();
+    // A node the phone cannot reach names the node, not the combined sentence;
+    // the match the reader already had stays painted (R-rn-offline-nits).
+    expect(screen.getByText(t("pairing.nodeUnreachable"))).toBeTruthy();
     expect(screen.queryByText(t("sessions.loadError"))).toBeNull();
     expect(screen.getByText("Alpha match")).toBeTruthy();
     expect(screen.getAllByTestId("list-search-retry")).toHaveLength(1);
@@ -427,6 +427,6 @@ describe("KIN-MOBILE-001 §2 list search — the screen asks the node", () => {
 
     expect(betaAttempts).toBe(2);
     expect(screen.getByText("Alpha match")).toBeTruthy();
-    expect(screen.getByText(t("pairing.unreachable"))).toBeTruthy();
+    expect(screen.getByText(t("pairing.nodeUnreachable"))).toBeTruthy();
   });
 });

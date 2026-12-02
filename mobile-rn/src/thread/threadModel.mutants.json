@@ -131,5 +131,12 @@
     "old": "          publish({ banner: offline ? \"offline\" : \"unreachable\" });",
     "new": "          publish({ banner: \"unreachable\" });",
     "test": "cd mobile-rn && npx jest src/screens/Conversation.offlineCause.test.tsx -t \"R-rn-offline-cause: a dead stream on an offline phone publishes the 设备离线 banner\""
+  },
+  {
+    "label": "a late probe answer repaints the banner after the stream reconnected (R-rn-offline-nits)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "          if (closed || myEpoch !== streamStatusEpoch) return;",
+    "new": "          if (closed) return;",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.offlineCause.test.tsx -t \"R-rn-offline-cause: a probe answer that lands after the stream reconnected does not repaint the banner\""
   }
 ]

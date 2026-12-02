@@ -143,6 +143,70 @@ describe("R-rn-offline-cause conversation banner", () => {
     model.close();
   });
 
+  it("R-rn-offline-cause: a probe answer that lands after the stream reconnected does not repaint the banner", async () => {
+    let opens = 0;
+    // The reconnected stream stays open: the test ends with it live, exactly
+    // like a screen still reading a healthy conversation.
+    const chunks = (async function* openForever() {
+      await new Promise<never>(() => {});
+    })();
+    const source = {
+      async open() {
+        opens += 1;
+        if (opens === 1) throw new TypeError("Network request failed");
+        return { status: 200, chunks };
+      },
+    };
+    let resolveProbe: (next: { isConnected: boolean }) => void = () => {};
+    const probe = jest.fn(
+      () =>
+        new Promise<{ isConnected: boolean }>((resolve) => {
+          resolveProbe = resolve;
+        }),
+    );
+    const model = createThread({
+      origin: ORIGIN,
+      token: TOKEN,
+      taskId: TASK_ID,
+      fetchImpl: (async (input: string) =>
+        String(input).includes("/events")
+          ? ok([])
+          : ok({
+              id: TASK_ID,
+              title: "A conversation",
+              agent: "kin",
+              cwd: "/work",
+              prompt: "hello",
+              model: "model-x",
+              status: "succeeded",
+              tokens_in: 0,
+              tokens_out: 0,
+              created_at: 1,
+              event_epoch: 0,
+            })) as unknown as typeof fetch,
+      source,
+      networkProbe: probe,
+      backoff: { maxAttempts: 0 },
+    });
+
+    // The first stream gives up on an offline phone; its probe is still out.
+    await model.start();
+    await waitFor(() => expect(probe).toHaveBeenCalledTimes(1));
+    expect(model.getState().banner).toBeNull();
+
+    // The reader's retry opens a new stream, which connects. The dead phone's
+    // answer now belongs to an older moment (AGENTS.md §11).
+    await model.start();
+    await waitFor(() => expect(opens).toBe(2));
+
+    resolveProbe({ isConnected: false });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+    expect(model.getState().banner).toBeNull();
+    expect(model.getState().reason).toBeNull();
+    model.close();
+  });
+
   it("R-rn-offline-cause: a late answer from an older visit does not overwrite the newer cause", async () => {
     const pending: Array<{
       resolve: (response: Response) => void;
