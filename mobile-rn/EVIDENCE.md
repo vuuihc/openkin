@@ -65,6 +65,77 @@ Metro，可以按 build number `202612021114` 指名；它是下一次上传的�
 固定面的走查；上传是 CEO 判断后的独立步骤，真机走查属 `KIN-MOBILE-003` 做 2/做 3。
 归档日志与 `ios/` 构建产物都留在本机 gitignore 路径，未入库。
 
+## 2026-12-02 START-003 目标 / 运行设置截图（R-rn-start-shots）
+
+**结论：KIN-START-003 的两张草稿 sheet 在 iPhone 17e 与 iPad Air 11-inch M4 的亮色
+模拟器上各有当前画面。目标 sheet 显示在线节点、当前设备与项目、实心「用这个目标」；
+运行设置点模型行后按签过的第二层形态盖出模型选项，当前模型标「当前」，标题留在层外。
+四张图拍自 `e4287a70` 的代码树；本行只产证据，不改产品代码一行，也不改
+`docs/plans/gap-log.md`。**
+
+### 环境读数
+
+| 项 | 值 |
+|---|---|
+| 日期 | 2026-12-02（本机 20:03–20:09；12:03–12:09 UTC；模拟器时钟 07:03–07:09） |
+| 复核提交 | 拍摄提交 e4287a70（拍摄时的 `origin/main`，也是本分支基点） |
+| 方式 | Expo Go 58.0.7 + Metro 离线（临时端口）。一个一次性本地 Hub + Node：Hub 用 `kin serve --role hub --behind-proxy --domain localhost --port <临时端口>`；节点用 `kin serve --hub http://127.0.0.1:<hub 端口> --token <一次性节点令牌> --port <临时端口> --root <mktemp -d> --allow-yolo`，节点 hello 后 `/api/machines` 列出它在线并带 agents。种子跑在 Hub 上：`scripts/journeys_seed.py` → `summary: created 7, existing 0, skipped 13`；随后 `POST /api/tasks` 建三条 `executing_device_id` 指向节点的 `[seed] start shots Alpha/Beta/Gamma`，读回均 `succeeded`。手机配对的是一次性 Hub 会话，所以草稿的设备组是这个在线节点与它的三个项目。两个 daemon 都在 `mktemp -d` 状态目录、绑 `127.0.0.1` 的临时端口；未启动或读取 `:7777`、`~/.kin` |
+| 单机形态 | 同一轮先用单机 daemon 试拍：`/api/machines` 读回 `[]`，手机 `readMachines` 只映射该响应（`mobile-rn/src/start/machines.ts:23`），不像 web `machineList` 那样合成自身行（`ui/src/lib/devices.ts:52`），草稿因此没有在线设备、点不出模型层。本组据此改用 Hub + Node 复现多机拓扑；单机草稿的空设备组不在本组证明范围 |
+| 内存门槛 | iPhone 启动前 free+speculative+inactive = 7145 MiB、swap free = 833.19 MiB（低于本文件的 900 MB 门槛），等 120 s 后 6372 MiB / 1025.56 MiB 才启动；iPad 启动前 7882 MiB / 1023.25 MiB。一次只启动一台，换机前 `simctl shutdown` + `simctl erase` |
+| 设备 | iPhone 17e（390×844 逻辑，截图 1170×2532）与 iPad Air 11-inch (M4)（820×1180 逻辑，截图 1640×2360），iOS 27.2；亮色 |
+| Expo Go | 58.0.7（`~/.expo/ios-simulator-app-cache/Expo-Go-58.0.7.tar.app`）；一次性配对 secret 由 Maestro 粘贴输入，secret 与节点令牌不入图、不入库；截图里没有它们 |
+| 截图与层级 | `rsi/state/shots/rn-start-shots/`（本地，不入库；4 张 PNG） |
+
+### 四张画面
+
+| 面 | 设备 | 外观 | 状态 | 文件 | 像素 | 模拟器时钟 |
+|---|---|---|---|---|---|---|
+| 目标 sheet | iPhone 17e 390×844 | 亮 | 在线节点、当前设备与项目、可应用 | `390-target.png` | 1170×2532 | 07:03 |
+| 目标 sheet | iPad Air 11-inch M4 820×1180 | 亮 | 同上 | `820-target.png` | 1640×2360 | 07:08 |
+| 运行设置第二层（模型） | iPhone 17e 390×844 | 亮 | 模型选项层盖住行区，当前项标「当前」 | `390-runsheet-model.png` | 1170×2532 | 07:04 |
+| 运行设置第二层（模型） | iPad Air 11-inch M4 820×1180 | 亮 | 同上 | `820-runsheet-model.png` | 1640×2360 | 07:09 |
+
+### 读数
+
+- **`390-target.png`**：sheet 有抓手、标题「目标」（`ui/src/i18n/locales/zh.ts:206`）
+  与右上 ×。`设备` 小节下只有一行节点：名称、副行「在线」、右侧蓝色「当前」；
+  `项目 · <节点名大写>` 小节下列 `[seed] Project Alpha`（带「当前」）、
+  `[seed] Project Beta`、`[seed] Project Gamma`，底部说明
+  「换目标后，运行设置按这台设备的默认值收敛。」与通栏实心蓝「用这个目标」。
+  背景草稿可读：头部「新建对话」、目标行「<节点名> · [seed] Project Alpha」、
+  `写点什么…`、`发送成功前不会创建任务；失败时这段字原样保留。`；右上角是 Expo Go
+  的悬浮开发菜单按钮（开发壳，不是产品控件）。项目分组标题把节点名转成大写，同一
+  名称在设备行保留混合大小写：只是大小写不一致，严重度低（外观），本轮不改。
+- **`820-target.png`**：同一条目标 sheet 在 820 宽度下从底部升起，草稿上半屏可见；
+  设备行、三个项目行、说明与通栏「用这个目标」与 390 一致，行高与卡片宽度随宽度
+  展开，没有截断或换行丢字。
+- **`390-runsheet-model.png`**：sheet 标题「Agent · 模型 · 权限」
+  （`ui/src/i18n/locales/zh.ts:192`）与 × 留在层外；白色 `模型` 卡片盖住原来三行与
+  「完成」（这是 §14/§19 签过的第二层形态，sheet 高度不变）。可见六个选项：
+  `auto/deepseek-v4.1-flash[1m]`（底色高亮 + 蓝色「当前」）、`auto/glm-5.2[1m]`、
+  `auto/glm-5.3[1m]`、`auto/glm-5.3-flash[1m]`、`auto/kimi-k3[1m]`、
+  `auto/minimax-m3[1m]`。最末可见行被卡片下缘裁切，属滚动列表的视口边界；本轮没有
+  滚动，第 7 项及以后的可达性不在本组读数内（严重度低，外观；不是缺陷结论）。
+- **`820-runsheet-model.png`**：同一层在 820 下是带内边距的白色卡片，卡片下方露出
+  一条灰色 sheet 底；六个选项、当前高亮与裁切位置与 390 一致。
+- 两张运行设置图里的模型来自节点的 `claude-code` agent（节点 `/api/machines` 里它的
+  `models` 有 64 项，画面只截到前六个）；流程先把默认的 `claude-acp` 换成
+  `claude-code` 才点模型行，否则该 agent 没有模型可选。四个面的标题、小节、状态词与
+  按钮都是中文目录里的值，没有出现未翻译的 key 或原始标识符。
+
+**这组证据证明什么。** 两张新 sheet 不是设计稿占位：它们在 390 与 820、亮色、
+真实 Expo Go 里各有一张可读画面，文案与 `zh.ts` 的值逐字一致。目标 sheet 在多机
+拓扑下给出在线节点、当前设备与项目、唯一实心「用这个目标」；运行设置按签过的第二层
+形态只盖出模型选项、标题留在层外、sheet 高度不变。四张图都拍自 `e4287a70`，与
+`KIN-START-003` 交付的 `main` 同点。
+
+**不证明什么。** 只拍了亮色，没有暗色。交互只到「打开目标 sheet」与「换 agent 后
+点模型行」：没有点「用这个目标」、没有选模型、没有滚动模型列表，也没有发送，因此
+不证明应用后的草稿目标、模型选择落库或发送成功。画面里没有 VoiceOver 朗读顺序，
+读数来自重开的 PNG 与流程中的设备断言。设备行与项目分组标题显示的节点名是这台机器
+的名字，只在本地 PNG 里；本文件不复制它，PNG 不入库。Expo Go 的悬浮开发菜单按钮
+出现在右上角，属开发壳噪声，不当作产品缺陷。
+
 ## 2026-12-02 TestFlight archive（KIN-MOBILE-003 做 1）
 
 **结论：RN 构建在本机产出了签名 archive，身份与 Capacitor 已发布的方案一致：bundle id
