@@ -27,7 +27,12 @@ import {
   type ApprovalsState,
   type SubmitResult,
 } from "../approvals/approvalsModel";
-import { readSession, secureStoreBackend, type Session } from "../auth/tokenStore";
+import {
+  readSession,
+  secureStoreBackend,
+  type SecureBackend,
+  type Session,
+} from "../auth/tokenStore";
 import { t } from "../i18n";
 import {
   asAppStateStatus,
@@ -61,9 +66,16 @@ import {
 } from "../thread/threadModel";
 import ConversationView from "./ConversationView";
 
-/** Read the paired node from the platform Keychain. */
-async function readStoredSession(): Promise<Session | null> {
-  return readSession(await secureStoreBackend());
+/**
+ * Read the paired node from the platform Keychain. `fresh` asks again even
+ * when an earlier read is still in flight: the screen's retry must not join
+ * the read that already timed out (R-rn-session-read-stall).
+ */
+async function readStoredSession(
+  backendImpl: () => Promise<SecureBackend>,
+  fresh = false,
+): Promise<Session | null> {
+  return readSession(await backendImpl(), { fresh });
 }
 
 /**
@@ -97,8 +109,8 @@ function expiredState(taskId: string): ThreadState {
  * A session read that never answered. There is no transport answer to name,
  * so `reason` stays null and the view speaks the same read hint a failed list
  * read uses; `expired` would claim the stored session was refused, which is
- * the one thing this failure does not know. The retry is real: the Keychain
- * read is asked again.
+ * the one thing this failure does not know. The retry is real: it asks the
+ * Keychain again with a fresh read, not the shared read that never answered.
  */
 function readTimeoutState(taskId: string): ThreadState {
   return {
@@ -138,6 +150,12 @@ export type ConversationScreenProps = {
   onPendingSettled?: () => void;
   /** Tests inject the Keychain read; production reads the paired session. */
   readSessionImpl?: () => Promise<Session | null>;
+  /**
+   * Tests inject the platform Keychain module. Production loads it lazily
+   * through `secureStoreBackend`; Jest cannot execute that dynamic import, so
+   * a case that drives the real tokenStore supplies its in-memory backend.
+   */
+  secureBackendImpl?: () => Promise<SecureBackend>;
   /** Tests inject a recording fetch. */
   fetchImpl?: typeof fetch;
   /**
@@ -188,6 +206,7 @@ export default function ConversationScreen({
   onFocusConsumed,
   focusNodeImpl,
   readSessionImpl,
+  secureBackendImpl,
   fetchImpl,
   draftMemory = sharedDraftMemory,
   queueMemory = sharedQueueMemory,
@@ -273,7 +292,16 @@ export default function ConversationScreen({
       setReadTimedOut(true);
       setState(readTimeoutState(taskId));
     }, SESSION_READ_TIMEOUT_MS);
-    const read = readSessionImpl ?? readStoredSession;
+    // A retry after the bound asks the Keychain afresh: the read that timed
+    // out is still in flight, so joining it would never start a second native
+    // call (R-rn-session-read-stall).
+    const read =
+      readSessionImpl ??
+      (() =>
+        readStoredSession(
+          secureBackendImpl ?? secureStoreBackend,
+          readAttempt > 0,
+        ));
     void read()
       .then((session) => {
         settled = true;
@@ -411,6 +439,7 @@ export default function ConversationScreen({
     taskId,
     readAttempt,
     readSessionImpl,
+    secureBackendImpl,
     fetchImpl,
     source,
     networkProbe,

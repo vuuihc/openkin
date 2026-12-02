@@ -1,7 +1,7 @@
 import { describe, expect, it, jest } from "@jest/globals";
 import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
 import type { Task, TaskEvent } from "../../../ui/src/api/contract";
-import type { Session } from "../auth/tokenStore";
+import type { SecureBackend, Session } from "../auth/tokenStore";
 import { t } from "../i18n";
 import type { StreamSource } from "../thread/stream";
 import ConversationScreen, {
@@ -117,12 +117,16 @@ function heldSessionRead(): {
   return { read: () => held, answer: (session) => answer(session) };
 }
 
-async function screenWith(readSessionImpl: () => Promise<Session | null>) {
+async function screenWith(
+  readSessionImpl?: () => Promise<Session | null>,
+  secureBackendImpl?: () => Promise<SecureBackend>,
+) {
   return render(
     <ConversationScreen
       fetchImpl={historyFetch()}
       onBack={jest.fn()}
       readSessionImpl={readSessionImpl}
+      secureBackendImpl={secureBackendImpl}
       source={silentSource()}
       taskId={TASK_ID}
     />,
@@ -215,6 +219,47 @@ describe("R-rn-session-read-stall the conversation's session read", () => {
         second.answer(SESSION);
       });
 
+      await waitFor(() =>
+        expect(screen.getByText("the answer is 42")).toBeTruthy(),
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("KIN-MOBILE-001 R4: retry after a timed-out session read asks the Keychain a second time", async () => {
+    jest.useFakeTimers();
+    try {
+      // The real tokenStore against an in-memory Keychain: the first native
+      // read never answers, which is exactly the stall. Only the platform
+      // module is injected — the single-flight read under test is production.
+      let reads = 0;
+      const backend: SecureBackend = {
+        getItemAsync: async () => {
+          reads += 1;
+          if (reads === 1) {
+            return await new Promise<string | null>(() => undefined);
+          }
+          return JSON.stringify(SESSION);
+        },
+        setItemAsync: async () => {},
+        deleteItemAsync: async () => {},
+      };
+      const screen = await screenWith(undefined, async () => backend);
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(SESSION_READ_TIMEOUT_MS);
+      });
+      expect(screen.getByText(t("sessions.loadErrorHint"))).toBeTruthy();
+      expect(reads).toBe(1);
+
+      await act(async () => {
+        fireEvent.press(screen.getByTestId("conversation:retry"));
+      });
+
+      // The retry reached the platform: a second native read, not the shared
+      // promise that never settled (R-rn-session-read-stall).
+      await waitFor(() => expect(reads).toBe(2));
       await waitFor(() =>
         expect(screen.getByText("the answer is 42")).toBeTruthy(),
       );

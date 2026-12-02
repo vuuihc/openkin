@@ -165,14 +165,24 @@ function bumpGeneration(backend: SecureBackend): void {
   storeGenerations.set(backend, generationOf(backend) + 1);
 }
 
-/** Read the stored session, or null when there is none or it is malformed. */
+/**
+ * Read the stored session, or null when there is none or it is malformed.
+ *
+ * `fresh` starts a new Keychain read even when one is already in flight. The
+ * bounded conversation read uses it for its retry: the read that timed out is
+ * still pending, so joining it would wait on the same stuck call and never
+ * ask the platform again (R-rn-session-read-stall).
+ */
 export async function readSession(
   backend: SecureBackend,
+  options?: { fresh?: boolean },
 ): Promise<Session | null> {
   const written = writtenSessions.get(backend);
   if (written !== undefined) return written;
-  const shared = pendingReads.get(backend);
-  if (shared !== undefined) return shared;
+  if (options?.fresh !== true) {
+    const shared = pendingReads.get(backend);
+    if (shared !== undefined) return shared;
+  }
   const generation = generationOf(backend);
   const read = readKeychain(backend).then((session) =>
     // A write or a sign-out landed while the Keychain was thinking: this

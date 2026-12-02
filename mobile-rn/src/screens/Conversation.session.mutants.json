@@ -26,5 +26,12 @@
     "old": "    readAttempt,\n",
     "new": "    // readAttempt,\n",
     "test": "cd mobile-rn && npx jest src/screens/Conversation.session.test.tsx -t \"R-rn-session-read-stall the conversation's session read\""
+  },
+  {
+    "label": "the retry joins the shared read that timed out instead of asking the Keychain again (R-rn-session-read-stall)",
+    "file": "mobile-rn/src/screens/ConversationScreen.tsx",
+    "old": "        readStoredSession(\n          secureBackendImpl ?? secureStoreBackend,\n          readAttempt > 0,\n        ));",
+    "new": "        readStoredSession(\n          secureBackendImpl ?? secureStoreBackend,\n          false,\n        ));",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.session.test.tsx -t \"R-rn-session-read-stall the conversation's session read\""
   }
 ]

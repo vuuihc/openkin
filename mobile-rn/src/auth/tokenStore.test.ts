@@ -159,6 +159,32 @@ describe("R-rn-session-read-stall token store", () => {
     expect(reads()).toBe(1);
   });
 
+  it("KIN-MOBILE-001 R2: a fresh read asks the Keychain again while the first read never answered", async () => {
+    const { store } = countingStore();
+    const native = store.getItemAsync;
+    let calls = 0;
+    store.getItemAsync = async (key) => {
+      calls += 1;
+      // The first native call never settles: this is the read that left the
+      // conversation on its skeleton.
+      if (calls === 1) return await new Promise<string | null>(() => undefined);
+      return native(key);
+    };
+    store.entries.set(SESSION_KEY, JSON.stringify(NODE));
+
+    // A second plain read still joins the stalled one: one native call.
+    void readSession(store);
+    void readSession(store);
+    expect(calls).toBe(1);
+
+    // The conversation's retry opts out of the single-flight promise: a read
+    // that never answered must not be joined a second time.
+    const fresh = readSession(store, { fresh: true });
+    expect(calls).toBe(2);
+
+    await expect(fresh).resolves.toEqual(NODE);
+  });
+
   it("KIN-MOBILE-001 R2: clearing a session forgets the written answer", async () => {
     const { store, reads } = countingStore();
     await writeSession(NODE, store);

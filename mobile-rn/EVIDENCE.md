@@ -13,13 +13,15 @@
 **结论：配对写入还在落盘时，打开对话的第二次读取可能永远停在加载骨架。现在
 `tokenStore.ts` 用「本运行时写入的内存答案」和「单飞读取」回答下一次读取；
 `ConversationScreen.tsx` 把读取限制在 `SESSION_READ_TIMEOUT_MS`（8 秒），到点说出
-`loadErrorHint` 并给一次重试，迟到的答案仍会接管。Jest 6 例与 7 个 mutant 均通过。
-模拟器截图未拍：`origin/main` 仍无 #975 的 capture harness 修复，留给后续行。**
+`loadErrorHint` 并给一次重试，迟到的答案仍会接管。重试走 `readSession` 的 `fresh`
+选项，绕开已经卡住的单飞 promise，真正再发一次 Keychain 读取。Jest 两个套件 11 例
+（本行新增 8 例）与 9 个 mutant 均通过。模拟器截图未拍：`origin/main` 仍无 #975 的
+capture harness 修复，留给后续行。**
 
 | 项 | 值 |
 |---|---|
 | 代码 | 提交 `d30299a4`：`mobile-rn/src/auth/tokenStore.ts`、`mobile-rn/src/screens/ConversationScreen.tsx` |
-| 测试 | `mobile-rn/src/auth/tokenStore.test.ts`（3 例）、`mobile-rn/src/screens/Conversation.session.test.tsx`（3 例） |
+| 测试 | `mobile-rn/src/auth/tokenStore.test.ts`（本行 4 例）、`mobile-rn/src/screens/Conversation.session.test.tsx`（4 例） |
 | 截图 | 未拍（等待 #975 合入后按 390 / 820 thread 流程补拍） |
 | 判定 | 代码与测试通过；本轮不认领模拟器画面 |
 
