@@ -360,6 +360,25 @@ function errorKey(reason: ListViewState["olderError"]): string {
   }
 }
 
+/**
+ * The search's one sentence, by the cause the transport reported. `status`
+ * only says the search failed; `error` says whether the phone or the node is
+ * the one to fix (R-rn-offline-nits). `isDisconnected` deliberately shares
+ * `offline` between both network causes, so the status vocabulary cannot
+ * answer this. A refusal the reader cannot act on differently (expired link,
+ * rejected request) keeps the generic load-failed sentence, as #959 left it.
+ */
+function searchErrorKey(search: ListSearchView): string {
+  switch (search.error) {
+    case "offline":
+      return "pairing.deviceOffline";
+    case "unreachable":
+      return "pairing.nodeUnreachable";
+    default:
+      return "sessions.loadError";
+  }
+}
+
 function sectionsOf(groups: readonly DeviceGroup[]): Section[] {
   return groups.map((device) => {
     const data: Entry[] = [];
@@ -887,9 +906,7 @@ export default function ConversationList({
           {searchActive && searchFailed && hasRows ? (
             <View style={styles.banner}>
               <Text accessibilityRole="alert" style={styles.bannerText}>
-                {search!.status === "offline"
-                  ? t("pairing.unreachable")
-                  : t("sessions.loadError")}
+                {t(searchErrorKey(search!))}
               </Text>
               <Pressable
                 accessibilityLabel={t("pairing.retry")}
@@ -914,9 +931,7 @@ export default function ConversationList({
               // list. One sentence and one retry (TASTE 15).
               <>
                 <Text accessibilityRole="alert" style={styles.emptyTitle}>
-                  {search!.status === "offline"
-                    ? t("pairing.unreachable")
-                    : t("sessions.loadError")}
+                  {t(searchErrorKey(search!))}
                 </Text>
                 <Pressable
                   accessibilityLabel={t("pairing.retry")}
