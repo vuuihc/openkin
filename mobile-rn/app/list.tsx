@@ -161,6 +161,19 @@ export default function ListRoute() {
     refreshAfterConversation();
   }, [refreshAfterConversation, router]);
 
+  // KIN-START-002 — the list's two 新建 entries push one draft route; a
+  // device heading rides along as the preselected target.
+  const start = useCallback(
+    (deviceId?: string) => {
+      router.push(
+        deviceId === undefined
+          ? "/start"
+          : `/start?device=${encodeURIComponent(deviceId)}`,
+      );
+    },
+    [router],
+  );
+
   if (state === null) {
     return (
       <View style={styles.container}>
@@ -184,6 +197,7 @@ export default function ListRoute() {
             returnFocusEpoch={returnFocusEpoch}
             onNeedsPairing={() => router.replace("/pair")}
             onOpen={open}
+            onStart={start}
           />
         }
         selectedTaskId={selected}

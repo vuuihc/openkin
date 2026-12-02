@@ -8,6 +8,7 @@
  * changes no payload shape.
  */
 
+import type { CreateTaskRequest, Task } from "../../../ui/src/api/contract";
 import type { Session } from "../auth/tokenStore";
 
 export type TransportReason = "expired" | "rejected" | "unreachable";
@@ -96,6 +97,25 @@ export const pushDevicesPath = "/api/push/devices";
 /** One registration row; the id is the node's, not the install id. */
 export function pushDevicePath(id: string): string {
   return `${pushDevicesPath}/${encodeURIComponent(id)}`;
+}
+
+/**
+ * KIN-START-002 — `POST /api/tasks`, the web console's own endpoint and body
+ * (`CreateTaskRequest`); the answer is the created `Task`.
+ */
+export const createTaskPath = "/api/tasks";
+
+export function createTask(
+  origin: string,
+  body: CreateTaskRequest,
+  options: ApiFetchOptions = {},
+): Promise<TransportResult<Task>> {
+  return apiFetch<Task>(origin, createTaskPath, {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options.headers },
+    body: JSON.stringify(body),
+  });
 }
 
 export async function apiFetch<T>(
