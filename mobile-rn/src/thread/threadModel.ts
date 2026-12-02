@@ -35,6 +35,7 @@ import {
 import {
   apiFetch,
   isDisconnected,
+  phoneIsOffline,
   type NetworkProbe,
   type TransportReason,
 } from "../api/transport";
@@ -590,14 +591,29 @@ export function createThread(options: ThreadOptions): Thread {
     if (roundEnded) void flushQueue();
   };
 
+  // The stream names the connection, not the phone: only the probe can tell
+  // 设备离线 from 网络不可达. Every status bumps the epoch, so an answer that
+  // outlives its own offline event — a stream that reconnected meanwhile —
+  // cannot repaint the newer fact (AGENTS.md §11).
+  let streamStatusEpoch = 0;
   const onStreamStatus = (status: StreamStatus): void => {
+    const myEpoch = ++streamStatusEpoch;
     if (status === "offline") {
-      // The stream cannot read the phone's radio. A precise 设备离线 cause an
-      // HTTP read already published outranks this guess; otherwise the live
-      // connection to the node died, which is 网络不可达 (R-rn-offline-cause).
-      publish({
-        banner: state.banner === "offline" ? "offline" : "unreachable",
-      });
+      if (state.banner === null) {
+        // Nothing has named a cause yet: ask the phone before blaming the
+        // node, and settle 设备离线 when it has no network (R-rn-offline-cause).
+        void phoneIsOffline(options.networkProbe).then((offline) => {
+          if (closed || myEpoch !== streamStatusEpoch) return;
+          publish({ banner: offline ? "offline" : "unreachable" });
+        });
+      } else {
+        // A precise 设备离线 cause an HTTP read already published outranks
+        // this guess; otherwise the live connection to the node died (or a
+        // resume is pending), which is 网络不可达.
+        publish({
+          banner: state.banner === "offline" ? "offline" : "unreachable",
+        });
+      }
     }
     // A connection that came back clears either network sentence: the pending
     // one while the catch-up is still reading, the failure one after a dead

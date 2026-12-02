@@ -19,6 +19,7 @@ import {
   type ViewInstance,
 } from "react-native";
 import { focusNode } from "../a11y/focus";
+import type { NetworkProbe } from "../api/transport";
 import {
   createApprovals,
   entriesForTask,
@@ -136,6 +137,12 @@ export type ConversationScreenProps = {
    */
   source?: StreamSource;
   /**
+   * Tests inject the phone's connectivity. Production threads the same seam
+   * through `createThread` to the transport's `expo-network` probe, which is
+   * what tells 设备离线 from 网络不可达 (R-rn-offline-cause).
+   */
+  networkProbe?: NetworkProbe;
+  /**
    * Tests inject the platform app-state emitter. Production uses React
    * Native's `AppState`; a foreground return reopens a dead stream
    * (KIN-MOBILE-001 R7).
@@ -156,6 +163,7 @@ export default function ConversationScreen({
   queueMemory = sharedQueueMemory,
   readingMemory = sharedReadingMemory,
   source,
+  networkProbe,
   appState,
 }: ConversationScreenProps) {
   const [state, setState] = useState<ThreadState | null>(null);
@@ -228,6 +236,7 @@ export default function ConversationScreen({
           taskId,
           fetchImpl,
           source,
+          networkProbe,
           queueMemory,
         });
         threadRef.current = thread;
@@ -334,7 +343,15 @@ export default function ConversationScreen({
       threadRef.current?.close();
       threadRef.current = null;
     };
-  }, [taskId, readSessionImpl, fetchImpl, source, appState, queueMemory]);
+  }, [
+    taskId,
+    readSessionImpl,
+    fetchImpl,
+    source,
+    networkProbe,
+    appState,
+    queueMemory,
+  ]);
 
   // KIN-MOBILE-001 §6 离开再回来 / §8 — a push or deep link named the card it
   // is about. The reveal waits for the first settled pending read (a cold

@@ -1429,7 +1429,11 @@ export default function ConversationView({
           ]}
           testID="conversation:approvalDock"
         >
-          <ApprovalsSection {...approvals} embedded />
+          <ApprovalsSection
+            {...approvals}
+            embedded
+            offline={state.banner === "offline"}
+          />
         </View>
       ) : null}
       {onSend ? (

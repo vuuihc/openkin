@@ -72,8 +72,8 @@
   {
     "label": "the route builds its thread without the shared queue memory, so a remount draws no queued row (R-rn-queue-survives-leave)",
     "file": "mobile-rn/src/screens/ConversationScreen.tsx",
-    "old": "          source,\n          queueMemory,\n        });",
-    "new": "          source,\n        });",
+    "old": "          source,\n          networkProbe,\n          queueMemory,\n        });",
+    "new": "          source,\n          networkProbe,\n        });",
     "test": "cd mobile-rn && npx jest src/screens/Conversation.queueReturn.test.tsx -t \"KIN-MOBILE-001 §5 离开再回来: the queued rows are still drawn after the conversation remounts\""
   },
   {
@@ -124,5 +124,12 @@
     "old": "  if (reason === \"offline\") return \"offline\";",
     "new": "  if (reason === \"offline\") return \"unreachable\";",
     "test": "cd mobile-rn && npx jest src/screens/Conversation.offlineCause.test.tsx -t \"R-rn-offline-cause: a read that fails with the phone offline publishes the 设备离线 banner\""
+  },
+  {
+    "label": "a dead stream on a phone with no network still blames the node, sending the reader to check the wrong fix (R-rn-offline-cause)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "          publish({ banner: offline ? \"offline\" : \"unreachable\" });",
+    "new": "          publish({ banner: \"unreachable\" });",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.offlineCause.test.tsx -t \"R-rn-offline-cause: a dead stream on an offline phone publishes the 设备离线 banner\""
   }
 ]

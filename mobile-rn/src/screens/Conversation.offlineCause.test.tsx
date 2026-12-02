@@ -104,6 +104,45 @@ describe("R-rn-offline-cause conversation banner", () => {
     model.close();
   });
 
+  it("R-rn-offline-cause: a dead stream on an offline phone publishes the 设备离线 banner", async () => {
+    const model = createThread({
+      origin: ORIGIN,
+      token: TOKEN,
+      taskId: TASK_ID,
+      fetchImpl: (async (input: string) =>
+        String(input).includes("/events")
+          ? ok([])
+          : ok({
+              id: TASK_ID,
+              title: "A conversation",
+              agent: "kin",
+              cwd: "/work",
+              prompt: "hello",
+              model: "model-x",
+              status: "succeeded",
+              tokens_in: 0,
+              tokens_out: 0,
+              created_at: 1,
+              event_epoch: 0,
+            })) as unknown as typeof fetch,
+      // The stream gives up at once: one failed open and no retry budget.
+      source: {
+        async open() {
+          throw new TypeError("Network request failed");
+        },
+      },
+      networkProbe: async () => ({ isConnected: false }),
+      backoff: { maxAttempts: 0 },
+    });
+
+    await model.start();
+
+    // The dead connection has no reason of its own; the phone's probe is what
+    // turns it into 设备离线 instead of blaming the node.
+    await waitFor(() => expect(model.getState().banner).toBe("offline"));
+    model.close();
+  });
+
   it("R-rn-offline-cause: a late answer from an older visit does not overwrite the newer cause", async () => {
     const pending: Array<{
       resolve: (response: Response) => void;
