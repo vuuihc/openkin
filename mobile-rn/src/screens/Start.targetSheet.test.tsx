@@ -187,6 +187,41 @@ describe("KIN-START-003 the target sheet", () => {
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
+  it("KIN-START-003 step 2: a failed read with no cached devices does not claim 还没有已配对的设备", async () => {
+    const retry = jest.fn();
+    const { screen } = await renderDraft({
+      devices: [],
+      deviceRead: "failed",
+      onRetryDevices: retry,
+    });
+    await fireEvent.press(screen.getByTestId("start-target"));
+    expect(screen.getByText(t("start.deviceReadFailed"))).toBeTruthy();
+    expect(screen.getByTestId("start-devices-retry")).toBeTruthy();
+    expect(screen.queryByText(t("start.noDevicesPaired"))).toBeNull();
+  });
+
+  it("KIN-START-003 step 2: a device read in flight does not claim 还没有已配对的设备", async () => {
+    const { screen } = await renderDraft({ devices: [], deviceRead: "loading" });
+    await fireEvent.press(screen.getByTestId("start-target"));
+    const sheet = within(screen.getByTestId("start-target-sheet"));
+    expect(sheet.getByTestId("start-device-skeleton")).toBeTruthy();
+    expect(sheet.getByText(t("start.loadingDevices"))).toBeTruthy();
+    expect(screen.queryByText(t("start.noDevicesPaired"))).toBeNull();
+  });
+
+  it("KIN-START-003 step 2: a settled empty read still says 还没有已配对的设备", async () => {
+    const { screen } = await renderDraft({ devices: [], deviceRead: "ready" });
+    await fireEvent.press(screen.getByTestId("start-target"));
+    expect(screen.getByText(t("start.noDevicesPaired"))).toBeTruthy();
+  });
+
+  it("KIN-START-003 step 2: a stale offline read does not claim 还没有已配对的设备", async () => {
+    const { screen } = await renderDraft({ devices: [], deviceRead: "offline" });
+    await fireEvent.press(screen.getByTestId("start-target"));
+    expect(screen.getByText(t("start.devicesStale"))).toBeTruthy();
+    expect(screen.queryByText(t("start.noDevicesPaired"))).toBeNull();
+  });
+
   it("KIN-START-003 step 3: a device with no projects says 这台设备还没有项目 and disables the primary", async () => {
     const { screen } = await renderDraft();
     await fireEvent.press(screen.getByTestId("start-target"));
