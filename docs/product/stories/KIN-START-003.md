@@ -157,11 +157,11 @@ Mac 不是这一条的面：Mac 的新建页与运行设置面板已经由 `KIN-
 ## 证据
 
 - 之前：手机上还没有草稿面（`ui/src/lib/surfacesContract.KIN-START-002.test.ts:58` 仍要求它的三个 RN 验收测试保持计划），因此今天没有可选的目标或运行设置；本 PR 的 390×844 帧是这两个 sheet 的第一版设计。
-- 之后：`cd mobile-rn && npx jest src/screens/Start.targetSheet.test.tsx src/screens/Start.runSettings.test.tsx --runInBand` → `Tests: 21 passed, 21 total`；两张新 sheet 的 390×844 与 820×1180 截图见下表（本轮未捕获）。
+- 之后：`cd mobile-rn && npx jest src/screens/Start.targetSheet.test.tsx src/screens/Start.runSettings.test.tsx --runInBand` → `Tests: 21 passed, 21 total`；两张新 sheet 的 390×844 与 820×1180 截图已捕获（`390-target.png`、`820-target.png`、`390-runsheet-model.png`、`820-runsheet-model.png`，见 `mobile-rn/EVIDENCE.md` §2026-12-02 START-003 目标 / 运行设置截图）。
 
 | 证据 | 设备 / 尺寸 | 看到什么 |
 |---|---|---|
-| 截图待补 | iPhone 17e 390×844、iPad Air 11-inch M4 820×1180 | 计划文件名 `390-target.png`、`820-target.png`、`390-runsheet-model.png`、`820-runsheet-model.png`。本次未能捕获：`mem_avail 5011 MB < 6144 MB` 且 `swap_free 1682 MB < 2048 MB`（lane 1 正在交付，无空闲窗口）；未读取的截图不作证据。 |
+| 已捕获 | iPhone 17e 390×844、iPad Air 11-inch M4 820×1180 | 四张：`390-target.png`、`820-target.png`、`390-runsheet-model.png`、`820-runsheet-model.png`（本地 `rsi/state/shots/rn-start-shots/`，不入库）。判定：目标 sheet 显示在线节点、当前设备与三个项目、实心「用这个目标」；运行设置点模型行按第二层形态盖出模型选项、当前项标「当前」、标题留在层外；未见缺失标签或未翻译 key，模型列表末行被卡片下缘裁切属滚动视口。启动门槛实测：iPhone `7145 MiB / 833.19 MB` 未过，等 120 s 后 `6372 MiB / 1025.56 MB` 启动；iPad `7882 MiB / 1023.25 MB`。 |
 
 ## 变更记录
 
