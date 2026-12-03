@@ -60,8 +60,33 @@ PHASE_KINDS=(settle blip settle blip settle stall recover restart recover)
 PHASE_SECONDS=(150 20 90 20 90 90 90 5 90)
 SAMPLE_INTERVAL_S=5
 SCREENSHOT_INTERVAL_S=15
+# iPhone 17e points; Maestro's element frames are in the same unit.
+SCREEN_WIDTH=390
+SCREEN_HEIGHT=844
 MEMORY_FLOOR_MB=4096
 SWAP_FLOOR_MB=512
+
+# Bound one hierarchy poll from the phase table, not from a literal: two hung
+# polls plus the gap between them must fit inside half the long stall, or the
+# sampler can spend the whole band inside `maestro hierarchy` (measured in
+# mobile-rn/EVIDENCE.md「2026-12-03 R-rn-stall-band-soak」: two 45s polls at
+# 746.2s and 797.8s covered the 90s stall and no sample landed inside it).
+STALL_SECONDS=0
+for index in "${!PHASE_KINDS[@]}"; do
+  [[ "${PHASE_KINDS[index]}" == stall ]] || continue
+  seconds="${PHASE_SECONDS[index]}"
+  if (( STALL_SECONDS == 0 || seconds < STALL_SECONDS )); then STALL_SECONDS="$seconds"; fi
+done
+[[ "$STALL_SECONDS" -gt 0 ]] || {
+  printf 'PRECONDITION plan: the phase table has no stall phase\n' >&2; exit 2
+}
+PROBE_TIMEOUT_S=$(( STALL_SECONDS / 6 ))
+SCREENSHOT_TIMEOUT_S=15
+if (( 2 * PROBE_TIMEOUT_S + SAMPLE_INTERVAL_S >= STALL_SECONDS / 2 )); then
+  printf 'PRECONDITION plan: two %ss probes plus a %ss gap must fit inside half the %ss stall\n' \
+    "$PROBE_TIMEOUT_S" "$SAMPLE_INTERVAL_S" "$STALL_SECONDS" >&2
+  exit 2
+fi
 # The seeded answer's first line and its final row (the live edge the reading
 # pane follows). `scripts/journeys_fake_agent/claude` writes both; the
 # classifier judges survival at the top and at the edge, because the top
@@ -77,6 +102,12 @@ plan_json() {
   done
   printf '{"device":"%s","sample_interval_s":%d,"screenshot_interval_s":%d,' \
     "$DEVICE" "$SAMPLE_INTERVAL_S" "$SCREENSHOT_INTERVAL_S"
+  printf '"probe_timeout_s":%d,"screenshot_timeout_s":%d,' \
+    "$PROBE_TIMEOUT_S" "$SCREENSHOT_TIMEOUT_S"
+  # The shot goes first when both fall due: a hung probe otherwise delays the
+  # one in-stall screenshot and the sample's t_s stops being its capture time.
+  printf '"screenshot_before_probe":true,"screen":{"width":%d,"height":%d},' \
+    "$SCREEN_WIDTH" "$SCREEN_HEIGHT"
   printf '"memory_floor_mb":%d,"swap_floor_mb":%d,"out":"%s",' \
     "$MEMORY_FLOOR_MB" "$SWAP_FLOOR_MB" "$OUT"
   printf '"transcript_markers":["%s"],"transcript_live_edge_markers":["%s"],' \
@@ -127,6 +158,7 @@ RUN_START="$(now_s)"
 PHASES_LOG="$BUILD_DIR/phases.jsonl"
 SAMPLES_LOG="$BUILD_DIR/samples.jsonl"
 REQUESTS_LOG="$BUILD_DIR/stream-requests.jsonl"
+PLAN_FILE="$BUILD_DIR/plan.json"
 
 fail() {
   printf 'FAIL: %s\n' "$*" >&2
@@ -359,90 +391,22 @@ task_max_seq() {
   python3 -c 'import json,sys; evs=json.load(sys.stdin); print(max((e["seq"] for e in evs), default=0))' <<<"$body"
 }
 
-# The sampler is the only reader of the screen. The hierarchy JSON carries the
-# accessibility strings; the classifier decides which of them is a banner.
-extract_texts() {
-  python3 - "$1" <<'PY'
-import json, re, sys
-
-path = sys.argv[1]
-try:
-    tree = json.load(open(path, errors="replace"))
-except Exception:
-    raw = open(path, errors="replace").read()
-    values = re.findall(
-        r'(?:text|accessibilityText|label|value|placeholderValue|hint)="([^"]*)"', raw
-    )
-    print(json.dumps(values, ensure_ascii=False))
-    raise SystemExit(0)
-
-found = []
-
-
-def walk(node):
-    if isinstance(node, list):
-        for item in node:
-            walk(item)
-        return
-    if not isinstance(node, dict):
-        return
-    attributes = node.get("attributes")
-    if isinstance(attributes, dict):
-        for key in ("text", "accessibilityText", "label", "value", "placeholderValue", "hint"):
-            value = attributes.get(key)
-            if isinstance(value, str) and value.strip():
-                found.append(value)
-    for child in node.get("children") or []:
-        walk(child)
-
-
-walk(tree)
-print(json.dumps(found, ensure_ascii=False))
-PY
-}
-
+# The sampler is the only reader of the screen. scripts/rn/soak_sample.py
+# bounds each hierarchy poll, kills a hung probe's process group, keeps only
+# the texts whose element frame is on screen, and takes the shot before the
+# probe when both fall due. It samples against the same plan file every other
+# consumer reads.
 sampler() {
-  local next_shot=0 index=0 started t_s texts shot error
-  while [[ ! -f "$BUILD_DIR/sampling.stop" ]]; do
-    started="$(now_s)"
-    t_s="$(python3 -c "print(round($started - $RUN_START, 2))")"
-    texts='[]'
-    shot=""
-    error=""
-    if bounded_run 45 maestro hierarchy --no-ansi --no-reinstall-driver \
-      >"$BUILD_DIR/hierarchy.json" 2>"$BUILD_DIR/hierarchy.log"; then
-      texts="$(extract_texts "$BUILD_DIR/hierarchy.json")" || {
-        texts='[]'
-        error="hierarchy parse failed"
-      }
-    else
-      error="hierarchy failed or timed out"
-    fi
-    if python3 -c "import sys; sys.exit(0 if $t_s >= $next_shot else 1)"; then
-      shot="$SHOTS/$(printf '%04d' "$index")-t$(printf '%.0f' "$t_s").png"
-      if ! bounded_run 15 xcrun simctl io booted screenshot "$shot" >/dev/null 2>&1; then
-        shot=""
-        error="${error:+$error; }screenshot failed"
-      fi
-      next_shot="$(python3 -c "print($t_s + $SCREENSHOT_INTERVAL_S)")"
-      index=$((index + 1))
-    fi
-    # No pipe into this program: `python3 -` reads the program from stdin, so
-    # a piped sample would be swallowed and the sampler would die silently.
-    python3 - "$SAMPLES_LOG" "$t_s" "$texts" "$shot" "$error" <<'PY'
-import json, sys
-
-path, t_s, texts, shot, error = sys.argv[1:6]
-with open(path, "a") as handle:
-    handle.write(json.dumps({
-        "t_s": float(t_s),
-        "texts": json.loads(texts),
-        "shot": shot or None,
-        "error": error or None,
-    }, ensure_ascii=False) + "\n")
-PY
-    sleep 1
-  done
+  python3 -B "$ROOT/scripts/rn/soak_sample.py" \
+    --plan "$PLAN_FILE" \
+    --probe 'maestro hierarchy --no-ansi --no-reinstall-driver' \
+    --shot 'xcrun simctl io booted screenshot' \
+    --log "$SAMPLES_LOG" \
+    --stop-file "$BUILD_DIR/sampling.stop" \
+    --shots-dir "$SHOTS" \
+    --probe-output "$BUILD_DIR/hierarchy.json" \
+    --probe-log "$BUILD_DIR/hierarchy.log" \
+    --run-start "$RUN_START"
 }
 
 record_phase() {
@@ -465,6 +429,7 @@ with open(path, "a") as handle:
 PY
 }
 
+plan_json >"$PLAN_FILE"
 sampler &
 SAMPLER_PID=$!
 # Give the first sample a moment so a blind sampler fails at the control case,

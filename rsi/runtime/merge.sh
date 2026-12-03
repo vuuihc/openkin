@@ -852,6 +852,7 @@ GATE_SCRIPTS = {
     "scripts/journeys-seed-imported.test.py",
     "scripts/rn-capture.sh", "scripts/rn-capture.test.py",
     "scripts/rn/soak.py", "scripts/rn/soak.sh", "scripts/rn/soak.test.py",
+    "scripts/rn/soak_sample.py",
 }
 # A PR's Go package is internal/<pkg>/: a sibling file in it can change the package's behaviour.
 pr_pkgs = {"/".join(p.split("/")[:2]) + "/" for p in pr_files

@@ -9,13 +9,20 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNNER = ROOT / "scripts/rn/soak.sh"
 CLASSIFIER = ROOT / "scripts/rn/soak.py"
+# The sampler is a module, not a shell function: cadence and visibility are
+# judged here without a simulator.
+sys.path.insert(0, str(ROOT / "scripts/rn"))
+import soak_sample
+
 MARKER = "Tablet reading fixture"
 # The seeded answer's final row (`scripts/journeys_fake_agent/claude`), which is
 # the live edge the reading pane follows. #991's 849.1s sample carried this
@@ -143,20 +150,26 @@ def fixture(
     }
 
 
+def classify_payload(payload):
+    """Run the production classifier over one in-memory soak.json payload."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "soak.json"
+        path.write_text(json.dumps(payload))
+        result = subprocess.run(
+            ["python3", "-B", str(CLASSIFIER), str(path)],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            timeout=20,
+        )
+    return result.returncode, result.stdout, result.stderr
+
+
 class SoakClassifierTests(unittest.TestCase):
     def verdict(self, payload):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "soak.json"
-            path.write_text(json.dumps(payload))
-            result = subprocess.run(
-                ["python3", "-B", str(CLASSIFIER), str(path)],
-                cwd=ROOT,
-                text=True,
-                capture_output=True,
-                timeout=20,
-            )
-        self.assertIn(result.returncode, (0, 1), result.stderr)
-        return result.returncode, json.loads(result.stdout), result.stdout
+        code, stdout, stderr = classify_payload(payload)
+        self.assertIn(code, (0, 1), stderr)
+        return code, json.loads(stdout), stdout
 
     def assert_ok(self, payload):
         code, verdict, text = self.verdict(payload)
@@ -350,6 +363,266 @@ class SoakClassifierTests(unittest.TestCase):
             )
         self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
         self.assertIn("SOAK_JOB_EXECUTED", result.stdout)
+
+
+class SoakSamplerTests(unittest.TestCase):
+    """The sampler's cadence and visibility, without a simulator.
+
+    Every fixture here is synthetic: the hierarchy payloads follow Maestro's
+    documented element schema (`attributes.bounds` as `[x1,y1][x2,y2]`), the
+    probe and screenshot commands are local Python scripts.
+    """
+
+    BAND = BANNER_TEXT["resuming"]
+
+    def plan(self, **overrides):
+        result = subprocess.run(
+            ["bash", str(RUNNER), "--plan-json"],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            timeout=20,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plan = json.loads(result.stdout)
+        plan.update(overrides)
+        return plan
+
+    def verdict(self, payload):
+        code, stdout, stderr = classify_payload(payload)
+        self.assertIn(code, (0, 1), stderr)
+        return code, json.loads(stdout), stdout
+
+    def hierarchy(self, directory, band_bounds):
+        path = Path(directory) / "hierarchy.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "attributes": {
+                        "accessibilityText": "App",
+                        "bounds": "[0,0][390,844]",
+                    },
+                    "children": [
+                        {
+                            "attributes": {
+                                "accessibilityText": "conversation:composer",
+                                "bounds": "[0,780][390,844]",
+                            },
+                            "children": [],
+                        },
+                        {
+                            "attributes": {
+                                "accessibilityText": self.BAND,
+                                "bounds": band_bounds,
+                            },
+                            "children": [],
+                        },
+                    ],
+                }
+            )
+        )
+        return path
+
+    def sampled_payload(self, directory, screen, band_bounds):
+        """A good run whose band is visible only where its frame says it is.
+
+        `texts` stays the mounted tree (the band is the list header, so its
+        text is present even when the list scrolled past it); `visible_texts`
+        is what the sampler's bounds intersection produces.
+        """
+        elements = soak_sample.parse_hierarchy(self.hierarchy(directory, band_bounds))
+        visible = soak_sample.visible_texts(elements, screen)
+        payload = fixture()
+        for sample in payload["samples"]:
+            mounted = list(sample["texts"])
+            sample["visible_texts"] = [text for text in mounted if text != self.BAND]
+            if self.BAND in mounted and self.BAND in visible:
+                sample["visible_texts"].append(self.BAND)
+        return payload
+
+    @staticmethod
+    def kill_recorded(pids):
+        for pid in pids:
+            try:
+                os.kill(pid, 9)
+            except OSError:
+                pass
+
+    def assert_process_gone(self, pid):
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.05)
+        self.fail(f"the probe's child {pid} survived the timeout")
+
+    def test_a_hung_probe_cannot_consume_the_stall(self):
+        # A probe that sleeps past its bound must be killed as a process group:
+        # the old loop let one 45s poll spend half the 90s stall, and a child
+        # left behind keeps the driver busy into the next poll (AGENTS.md §13).
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pids_path = root / "pids.txt"
+            probe = root / "probe.py"
+            probe.write_text(
+                "import subprocess, sys, time\n"
+                "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                f"with open({str(pids_path)!r}, 'a') as handle:\n"
+                "    handle.write(str(child.pid) + '\\n')\n"
+                "time.sleep(60)\n"
+            )
+            plan = self.plan(
+                probe_timeout_s=5, sample_interval_s=1, screenshot_interval_s=3600
+            )
+            log = root / "samples.jsonl"
+            soak_sample.run(
+                plan,
+                probe_cmd=[sys.executable, str(probe)],
+                shot_cmd=[sys.executable, "-c", "pass"],
+                log_path=log,
+                duration_s=20,
+                shots_dir=root / "shots",
+            )
+            samples = [json.loads(line) for line in log.read_text().splitlines()]
+            self.assertGreaterEqual(len(samples), 3, samples)
+            gaps = [
+                later["t_s"] - earlier["t_s"]
+                for earlier, later in zip(samples, samples[1:])
+            ]
+            self.assertTrue(all(gap <= 7 for gap in gaps), gaps)
+            self.assertTrue(all(sample["error"] for sample in samples), samples)
+            recorded = [int(line) for line in pids_path.read_text().splitlines()]
+            self.assertTrue(recorded, "the fake probe never spawned its child")
+            try:
+                self.assert_process_gone(recorded[-1])
+            finally:
+                self.kill_recorded(recorded)
+
+    def test_the_runner_plan_bounds_a_probe_under_the_stall(self):
+        plan = self.plan()
+        self.assertIn("probe_timeout_s", plan)
+        self.assertEqual(plan["screen"], {"width": 390, "height": 844})
+        stalls = [phase for phase in plan["phases"] if phase["kind"] == "stall"]
+        self.assertEqual(len(stalls), 1, plan["phases"])
+        self.assertGreaterEqual(stalls[0]["seconds"], 90)
+        # #991 measured two 45s hierarchy polls consuming the whole 90s stall:
+        # 45 + 1 + 45 = 91. Two hung probes plus the gap must fit inside half
+        # the stall so a probe still lands while the band is up.
+        self.assertLess(
+            2 * plan["probe_timeout_s"] + plan["sample_interval_s"],
+            stalls[0]["seconds"] / 2,
+            plan,
+        )
+
+    def test_an_offscreen_band_is_not_an_observation(self):
+        plan = self.plan()
+        screen = (0, 0, plan["screen"]["width"], plan["screen"]["height"])
+        with tempfile.TemporaryDirectory() as directory:
+            # The band is the list header: scrolled past, its frame sits above
+            # the window while its text is still mounted.
+            offscreen = self.sampled_payload(directory, screen, "[0,-88][390,-8]")
+            onscreen = self.sampled_payload(directory, screen, "[0,44][390,108]")
+        code, verdict, text = self.verdict(offscreen)
+        self.assertEqual(code, 1, text)
+        self.assertTrue(
+            any("blind" in reason for reason in verdict["reasons"]),
+            verdict["reasons"],
+        )
+        code, verdict, text = self.verdict(onscreen)
+        self.assertEqual(code, 0, text)
+        self.assertTrue(verdict["ok"], text)
+
+    def test_run_records_mounted_and_visible_texts_separately(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stop = root / "stop"
+            hierarchy = self.hierarchy(root, "[0,-88][390,-8]")
+            probe = root / "probe.py"
+            probe.write_text(
+                "import pathlib, sys\n"
+                f"print(pathlib.Path({str(hierarchy)!r}).read_text(), end='')\n"
+                f"pathlib.Path({str(stop)!r}).write_text('stop')\n"
+            )
+            plan = self.plan(
+                probe_timeout_s=5,
+                sample_interval_s=1,
+                screenshot_interval_s=3600,
+            )
+            log = root / "samples.jsonl"
+            soak_sample.run(
+                plan,
+                probe_cmd=[sys.executable, str(probe)],
+                shot_cmd=[sys.executable, "-c", "pass"],
+                log_path=log,
+                stop_file=stop,
+                duration_s=10,
+                shots_dir=root / "shots",
+            )
+            samples = [json.loads(line) for line in log.read_text().splitlines()]
+            self.assertEqual(len(samples), 1, samples)
+            sample = samples[0]
+            self.assertIn(self.BAND, sample["texts"])
+            self.assertNotIn(self.BAND, sample["visible_texts"])
+            self.assertIn("conversation:composer", sample["visible_texts"])
+
+    def test_a_hung_probe_still_takes_the_shot_on_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shot_log = root / "shots.log"
+            shot = root / "shot.py"
+            shot.write_text(
+                "import sys, time\n"
+                f"with open({str(shot_log)!r}, 'a') as handle:\n"
+                "    handle.write(f'{time.time()} {sys.argv[1]}\\n')\n"
+                "open(sys.argv[1], 'wb').write(b'png')\n"
+            )
+            plan = self.plan(
+                probe_timeout_s=3,
+                sample_interval_s=1,
+                screenshot_interval_s=10,
+                screenshot_timeout_s=5,
+            )
+            self.assertTrue(
+                plan["screenshot_before_probe"],
+                "the plan must take the screenshot before the probe",
+            )
+            run_start = time.time()
+            soak_sample.run(
+                plan,
+                probe_cmd=[sys.executable, "-c", "import time; time.sleep(60)"],
+                shot_cmd=[sys.executable, str(shot)],
+                log_path=root / "samples.jsonl",
+                duration_s=25,
+                run_start=run_start,
+                shots_dir=root / "shots",
+            )
+            samples = [
+                json.loads(line)
+                for line in (root / "samples.jsonl").read_text().splitlines()
+            ]
+            shots = [sample for sample in samples if sample["shot"]]
+            self.assertGreaterEqual(len(shots), 1, samples)
+            self.assertGreaterEqual(
+                sum(1 for sample in samples if sample["error"]),
+                2,
+                "the fake probe must actually hang for this test to prove anything",
+            )
+            captured = {
+                path: float(when)
+                for when, path in (
+                    line.split(" ", 1) for line in shot_log.read_text().splitlines()
+                )
+            }
+            for sample in shots:
+                when = captured[sample["shot"]]
+                self.assertLess(
+                    abs(when - (run_start + sample["t_s"])),
+                    1.5,
+                    f"{sample['shot']}: logged t_s={sample['t_s']} but the shot "
+                    f"was captured {when - run_start:.2f}s into the run",
+                )
 
 
 if __name__ == "__main__":

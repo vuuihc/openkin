@@ -35,7 +35,9 @@ banner it publishes (`mobile-rn/src/thread/threadModel.ts`):
   loss; it does not excuse a repeated answer.
 
 An unobserved banner during the long stall is not a pass: it means the sampler
-was blind, and the run is not evidence.
+was blind, and the run is not evidence. Observed means on screen: the sampler
+records the texts whose element frame intersects the window (`visible_texts`),
+and a band mounted above the viewport is not one of them.
 """
 
 from __future__ import annotations
@@ -78,7 +80,18 @@ def banner_in(texts):
 
 
 def _sample_banner(sample):
-    return banner_in(sample.get("texts") or [])
+    """The banner a sample observed.
+
+    A mounted element can be off screen: the band is the list header, so a
+    list scrolled past it still carries its text in the hierarchy. The sampler
+    records the frame-filtered texts as `visible_texts`; a banner there is an
+    observation, one only in `texts` is not. Older payloads and the hermetic
+    fixtures carry just `texts`.
+    """
+    texts = sample.get("visible_texts")
+    if texts is None:
+        texts = sample.get("texts") or []
+    return banner_in(texts)
 
 
 def _count_marker(sample, marker):
