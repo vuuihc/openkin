@@ -28,7 +28,7 @@
 | 代码树 | lane 工作树，父提交 `c4ecd456`（#989 已并入 `origin/main`）；本轮提交见 PR |
 | 测试 | `cd mobile-rn && npx jest src/screens/Conversation.reconnectBand.test.tsx src/thread/follow.test.ts src/screens/ConversationView.reading.test.tsx src/screens/ConversationView.readingReturn.test.tsx --runInBand` → 29/29 绿（band 8、follow 6、reading 8、reading-return 7）；`npx tsc --noEmit` 0 错 |
 | 红先 | 新视图测试在 `origin/main` 的 `ConversationView.tsx` 上红（横幅回到列表头、没有 programmatic 标记）；`follow.test.ts` 的新用例在 `origin/main` 的 `follow.ts` 上红（`opening` 缺失） |
-| mutant | `follow.mutants.json` 5/5 红（重发、拖动、忽略来路、原有两条）；`Conversation.reconnectBand.mutants.json` 2/2 红（横幅放回列表头；横幅回到流式布局并带 `marginTop`）；`ConversationView.readingReturn.mutants.json` 9/9 红（两个锚点按新块更新）；每次恢复逐字节一致 |
+| mutant | `follow.mutants.json` 5/5 红（重发、拖动、忽略来路、原有两条）；`Conversation.reconnectBand.mutants.json` 3/3 红（横幅放回列表头；横幅回到流式布局并带 `marginTop`；增长重发不带 programmatic 标记）；`ConversationView.readingReturn.mutants.json` 9/9 红（两个锚点按新块更新）；`Conversation.glass.mutants.json` 5/5 红（`position` 锚点按新的绝对定位块消歧）；每次恢复逐字节一致 |
 | soak | **未完成**。第 1 次在相位开始前失败：`host.exp.Exponent: 47774` 后 `no verdict: command exceeded 10s`，`FAIL: pairing session`；第 2 次被内存前置条件拦下（`memory_available_mib=3273`，需 4096；`swap_free_mib=953.81`，需 512），未跑任何相位，也没有 `soak.json` 或截图 |
 | 未验证 | 「90s stall 内恰好一次 banner episode + 至少一张含『正在重连…』的截图」仍未证明；分类器 JSON 不存在，本节不写 verdict |
 | 剩余 | 在空闲机器上重跑 `JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home bash scripts/rn/soak.sh --out rsi/state/shots/rn-band-placement`，要求 `ok:true`、stall 内恰好一次 banner episode，并把分类器 JSON 追加到本节 |
