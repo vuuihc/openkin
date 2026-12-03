@@ -1247,11 +1247,19 @@ Expo Go 的悬浮 dev 按钮会压住 composer 右下角，先把它拖到屏幕
     `docs/product/stories/registry.json:861` 为 `covered`；测试是
     `mobile-rn/src/screens/Start.entry.test.tsx`、`Start.send.test.tsx`。
   - 落地：#944 `5f8b9935`。
-  - 仍未证明：草稿面的软键盘没有读数。`docs/product/stories/KIN-START-002.md:74`
-    要求点输入区后输入区在键盘上方、发送后焦点留在输入区；`mobile-rn/src/screens/StartScreen.tsx:343`
-    的输入区没有 `KeyboardAvoidingView`，`Start.entry.test.tsx` / `Start.send.test.tsx` /
-    `Start.failure.test.tsx` 与 `rsi/state/shots/rn-start-entry/after/` 的草稿图都没有键盘。
-    入口已由代码与测试交付；键盘避让是否有缺陷未验，不写成「没有空白」。
+  - 已证明（2026-12-03，`rsi/rn-start-keyboard-avoidance` 分支）：草稿面的软键盘有读数了。
+    `mobile-rn/src/screens/StartScreen.tsx:308` 的根是 `KeyboardAvoidingView`
+    （`:309` iOS 为 `padding`、其他平台为 `height`；`:310` `keyboardVerticalOffset={0}`），
+    输入区（`:365`）与底行（`:390` 运行设置、`:408` 发送）同在这一个框里。
+    `mobile-rn/src/screens/Start.keyboard.test.tsx` 的两条
+    `KIN-START-002 §3: the prompt and send ride inside one keyboard-avoiding box`、
+    `KIN-START-002 §3: a wide keyboard fits, so the box wraps the footer too`
+    钉住同框与参数；`mobile-rn/src/screens/Start.keyboard.mutants.json` 的三条 mutant
+    （换成普通 `View`、底行移出框、offset 改 12）都被这两条测试判红。
+    模拟器读数（iPhone 17e 390×844、iPad Air 11-inch (M4) 820×1180；列表 → 新建 →
+    点输入区 → 打字，键盘未收起）：`rsi/state/shots/rn-start-keyboard/390-keyboard.png`、
+    `rsi/state/shots/rn-start-keyboard/820-keyboard.png`。
+    旧句「草稿面的软键盘没有读数」到此作废。仍未证明：真机与第三方输入法下的键盘高度未验。
 
 ## 运行经验（给下一个人）
 
