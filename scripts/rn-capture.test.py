@@ -1070,7 +1070,12 @@ elif name == 'maestro':
             args.append('--landscape')
         if dry:
             args.append('--dry-run')
-        result = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True, timeout=20)
+        # A hermetic run spawns about 100 child processes, each waiting behind
+        # the gate's parallel jobs; under load this fixture crossed a 20s bound
+        # in eight gate logs on four items (2026-11-30 … 2026-12-04). 100
+        # spawns x ~1s = 120s: still bounded, and 30x the 3.8s standalone
+        # measurement (2026-12-04, load average 6.8).
+        result = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True, timeout=120)
         calls = [json.loads(line) for line in (root/'calls').read_text().splitlines()] if (root/'calls').exists() else []
         return root, result, calls
 

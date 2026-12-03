@@ -446,5 +446,12 @@
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_real_run_without_a_slug_is_refused_before_the_java_check",
     "old": "elif [[ \"$DRY\" != 1 ]]; then\n  precondition 'slug: a capture run needs the evidence directory name (--slug)'",
     "new": ""
+  },
+  {
+    "label": "the hermetic bound is shorter than one capture, so a normal run is killed as wedged (R-rn-landscape-craft)",
+    "file": "scripts/rn-capture.test.py",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_runtime_pairs_captures_and_cleans_owned_processes",
+    "old": "text=True, timeout=120)",
+    "new": "text=True, timeout=1)"
   }
 ]
