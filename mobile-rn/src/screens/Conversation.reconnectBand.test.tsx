@@ -268,7 +268,7 @@ describe("KIN-MOBILE-001 §8 reconnect band", () => {
     );
   });
 
-  it("KIN-MOBILE-001 §8: a failed resume brings back the offline sentence and the one retry", async () => {
+  it("KIN-MOBILE-001 §8 慢: a failed catch-up keeps the band while the stream still retries", async () => {
     const catchUp = deferredReply();
     const stream = heldStream();
     const screen = await renderScreen(
@@ -284,15 +284,19 @@ describe("KIN-MOBILE-001 §8 reconnect band", () => {
       expect(screen.getByTestId("conversation:reconnect-band")).toBeTruthy(),
     );
 
-    // The catch-up is unreachable: the retry comes back, exactly one.
+    // The catch-up is unreachable, but the replacement stream is still
+    // retrying: that failure is the same outage the band already names, not
+    // a newer fact, so 「正在重连…」 stays and the retry does not come back
+    // under a live retry series.
     await act(async () => {
       catchUp.resolve({ status: 500, body: {} });
     });
     await waitFor(() =>
-      expect(screen.getByTestId("conversation:reconnect")).toBeTruthy(),
+      expect(screen.getByTestId("conversation:reconnect-band")).toBeTruthy(),
     );
-    expect(screen.queryByTestId("conversation:reconnect-band")).toBeNull();
-    expect(screen.getAllByText(t("pairing.retry"))).toHaveLength(1);
+    expect(screen.queryByTestId("conversation:reconnect")).toBeNull();
+    expect(screen.queryByText(t("pairing.retry"))).toBeNull();
+    expect(screen.getAllByText(t("app.reconnecting"))).toHaveLength(1);
     // What was read, and what was typed, survived both failures.
     expect(screen.getByText("all green")).toBeTruthy();
     expect(screen.getByTestId("conversation:composer").props.value).toBe(
