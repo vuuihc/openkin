@@ -1,0 +1,44 @@
+[
+  {
+    "label": "the reconnect band is mounted inside the list header, so transcript growth scrolls it out of the viewport (R-rn-band-placement)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "        ListHeaderComponent={listHeader}",
+    "new": "        ListHeaderComponent={<>{listHeader}{state.banner === \"resuming\" ? (<View testID=\"conversation:reconnect-band\" />) : null}</>}",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.reconnectBand.test.tsx -t \"the band lives outside the scrolling transcript\""
+  },
+  {
+    "label": "the band returns to the scroller's flow with a header margin, so the list's viewport shrinks and turn one opens lower (R-rn-band-placement)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "            {\n              left: 0,\n              position: \"absolute\",\n              right: 0,\n              top: headerTotalHeight(insets.top),\n            },",
+    "new": "            {\n              marginTop: headerTotalHeight(insets.top),\n            },",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.reconnectBand.test.tsx -t \"the band is out of flow\""
+  },
+  {
+    "label": "the growth re-issue is not marked as the view's own, so its clamped frame settles the opening and the reader stays at the top (R-rn-band-placement)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "    if (onContentGrew(follow.current).scrollToEnd) {\n      programmaticScroll.current = true;\n      listRef.current?.scrollToEnd({ animated: false });\n    }",
+    "new": "    if (onContentGrew(follow.current).scrollToEnd) {\n      listRef.current?.scrollToEnd({ animated: false });\n    }",
+    "test": "cd mobile-rn && npx jest src/screens/ConversationView.reading.test.tsx -t \"the view's own clamped scroll frames keep the opening in flight\""
+  },
+  {
+    "label": "a reader frame that never moved toward the end is taken as the view's own answer, so the opening yanks them to the end (R-rn-band-placement)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "    const programmatic =\n      programmaticScroll.current &&\n      contentOffset.y > (place.current?.offset ?? 0);",
+    "new": "    const programmatic = programmaticScroll.current;",
+    "test": "cd mobile-rn && npx jest src/screens/ConversationView.reading.test.tsx -t \"a reader frame that never moved toward the end settles the opening\""
+  },
+  {
+    "label": "a reader frame that did not move is taken as the answer to the re-issue, so the next growth scrolls again (R-rn-band-placement)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "    const programmatic =\n      programmaticScroll.current &&\n      contentOffset.y > (place.current?.offset ?? 0);",
+    "new": "    const programmatic = programmaticScroll.current;",
+    "test": "cd mobile-rn && npx jest src/screens/ConversationView.reading.test.tsx -t \"a reader frame that does not move settles the re-issue\""
+  },
+  {
+    "label": "a drag no longer takes the page from the opening, so the next growth follows the reader to the end (R-rn-band-placement)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "          restoring.current = null;\n          programmaticScroll.current = false;\n          // A drag is the reader taking the page: whatever the opening move\n          // was still chasing is over, and growth must not follow them again\n          // until their own scrolling re-pins them (AGENTS.md §11).\n          follow.current = followOnDragStart(follow.current);",
+    "new": "          restoring.current = null;",
+    "test": "cd mobile-rn && npx jest src/screens/ConversationView.reading.test.tsx -t \"a drag takes the page from a clamped opening\""
+  }
+]

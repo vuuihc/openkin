@@ -16,8 +16,8 @@
   {
     "label": "the header scrolls with the transcript instead of staying chrome (R-rn-header-glass)",
     "file": "mobile-rn/src/screens/ConversationView.tsx",
-    "old": "    position: \"absolute\",\n",
-    "new": "",
+    "old": "    position: \"absolute\",\n    right: 0,\n    top: 0,",
+    "new": "    right: 0,\n    top: 0,",
     "test": "cd mobile-rn && npx jest src/screens/Conversation.glass.test.tsx -t \"KIN-MOBILE-001 R7: the header stays chrome above the transcript while the composer keeps the bottom\""
   },
   {
