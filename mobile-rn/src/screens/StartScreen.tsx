@@ -15,6 +15,8 @@ import {
 } from "react";
 import {
   AccessibilityInfo,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -299,7 +301,16 @@ export default function StartScreen({
         : `${target.deviceLabel} · ${target.projectLabel}`;
 
   return (
-    <View style={styles.screen} testID="start-screen">
+    // KIN-START-002 §3: the keyboard box wraps the prompt and the footer, so
+    // typing lifts the whole draft (send included) above the keyboard. Same
+    // shape as the conversation (ConversationView.tsx:1301) and pairing
+    // (app/pair.tsx:276) surfaces: iOS pads, Android shrinks.
+    <KeyboardAvoidingView
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
+      keyboardVerticalOffset={0}
+      style={styles.screen}
+      testID="start-screen"
+    >
       <View
         style={[styles.header, { paddingTop: headerTopInset(insets.top) }]}
       >
@@ -436,7 +447,7 @@ export default function StartScreen({
           />
         ) : null}
       </StartSheet>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
