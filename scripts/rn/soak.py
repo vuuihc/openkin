@@ -21,6 +21,18 @@ banner it publishes (`mobile-rn/src/thread/threadModel.ts`):
   `after_seq` yet (`stream.ts` line 141).
 * The transcript keeps its turns through a reconnect. A seeded answer that
   appears twice is a duplicate delivery; one that disappears is a lost turn.
+  Survival is judged where the reader is, not at the answer's first line: the
+  seeded answer is longer than the pane, so once the list follows its live edge
+  the top marker scrolls out of the accessibility tree while the answer is
+  still there. `soak.json` therefore also names the answer's final row
+  (`transcript_live_edge_markers`); a quiet post-recovery sample that lacks the
+  top marker is a lost turn only when it lacks the live-edge row too. #991
+  measured the blind spot: the marker went 2 → 0 at 849.1s while that same
+  sample carried `Final row: the tablet reading answer ends here…`, and no
+  sample ever counted above baseline. A real loss removes the tail as well and
+  stays red; a second copy of the tail is a duplicate delivery, counted against
+  the same pre-disruption baseline. This rule only stops reading a scroll as a
+  loss; it does not excuse a repeated answer.
 
 An unobserved banner during the long stall is not a pass: it means the sampler
 was blind, and the run is not evidence.
@@ -141,6 +153,7 @@ def classify(soak):
     samples = sorted(soak.get("samples") or [], key=lambda s: s["t_s"])
     requests = sorted(soak.get("stream_requests") or [], key=lambda r: r["t_s"])
     markers = list(soak.get("transcript_markers") or [])
+    live_edges = list(soak.get("transcript_live_edge_markers") or [])
 
     if not phases or not samples:
         return {"ok": False, "reasons": ["no phases or samples in soak.json"]}
@@ -339,6 +352,18 @@ def classify(soak):
                     "disruption; the transcript was not open"
                 )
                 continue
+            # The live edge has its own pre-disruption baseline: the final
+            # row may only come on screen once the pane follows the answer, so
+            # absence before the disruption is not a loss. One row is what the
+            # pane holds at its edge when no baseline sample carried it.
+            edge_baseline = max(
+                (
+                    sum(_count_marker(sample, edge) for edge in live_edges)
+                    for sample in baseline_samples
+                ),
+                default=0,
+            )
+            expected_edge = edge_baseline or 1
             disrupted = min(
                 (p["start_s"] for p in phases if p.get("kind") != "settle"),
                 default=samples[-1]["t_s"] + 1,
@@ -354,9 +379,26 @@ def classify(soak):
                         "reconnect duplicated the answer"
                     )
                     break
+                edge_count = sum(_count_marker(sample, edge) for edge in live_edges)
+                # A second copy of the answer's final row is a duplicate
+                # delivery, not a scroll: the pane holds one row at its edge.
+                if live_edges and edge_count > expected_edge:
+                    reasons.append(
+                        f"marker {marker!r}: its live edge appears "
+                        f"{edge_count} times at {sample['t_s']:.0f}s, up from "
+                        f"{expected_edge}: a reconnect duplicated the answer"
+                    )
+                    break
                 owner = _phase_of(sample["t_s"], phases)
+                # The answer's first line can scroll out of the visible tree;
+                # if its final row is on screen, the turn survived and only the
+                # viewport moved. A real loss takes the live edge with it.
+                at_live_edge = bool(live_edges) and (
+                    edge_count == edge_baseline if edge_baseline else edge_count >= 1
+                )
                 if (
                     count < baseline
+                    and not at_live_edge
                     and sample["banner"] is None
                     and owner is not None
                     and owner.get("kind") in ("recover", "restart")
