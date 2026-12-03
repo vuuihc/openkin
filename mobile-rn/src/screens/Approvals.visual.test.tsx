@@ -10,7 +10,7 @@ import {
 } from "react-native";
 import type { Approval } from "@ui/api/contract";
 import type { ApprovalEntry, ApprovalsState } from "../approvals/approvalsModel";
-import { palette, radius } from "../theme/tokens";
+import { palette } from "../theme/tokens";
 import Approvals from "./Approvals";
 
 /**
@@ -18,9 +18,10 @@ import Approvals from "./Approvals";
  *
  * The frame (`KIN-MOBILE-002.figma/frames/04-phone-composer-approval.svg`) and
  * the story's acceptance row (`KIN-MOBILE-002.md:130`) ask for one obvious
- * primary: 批准 is the single filled blue control, 拒绝 its outlined
- * counterpart, the command still readable in mono, and the card on the
- * elevated surface. This suite pins that at element/style level in both
+ * primary: 批准 is the single filled blue control on the right, 拒绝 its
+ * outlined counterpart on the left, the command still readable in mono, and
+ * the waiting card orange-edged on the elevated surface. This suite pins that
+ * at element/style level in both
  * schemes; KIN-MOBILE-001 R5b's behaviour (reads, transitions, focus,
  * the four non-ready states) is proven in `Approvals.test.tsx`.
  *
@@ -179,7 +180,7 @@ describe("KIN-MOBILE-002 R5 approval card visual", () => {
       // contrast guess (theme.css:189-195 records the pair as assigned).
       const approve = style(screen, "approve:a1");
       expect(approve.backgroundColor).toBe(palette[scheme].blue);
-      expect(approve.borderRadius).toBe(radius.bubble);
+      expect(approve.borderRadius).toBe(22);
       const approveLabel = labelStyle(screen, "approve:a1", "chat.approve");
       expect(approveLabel.color).toBe(palette[scheme].onBrand);
       expect(approveLabel.fontWeight).toBe("600");
@@ -230,9 +231,13 @@ describe("KIN-MOBILE-002 R5 approval card visual", () => {
 
       const card = style(screen, "card:approval:a1");
       expect(card.backgroundColor).toBe(palette[scheme].elevated);
-      expect(card.borderRadius).toBe(radius.card);
-      expect(card.borderColor).toBe(palette[scheme].hairlineStrong);
+      expect(card.borderRadius).toBe(16);
+      expect(card.borderColor).toBe(palette[scheme].orange);
       expect(card.borderWidth).toBe(1);
+      expect(cardButtons(screen, "card:approval:a1").map((button) => button.id)).toEqual([
+        "deny:a1",
+        "approve:a1",
+      ]);
 
       // The command is what the person is approving: it stays mono.
       const command = StyleSheet.flatten(

@@ -7,10 +7,10 @@
     "test": "cd mobile-rn && npx jest src/screens/Conversation.sendProgress.test.tsx -t \"KIN-MOBILE-001 §5 慢: a post in flight draws the sending indicator\""
   },
   {
-    "label": "the hidden word stays in the accessibility tree, so the reader hears both the label and the cue",
+    "label": "the sending control keeps speaking 发送, so the reader never hears that the post is in flight",
     "file": "mobile-rn/src/screens/ConversationView.tsx",
-    "old": "              <Text\n                aria-hidden\n                style={[styles.circleLabel, styles.circleLabelHidden]}\n              >",
-    "new": "              <Text\n                style={[styles.circleLabel, styles.circleLabelHidden]}\n              >",
+    "old": "          accessibilityLabel={\n            sending ? t(\"composer.sending\") : t(\"composer.send\")\n          }",
+    "new": "          accessibilityLabel={t(\"composer.send\")}",
     "test": "cd mobile-rn && npx jest src/screens/Conversation.sendProgress.test.tsx -t \"KIN-MOBILE-001 §5 慢: a post in flight draws the sending indicator\""
   },
   {

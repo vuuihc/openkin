@@ -22,12 +22,12 @@ import ConversationView from "./ConversationView";
  * KIN-MOBILE-002 R4b craft — the reading surface's signed type and row
  * surface.
  *
- * The signed frame (`KIN-MOBILE-002.figma/frames/03-phone-conversation.svg`)
- * sets both header actions at 17pt, the body at 15–17pt with 1.45 leading
- * (DESIGN.md:33), the collapsed tool group as an elevated rx=8 row with a
- * 12pt inset, and the running footer at 13pt beside a 6pt dot. This suite
- * pins those four values where the reader actually meets them; behaviour,
- * testID and accessibility stay elsewhere.
+ * The signed conversation direction sets the circular back control, left
+ * title/status block and token pill, the body at 15–17pt with 1.45 leading
+ * (DESIGN.md:33), the collapsed tool group as an elevated row with a 12pt
+ * inset, and the running footer at 13pt beside a 6pt dot. This suite pins
+ * those values where the reader actually meets them; behaviour, testID and
+ * accessibility stay elsewhere.
  *
  * `useColorScheme` is mocked at the platform module the hook imports, as
  * `Conversation.visual.test.tsx` does. A case reads one scheme per render.
@@ -130,18 +130,45 @@ describe("KIN-MOBILE-002 R4b craft — the reading surface's signed type and row
     systemScheme.mockReturnValue("light");
   });
 
-  it("KIN-MOBILE-002 R4b craft: the header's back and usage entries take the 17pt nav-title role", async () => {
-    const view = await renderView([userTurn("在吗")], {}, {
+  it("KIN-MOBILE-002 R4b craft: the header is the approved circular back, title block and token pill", async () => {
+    const view = await renderView([
+      userTurn("在吗"),
+      agentTurn(message("m1", "在")),
+    ], { running: true, tokensUsed: 1545 }, {
       usage: { state: USAGE, onSelectWindow: jest.fn() },
     });
 
-    // Frame 03 draws 返回 and 用量 at font-size 17, the same role as the
-    // centered title (DESIGN.md:32 nav-title / 行标题 17pt semibold).
-    expect(styleOf(view.getByText(t("app.back"))).fontSize).toBe(17);
-    expect(styleOf(view.getByText(t("usage.title"))).fontSize).toBe(17);
+    // Ethan 2026-12-03's frame: a circular chevron, a left title with the
+    // running state and agent underneath, and the usage entry as a compact
+    // token-count pill. The hit target itself remains the signed 44pt floor.
+    expect(styleOf(view.getByTestId("conversation:back"))).toMatchObject({
+      backgroundColor: palette.light.fill,
+      borderRadius: 22,
+      minHeight: 44,
+      minWidth: 44,
+    });
+    expect(view.getByTestId("conversation:back").props.accessibilityLabel).toBe(
+      t("app.back"),
+    );
     expect(styleOf(view.getByTestId("conversation:title"))).toMatchObject({
       fontSize: 17,
       fontWeight: "600",
+    });
+    expect(within(view.getByTestId("conversation:header-subtitle")).getByText(
+      t("sessions.statusRunning"),
+    )).toBeTruthy();
+    expect(within(view.getByTestId("conversation:header-subtitle")).getByText(
+      "Kin",
+    )).toBeTruthy();
+    expect(styleOf(view.getByTestId("conversation:usage"))).toMatchObject({
+      backgroundColor: palette.light.fill,
+      borderRadius: 18,
+      minHeight: 44,
+      minWidth: 44,
+    });
+    expect(styleOf(within(view.getByTestId("conversation:usage")).getByText(`${t("usage.title")} 1.5k`))).toMatchObject({
+      fontSize: 13,
+      fontWeight: "700",
     });
   });
 
@@ -178,7 +205,7 @@ describe("KIN-MOBILE-002 R4b craft — the reading surface's signed type and row
     const summary = view.getByTestId("conversation:tools:call-1");
     expect(styleOf(summary)).toMatchObject({
       backgroundColor: palette.light.fill,
-      borderRadius: 8,
+      borderRadius: 12,
       paddingHorizontal: 12,
       minHeight: 44,
     });

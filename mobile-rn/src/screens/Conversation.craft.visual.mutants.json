@@ -1,9 +1,23 @@
 [
   {
-    "label": "返回 drops back to the pre-craft 16pt, so the header action no longer takes the signed nav-title role (R-rn-visual-craft-reading)",
+    "label": "the back control loses the approved circular surface, so the conversation header reads as the old text button (R-rn-mobile-visual-overhaul)",
     "file": "mobile-rn/src/screens/ConversationView.tsx",
-    "old": "  backText: {\n    color: colors.blueInk,\n    fontSize: 17,",
-    "new": "  backText: {\n    color: colors.blueInk,\n    fontSize: 16,",
+    "old": "  back: {\n    alignItems: \"center\",\n    backgroundColor: colors.fill,\n    borderRadius: 22,",
+    "new": "  back: {\n    alignItems: \"center\",\n    borderRadius: 8,",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.craft.visual.test.tsx -t \"KIN-MOBILE-002 R4b craft: the header\""
+  },
+  {
+    "label": "the usage entry stops showing the conversation's own token count, so the signed pill becomes a generic label again (R-rn-mobile-visual-overhaul)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "  const usageLabel =\n    state.tokensUsed != null\n      ? `${t(\"usage.title\")} ${formatTokenCount(state.tokensUsed)}`\n      : t(\"usage.title\");",
+    "new": "  const usageLabel = t(\"usage.title\");",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.craft.visual.test.tsx -t \"KIN-MOBILE-002 R4b craft: the header\""
+  },
+  {
+    "label": "the header drops its running-state subtitle, so the agent and round state leave the signed title block (R-rn-mobile-visual-overhaul)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "  const headerSubtitle = [headerStatus, headerSpeaker]\n    .filter((part): part is string => part !== null)\n    .join(\" · \");",
+    "new": "  const headerSubtitle = \"\";",
     "test": "cd mobile-rn && npx jest src/screens/Conversation.craft.visual.test.tsx -t \"KIN-MOBILE-002 R4b craft: the header\""
   },
   {
@@ -16,7 +30,7 @@
   {
     "label": "the collapsed tool group is a bare line again, losing the frame's elevated row, radius and 12pt inset (R-rn-visual-craft-reading)",
     "file": "mobile-rn/src/screens/ConversationView.tsx",
-    "old": "  toolSummary: {\n    alignItems: \"center\",\n    backgroundColor: colors.fill,\n    borderRadius: 8,\n    flexDirection: \"row\",\n    gap: 8,\n    minHeight: BACK_SIZE,\n    paddingHorizontal: 12,",
+    "old": "  toolSummary: {\n    alignItems: \"center\",\n    backgroundColor: colors.fill,\n    borderRadius: 12,\n    flexDirection: \"row\",\n    gap: 8,\n    minHeight: BACK_SIZE,\n    paddingHorizontal: 12,",
     "new": "  toolSummary: {\n    alignItems: \"center\",\n    flexDirection: \"row\",\n    gap: 8,\n    minHeight: BACK_SIZE,",
     "test": "cd mobile-rn && npx jest src/screens/Conversation.craft.visual.test.tsx -t \"KIN-MOBILE-002 R4b craft: a collapsed tool group\""
   },

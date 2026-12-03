@@ -1,5 +1,12 @@
 [
   {
+    "label": "the person's bubble loses its approved 18pt radius, so the conversation returns to the pre-redesign rectangle",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "    borderBottomRightRadius: 6,\n    borderRadius: 18,",
+    "new": "    borderRadius: 10,",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.visual.test.tsx -t \"the person's message is a right-aligned bubble\""
+  },
+  {
     "label": "the tool name falls back to the body face, so the row is no longer the signed mono line (R-rn-tool-row-mono)",
     "file": "mobile-rn/src/screens/ConversationView.tsx",
     "old": "  tool: {\n    color: colors.secondary,\n    flexShrink: 1,\n    fontFamily: MONO,\n    fontSize: 13,",

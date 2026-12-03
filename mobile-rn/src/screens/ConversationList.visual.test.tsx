@@ -333,6 +333,59 @@ describe("KIN-MOBILE-002 R3 grouped list", () => {
     ).toBe(palette.light.bg);
   });
 
+  it("KIN-MOBILE-002 R3: grouped rows are inset as one rounded card and the device heading carries its status dot", async () => {
+    const screen = await render(<ConversationList {...listProps()} />);
+
+    const rowStyle = StyleSheet.flatten(screen.getByTestId("row:a1").props.style);
+    expect(rowStyle.marginHorizontal).toBe(16);
+    expect(rowStyle.backgroundColor).toBe(palette.light.bg);
+
+    const first = StyleSheet.flatten(
+      screen.getByTestId("project:/work/alpha").props.style,
+    );
+    expect(first.borderTopLeftRadius).toBe(14);
+    expect(first.borderTopRightRadius).toBe(14);
+    const last = StyleSheet.flatten(
+      screen.getByTestId("project:/work/beta").props.style,
+    );
+    expect(last.borderBottomLeftRadius).toBe(14);
+    expect(last.borderBottomRightRadius).toBe(14);
+
+    const dot = StyleSheet.flatten(
+      screen.getByTestId("device-status:dev-a", { includeHiddenElements: true }).props.style,
+    );
+    expect(dot.backgroundColor).toBe(palette.light.green);
+  });
+
+  it("KIN-MOBILE-002 R3: a focused row keeps the group's 14pt corners and clips its ring to them", async () => {
+    // The last row of an open last project is the entry that carries the
+    // group's bottom radius; a section's first entry is always its project
+    // heading, which carries the top radius.
+    const open = state();
+    open.groups[0]!.projects[1]!.open = true;
+    const screen = await render(
+      <ConversationList
+        {...listProps({ initialFocusId: "b1", state: open })}
+      />,
+    );
+
+    const focused = StyleSheet.flatten(
+      screen.getByTestId("row:b1").props.style,
+    );
+    expect(focused.borderWidth).toBe(2);
+    expect(focused.borderBottomLeftRadius).toBe(14);
+    expect(focused.borderBottomRightRadius).toBe(14);
+    // The ring paints on the row's own box, so the corner is only square-free
+    // while the box clips what it draws.
+    expect(focused.overflow).toBe("hidden");
+
+    const first = StyleSheet.flatten(
+      screen.getByTestId("project:/work/alpha").props.style,
+    );
+    expect(first.borderTopLeftRadius).toBe(14);
+    expect(first.overflow).toBe("hidden");
+  });
+
   it("KIN-MOBILE-002 R3: the offline banner pushes the rows down instead of covering the first one", async () => {
     const screen = await render(
       <ConversationList
@@ -447,13 +500,13 @@ describe("KIN-MOBILE-002 R2 plaintext Hub marker", () => {
 });
 
 /**
- * KIN-START-002's signed header (frames/01-phone-list-entry.svg) is the newer
- * of the two phone-list frames, so it decides the navigation bar: the title
- * keeps its own room, the search field is a bounded 196pt control, and the
- * new-conversation entry is a 44×44 elevated square with a hairline stroke.
+ * Ethan 2026-12-03's phone-list frame supersedes the earlier compact header:
+ * the title and the primary 新建 capsule own the first row, and the search
+ * field takes the full width below them. The grouped rows are inset cards on
+ * the page colour.
  */
-describe("KIN-MOBILE-002 R3 bounded header", () => {
-  it("KIN-MOBILE-002 R3: the nav bar bounds the search field instead of letting it take the title's room", async () => {
+describe("KIN-MOBILE-002 R3 approved visual header", () => {
+  it("KIN-MOBILE-002 R3: the search field takes the header's full width below the title row", async () => {
     const screen = await render(
       <ConversationList {...listProps({ onStart: () => {} })} />,
     );
@@ -461,20 +514,14 @@ describe("KIN-MOBILE-002 R3 bounded header", () => {
     const field = StyleSheet.flatten(
       screen.getByTestId("list-search-field").props.style,
     );
-    // `flex: 1` is the measured defect: the filled bar eats every point the
-    // title and entry leave. The signed frame bounds it at 196pt instead.
-    expect(field.flex).not.toBe(1);
-    expect(field.flexGrow).toBe(1);
-    expect(field.flexShrink).toBe(1);
-    expect(field.flexBasis).toBe(0);
-    expect(field.maxWidth).toBe(196);
+    expect(field.maxWidth).toBeUndefined();
+    expect(field.flex).toBeUndefined();
     expect(field.backgroundColor).toBe(palette.light.elevated);
-    expect(field.borderRadius).toBe(10);
-    expect(field.width ?? 0).toBeLessThanOrEqual(196);
-    expect(field.minWidth ?? 0).toBeLessThanOrEqual(196);
+    expect(field.borderRadius).toBe(12);
+    expect(field.minHeight).toBeGreaterThanOrEqual(44);
   });
 
-  it("KIN-MOBILE-002 R3: the new-conversation entry paints the signed elevated 44pt square", async () => {
+  it("KIN-MOBILE-002 R3: the new-conversation entry paints the approved blue capsule", async () => {
     const screen = await render(
       <ConversationList {...listProps({ onStart: () => {} })} />,
     );
@@ -484,19 +531,15 @@ describe("KIN-MOBILE-002 R3 bounded header", () => {
     );
     expect(entry.minWidth).toBeGreaterThanOrEqual(44);
     expect(entry.minHeight).toBeGreaterThanOrEqual(44);
-    expect(entry.borderRadius).toBe(10);
-    expect(entry.backgroundColor).toBe(palette.light.elevated);
-    expect(entry.borderWidth).toBe(StyleSheet.hairlineWidth);
-    expect(entry.borderColor).toBe(palette.light.hairlineStrong);
+    expect(entry.borderRadius).toBe(22);
+    expect(entry.backgroundColor).toBe(palette.light.blue);
 
-    const glyph = StyleSheet.flatten(
-      within(screen.getByTestId("list-start")).getByText("＋").props.style,
+    const label = StyleSheet.flatten(
+      within(screen.getByTestId("list-start")).getByText(/＋/).props.style,
     );
-    expect(glyph.fontSize).toBeGreaterThanOrEqual(24);
-    expect(glyph.color).toBe(palette.light.blueInk);
+    expect(label.fontSize).toBe(17);
+    expect(label.color).toBe(palette.light.onBrand);
 
-    // The square is a surface, so it takes the scheme's elevated step: the
-    // dark read is not the light fill.
     systemScheme.mockReturnValue("dark");
     const dark = await render(
       <ConversationList {...listProps({ onStart: () => {} })} />,
@@ -504,16 +547,15 @@ describe("KIN-MOBILE-002 R3 bounded header", () => {
     const darkEntry = StyleSheet.flatten(
       dark.getByTestId("list-start").props.style,
     );
-    expect(darkEntry.backgroundColor).toBe(palette.dark.elevated);
-    expect(darkEntry.borderColor).toBe(palette.dark.hairlineStrong);
-    const darkGlyph = StyleSheet.flatten(
-      within(dark.getByTestId("list-start")).getByText("＋").props.style,
+    expect(darkEntry.backgroundColor).toBe(palette.dark.blue);
+    const darkLabel = StyleSheet.flatten(
+      within(dark.getByTestId("list-start")).getByText(/＋/).props.style,
     );
-    expect(darkGlyph.color).toBe(palette.dark.blueInk);
+    expect(darkLabel.color).toBe(palette.dark.onBrand);
     await dark.unmount();
   });
 
-  it("KIN-MOBILE-002 R3: the header keeps one title, one bounded search and one entry", async () => {
+  it("KIN-MOBILE-002 R3: the header keeps one title, one full-width search and one entry", async () => {
     const screen = await render(
       <ConversationList {...listProps({ onStart: () => {} })} />,
     );
@@ -522,18 +564,13 @@ describe("KIN-MOBILE-002 R3 bounded header", () => {
     const title = StyleSheet.flatten(
       within(nav).getByText("nav.sessions").props.style,
     );
-    // The 28/700 title is the bar's hierarchy; the fix must not shrink it to
-    // buy the search bar room.
     expect(title.fontSize).toBe(28);
     expect(title.fontWeight).toBe("700");
-
-    // One of each surface: a passing fix cannot add a second search bar or a
-    // duplicate entry beside the signed ones.
     expect(within(nav).getAllByTestId("list-search")).toHaveLength(1);
     expect(within(nav).getAllByTestId("list-start")).toHaveLength(1);
     const field = StyleSheet.flatten(
       within(nav).getByTestId("list-search-field").props.style,
     );
-    expect(field.maxWidth).toBe(196);
+    expect(field.maxWidth).toBeUndefined();
   });
 });

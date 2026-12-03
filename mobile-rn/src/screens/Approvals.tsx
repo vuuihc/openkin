@@ -29,7 +29,7 @@ import {
 } from "react-native";
 import { focusNode } from "../a11y/focus";
 import { useTheme } from "../theme/useTheme";
-import { radius, wash, type Palette } from "../theme/tokens";
+import { wash, type Palette } from "../theme/tokens";
 import type {
   ApprovalEntry,
   ApprovalsState,
@@ -332,23 +332,6 @@ function ApprovalCard({
         <Pressable
           accessibilityLabel={
             submitting
-              ? `${t("approval.approving")} · ${object}`
-              : `${t("approval.approvedTitle")} · ${object}`
-          }
-          accessibilityRole="button"
-          accessibilityState={{ disabled: !actionable }}
-          disabled={!actionable}
-          onPress={() => onApprove(entry.id)}
-          style={[styles.action, styles.approve, !actionable && styles.actionDim]}
-          testID={`approve:${entry.id}`}
-        >
-          <Text style={[styles.actionText, styles.approveLabel]}>
-            {submitting ? t("approval.approving") : t("chat.approve")}
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityLabel={
-            submitting
               ? `${t("approval.denying")} · ${object}`
               : `${t("approval.deniedTitle")} · ${object}`
           }
@@ -361,6 +344,23 @@ function ApprovalCard({
         >
           <Text style={[styles.actionText, styles.denyLabel]}>
             {submitting ? t("approval.denying") : t("chat.deny")}
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityLabel={
+            submitting
+              ? `${t("approval.approving")} · ${object}`
+              : `${t("approval.approvedTitle")} · ${object}`
+          }
+          accessibilityRole="button"
+          accessibilityState={{ disabled: !actionable }}
+          disabled={!actionable}
+          onPress={() => onApprove(entry.id)}
+          style={[styles.action, styles.approve, !actionable && styles.actionDim]}
+          testID={`approve:${entry.id}`}
+        >
+          <Text style={[styles.actionText, styles.approveLabel]}>
+            {submitting ? t("approval.approving") : t("chat.approve")}
           </Text>
         </Pressable>
       </View>
@@ -715,7 +715,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   /** Every action, option and retry is one ≥44pt target (TASTE 11). */
   action: {
     alignItems: "center",
-    borderRadius: 8,
+    borderRadius: 12,
     justifyContent: "center",
     minHeight: 44,
     minWidth: 44,
@@ -727,7 +727,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   actionRow: {
     flexDirection: "row",
-    gap: 8,
+    gap: 10,
   },
   actionText: {
     color: colors.blueInk,
@@ -742,7 +742,8 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
    */
   approve: {
     backgroundColor: colors.blue,
-    borderRadius: radius.bubble,
+    borderRadius: 22,
+    flex: 1,
   },
   approveLabel: {
     color: colors.onBrand,
@@ -773,16 +774,16 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   card: {
     backgroundColor: colors.elevated,
-    borderColor: colors.hairlineStrong,
-    borderRadius: radius.card,
+    borderColor: colors.orange,
+    borderRadius: 16,
     borderWidth: 1,
-    gap: 8,
-    padding: 12,
+    gap: 10,
+    padding: 14,
   },
   cardTitle: {
-    color: colors.text,
-    fontSize: 16,
-    fontWeight: "600",
+    color: colors.orangeInk,
+    fontSize: 14,
+    fontWeight: "700",
   },
   content: {
     gap: 12,
@@ -792,7 +793,9 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   deny: {
     backgroundColor: "transparent",
     borderColor: colors.hairlineStrong,
+    borderRadius: 22,
     borderWidth: 1,
+    flex: 1,
   },
   denyLabel: {
     color: colors.redInk,
@@ -871,7 +874,11 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     fontSize: 14,
   },
   request: {
+    backgroundColor: colors.fill,
+    borderRadius: 10,
     gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
   },
   result: {
     backgroundColor: colors.fill,

@@ -30,8 +30,8 @@
   {
     "label": "the nav bar floats over the scroller instead of reserving its space above it (R-rn-list-status-bar)",
     "file": "mobile-rn/src/screens/ConversationList.tsx",
-    "old": "  navBar: {\n    alignItems: \"center\",",
-    "new": "  navBar: {\n    position: \"absolute\",\n    alignItems: \"center\",",
+    "old": "  navBar: {\n    backgroundColor: colors.page,",
+    "new": "  navBar: {\n    position: \"absolute\",\n    backgroundColor: colors.page,",
     "test": "cd mobile-rn && npx jest src/screens/ConversationList.safearea.test.tsx -t \"KIN-MOBILE-001 R3: the first row starts below the inset header\""
   }
 ]

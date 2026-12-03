@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { pairing, type AppState } from "../src/auth/pairing";
 import { t } from "../src/i18n";
 import { bootHref } from "../src/screens/pairModel";
+import { useTheme } from "../src/theme/useTheme";
+import { wash } from "../src/theme/tokens";
 
 /**
  * KIN-MOBILE-001 R2b — the boot decision.
@@ -14,6 +16,7 @@ import { bootHref } from "../src/screens/pairModel";
  * (AGENTS.md §11).
  */
 export default function IndexScreen() {
+  const { colors, scheme } = useTheme();
   const router = useRouter();
   const [state, setState] = useState<AppState | null>(null);
 
@@ -35,9 +38,31 @@ export default function IndexScreen() {
   }, [router]);
 
   return (
-    <View style={styles.container}>
+    <View
+      style={[styles.container, { backgroundColor: colors.page }]}
+      testID="boot-splash"
+    >
+      <View
+        testID="boot-halo"
+        style={[
+          styles.halo,
+          { backgroundColor: wash(colors.blue, scheme === "dark" ? 0.22 : 0.14) },
+        ]}
+      />
+      <View
+        style={[styles.mark, { backgroundColor: colors.blue }]}
+        testID="boot-mark"
+      >
+        <Text style={[styles.markText, { color: colors.onBrand }]}>K</Text>
+      </View>
+      <Text style={[styles.title, { color: colors.text }]}>Kin</Text>
+      <Text style={[styles.subtitle, { color: colors.muted }]}>
+        {t("app.splashTagline")}
+      </Text>
       <ActivityIndicator
         accessibilityLabel={state === null ? t("common.loading") : undefined}
+        color={colors.blueInk}
+        style={styles.spinner}
       />
     </View>
   );
@@ -48,5 +73,40 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flex: 1,
     justifyContent: "center",
+    overflow: "hidden",
+    paddingHorizontal: 32,
+  },
+  halo: {
+    borderRadius: 180,
+    height: 360,
+    opacity: 0.2,
+    position: "absolute",
+    top: -96,
+    width: 360,
+  },
+  mark: {
+    alignItems: "center",
+    borderRadius: 24,
+    height: 88,
+    justifyContent: "center",
+    marginBottom: 20,
+    width: 88,
+  },
+  markText: {
+    fontSize: 48,
+    fontWeight: "800",
+  },
+  spinner: {
+    marginTop: 28,
+  },
+  subtitle: {
+    fontSize: 15,
+    marginTop: 8,
+    textAlign: "center",
+  },
+  title: {
+    fontSize: 34,
+    fontWeight: "700",
+    letterSpacing: 0.2,
   },
 });
