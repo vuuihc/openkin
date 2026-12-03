@@ -409,8 +409,8 @@
     "label": "landscape skips the tablet rotation, so the 1180 capture never rotates (R-mobile-visual-overhaul round 5)",
     "file": "scripts/rn-capture.sh",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_landscape_rotates_before_the_tablet_screenshot",
-    "old": "    bounded_run 120 maestro test --debug-output \"$BUILD_DIR/maestro\" \"$ROTATE_FLOW\" >\"$BUILD_DIR/maestro-landscape.log\" 2>&1 || fail 'Maestro landscape rotation'",
-    "new": "    : maestro test --debug-output \"$BUILD_DIR/maestro\" \"$ROTATE_FLOW\" >\"$BUILD_DIR/maestro-landscape.log\" 2>&1"
+    "old": "    bounded_run 120 maestro test --device \"$SIM_UDID\" --debug-output \"$BUILD_DIR/maestro\" \"$ROTATE_FLOW\" >\"$BUILD_DIR/maestro-landscape.log\" 2>&1 || fail 'Maestro landscape rotation'",
+    "new": "    : maestro test --device \"$SIM_UDID\" --debug-output \"$BUILD_DIR/maestro\" \"$ROTATE_FLOW\" >\"$BUILD_DIR/maestro-landscape.log\" 2>&1"
   },
   {
     "label": "the generated landscape flow rotates to portrait, so the tablet keeps its portrait layout (R-mobile-visual-overhaul round 5)",
