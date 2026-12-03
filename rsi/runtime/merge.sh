@@ -133,15 +133,46 @@ gate_head_unwind() { # <pr> <slug> <state> <live-head>
   say "#$n $slug: head moved ${SHA:0:8} -> ${live:0:8} during the gate; cycle skipped, no verdict, no sendback"
   return 0
 }
+# The other decided-while-the-gate-runs case (R-loop-gate-inflight-early-stop): the reviewer is
+# launched beside the gate (step 4), so a strong FAIL for THIS head can land on disk mid-gate.
+# The round's outcome is then already decided, and the gate's remaining minutes buy it nothing
+# (2026-11-30 #905: strong FAIL 22:44, verifier gated 23:02-23:21; 2026-12-04 reproduced on
+# #979/#998/#1002/#1004). No new sendback path: gate_early_stop_handle() hands the cycle to the
+# same review_early_fail_step() step 3c runs, so the combined report and fix list are one writer.
+GATE_EARLY_STOP=""
+GATE_EARLY_NOTE=""
+gate_early_stop_unwind() { # <pr> <slug> <state>: release the gate lock; the reviewer already decided
+  local n="$1" slug="$2" state="$3" m
+  m="$state/merge/$slug.gate-early-stop.${GATE_EARLY_STOP:-$SHA}"
+  GATE_EARLY_NOTE="$(sed -n 's/^reason=//p' "$m" 2>/dev/null | head -1)"
+  [ ! -e "$state/.gate.lock" ] || rm -rf "$state/.gate.lock"   # a leaked lock costs the next PR up to 30 minutes
+  say "#$n $slug: ${GATE_EARLY_NOTE:-strong review FAIL (cached)} on ${GATE_EARLY_STOP:0:8} — gate stopped early, no gate verdict"
+  return 0
+}
+gate_early_stop_handle() { # <pr> <slug> <state> <sha> <item> [worktree] [gate-log] -> exits the cycle
+  local n="$1" slug="$2" state="$3" sha="$4" item="$5" wt="${6:-}" gl="${7:-}"
+  gate_early_stop_unwind "$n" "$slug" "$state"
+  # The killed gate log stays on disk with a header instead of reading as a half-written verdict.
+  [ -n "$gl" ] && printf 'gate stopped early: %s\n' "${GATE_EARLY_NOTE:-strong review FAIL (cached)}" >> "$gl"
+  if review_early_fail_step "$n" "$slug" "$sha" "$state" "$item" "$wt"; then exit 0; fi
+  # A PASS cache appeared between the watcher's decision and this re-check: no verdict either way,
+  # retry next cycle. Never a sendback on a FAIL that no longer covers the tree.
+  say "#$n $slug: strong FAIL for ${sha:0:8} no longer covers this tree — gate stopped, no verdict, retry next cycle"
+  exit 0
+}
 # Run the gate while a watcher re-reads the live PR head. 0 = the gate finished (GATE_RC holds its
 # exit code); 2 = the head moved (GATE_LIVE_HEAD holds the new oid, the gate's whole process tree was
 # killed). The watcher writes the live head BEFORE it kills, so a parent that returns from wait()
 # knows the death was a head move and not a gate that finished.
 gate_watched() { # <pr> <sha> <state> <slug> <gate-log> <worktree> <cmd...>
-  local n="$1" sha="$2" state="$3" slug="$4" gl="$5" wt="$6" marker
+  local n="$1" sha="$2" state="$3" slug="$4" gl="$5" wt="$6" marker estop esig
   shift 6
   marker="$state/merge/$slug.gate-live-head"; rm -f "$marker"
-  GATE_LIVE_HEAD=""
+  # The audit marker is durable and per head; the signal is the per-run handshake the parent reads,
+  # so a stop from an earlier cycle on this same head can never kill a fresh gate (the audit stays).
+  estop="$state/merge/$slug.gate-early-stop.$sha"
+  esig="$state/merge/$slug.gate-early-stop.signal"; rm -f "$esig"
+  GATE_LIVE_HEAD=""; GATE_EARLY_STOP=""
   # The TERM trap keeps a killed gate's exit normal, so bash prints no "Terminated" job line
   # into the verifier log; rsi_kill_tree has already killed the gate's own children.
   ( trap 'exit 143' TERM; if [ -n "$wt" ]; then cd "$wt" || exit 1; fi; "$@" ) > "$gl" 2>&1 &
@@ -153,32 +184,54 @@ gate_watched() { # <pr> <sha> <state> <slug> <gate-log> <worktree> <cmd...>
   trap 'rsi_kill_tree "$gp" 2>/dev/null; kill "${wp:-}" 2>/dev/null; exit 129' HUP
   trap 'rsi_kill_tree "$gp" 2>/dev/null; kill "${wp:-}" 2>/dev/null; exit 130' INT
   (
-    sp=""; w=0; live=""
+    sp=""; w=0; live=""; note=""; model=""
+    ef="$(mktemp "${TMPDIR:-/tmp}/rsi-estop.XXXXXX")" || exit 0
     # A cancelled watcher must not leave its sleep behind for a whole poll interval.
-    trap '[ -n "${sp:-}" ] && kill "$sp" 2>/dev/null; exit 0' TERM INT
+    trap '[ -n "${sp:-}" ] && kill "$sp" 2>/dev/null; rm -f "$ef"; exit 0' TERM INT
     while kill -0 "$gp" 2>/dev/null; do
       sleep "$GATE_HEAD_POLL_SECS" & sp=$!; wait "$sp" || exit 0; sp=""
       kill -0 "$gp" 2>/dev/null || exit 0
       w=$((w + GATE_HEAD_POLL_SECS)); [ "$w" -le "$GATE_WATCH_MAX_SECS" ] || exit 0
+      # The reviewer beside this gate can finish first. Reuse the step-3c decision (same rules,
+      # same fail-open direction) under a bound so a hung git cannot stall the poll; a timeout or
+      # unreadable input is "do not fire this poll", never a kill. A same-poll head move is still
+      # handled below, and a sendback raised for a head that moved is suppressed by sendback().
+      rm -f "$ef"
+      if REV_EARLY_OUT="$ef" with_timeout 20 review_early_fail_decision "$slug" "$sha" "$state" "$wt"; then
+        note="review FAIL (cached)"; model="unknown"
+        if [ -s "$ef" ]; then IFS='	' read -r note model < "$ef" || true; fi
+        # Write both records BEFORE the kill, exactly like the head-move path: a failed write
+        # fails open to the gate instead of killing a gate nobody recorded stopping.
+        if printf 'model=%s reason=%s\n' "${model:-unknown}" "$note" > "$estop" 2>/dev/null \
+           && printf '%s\n' "$sha" > "$esig" 2>/dev/null; then
+          printf '%s #%s %s gate_early_stop sha=%s reason=%s\n' \
+            "$(date '+%F %H:%M')" "$n" "$slug" "${sha:0:8}" "$note" >> "$state/merge/cycles.log"
+          rsi_kill_tree "$gp"
+          exit 0
+        fi
+      fi
       live="$(head_moved_live "$n" "$sha")" || continue
       printf '%s\n' "$live" > "$marker" 2>/dev/null || true
       rsi_kill_tree "$gp"
       exit 0
     done
+    rm -f "$ef"
   ) &
   wp=$!
   wait "$gp"; GATE_RC=$?; gp=""   # reaped: a late signal must not chase a reused pid
   trap 'exit 143' TERM
   trap 'exit 129' HUP
   trap 'exit 130' INT
-  if [ -s "$marker" ]; then
+  if [ -s "$marker" ] || [ -s "$esig" ]; then
     # The watcher is mid-kill (it wrote the marker first): give it its bounded finish, then reap it.
     local i=0
     while [ "$i" -lt 30 ] && kill -0 "$wp" 2>/dev/null; do sleep 0.1; i=$((i+1)); done
   fi
   kill "$wp" 2>/dev/null; wait "$wp" 2>/dev/null; wp=""
-  local live; live="$(cat "$marker" 2>/dev/null || true)"; rm -f "$marker"
-  if oid "$live" && [ "$live" != "$sha" ]; then GATE_LIVE_HEAD="$live"; return 2; fi
+  local live esto; live="$(cat "$marker" 2>/dev/null || true)"; rm -f "$marker"
+  if oid "$live" && [ "$live" != "$sha" ]; then rm -f "$esig"; GATE_LIVE_HEAD="$live"; return 2; fi
+  esto="$(cat "$esig" 2>/dev/null || true)"; rm -f "$esig"
+  if oid "$esto" && [ "$esto" = "$sha" ]; then GATE_EARLY_STOP="$esto"; return 3; fi
   return 0
 }
 item_id() { # slug body -> the marker's id, else R-<slug>: the one reader and the one fallback rule
@@ -2210,6 +2263,9 @@ review_early_fail_decision() { # <slug> <sha> <state-dir> [worktree] -> 0 fire /
     fi
   fi
   REV_EARLY_NOTE="independent review FAIL (cached)"
+  # The in-flight watcher calls this through with_timeout (a subshell), so the note and model it
+  # records are handed over in a file: one decision, one set of strings, whoever asks.
+  [ -z "${REV_EARLY_OUT:-}" ] || printf '%s\t%s\n' "$REV_EARLY_NOTE" "$s_model" > "$REV_EARLY_OUT" 2>/dev/null
   return 0
 }
 review_early_fail_step() { # <pr|""> <slug> <sha> <state-dir> <item> [worktree] -> 0 fired / 1 gate
@@ -2387,19 +2443,27 @@ if [ "${1:-}" != "--one" ]; then
     [ $GLRC -eq 0 ] && { echo "SKIP $GATE_LOCK_REASON"; exit 0; }
     echo "GATE $GATE_LOCK_REASON"; exit 1
   fi
-  # Hermetic seam for rsi/runtime/tests/test-merge-gate-head.sh: the same gate_watched() and
-  # gate_head_unwind() the gate body runs, over a stub gate command and a stubbed PR head
-  # (RSI_PR_HEAD_CMD), with RSI_HEAD_POLL_SECS shortened. No lock acquisition, fetch, review,
-  # dispatch or real gate.
+  # Hermetic seam for rsi/runtime/tests/test-merge-gate-head.sh: the same gate_watched(),
+  # gate_head_unwind() and gate_early_stop_handle() the gate body runs, over a stub gate command
+  # and a stubbed PR head (RSI_PR_HEAD_CMD), with RSI_HEAD_POLL_SECS shortened. No lock
+  # acquisition, fetch, review, dispatch or real gate; the early-stop path's sendback reads gh
+  # through RSI_GH and writes into the seam's state dir, exactly as the verifier does.
   if [ "${1:-}" = "--gate-head-check" ]; then
     [ $# -ge 7 ] || { echo "usage: merge.sh --gate-head-check <pr> <sha> <state-dir> <slug> <gate-log> <gate-cmd...>" >&2; exit 2; }
     GHN="$2"; SHA="$3"; GHSTATE="$4"; GHSLUG="$5"; GHGL="$6"; shift 6
     REVPID="${RSI_TEST_REV_PID:-}"; [ -n "$REVPID" ] && CHILD="$REVPID"
-    if gate_watched "$GHN" "$SHA" "$GHSTATE" "$GHSLUG" "$GHGL" "" "$@"; then
-      echo "GATE $GATE_RC"; exit 0
-    fi
-    gate_head_unwind "$GHN" "$GHSLUG" "$GHSTATE" "$GATE_LIVE_HEAD"
-    echo "SKIP $GATE_LIVE_HEAD"; exit 0
+    gate_watched "$GHN" "$SHA" "$GHSTATE" "$GHSLUG" "$GHGL" "" "$@"
+    gh_rc=$?
+    case $gh_rc in
+      0) echo "GATE $GATE_RC"; exit 0 ;;
+      2) gate_head_unwind "$GHN" "$GHSLUG" "$GHSTATE" "$GATE_LIVE_HEAD"
+         echo "SKIP $GATE_LIVE_HEAD"; exit 0 ;;
+      3) STATE="$GHSTATE"; SHA="$GATE_EARLY_STOP"
+         echo "EARLY_STOP $GATE_EARLY_STOP"
+         gate_early_stop_handle "$GHN" "$GHSLUG" "$GHSTATE" "$GATE_EARLY_STOP" "${RSI_TEST_ITEM:-R-test}" "" "$GHGL"
+         exit 0 ;;
+    esac
+    echo "UNEXPECTED $gh_rc"; exit 1
   fi
   # Hermetic seam for rsi/runtime/tests/test-gate-no-verdict.sh: the same skip decision the
   # verifier applies to a gate log the gate refused to judge. No lock, fetch, gate, gh or review.
@@ -3036,9 +3100,11 @@ if [ $NEED_GATE -eq 1 ]; then
       GRC=$GATE_RC; rm -rf "$STATE/.gate.lock"
       $GIT -C "$WT" checkout -q -- . 2>/dev/null   # drop build leftovers (tracked files only) in our own rsi worktree
     else
+      gw=$?
+      $GIT -C "$WT" checkout -q -- . 2>/dev/null
+      [ "$gw" -eq 3 ] && gate_early_stop_handle "$N" "$SLUG" "$STATE" "$GATE_EARLY_STOP" "$ITEM" "$WT" "$GL"
       # The PR head moved while the gate ran: the gate's verdict would be about a SHA nobody can
       # merge. Kill the tree (gate_watched did), drop the leftovers, skip the cycle.
-      $GIT -C "$WT" checkout -q -- . 2>/dev/null
       gate_head_unwind "$N" "$SLUG" "$STATE" "$GATE_LIVE_HEAD"; exit 0
     fi
     # Mechanical failure (format only): format the changed files, commit, push, re-gate ONCE. Not a sendback, not a rework round.
@@ -3050,7 +3116,9 @@ if [ $NEED_GATE -eq 1 ]; then
           if gate_watched "$N" "$SHA" "$STATE" "$SLUG" "$GL" "$WT" bash "$RSI_DIR/runtime/gate.sh" "$WT"; then
             GRC=$GATE_RC; rm -rf "$STATE/.gate.lock"; $GIT -C "$WT" checkout -q -- . 2>/dev/null
           else
+            gw=$?
             $GIT -C "$WT" checkout -q -- . 2>/dev/null
+            [ "$gw" -eq 3 ] && gate_early_stop_handle "$N" "$SLUG" "$STATE" "$GATE_EARLY_STOP" "$ITEM" "$WT" "$GL"
             gate_head_unwind "$N" "$SLUG" "$STATE" "$GATE_LIVE_HEAD"; exit 0
           fi
         else
@@ -3071,7 +3139,9 @@ if [ $NEED_GATE -eq 1 ]; then
           if gate_watched "$N" "$SHA" "$STATE" "$SLUG" "$GL" "$WT" bash "$RSI_DIR/runtime/gate.sh" "$WT"; then
             GRC=$GATE_RC; rm -rf "$STATE/.gate.lock"; $GIT -C "$WT" checkout -q -- . 2>/dev/null
           else
+            gw=$?
             $GIT -C "$WT" checkout -q -- . 2>/dev/null
+            [ "$gw" -eq 3 ] && gate_early_stop_handle "$N" "$SLUG" "$STATE" "$GATE_EARLY_STOP" "$ITEM" "$WT" "$GL"
             gate_head_unwind "$N" "$SLUG" "$STATE" "$GATE_LIVE_HEAD"; exit 0
           fi
         else

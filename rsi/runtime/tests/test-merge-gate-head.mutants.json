@@ -42,6 +42,34 @@
     "new": "  live=\"\"; rm -f \"$f\""
   },
   {
+    "label": "the in-flight watcher stops the gate on a FAIL saved for ANOTHER head (the new head's gate dies unused)",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_inflight_stale_head_fail_keeps_gating bash rsi/runtime/tests/test-merge-gate-head.sh",
+    "old": "  [ \"$s_sha\" = \"$sha\" ] || return 1",
+    "new": "  :"
+  },
+  {
+    "label": "the in-flight watcher stops the gate on a PASS stamp, turning a legitimate PASS into a sendback",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_inflight_pass_cache_keeps_gating bash rsi/runtime/tests/test-merge-gate-head.sh",
+    "old": "  [ \"$s_ver\" = FAIL ] || return 1",
+    "new": "  :"
+  },
+  {
+    "label": "the in-flight watcher stops the gate on a FAIL with no report, sending a rework lane an empty fix list",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_inflight_fail_without_report_keeps_gating bash rsi/runtime/tests/test-merge-gate-head.sh",
+    "old": "  [ -s \"$det\" ] || return 1",
+    "new": "  :"
+  },
+  {
+    "label": "the early stop kills the gate without its audit marker, so a stopped gate leaves no record of why",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_inflight_same_head_fail_stops_the_gate bash rsi/runtime/tests/test-merge-gate-head.sh",
+    "old": "        if printf 'model=%s reason=%s\\n' \"${model:-unknown}\" \"$note\" > \"$estop\" 2>/dev/null \\\n",
+    "new": "        if true \\\n"
+  },
+  {
     "label": "the head-move suite is not wired into check.sh, so a regression in it never runs in the gate",
     "file": "scripts/check.sh",
     "test": "bash rsi/runtime/tests/test-wiring.sh",
