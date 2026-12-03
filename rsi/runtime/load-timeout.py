@@ -38,7 +38,10 @@ STRUCTURAL = [
 
 TIMEOUT = [
     (re.compile(r'\brc=124\b'), 'rc=124'),
-    (re.compile(r'\bnot reached\b'), 'not reached'),
+    # `rc=124` is the only load exit (test-lane-dogfood-report.sh:193), so a `not reached` line
+    # that carries a different exit code (`FAIL case_x: dispatch not reached (rc=1; )`) is a real
+    # failure: the non-124 rc= wins and the line falls through to UNKNOWN, never the replay.
+    (re.compile(r'\bnot reached\b(?![^\n]*\brc=(?!124\b)[0-9]+\b)'), 'not reached'),
     (re.compile(r'\btest timed out\b'), 'test timed out'),
     (re.compile(r'\btimed out\b'), 'timed out'),
     (re.compile(r'\bsignal: killed\b'), 'signal: killed'),
@@ -58,6 +61,8 @@ SEMANTIC = [
     re.compile(r'\b(?:panic|fatal error):'),
     re.compile(r'\b(?:SyntaxError|TypeError|ReferenceError|RangeError)\b'),
     re.compile(r'\bexpected\b.*\bgot\b'),
+    # A Python unittest error header (`ERROR: test_a (x.y.T)`) is a real failure of its own.
+    re.compile(r'\bERROR: test_'),
 ]
 
 # Failure-shaped but neither a timeout nor a recognized assertion: a non-124 exit code, a
@@ -65,7 +70,10 @@ SEMANTIC = [
 UNKNOWN = [
     re.compile(r'\brc=[1-9][0-9]*\b'),
     re.compile(r'\b(?:killed|aborted|segfault)\b'),
-    re.compile(r'\b(?:FAILED|FAILURE)\b'),
+    # Not `FAILED`: gate.sh copies a timed-out shell-test step's `FAILED (errors=1)` unittest
+    # tail into the gate log, and that summary describes the same step as the `case_` timeout
+    # line above it. A unittest ERROR header is SEMANTIC instead.
+    re.compile(r'\bFAILURE\b'),
 ]
 
 

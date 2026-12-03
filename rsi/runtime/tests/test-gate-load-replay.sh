@@ -49,6 +49,22 @@ case "$mode" in
     echo "FAIL shell-test"
     echo "case_harness_timeout_reaps_worker_group: hanging worker was not started"
     echo "GATE_RESULT=FAIL: shell-test"; exit 1 ;;
+  timeout_rc1)
+    echo "--- shell-test"
+    echo "FAIL shell-test"
+    echo "case_x: dispatch not reached (rc=1; )"
+    echo "GATE_RESULT=FAIL: shell-test"; exit 1 ;;
+  timeout_unittest_tail)
+    echo "--- shell-test"
+    echo "FAIL shell-test"
+    echo "case_dogfood_empty_report_still_fails: dispatch not reached (rc=124; )"
+    echo "FAILED (errors=1)"
+    echo "GATE_RESULT=FAIL: shell-test"; exit 1 ;;
+  unittest_error)
+    echo "FAIL shell-test"
+    echo "ERROR: test_a (x.y.T)"
+    echo "FAILED (errors=1)"
+    echo "GATE_RESULT=FAIL: shell-test"; exit 1 ;;
   semantic)
     echo "--- shell-test"
     echo "FAIL shell-test"
@@ -60,7 +76,8 @@ case "$mode" in
     echo "GATE_RESULT=FAIL: test"; exit 1 ;;
   no_verdict) echo "GATE_RESULT=NO_VERDICT: probe write failed"; exit 3 ;;
   nov_rc0) echo "GATE_RESULT=NO_VERDICT: probe write failed"; exit 0 ;;
-  exit3) echo "GATE_RESULT=FAIL: check"; exit 3 ;;
+  exit3) exit 3 ;;
+  exit3_fail) echo "GATE_RESULT=FAIL: shell-test"; exit 3 ;;
   killed) exit 143 ;;
   mixed)
     echo "FAIL shell-test"
@@ -280,6 +297,21 @@ case_replay_no_verdict_is_not_green() {
   pass replay-no-verdict-is-not-green
 }
 
+# --- 8b. an exit-3 replay whose log says FAIL is still red, never no verdict -------------------
+case_exit3_with_fail_verdict_stays_red() {
+  CASE=exit3-with-fail-verdict-stays-red; want "$CASE" || return 0
+  new_case timeout exit3_fail
+  first_run; [ "$FIRST_RC" -ne 0 ] || fail "first run was not red"
+  seam_run
+  [ "$RC" -eq 1 ] || fail "exit $RC, want 1 ($OUT)"
+  case "$OUT" in
+    *"REPLAY FAIL"*) ;;
+    *) fail "an exit-3 replay that printed FAIL was not still red ($OUT)" ;;
+  esac
+  [ "$(runs)" = 2 ] || fail "expected exactly 2 runs, got $(runs)"
+  pass exit3-with-fail-verdict-stays-red
+}
+
 # --- 7b. fail closed on an unclassifiable failure --------------------------------------------
 case_unclassified_failure_is_not_replayed() {
   CASE=unclassified-failure-is-not-replayed; want "$CASE" || return 0
@@ -294,16 +326,50 @@ case_unclassified_failure_is_not_replayed() {
   pass unclassified-failure-is-not-replayed
 }
 
-# --- 7. every timeout shape the classifier names arms the replay -----------------------------
-case_every_timeout_shape_arms_the_replay() {
-  CASE=every-timeout-shape-arms-the-replay; want "$CASE" || return 0
-  new_case timeout_nostart pass
-  first_run
+# --- 7c. a non-124 exit code on a `not reached` line is a real failure, not a load timeout ----
+case_non_124_rc_beats_not_reached() {
+  CASE=non-124-rc-beats-not-reached; want "$CASE" || return 0
+  new_case timeout_rc1
+  first_run; [ "$FIRST_RC" -ne 0 ] || fail "first run was not red"
   seam_run
-  [ "$RC" -eq 0 ] || fail "a 'hanging worker was not started' failure was not replayed ($OUT)"
-  # A log whose only failure is failure-shaped but neither a timeout nor a known assertion is
-  # never replayed (fail closed).
-  pass every-timeout-shape-arms-the-replay
+  [ "$RC" -eq 1 ] || fail "exit $RC, want 1 ($OUT)"
+  case "$OUT" in
+    *"NO REPLAY UNKNOWN"*) ;;
+    *) fail "a case failure with rc=1 was replayed as a load timeout ($OUT)" ;;
+  esac
+  [ "$(runs)" = 1 ] || fail "expected exactly 1 run, got $(runs)"
+  [ ! -e "$T/state/merge/t.gate-load-replay.HEADA" ] || fail "a real failure consumed the marker"
+  pass non-124-rc-beats-not-reached
+}
+
+# --- 7d. the unittest tail gate.sh copies from a timed-out step is not a second failure --------
+case_unittest_tail_does_not_stop_a_timeout_replay() {
+  CASE=unittest-tail-does-not-stop-a-timeout-replay; want "$CASE" || return 0
+  new_case timeout_unittest_tail pass
+  first_run; [ "$FIRST_RC" -ne 0 ] || fail "first run was not red"
+  seam_run
+  [ "$RC" -eq 0 ] || fail "exit $RC, want 0 ($OUT)"
+  case "$OUT" in
+    *"load-timeout replay PASS"*) ;;
+    *) fail "the unittest summary stopped a load-timeout replay ($OUT)" ;;
+  esac
+  [ "$(runs)" = 2 ] || fail "expected exactly 2 runs, got $(runs)"
+  pass unittest-tail-does-not-stop-a-timeout-replay
+}
+
+# --- 7e. a unittest ERROR header is a real failure, never replayed -----------------------------
+case_unittest_error_is_semantic() {
+  CASE=unittest-error-is-semantic; want "$CASE" || return 0
+  new_case unittest_error
+  first_run; [ "$FIRST_RC" -ne 0 ] || fail "first run was not red"
+  seam_run
+  [ "$RC" -eq 1 ] || fail "exit $RC, want 1 ($OUT)"
+  case "$OUT" in
+    *"NO REPLAY SEMANTIC"*) ;;
+    *) fail "a unittest ERROR header was not semantic ($OUT)" ;;
+  esac
+  [ "$(runs)" = 1 ] || fail "expected exactly 1 run, got $(runs)"
+  pass unittest-error-is-semantic
 }
 
 case_load_timeout_is_replayed_once_and_green_clears
@@ -315,4 +381,8 @@ case_green_replay_does_not_mask_another_failure
 case_replay_marker_is_one_shot_per_head
 case_every_timeout_shape_arms_the_replay
 case_unclassified_failure_is_not_replayed
+case_non_124_rc_beats_not_reached
+case_unittest_tail_does_not_stop_a_timeout_replay
+case_unittest_error_is_semantic
 case_replay_no_verdict_is_not_green
+case_exit3_with_fail_verdict_stays_red

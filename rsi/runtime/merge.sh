@@ -221,10 +221,14 @@ gate_load_replay_step() { # <label> <slug> <head-key> <state> <worktree> <gate-l
   case $rc in
     3)
       # Exit 3 is the gate's own no-verdict arm; even without its summary line it judged
-      # nothing, so it must skip the cycle rather than fall through to "still red".
-      why="$(grep '^GATE_RESULT=NO_VERDICT' "$gl" 2>/dev/null | head -1 | sed 's/^GATE_RESULT=NO_VERDICT:[[:space:]]*//')"
-      say "$label: load-timeout replay could not judge (${why:-exit 3 without a verdict line}); no verdict, retry next cycle"
-      return 4 ;;
+      # nothing — but only when the log does not say FAIL: a gate that printed
+      # GATE_RESULT=FAIL and then exited 3 still judged the branch red, and reading that as no
+      # verdict would skip the one path that still reaches sendback without spending an attempt.
+      if ! grep -q '^GATE_RESULT=FAIL' "$gl" 2>/dev/null; then
+        why="$(grep '^GATE_RESULT=NO_VERDICT' "$gl" 2>/dev/null | head -1 | sed 's/^GATE_RESULT=NO_VERDICT:[[:space:]]*//')"
+        say "$label: load-timeout replay could not judge (${why:-exit 3 without a verdict line}); no verdict, retry next cycle"
+        return 4
+      fi ;;
     124|137|143)
       say "$label: load-timeout replay was killed before a verdict (rc=$rc); no verdict, retry next cycle"
       return 4 ;;

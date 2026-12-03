@@ -61,5 +61,33 @@
     "test": "RSI_TEST_ONLY=replay-no-verdict-is-not-green bash rsi/runtime/tests/test-gate-load-replay.sh",
     "old": "    3)\n      # Exit 3 is the gate's own no-verdict arm; even without its summary line it judged",
     "new": "    5)\n      # Exit 3 is the gate's own no-verdict arm; even without its summary line it judged"
+  },
+  {
+    "label": "non-124 rc ignored: a real rc=1 case failure replays as a load timeout and can be cleared",
+    "file": "rsi/runtime/load-timeout.py",
+    "test": "RSI_TEST_ONLY=non-124-rc-beats-not-reached bash rsi/runtime/tests/test-gate-load-replay.sh",
+    "old": "    (re.compile(r'\\bnot reached\\b(?![^\\n]*\\brc=(?!124\\b)[0-9]+\\b)'), 'not reached'),",
+    "new": "    (re.compile(r'\\bnot reached\\b'), 'not reached'),"
+  },
+  {
+    "label": "unittest tail read as an independent failure: a timed-out step's FAILED (errors=1) blocks the replay",
+    "file": "rsi/runtime/load-timeout.py",
+    "test": "RSI_TEST_ONLY=unittest-tail-does-not-stop-a-timeout-replay bash rsi/runtime/tests/test-gate-load-replay.sh",
+    "old": "    re.compile(r'\\bFAILURE\\b'),",
+    "new": "    re.compile(r'\\b(?:FAILED|FAILURE)\\b'),"
+  },
+  {
+    "label": "unittest ERROR header dropped: a real unittest error reads as no failure",
+    "file": "rsi/runtime/load-timeout.py",
+    "test": "RSI_TEST_ONLY=unittest-error-is-semantic bash rsi/runtime/tests/test-gate-load-replay.sh",
+    "old": "    re.compile(r'\\bERROR: test_'),",
+    "new": "    # mutant: unittest ERROR header rule dropped"
+  },
+  {
+    "label": "exit-3 FAIL verdict read as no verdict: a red gate skips the one path that reaches sendback",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=exit3-with-fail-verdict-stays-red bash rsi/runtime/tests/test-gate-load-replay.sh",
+    "old": "      if ! grep -q '^GATE_RESULT=FAIL' \"$gl\" 2>/dev/null; then",
+    "new": "      if true; then  # mutant: exit 3 always reads as no verdict"
   }
 ]
