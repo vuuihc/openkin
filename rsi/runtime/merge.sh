@@ -181,6 +181,48 @@ gate_watched() { # <pr> <sha> <state> <slug> <gate-log> <worktree> <cmd...>
   if oid "$live" && [ "$live" != "$sha" ]; then GATE_LIVE_HEAD="$live"; return 2; fi
   return 0
 }
+# Load-timeout replay (R-loop-gate-load-replay). 22 of 128 gate+review sendbacks in the 7d window
+# ending 2026-12-03 named a FAIL shell-test whose text was a wall-clock timeout under the gate's
+# parallel load, not an assertion (rsi/state/rework-attrib.md; the two sendback notes quoted in
+# the PR body). Such a failure is replayed ONCE on the same tree, quieter, before it spends a
+# rework attempt; a semantic line anywhere in the log is never replayed. load-timeout.py is the
+# one classifier and gate.sh stays a pure judge. The marker is per head, like the
+# outside-footprint retry's, and is touched only when the replay really runs: a lock timeout
+# keeps it for the next cycle.
+LOAD_REPLAY_ENV=(GOMAXPROCS=1 GO_TEST_P=1 VITEST_MAX_WORKERS=1)  # the knobs check.sh and gate.sh already read
+LOAD_REPLAY_REASON=""
+LOAD_REPLAY_RAN=0
+gate_load_replay_step() { # <label> <slug> <head-key> <state> <worktree> <gate-log> <watch-pr|-> <runner...>
+  # 0 = the replay ran and the gate passed; 1 = no replay (semantic/mixed/consumed) or replay red;
+  # 2 = the head moved during the replay (caller unwinds as a skip); 3 = the gate lock timed out.
+  local label="$1" slug="$2" key="$3" state="$4" wt="$5" gl="$6" watch="$7"; shift 7
+  local marker="$state/merge/$slug.gate-load-replay.$key" reason="$state/merge/$slug.load-reason.txt" rc
+  LOAD_REPLAY_REASON=""; LOAD_REPLAY_RAN=0
+  [ -e "$marker" ] && { LOAD_REPLAY_REASON="already replayed for this head"; return 1; }
+  # Never stack on the outside-footprint retry of the same gate run: one extra measurement, not two.
+  [ -e "$state/merge/$slug.gate-outside-retry.$key" ] && { LOAD_REPLAY_REASON="outside-footprint retry already ran"; return 1; }
+  python3 "$RSI_DIR/runtime/load-timeout.py" "$gl" > "$reason" 2>&1 || { LOAD_REPLAY_REASON="$(head -1 "$reason")"; return 1; }
+  LOAD_REPLAY_REASON="$(head -1 "$reason")"
+  say "$label: gate failed only on the load-timeout shape (${LOAD_REPLAY_REASON#LOAD_TIMEOUT }); replaying once on the same tree with ${LOAD_REPLAY_ENV[*]}"
+  mklock "$state/.gate.lock" 1800 || return 3
+  touch "$marker"; LOAD_REPLAY_RAN=1
+  if [ "$watch" != - ]; then
+    if gate_watched "$watch" "$key" "$state" "$slug" "$gl" "$wt" env "${LOAD_REPLAY_ENV[@]}" "$@"; then
+      rc=$GATE_RC; rm -rf "$state"/.gate.lock
+    else
+      rm -rf "$state"/.gate.lock; return 2
+    fi
+  else
+    ( cd "$wt" && env "${LOAD_REPLAY_ENV[@]}" "$@" ) > "$gl" 2>&1; rc=$?
+    rm -rf "$state"/.gate.lock
+  fi
+  if [ $rc -eq 0 ] && grep -q '^GATE_RESULT=PASS' "$gl"; then
+    say "$label: load-timeout replay PASS on the same tree; gate failure cleared, review still runs"
+    return 0
+  fi
+  say "$label: load-timeout replay still red on the same tree; no third run"
+  return 1
+}
 item_id() { # slug body -> the marker's id, else R-<slug>: the one reader and the one fallback rule
   local id
   id="$(printf '%s\n' "$2" | python3 "$RSI_DIR/runtime/item_marker.py")"
@@ -1404,7 +1446,7 @@ batch_one_enter() { # <pr-number> <slug> <head> — the ordinary verifier, or th
   return $rc
 }
 batch_run_gate() { # <id> <worktree> <log> -> prints the verdict; one flake re-run, existing rule
-  local id="$1" wt="$2" gl="$3" rc v
+  local id="$1" wt="$2" gl="$3" rc v outside_retried=0 replay_key
   if ! mklock "$STATE/.gate.lock" 1800; then echo LOCK; return 0; fi
   ( cd "$wt" && bash "$RSI_DIR/runtime/gate.sh" "$wt" ) > "$gl" 2>&1; rc=$?
   $GIT -C "$wt" checkout -q -- . 2>/dev/null
@@ -1417,6 +1459,7 @@ batch_run_gate() { # <id> <worktree> <log> -> prints the verdict; one flake re-r
   # The verifier's existing flake rule, once per batch: only failing tests outside the union's own
   # footprint (or known-flaky). A second failure is a real failure.
   if [ ! -e "$STATE/merge/$id.outside-retry" ] && outside_tests_only "$wt" "$gl" "" "$STATE/merge/$id.outside-reason.txt"; then
+    outside_retried=1
     touch "$STATE/merge/$id.outside-retry"
     say "batch $id: gate failed only on tests outside the union footprint (or known-flaky); rerunning once" >&2
     if mklock "$STATE/.gate.lock" 1800; then
@@ -1425,6 +1468,17 @@ batch_run_gate() { # <id> <worktree> <log> -> prints the verdict; one flake re-r
       rm -rf "$STATE/.gate.lock"
       v="$(batch_gate_verdict "$gl" "$rc")"
     fi
+  fi
+  # A union gate that failed only on the load-timeout shape gets the same one quiet replay the
+  # per-PR verifier gives it, keyed to this union's heads; a semantic failure keeps the first red.
+  if [ "$v" != PASS ] && [ "$outside_retried" -eq 0 ]; then
+    replay_key="$(printf '%s\n' ${BM_HEAD[@]+"${BM_HEAD[@]}"} | shasum | cut -c1-16)"
+    gate_load_replay_step "batch $id" "$id" "$replay_key" "$STATE" "$wt" "$gl" - \
+      bash "$RSI_DIR/runtime/gate.sh" "$wt"
+    case $? in
+      0) v=PASS ;;
+      3) say "batch $id: gate lock timeout on the load-timeout replay; retry next cycle" >&2 ;;
+    esac
   fi
   echo "$v"
 }
@@ -2411,6 +2465,22 @@ if [ "${1:-}" != "--one" ]; then
     fi
     echo "JUDGE"; exit 1
   fi
+  # Hermetic seam for rsi/runtime/tests/test-gate-load-replay.sh: the same gate_load_replay_step()
+  # and load-timeout.py classifier both merge paths call, over a fake gate runner and a log on
+  # disk. No lock contention, gh, review, fetch or dispatch unless the replay runs. Prints
+  # REPLAY PASS / REPLAY FAIL / NO REPLAY <reason> / REPLAY LOCK; exits 0 / 1 / 1 / 3.
+  if [ "${1:-}" = "--gate-load-replay-check" ]; then
+    [ $# -ge 8 ] || { echo "usage: merge.sh --gate-load-replay-check <label> <slug> <head> <state> <worktree> <gate-log> <gate-cmd...>" >&2; exit 2; }
+    LRGL="$7"
+    gate_load_replay_step "$2" "$3" "$4" "$5" "$6" "$LRGL" - "${@:8}"
+    lr=$?
+    case $lr in
+      0) echo "REPLAY PASS"; exit 0 ;;
+      3) echo "REPLAY LOCK"; exit 3 ;;
+    esac
+    if [ "$LOAD_REPLAY_RAN" -eq 1 ]; then echo "REPLAY FAIL"; else echo "NO REPLAY $LOAD_REPLAY_REASON"; fi
+    exit 1
+  fi
   # Hermetic seam for rsi/runtime/tests/test-merge-ceo-ok.sh: run the same ceo_ok_verdict() the hold
   # block calls, against a marker file, a changed-path list and a PR number. No lock, fetch, gh.
   if [ "${1:-}" = "--ceo-ok-check" ]; then
@@ -3060,14 +3130,14 @@ if [ $NEED_GATE -eq 1 ]; then
         fi
       fi
     fi
-    GATE_OUTSIDE=0
+    GATE_OUTSIDE=0; OUTSIDE_RETRIED=0
     if [ $GRC -ne 0 ] || ! grep -q '^GATE_RESULT=PASS' "$GL"; then
       if outside_tests_only "$WT" "$GL" && [ ! -e "$STATE/merge/$SLUG.gate-outside-retry.$SHA" ]; then
         say "#$N $SLUG: gate failed only on tests outside the PR footprint (or known-flaky): $(tr -d '\n' < "$STATE/merge/$SLUG.outside-reason.txt"); rerunning gate once"
         GL="$RUNS/gate-merge-$SLUG-$(date +%H%M%S).log"
         if mklock "$STATE/.gate.lock" 1800; then
           # Consumed only when the retry really runs: a lock-timeout skip keeps it for the next cycle.
-          touch "$STATE/merge/$SLUG.gate-outside-retry.$SHA"
+          touch "$STATE/merge/$SLUG.gate-outside-retry.$SHA"; OUTSIDE_RETRIED=1
           if gate_watched "$N" "$SHA" "$STATE" "$SLUG" "$GL" "$WT" bash "$RSI_DIR/runtime/gate.sh" "$WT"; then
             GRC=$GATE_RC; rm -rf "$STATE/.gate.lock"; $GIT -C "$WT" checkout -q -- . 2>/dev/null
           else
@@ -3087,6 +3157,26 @@ if [ $NEED_GATE -eq 1 ]; then
       if NVR="$(gate_no_verdict_reason "$GL")"; then
         gate_no_verdict_skip "$N" "$SLUG" "$NVR"
       fi
+      # A load-timeout failure gets one quieter replay on the same tree before it spends a rework
+      # attempt. A green replay clears this gate failure and nothing else: review still runs, the
+      # size diff, screenshots and CI checks are untouched below.
+      if [ "$OUTSIDE_RETRIED" -eq 0 ]; then
+        GL_REPLAY="$RUNS/gate-merge-$SLUG-$(date +%H%M%S).log"
+        gate_load_replay_step "#$N $SLUG" "$SLUG" "$SHA" "$STATE" "$WT" "$GL_REPLAY" "$N" \
+          bash "$RSI_DIR/runtime/gate.sh" "$WT"
+        LR=$?
+        [ "$LOAD_REPLAY_RAN" -eq 1 ] && GL="$GL_REPLAY"
+        case $LR in
+          0) GRC=0; $GIT -C "$WT" checkout -q -- . 2>/dev/null ;;
+          2) $GIT -C "$WT" checkout -q -- . 2>/dev/null
+             gate_head_unwind "$N" "$SLUG" "$STATE" "$GATE_LIVE_HEAD"; exit 0 ;;
+          3) gate_lock_decision timeout "$SLUG" "$SHA" "$STATE"
+             say "#$N $SLUG: $GATE_LOCK_REASON (load-timeout replay); skipping this cycle"
+             exit 0 ;;
+        esac
+      fi
+    fi
+    if [ $GRC -ne 0 ] || ! grep -q '^GATE_RESULT=PASS' "$GL"; then
       GATE_OK=0; GATE_NOTE="$(grep '^GATE_RESULT' "$GL" | head -1)"
       outside_tests_only "$WT" "$GL" && GATE_OUTSIDE=1
       say "#$N $SLUG: gate FAIL: $GATE_NOTE$([ $GATE_OUTSIDE -eq 1 ] && echo ' (outside-footprint or known-flaky tests)')"

@@ -1,0 +1,44 @@
+[
+  {
+    "label": "shape match dropped: every failing gate log is replayed, assertions included",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=semantic bash rsi/runtime/tests/test-gate-load-replay.sh",
+    "old": "  python3 \"$RSI_DIR/runtime/load-timeout.py\" \"$gl\" > \"$reason\" 2>&1 || { LOAD_REPLAY_REASON=\"$(head -1 \"$reason\")\"; return 1; }",
+    "new": "  : > \"$reason\"  # mutant: no classification, every failure arms the replay"
+  },
+  {
+    "label": "return before the replay branch: a load timeout spends the attempt immediately",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=load-timeout-green bash rsi/runtime/tests/test-gate-load-replay.sh",
+    "old": "  say \"$label: gate failed only on the load-timeout shape (${LOAD_REPLAY_REASON#LOAD_TIMEOUT }); replaying once on the same tree with ${LOAD_REPLAY_ENV[*]}\"",
+    "new": "  return 1\n  say \"$label: gate failed only on the load-timeout shape (${LOAD_REPLAY_REASON#LOAD_TIMEOUT }); replaying once on the same tree with ${LOAD_REPLAY_ENV[*]}\""
+  },
+  {
+    "label": "once-only guard removed: a consumed replay can run a third time on the same head",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=timeout-twice bash rsi/runtime/tests/test-gate-load-replay.sh",
+    "old": "  [ -e \"$marker\" ] && { LOAD_REPLAY_REASON=\"already replayed for this head\"; return 1; }",
+    "new": "  : # mutant: marker ignored"
+  },
+  {
+    "label": "replay keeps the original parallelism: the same storm is re-run, not a quieter machine",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=reduced bash rsi/runtime/tests/test-gate-load-replay.sh",
+    "old": "LOAD_REPLAY_ENV=(GOMAXPROCS=1 GO_TEST_P=1 VITEST_MAX_WORKERS=1)  # the knobs check.sh and gate.sh already read",
+    "new": "LOAD_REPLAY_ENV=(GOMAXPROCS=2 GO_TEST_P=2 VITEST_MAX_WORKERS=2)  # the knobs check.sh and gate.sh already read"
+  },
+  {
+    "label": "semantic lines ignored: a mixed log (timeout plus assertion) is replayed",
+    "file": "rsi/runtime/load-timeout.py",
+    "test": "RSI_TEST_ONLY=mixed bash rsi/runtime/tests/test-gate-load-replay.sh",
+    "old": "            if kind == 'semantic':\n                print('SEMANTIC %s' % detail)\n                return 1",
+    "new": "            if kind == 'semantic':\n                continue"
+  },
+  {
+    "label": "suite unwired: the replay contract never runs in the gate",
+    "file": "scripts/check.sh",
+    "test": "bash rsi/runtime/tests/test-wiring.sh",
+    "old": "  bash rsi/runtime/tests/test-gate-load-replay.sh || return 1",
+    "new": "  : # mutant: suite unwired"
+  }
+]

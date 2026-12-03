@@ -361,6 +361,10 @@ job_shell_test() {
   bash rsi/runtime/tests/test-ingest-rn-selfcheck.sh || return 1
   bash rsi/runtime/tests/test-gate-lock-timeout.sh || return 1
   bash rsi/runtime/tests/test-gate-no-verdict.sh || return 1
+  # A gate failure that is only the wall-clock timeout shape is replayed once on the same
+  # tree, quieter, before it spends a rework attempt; a semantic line is never replayed
+  # (R-loop-gate-load-replay).
+  bash rsi/runtime/tests/test-gate-load-replay.sh || return 1
   # The walk mutant's red proof builds the UI twice, so the gate runs only the
   # runner's hermetic mode here; the browser proof itself is one command by hand
   # (rsi/runtime/ux/walk-mutant-test.sh).
