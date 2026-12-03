@@ -107,9 +107,9 @@ test_regate_timeout_skips() {
   grep -q 'GRC=1' <<<"$region" && fail "regate: a lock timeout still sets GRC=1 (gate failure)"
   n_dec="$(grep -cF 'gate_lock_decision timeout "$SLUG" "$SHA" "$STATE"' <<<"$region")"
   n_exit="$(grep -cE '^ *exit 0$' <<<"$region")"
-  [ "$n_dec" -eq 3 ] \
-    || fail "regate: $n_dec timeout skip paths in the gate block, want 3 (first gate + prettier + outside re-gates)"
-  [ "$n_exit" -eq 3 ] \
+  [ "$n_dec" -eq 4 ] \
+    || fail "regate: $n_dec timeout skip paths in the gate block, want 4 (first gate + prettier + outside re-gates + load-timeout replay)"
+  [ "$n_exit" -eq 4 ] \
     || fail "regate: $n_dec skip paths but $n_exit exit 0 lines; each timeout must leave the verifier"
 }
 

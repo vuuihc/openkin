@@ -35,6 +35,13 @@
     "new": "            if kind == 'semantic':\n                continue"
   },
   {
+    "label": "FAIL <test file> rule dropped: a vitest failure line reads as no failure",
+    "file": "rsi/runtime/load-timeout.py",
+    "test": "RSI_TEST_ONLY=fail-test-file-is-semantic bash rsi/runtime/tests/test-gate-load-replay.sh",
+    "old": "    re.compile(r'^FAIL\\s+\\S+\\.(?:test|spec)\\.'),",
+    "new": "    # mutant: FAIL <test file> rule dropped"
+  },
+  {
     "label": "suite unwired: the replay contract never runs in the gate",
     "file": "scripts/check.sh",
     "test": "bash rsi/runtime/tests/test-wiring.sh",
@@ -47,5 +54,12 @@
     "test": "RSI_TEST_ONLY=replay-no-verdict-is-not-green bash rsi/runtime/tests/test-gate-load-replay.sh",
     "old": "  if grep -q '^GATE_RESULT=NO_VERDICT' \"$gl\" 2>/dev/null; then",
     "new": "  if false; then"
+  },
+  {
+    "label": "exit-3 replay read as red: a replay that judged nothing spends a rework attempt",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=replay-no-verdict-is-not-green bash rsi/runtime/tests/test-gate-load-replay.sh",
+    "old": "    3)\n      # Exit 3 is the gate's own no-verdict arm; even without its summary line it judged",
+    "new": "    5)\n      # Exit 3 is the gate's own no-verdict arm; even without its summary line it judged"
   }
 ]

@@ -41,24 +41,32 @@ case "$mode" in
   timeout)
     echo "--- shell-test"
     echo "FAIL: shell-test (see /tmp/run.log)"
+    echo "FAIL shell-test"
     echo "case_dogfood_empty_report_still_fails: dispatch not reached (rc=124; )"
     echo "GATE_RESULT=FAIL: shell-test"; exit 1 ;;
   timeout_nostart)
     echo "--- shell-test"
+    echo "FAIL shell-test"
     echo "case_harness_timeout_reaps_worker_group: hanging worker was not started"
     echo "GATE_RESULT=FAIL: shell-test"; exit 1 ;;
   semantic)
-    echo "--- test"
+    echo "--- shell-test"
+    echo "FAIL shell-test"
+    echo "FAIL default-list: expected 16 entries, got 17"
+    echo "GATE_RESULT=FAIL: shell-test"; exit 1 ;;
+  semantic_testfile)
+    echo "FAIL shell-test"
     echo "FAIL src/components/x.test.tsx > adds two numbers"
-    echo "AssertionError: expected 1 to be 2"
     echo "GATE_RESULT=FAIL: test"; exit 1 ;;
   no_verdict) echo "GATE_RESULT=NO_VERDICT: probe write failed"; exit 3 ;;
+  nov_rc0) echo "GATE_RESULT=NO_VERDICT: probe write failed"; exit 0 ;;
+  exit3) echo "GATE_RESULT=FAIL: check"; exit 3 ;;
   killed) exit 143 ;;
   mixed)
+    echo "FAIL shell-test"
     echo "case_slow: test timed out after 30s"
-    echo "FAIL src/x.test.ts > adds"
     echo "AssertionError: expected 1 to be 2"
-    echo "GATE_RESULT=FAIL: test"; exit 1 ;;
+    echo "GATE_RESULT=FAIL: shell-test"; exit 1 ;;
   pass) echo "GATE_RESULT=PASS"; exit 0 ;;
   *) echo "GATE_RESULT=FAIL: unknown"; exit 1 ;;
 esac
@@ -130,6 +138,21 @@ case_semantic_failure_is_not_replayed() {
   [ ! -e "$T/state/merge/t.gate-load-replay.HEADA" ] || fail "a semantic failure consumed the marker"
   [ ! -e "$T/state/.gate.lock" ] || fail "the gate lock leaked"
   pass semantic-failure-is-not-replayed
+}
+
+# --- 2b. a FAIL line that names a test file is a real failure, not a job header --------------
+case_fail_test_file_is_semantic() {
+  CASE=fail-test-file-is-semantic; want "$CASE" || return 0
+  new_case semantic_testfile
+  first_run; [ "$FIRST_RC" -ne 0 ] || fail "first run was not red"
+  seam_run
+  [ "$RC" -eq 1 ] || fail "exit $RC, want 1 ($OUT)"
+  case "$OUT" in
+    *"NO REPLAY SEMANTIC"*) ;;
+    *) fail "a FAIL <test file> line was not semantic ($OUT)" ;;
+  esac
+  [ "$(runs)" = 1 ] || fail "expected exactly 1 run, got $(runs)"
+  pass fail-test-file-is-semantic
 }
 
 # --- 3. a timeout that reproduces stays red, and there is no third run -----------------------
@@ -242,6 +265,18 @@ case_replay_no_verdict_is_not_green() {
     *"killed before a verdict"*) ;;
     *) fail "no killed-replay no-verdict line ($OUT)" ;;
   esac
+  # An exit-3 replay that printed no NO_VERDICT line is still no verdict, never red.
+  rm -f "$T/fx/count"; printf 'timeout\nexit3\n' > "$T/fx/modes"
+  first_run; seam_run HEADE
+  [ "$RC" -eq 4 ] || fail "an exit-3 replay exit $RC, want 4 ($OUT)"
+  case "$OUT" in
+    *"could not judge"*) ;;
+    *) fail "no exit-3 no-verdict line ($OUT)" ;;
+  esac
+  # A runner that printed the verdict line but exited 0 is judged by the line, never PASS.
+  rm -f "$T/fx/count"; printf 'timeout\nnov_rc0\n' > "$T/fx/modes"
+  first_run; seam_run HEADF
+  [ "$RC" -eq 4 ] || fail "an rc=0 NO_VERDICT replay exit $RC, want 4 ($OUT)"
   pass replay-no-verdict-is-not-green
 }
 
@@ -273,6 +308,7 @@ case_every_timeout_shape_arms_the_replay() {
 
 case_load_timeout_is_replayed_once_and_green_clears
 case_semantic_failure_is_not_replayed
+case_fail_test_file_is_semantic
 case_timeout_twice_stays_red
 case_replay_runs_with_reduced_parallelism
 case_green_replay_does_not_mask_another_failure

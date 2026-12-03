@@ -196,7 +196,7 @@ gate_load_replay_step() { # <label> <slug> <head-key> <state> <worktree> <gate-l
   # 0 = the replay ran and the gate passed; 1 = no replay (semantic/mixed/consumed) or replay red;
   # 2 = the head moved during the replay (caller unwinds as a skip); 3 = the gate lock timed out.
   local label="$1" slug="$2" key="$3" state="$4" wt="$5" gl="$6" watch="$7"; shift 7
-  local marker="$state/merge/$slug.gate-load-replay.$key" reason="$state/merge/$slug.load-reason.txt" rc
+  local marker="$state/merge/$slug.gate-load-replay.$key" reason="$state/merge/$slug.load-reason.txt" rc why
   LOAD_REPLAY_REASON=""; LOAD_REPLAY_RAN=0
   [ -e "$marker" ] && { LOAD_REPLAY_REASON="already replayed for this head"; return 1; }
   # Never stack on the outside-footprint retry of the same gate run: one extra measurement, not two.
@@ -219,6 +219,12 @@ gate_load_replay_step() { # <label> <slug> <head-key> <state> <worktree> <gate-l
     rm -rf "$state"/.gate.lock
   fi
   case $rc in
+    3)
+      # Exit 3 is the gate's own no-verdict arm; even without its summary line it judged
+      # nothing, so it must skip the cycle rather than fall through to "still red".
+      why="$(grep '^GATE_RESULT=NO_VERDICT' "$gl" 2>/dev/null | head -1 | sed 's/^GATE_RESULT=NO_VERDICT:[[:space:]]*//')"
+      say "$label: load-timeout replay could not judge (${why:-exit 3 without a verdict line}); no verdict, retry next cycle"
+      return 4 ;;
     124|137|143)
       say "$label: load-timeout replay was killed before a verdict (rc=$rc); no verdict, retry next cycle"
       return 4 ;;
@@ -3188,7 +3194,8 @@ if [ $NEED_GATE -eq 1 ]; then
              gate_head_unwind "$N" "$SLUG" "$STATE" "$GATE_LIVE_HEAD"; exit 0 ;;
           3) gate_lock_decision timeout "$SLUG" "$SHA" "$STATE"
              say "#$N $SLUG: $GATE_LOCK_REASON (load-timeout replay); skipping this cycle"
-             exit 0 ;;
+             exit 0
+             ;;
           4) NVR="$(gate_no_verdict_reason "$GL")"
              gate_no_verdict_skip "$N" "$SLUG" "${NVR:-load-timeout replay could not judge}" ;;
         esac

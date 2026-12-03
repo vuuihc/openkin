@@ -30,6 +30,9 @@ STRUCTURAL = [
     re.compile(r'^scope: '),
     re.compile(r'^(?:leaf UI slice|shared/full UI test run|checking \d+ changed UI file)'),
     re.compile(r'^PASS '),
+    # `FAIL <job>` is check.sh's/job_shell_test's summary header, not a test failure: the case
+    # failure that follows it (`FAIL <case>: ...`) is classified on its own line.
+    re.compile(r'^FAIL [\w-]+$'),
     re.compile(r'^\s*$'),
 ]
 
@@ -49,7 +52,7 @@ SEMANTIC = [
     re.compile(r'^\s*(?:✗|×)\s'),
     re.compile(r'^not ok\b'),
     re.compile(r'^--- FAIL:'),
-    re.compile(r'^FAIL\b'),
+    re.compile(r'^FAIL\s+\S+\.(?:test|spec)\.'),
     re.compile(r'\bFailed Tests\b'),
     re.compile(r'\bTest Files\b.*\bfailed\b'),
     re.compile(r'\b(?:panic|fatal error):'),
