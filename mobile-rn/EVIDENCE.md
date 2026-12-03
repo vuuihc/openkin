@@ -9,6 +9,51 @@
 「2026-12-02 · 配对 / 连接页（帧 01）」一节（#953，`cb53c186`），本文件不再认领它的验收。
 下方 2026-11-26 与 `14918d30` 的表仍是历史，不证明当前画面或真机表现。**
 
+## 2026-12-04 R-rn-soak-preflight：两次 soak 都在采样前死在 Maestro 的 XCTest driver；有界预检把它变成一次有界恢复与前置
+
+**结论：在本 lane 工作树（`origin/main` `e3c53793` 加本 PR 的
+`scripts/rn/soak.sh` / `soak.test.py` / `soak.mutants.json`，代码提交
+`b18d9fb4`）上执行同一条 10 分钟模拟器 soak 两次，都在采样前死在 Maestro 的 iOS
+XCTest driver，没有 `soak.json`、样本或截图。第一次（04:31:23–04:36:15）在
+Maestro 的 driver startup 里约 145s 后抛 `IOSDriverTimeoutException`，runner 以
+`FAIL: Maestro pairing/reading journey` 退出；本轮给 runner 加了有界预检后，第二次
+（04:39:53–04:46:53）的 180s probe 在同一位置失败，执行一次
+`simctl shutdown`/`boot`/`bootstatus` 复位并重试，第二次 probe 仍失败，runner 以
+`PRECONDITION maestro-driver:` 退出（exit 2），相位表一步未走。预检把失败从 600s
+的 pairing 步骤提前到相位表之前，并只给一次有界恢复；它没有改变产品代码，也没有
+证明或否定 90s stall 与「正在重连…」。**
+
+| 项 | 值 |
+|---|---|
+| 日期与时间 | 第一次 2026-12-04 04:31:23 起跑，04:36:15 退出（295s）；第二次 04:39:53 起跑，04:46:53 退出（420s） |
+| 代码树 | lane 工作树，`origin/main` `e3c53793` 加代码提交 `b18d9fb4`（driver 预检与三个 mutants）；`go build ./cmd/kin` 由本轮 soak 从该树构建 |
+| 设备 | iPhone 17e 模拟器（UDID 未入库），iOS 27.2，每次 `xcrun simctl erase` 后冷启；Expo Go 58.0.7 |
+| 命令 | `JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home bash scripts/rn/soak.sh --out rsi/state/shots/rn-soak-preflight` |
+| 前置 | 两次起跑前 `python3 rsi/runtime/lanes.py host-ok` 退出 0；无已启动模拟器、无 maestro / `xcrun simctl` 进程；headroom 第一次 `memory_available_mib=6436`、`swap_free_mib=932.06`，第二次 `5948`、`1300.38` |
+| 运行结果 | 第一次 runner `FAIL: Maestro pairing/reading journey`（exit 1）；第二次 `PRECONDITION maestro-driver: ...`（exit 2）；两次都未生成 `rsi/state/rn-stream-soak-sim.soak.json`，`rsi/state/shots/rn-soak-preflight/` 为空 |
+| 失败位置 | Maestro 2.12.1 `xcuitest.installer.LocalXCTestInstaller.start`：`java.net.ConnectException: Failed to connect to /127.0.0.1:64888`、`DTServiceHubClient failed to bless service hub`，最终 `IOSDriverTimeoutException: iOS driver not ready in time`；daemon、日志代理、Metro、种子长回答与配对会话均先就绪，Expo Go 已安装并启动 |
+| 预检 | 第二次的 probe 在 `timeout --kill-after=3 180`（相位表 90s stall × 2）下运行，约 159s 后以同一异常失败；随后执行一次 bounded `simctl shutdown`/`boot`/`bootstatus`，重试的 probe 仍失败，runner 在记录任何相位前以 `PRECONDITION maestro-driver:` 退出 |
+| 相位 | 未开始。相位表仍是 baseline 150s → blip-1 20s → settle-1 90s → blip-2 20s → settle-2 90s → stall 90s → recover-1 90s → restart 5s → recover-2 90s |
+| 横幅 | 无 `banner_episodes`：分类器没有输入文件，`python3 -B scripts/rn/soak.py` 无从运行 |
+| 采样 | 0 个样本；sampler 从未启动 |
+| 屏幕证据 | 无。第二次失败后 `xcrun simctl io booted screenshot`（未入库，/tmp）显示 Expo Go 停在 Home 与开发服务器列表，设备本身可截图，失败只在 XCTest driver 的 service hub |
+
+**证明什么。** 证明这条 soak 命令在本树、本机连续两次都在 UI driver 起不来时停在
+采样之前，且失败原因可读：第一次是没有预检时 runner 的 600s pairing 步骤把 Maestro
+的 `IOSDriverTimeoutException` 记成 `FAIL`；第二次是新增预检在相位表之前用有界
+probe 捕获同一异常、做了一次 `shutdown`/`boot`/`bootstatus` 复位、重试一次后以
+`PRECONDITION maestro-driver:` 退出。预检的 180s 上限由相位表的 90s stall 推导
+（`STALL_SECONDS * 2`），比 Maestro 自己 145s 的 readiness timeout 多 35s 余量，
+也比 04:04 的 290s 盲等提前约 110s；一次 reset + 重试仍在 runner 原有的 600s
+pairing 上限内。hermetic 测试与三个 mutants 证明这条接线（预检、单次复位、重试）
+在代码里真实执行，而不是只写在文档里。
+
+**不证明什么。** 不证明 90s stall 是否被诱导、横幅是否绘制、`after_seq` 是否续传、
+转录是否存活；不证明产品侧是否存在回归；不证明真机行为（物理 iPhone 的 10 分钟
+soak 仍 parked 在 `STATUS.md`）。它不是一次「横幅没画」的读数，而是一次「采样没有
+开始」的读数；`R-rn-stream-stability` 的验收项仍红，下一步是在 driver 能启动的主机
+状态下重跑同一 soak。
+
 ## 2026-12-04 R-rn-stall-band-clean：模拟器首启风暴里 XCTest driver 未就绪，10 分钟 soak 未开始采样
 
 **结论：在本 lane 工作树 `20450329`（`origin/main` `96932ebd` 加本行改动）上执行
