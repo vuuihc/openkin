@@ -58,7 +58,7 @@
   {
     "label": "a drag during the restore keeps the restore alive, so the arriving content pulls the reader back to the saved place (R-rn-reading-place)",
     "file": "mobile-rn/src/screens/ConversationView.tsx",
-    "old": "        onScrollBeginDrag={() => {\n          restoring.current = null;\n        }}",
+    "old": "        onScrollBeginDrag={() => {\n          restoring.current = null;\n          // A drag is the reader taking the page: whatever the opening move\n          // was still chasing is over, and growth must not follow them again\n          // until their own scrolling re-pins them (AGENTS.md §11).\n          follow.current = followOnDragStart(follow.current);\n        }}",
     "new": "        onScrollBeginDrag={() => {}}",
     "test": "cd mobile-rn && npx jest src/screens/ConversationView.readingReturn.test.tsx --maxWorkers=2 -t \"KIN-MOBILE-001 §3 离开再回来: a drag during the restore takes over from it\""
   }

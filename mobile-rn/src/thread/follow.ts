@@ -3,9 +3,12 @@
  *
  * The signed story says the stream may move the page only while the reader is
  * already at the live edge (`KIN-MOBILE-001.md:91`, 「用户手动上滚后不被自动滚回
- * 底部」). That is one rule with three transitions, kept here rather than in the
+ * 底部」). That is one rule with four transitions, kept here rather than in the
  * view so they can be tested without a renderer:
  *
+ * - an opening conversation re-issues its scroll-to-newest on growth until a
+ *   real measurement reaches the end — the first layout is clamped before a
+ *   long answer's height lands, and a clamped frame is not the reader moving;
  * - pinned when the scroll position is within `FOLLOW_BAND_PT` of the end;
  * - a drag that leaves the band unpins, and content growth then never scrolls;
  * - returning to the band re-pins, and growth follows the end again.
@@ -26,11 +29,18 @@ export type ScrollMetrics = {
 export type FollowState = {
   /** True while the reader is at (or within the band of) the end. */
   pinned: boolean;
+  /**
+   * The opening move is still in flight: the first layout was clamped before
+   * the full content height landed and no measurement has shown the end yet.
+   * Growth re-issues the opening scroll while set; a measurement that reaches
+   * the band settles it, and a drag ends it.
+   */
+  opening: boolean;
 };
 
 /** A conversation opens on its newest segment: the reader starts pinned. */
 export function initialFollow(): FollowState {
-  return { pinned: true };
+  return { pinned: true, opening: true };
 }
 
 /**
@@ -50,7 +60,23 @@ export function onScroll(
   metrics: ScrollMetrics,
 ): FollowState {
   const pinned = distanceFromEnd(metrics) <= FOLLOW_BAND_PT;
-  return pinned === state.pinned ? state : { pinned };
+  // A frame away from the end while the opening is still in flight is the
+  // clamped first layout, not the reader's own place: the re-issue keeps
+  // going until a measurement reaches the band. A reader who takes the page
+  // ends the opening through `onDragStart`, not through a clamp.
+  const opening = state.opening && !pinned;
+  if (pinned === state.pinned && opening === state.opening) return state;
+  return { pinned, opening };
+}
+
+/**
+ * The reader took the page (`onScrollBeginDrag`). Whatever the opening was
+ * still chasing is over, and growth must never follow them until their own
+ * scrolling brings them back into the band.
+ */
+export function onDragStart(state: FollowState): FollowState {
+  if (!state.pinned && !state.opening) return state;
+  return { pinned: false, opening: false };
 }
 
 export type GrowthDecision = {
@@ -60,9 +86,13 @@ export type GrowthDecision = {
 };
 
 /**
- * Content grew (a streamed step, a new turn). Only a pinned reader is moved:
- * growth while the person reads further up must leave their place alone.
+ * Content grew (a streamed step, a new turn). A pinned reader is moved, and an
+ * opening conversation keeps re-issuing its clamped scroll until the end is
+ * seen; growth while the person reads further up must leave their place alone.
  */
 export function onContentGrew(state: FollowState): GrowthDecision {
-  return { pinned: state.pinned, scrollToEnd: state.pinned };
+  return {
+    pinned: state.pinned,
+    scrollToEnd: state.pinned || state.opening,
+  };
 }

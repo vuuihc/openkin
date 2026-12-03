@@ -66,6 +66,7 @@ import { glassFor } from "../native/glass";
 import {
   initialFollow,
   onContentGrew,
+  onDragStart as followOnDragStart,
   onScroll as followOnScroll,
   type FollowState,
 } from "../thread/follow";
@@ -1081,7 +1082,7 @@ export default function ConversationView({
       // flag (growth would then jump to the newest segment) nor replace the
       // place with the clamped offset. The restore is settled only when the
       // offset actually reaches it.
-      follow.current = { pinned: false };
+      follow.current = { pinned: false, opening: false };
       if (contentOffset.y >= target) restoring.current = null;
       place.current = { offset: target, pinned: false };
       return;
@@ -1113,7 +1114,7 @@ export default function ConversationView({
       // never beat it for a reader who was following.
       const saved = readingMemory.read(state.taskId);
       if (saved !== null && !saved.pinned) {
-        follow.current = { pinned: false };
+        follow.current = { pinned: false, opening: false };
         restoring.current = saved.offset;
         listRef.current?.scrollToOffset({
           offset: saved.offset,
@@ -1243,17 +1244,6 @@ export default function ConversationView({
               <Text style={styles.retryText}>{t("pairing.retry")}</Text>
             </Pressable>
           ) : null}
-        </View>
-      ) : state.banner === "resuming" ? (
-        // KIN-MOBILE-001 §8 慢: the retry was taken and the stream/catch-up is
-        // still running. One polite sentence and no control — a second retry
-        // would only start a second catch-up. The transcript, the draft and
-        // the scroll stay exactly where they were; the offline branch below
-        // owns the failure, with its one alert and its one button.
-        <View style={styles.failed} testID="conversation:reconnect-band">
-          <Text accessibilityLiveRegion="polite" style={styles.notice}>
-            {t("app.reconnecting")}
-          </Text>
         </View>
       ) : state.banner === "offline" || state.banner === "unreachable" ? (
         // A refresh that failed with the turns already read keeps them and
@@ -1421,6 +1411,27 @@ export default function ConversationView({
           </Pressable>
         ) : null}
       </View>
+      {state.status !== "error" && state.banner === "resuming" ? (
+        // KIN-MOBILE-001 §8 慢: the retry was taken and the stream/catch-up is
+        // still running. One polite sentence and no control — a second retry
+        // would only start a second catch-up. A sibling of the scroller, under
+        // the glass header: transcript growth and scrolling can never carry it
+        // out of the viewport, and its appearance issues no scroll, so the
+        // transcript, the draft and the reader's place stay exactly as they
+        // were. The offline branch in the list header owns the failure, with
+        // its one alert and its one button.
+        <View
+          style={[
+            styles.reconnectBand,
+            { marginTop: headerTotalHeight(insets.top) },
+          ]}
+          testID="conversation:reconnect-band"
+        >
+          <Text accessibilityLiveRegion="polite" style={styles.notice}>
+            {t("app.reconnecting")}
+          </Text>
+        </View>
+      ) : null}
       <FlatList
         contentContainerStyle={styles.body}
         data={state.turns}
@@ -1477,6 +1488,10 @@ export default function ConversationView({
         // (`ui/src/components/mobile/MobileList.tsx:105-107`).
         onScrollBeginDrag={() => {
           restoring.current = null;
+          // A drag is the reader taking the page: whatever the opening move
+          // was still chasing is over, and growth must not follow them again
+          // until their own scrolling re-pins them (AGENTS.md §11).
+          follow.current = followOnDragStart(follow.current);
         }}
         ref={listRef}
         renderItem={({ item, index }) => (
@@ -1827,6 +1842,15 @@ const makeStyles = (
   queueWords: {
     flex: 1,
     gap: 2,
+  },
+  /**
+   * The reconnect band (KIN-MOBILE-001 §8 慢): one polite sentence in the
+   * column under the glass header, never inside the scrolling transcript, so
+   * no amount of growth or scrolling can carry it out of the viewport.
+   */
+  reconnectBand: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
   },
   retry: {
     alignItems: "center",

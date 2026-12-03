@@ -1,0 +1,9 @@
+[
+  {
+    "label": "the reconnect band is mounted inside the list header, so transcript growth scrolls it out of the viewport (R-rn-band-placement)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "        ListHeaderComponent={listHeader}",
+    "new": "        ListHeaderComponent={<>{listHeader}{state.banner === \"resuming\" ? (<View testID=\"conversation:reconnect-band\" />) : null}</>}",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.reconnectBand.test.tsx -t \"the band lives outside the scrolling transcript\""
+  }
+]
