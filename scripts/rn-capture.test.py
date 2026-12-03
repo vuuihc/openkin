@@ -636,7 +636,7 @@ class CaptureTests(unittest.TestCase):
                 "Maestro bound; a slow run would die as `no verdict`",
             )
         self.assertGreaterEqual(int(bounds.get("thread-focus", "0")), 800,
-                                "thread-focus needs its own bound past its 746s of waits")
+                                "thread-focus needs its own bound past its 778s of waits")
 
     def test_output_files_are_named_by_width_journey_scheme(self):
         for device, width in DEVICES:

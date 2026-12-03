@@ -79,10 +79,10 @@ keyboard）都先等 `id: pair-node-link`，只在表单缺席时用 `when: notV
 | 代码树 | 截图树：`origin/main` `9cc59af4b7bc538ed4d38c4a6f014ee329b1265d`（#973）+ 本分支的 flow 改动；同步 #979 后 `origin/main` 为 `9f2002cf4010de4f6c607779f1ada4643c8e7be8`，820 画面未重拍（#979 只改 keyboard flow、harness、测试与 EVIDENCE）。本分支未改产品代码 |
 | 设备 | iPad Air 11-inch (M4)，iOS 27.2，820×1180 pt（输出 1640×2360 px） |
 | 外观 | light + dark，各自一次干净安装（erase → boot → install Expo Go → pair） |
-| 命令（深色） | `JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home bash scripts/rn-capture.sh --slug rn-capture-pair-proof --journey thread --scheme dark --device 'iPad Air 11-inch (M4)' --out /Users/vuuihc/.kin/worktrees/rsi-ceo/rsi/state/shots/rn-capture-pair-proof`；浅色用同一命令把 `--scheme dark` 换成 `--scheme light`，来自本轮先跑的 `--scheme both` 第一次外观 |
-| 输出目录 | `/Users/vuuihc/.kin/worktrees/rsi-ceo/rsi/state/shots/rn-capture-pair-proof/`（只有两张 PNG） |
+| 命令（深色） | `JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home bash scripts/rn-capture.sh --slug rn-capture-pair-proof --journey thread --scheme dark --device 'iPad Air 11-inch (M4)' --out rsi/state/shots/rn-capture-pair-proof`；浅色用同一命令把 `--scheme dark` 换成 `--scheme light`，来自本轮先跑的 `--scheme both` 第一次外观 |
+| 输出目录 | `rsi/state/shots/rn-capture-pair-proof/`（只有两张 PNG） |
 | 配对腿 | 合并跑的 Maestro 日志：`Assert that (Optional) id: pair-node-link is visible... COMPLETED`、`Run flow when id: pair-node-link is not visible... SKIPPED`、`Tap on id: pair-node-link... COMPLETED`；本轮第一次等到了表单，守卫重试没有触发 |
-| 合并跑的限制 | 按简报原命令跑 `--scheme both` 时，浅色外观在 08:23:44 写出 PNG，深色外观在 08:26:18 才开始 Maestro；整轮在 08:28:42 以深色对话读取报「节点没有响应」结束。列表当时已加载，daemon 日志以 `kin: got terminated, shutting down` 收尾，与 `scripts/rn-capture.sh:195` 的 600s daemon 生命期吻合。失败诊断保留在 `rsi/state/shots/rn-capture-both-run-diagnostics/`；daemon 生命期归 `scripts/rn-capture.sh` 的 owner，本行不改 |
+| 合并跑的限制 | 按简报原命令跑 `--scheme both` 时，浅色外观在 08:23:44 写出 PNG，深色外观在 08:26:18 才开始 Maestro；整轮在 08:28:42 以深色对话读取报「节点没有响应」结束。列表当时已加载，daemon 日志以 `kin: got terminated, shutting down` 收尾，与 `scripts/rn-capture.sh:197` 的 600s daemon 生命期吻合。失败诊断保留在 `rsi/state/shots/rn-capture-both-run-diagnostics/`；daemon 生命期归 `scripts/rn-capture.sh` 的 owner，本行不改 |
 
 | cell | file | pixels | what it shows |
 |---|---|---|---|
@@ -1257,6 +1257,6 @@ Expo Go 的悬浮 dev 按钮会压住 composer 右下角，先把它拖到屏幕
   四份 flow（含 #979 的 keyboard）现在等 `id: pair-node-link`（30s，optional），缺席时用
   `when: notVisible` 守卫再点一次段，然后按 testID 点输入框并沿用 `waitForAnimationToEnd` +
   `eraseText: 200`。
-- 同一轮测量：`--scheme both` 的双外观合并跑会撞上 `scripts/rn-capture.sh:195` 的 600s
+- 同一轮测量：`--scheme both` 的双外观合并跑会撞上 `scripts/rn-capture.sh:197` 的 600s
   daemon 生命期——第二次外观在列表加载后开始报节点不可达。要一次跑完双外观，需要 owner
   放宽或按外观分段；本轮按 `--scheme light` / `--scheme dark` 各跑一次，各自 exit 0。
