@@ -166,7 +166,7 @@ describe("KIN-MOBILE-002 R4b craft — the reading surface's signed type and row
       minHeight: 44,
       minWidth: 44,
     });
-    expect(styleOf(within(view.getByTestId("conversation:usage")).getByText("1.5k"))).toMatchObject({
+    expect(styleOf(within(view.getByTestId("conversation:usage")).getByText(`${t("usage.title")} 1.5k`))).toMatchObject({
       fontSize: 13,
       fontWeight: "700",
     });

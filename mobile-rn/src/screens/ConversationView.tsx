@@ -1324,7 +1324,7 @@ export default function ConversationView({
       : colors.muted;
   const usageLabel =
     state.tokensUsed != null
-      ? formatTokenCount(state.tokensUsed)
+      ? `${t("usage.title")} ${formatTokenCount(state.tokensUsed)}`
       : t("usage.title");
   return (
     // The keyboard-avoiding box wraps the transcript and the composer: on iOS
@@ -1404,7 +1404,8 @@ export default function ConversationView({
         </View>
         {usage !== undefined ? (
           // The sheet's entry: no overflow menu exists yet, so the signed
-          // "用量" control stands on its own at the header's trailing edge.
+          // "用量" word and its count stand on their own at the header's
+          // trailing edge.
           <Pressable
             accessibilityLabel={t("usage.openPhone")}
             accessibilityRole="button"

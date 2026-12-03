@@ -357,6 +357,35 @@ describe("KIN-MOBILE-002 R3 grouped list", () => {
     expect(dot.backgroundColor).toBe(palette.light.green);
   });
 
+  it("KIN-MOBILE-002 R3: a focused row keeps the group's 14pt corners and clips its ring to them", async () => {
+    // The last row of an open last project is the entry that carries the
+    // group's bottom radius; a section's first entry is always its project
+    // heading, which carries the top radius.
+    const open = state();
+    open.groups[0]!.projects[1]!.open = true;
+    const screen = await render(
+      <ConversationList
+        {...listProps({ initialFocusId: "b1", state: open })}
+      />,
+    );
+
+    const focused = StyleSheet.flatten(
+      screen.getByTestId("row:b1").props.style,
+    );
+    expect(focused.borderWidth).toBe(2);
+    expect(focused.borderBottomLeftRadius).toBe(14);
+    expect(focused.borderBottomRightRadius).toBe(14);
+    // The ring paints on the row's own box, so the corner is only square-free
+    // while the box clips what it draws.
+    expect(focused.overflow).toBe("hidden");
+
+    const first = StyleSheet.flatten(
+      screen.getByTestId("project:/work/alpha").props.style,
+    );
+    expect(first.borderTopLeftRadius).toBe(14);
+    expect(first.overflow).toBe("hidden");
+  });
+
   it("KIN-MOBILE-002 R3: the offline banner pushes the rows down instead of covering the first one", async () => {
     const screen = await render(
       <ConversationList

@@ -1181,6 +1181,8 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     justifyContent: "center",
     marginHorizontal: 16,
     minHeight: ROW_MIN_HEIGHT,
+    // The group's rounded ends clip a pressed fill to the 14pt corners.
+    overflow: "hidden",
     paddingHorizontal: 16,
   },
   projectPressed: {
@@ -1341,6 +1343,9 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     justifyContent: "center",
     // The design's ≥54pt grouped row; the whole box is the touch target.
     minHeight: ROW_HEIGHT,
+    // A group's last row carries the card's 14pt corners; clipping keeps the
+    // focused ring's square border from painting outside them.
+    overflow: "hidden",
     paddingHorizontal: 16,
     paddingVertical: 8,
   },

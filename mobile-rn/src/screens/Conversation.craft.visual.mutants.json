@@ -9,7 +9,7 @@
   {
     "label": "the usage entry stops showing the conversation's own token count, so the signed pill becomes a generic label again (R-rn-mobile-visual-overhaul)",
     "file": "mobile-rn/src/screens/ConversationView.tsx",
-    "old": "  const usageLabel =\n    state.tokensUsed != null\n      ? formatTokenCount(state.tokensUsed)\n      : t(\"usage.title\");",
+    "old": "  const usageLabel =\n    state.tokensUsed != null\n      ? `${t(\"usage.title\")} ${formatTokenCount(state.tokensUsed)}`\n      : t(\"usage.title\");",
     "new": "  const usageLabel = t(\"usage.title\");",
     "test": "cd mobile-rn && npx jest src/screens/Conversation.craft.visual.test.tsx -t \"KIN-MOBILE-002 R4b craft: the header\""
   },
