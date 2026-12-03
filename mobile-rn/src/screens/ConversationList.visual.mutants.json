@@ -44,7 +44,7 @@
   {
     "label": "the focused row loses its clip, so its 2px ring paints square corners outside the group's 14pt card (R-rn-mobile-visual-overhaul M6)",
     "file": "mobile-rn/src/screens/ConversationList.tsx",
-    "old": "    // A group's last row carries the card's 14pt corners; clipping keeps the\n    // focused ring's square border from painting outside them.\n    overflow: \"hidden\",",
+    "old": "    // A group's last entry (last row or folded project heading) carries the\n    // card's 14pt corners; clipping keeps the focused ring inside them.\n    overflow: \"hidden\",",
     "new": "    // A group's last row carries the card's 14pt corners; clipping keeps the\n    // focused ring's square border from painting outside them.",
     "test": "bash -lc 'cd mobile-rn && npx jest src/screens/ConversationList.visual.test.tsx -t \"search field takes|approved blue capsule|clips its ring to them\"'"
   }
