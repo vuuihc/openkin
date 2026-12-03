@@ -177,6 +177,48 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         return result.stdout
 
+    def test_dry_run_plans_without_a_slug(self):
+        # A plan writes nothing, so it must not demand the slug a real run
+        # needs to name its evidence directory. The inventory row's dry-run
+        # contract is the bare landscape command for all four surfaces.
+        for journey in ("list", "thread", "approvals", "usage"):
+            with self.subTest(journey=journey):
+                result = subprocess.run(
+                    ["/bin/bash", str(RUNNER), "--device", "iPad Air 11-inch (M4)",
+                     "--landscape", "--scheme", "both", "--journey", journey,
+                     "--dry-run"],
+                    cwd=ROOT, text=True, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, timeout=15,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn("pixels=2360x1640", result.stdout)
+                for scheme in ("light", "dark"):
+                    self.assertIn(f"1180-{journey}-{scheme}.png", result.stdout)
+
+    def test_real_run_without_a_slug_is_refused_before_the_java_check(self):
+        # The dry-run exemption must not become a bypass: a real run with no
+        # --slug and no --out has no evidence directory to name, and its
+        # refusal must fire before the java precondition so a stripped-PATH
+        # host reads the missing slug, not a missing JDK. Deleting the
+        # `elif [[ "$DRY" != 1 ]]` guard lets the run fall through to the
+        # dry-run OUT fallback, so this is the only test that pins it.
+        with tempfile.TemporaryDirectory() as stripped:
+            env = dict(os.environ, PATH=stripped, JAVA_HOME="/java-home-is-set")
+            result = subprocess.run(
+                ["/bin/bash", str(RUNNER), "--journey", "list", "--scheme", "both",
+                 "--device", "iPhone 17e"],
+                cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, timeout=15,
+            )
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn(
+            "PRECONDITION slug: a capture run needs the evidence directory name (--slug)",
+            result.stdout)
+        self.assertNotIn("PRECONDITION java", result.stdout)
+        # The fallback guard behind the OUT assignment names itself: if the
+        # early guard is deleted, this message is what the host reads.
+        self.assertNotIn("fall back to the dry-run evidence directory", result.stdout)
+
     def test_dry_run_plan_names_a_free_loopback_port_and_temp_state(self):
         names = []
         for device, width in DEVICES:
@@ -1028,7 +1070,12 @@ elif name == 'maestro':
             args.append('--landscape')
         if dry:
             args.append('--dry-run')
-        result = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True, timeout=20)
+        # A hermetic run spawns about 100 child processes, each waiting behind
+        # the gate's parallel jobs; under load this fixture crossed a 20s bound
+        # in eight gate logs on four items (2026-11-30 … 2026-12-04). 100
+        # spawns x ~1s = 120s: still bounded, and 30x the 3.8s standalone
+        # measurement (2026-12-04, load average 6.8).
+        result = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True, timeout=120)
         calls = [json.loads(line) for line in (root/'calls').read_text().splitlines()] if (root/'calls').exists() else []
         return root, result, calls
 

@@ -19,7 +19,13 @@ while [[ $# -gt 0 ]]; do
     *) precondition "arguments: unknown option $1" ;;
   esac
 done
-[[ "$SLUG" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || precondition 'slug: use letters, digits, _ or -'
+# A real run must name the evidence directory it writes to; a dry-run plan
+# writes nothing, so it may omit the slug and print a neutral plan path.
+if [[ -n "$SLUG" ]]; then
+  [[ "$SLUG" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || precondition 'slug: use letters, digits, _ or -'
+elif [[ "$DRY" != 1 ]]; then
+  precondition 'slug: a capture run needs the evidence directory name (--slug)'
+fi
 case "$JOURNEY" in list|thread|thread-focus|keyboard|approvals|usage) ;; *) precondition 'journey: choose list, thread, thread-focus, keyboard, approvals or usage' ;; esac
 # The flow's own `timeout:` values are the real deadline; this outer bound only
 # catches a wedged Maestro, so it must exceed their sum. The two landing
@@ -53,7 +59,13 @@ if [[ "$DRY" == 0 && -z "${JAVA_HOME:-}" ]] && ! command -v java >/dev/null; the
 fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-OUT="${OUT:-$ROOT/rsi/state/shots/$SLUG/rn}"
+# Defense in depth for the same contract: if the early guard is ever removed
+# or bypassed, a real run still may not fall back to the dry-run directory.
+# The message differs from the early guard's on purpose: an identical one
+# would make deleting that guard unobservable (same exit 2, same text), and
+# this line is what should name the fallback it just prevented.
+[[ -n "$SLUG" || -n "$OUT" || "$DRY" == 1 ]] || precondition 'slug: a real run may not fall back to the dry-run evidence directory; pass --slug or --out'
+OUT="${OUT:-$ROOT/rsi/state/shots/${SLUG:-dry-run}/rn}"
 SCHEMES=light
 [[ "$SCHEME" == dark ]] && SCHEMES=dark
 [[ "$SCHEME" == both ]] && SCHEMES='light dark'
