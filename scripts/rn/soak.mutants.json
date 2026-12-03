@@ -166,5 +166,26 @@
     "test": "python3 -B scripts/rn/soak.test.py SoakSamplerTests.test_run_records_mounted_and_visible_texts_separately",
     "old": "\"visible_texts\": visible_texts(elements, screen_rect),",
     "new": "\"visible_texts\": texts,"
+  },
+  {
+    "label": "7a driver pre-flight gives up without the one retry after the reset",
+    "file": "scripts/rn/soak.sh",
+    "test": "python3 -B scripts/rn/soak.test.py SoakDriverPreflightTests.test_a_driver_that_recovers_on_the_retry_proceeds",
+    "old": "  if driver_probe \"$retry\"; then return 0; fi\n  precondition \"maestro-driver: $(driver_error_line \"$retry\")\"",
+    "new": "  precondition \"maestro-driver: $(driver_error_line \"$first\")\""
+  },
+  {
+    "label": "7b driver pre-flight always passes, so a dead driver starts the phases",
+    "file": "scripts/rn/soak.sh",
+    "test": "python3 -B scripts/rn/soak.test.py SoakDriverPreflightTests.test_a_dead_driver_names_the_precondition_within_the_bound",
+    "old": "  if driver_probe \"$first\"; then return 0; fi",
+    "new": "  if true; then return 0; fi"
+  },
+  {
+    "label": "7c recovery test stops proving the retry path it exists for",
+    "file": "scripts/rn/soak.test.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakDriverPreflightTests.test_a_driver_that_recovers_on_the_retry_proceeds",
+    "old": "        result, calls = self.runtime(recover_after=1)",
+    "new": "        result, calls = self.runtime(recover_after=999)"
   }
 ]

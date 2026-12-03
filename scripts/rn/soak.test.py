@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -662,6 +663,154 @@ class SoakSamplerTests(unittest.TestCase):
                     f"{sample['shot']}: logged t_s={sample['t_s']} but the shot "
                     f"was captured {when - run_start:.2f}s into the run",
                 )
+
+
+class SoakDriverPreflightTests(unittest.TestCase):
+    """The UI-driver pre-flight, with fake `maestro`, `xcrun` and `timeout`.
+
+    A dead XCTest driver used to surface only after the 600s pairing step: on
+    2026-12-04 04:04 a fresh erase spent 290s inside Maestro's driver startup
+    and then exited `IOSDriverTimeoutException`, and the 04:32 rerun failed the
+    same way at 146s, both before one sample. The runner must probe the driver
+    under a bound derived from the phase table, reset the simulator's service
+    hub exactly once, retry exactly once, and exit with a PRECONDITION instead
+    of recording a phase.
+    """
+
+    # The real failure shape, as Maestro 2.12.1 printed it on 2026-12-04.
+    DEAD_DRIVER = (
+        "java.net.ConnectException: Failed to connect to /127.0.0.1:64888\n"
+        "DTServiceHubClient failed to bless service hub for simulator iPhone 17e\n"
+        "xcuitest.installer.LocalXCTestInstaller$IOSDriverTimeoutException: "
+        "iOS driver not ready in time, consider increasing timeout by "
+        "configuring MAESTRO_DRIVER_STARTUP_TIMEOUT env variable\n"
+    )
+
+    def runtime(self, *, recover_after=1):
+        """Run `--driver-check-only` against PATH shims; return (result, calls)."""
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        (root / "scripts/rn").mkdir(parents=True)
+        (root / "bin").mkdir()
+        shutil.copy(RUNNER, root / "scripts/rn/soak.sh")
+        dispatcher = root / "bin/tool"
+        dispatcher.write_text(
+            "#!" + sys.executable + "\n" + f'''
+import json, os, pathlib, sys
+
+root = pathlib.Path(os.environ["FIXTURE_ROOT"])
+name, args = pathlib.Path(sys.argv[0]).name, sys.argv[1:]
+with (root / "calls").open("a") as log:
+    log.write(json.dumps([name, args]) + "\\n")
+
+if name == "timeout":
+    # The real bound is the one the runner chose; this shim records it (the
+    # call log above) and runs the command the runner wrapped.
+    rest = list(args)
+    while rest and rest[0].startswith("--"):
+        rest.pop(0)
+    os.execvp(rest[1], rest[1:])
+elif name == "maestro":
+    count_file = root / "maestro-count"
+    count = int(count_file.read_text()) if count_file.exists() else 0
+    count_file.write_text(str(count + 1))
+    if count < int(os.environ["RECOVER_AFTER"]):
+        sys.stderr.write({self.DEAD_DRIVER!r})
+        sys.exit(1)
+    print("{{}}")
+elif name == "xcrun":
+    if args[:2] == ["simctl", "boot"]:
+        (root / "booted").touch()
+    sys.exit(0)
+'''
+        )
+        dispatcher.chmod(0o755)
+        for tool in ("maestro", "xcrun", "timeout"):
+            (root / "bin" / tool).symlink_to(dispatcher)
+        env = dict(
+            os.environ,
+            FIXTURE_ROOT=str(root),
+            PATH=str(root / "bin") + ":" + os.environ["PATH"],
+            RECOVER_AFTER=str(recover_after),
+        )
+        env.pop("RSI_LANE_PID", None)
+        env.pop("RSI_SIM_SLOT", None)
+        result = subprocess.run(
+            ["/bin/bash", str(root / "scripts/rn/soak.sh"), "--driver-check-only"],
+            cwd=root,
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=60,
+        )
+        calls_path = root / "calls"
+        calls = (
+            [json.loads(line) for line in calls_path.read_text().splitlines()]
+            if calls_path.exists()
+            else []
+        )
+        return result, calls
+
+    @staticmethod
+    def probes(calls):
+        return [
+            args
+            for name, args in calls
+            if name == "maestro" and args and args[0] == "hierarchy"
+        ]
+
+    @staticmethod
+    def simctl(calls, action):
+        return [
+            args
+            for name, args in calls
+            if name == "xcrun" and args[:2] == ["simctl", action]
+        ]
+
+    def plan(self):
+        result = subprocess.run(
+            ["bash", str(RUNNER), "--plan-json"],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            timeout=20,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_a_dead_driver_names_the_precondition_within_the_bound(self):
+        result, calls = self.runtime(recover_after=999)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("PRECONDITION maestro-driver:", result.stderr)
+        # The precondition quotes the driver's own last error, not a summary.
+        self.assertIn("IOSDriverTimeoutException", result.stderr)
+        self.assertEqual(len(self.probes(calls)), 2, calls)
+        # No phase may be recorded: the run never reached the phase table.
+        self.assertNotIn("phase baseline", result.stdout + result.stderr)
+        # The probe ran under the plan's derived bound (1.5 stall phases).
+        bound = self.plan()["driver_probe_timeout_s"]
+        self.assertEqual(bound, 180)
+        timed = [args for name, args in calls if name == "timeout" and args[1:2] == [str(bound)]]
+        self.assertTrue(timed, f"no probe ran under timeout {bound}: {calls}")
+
+    def test_one_service_hub_reset_is_attempted_before_giving_up(self):
+        result, calls = self.runtime(recover_after=999)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(len(self.probes(calls)), 2, calls)
+        # Exactly one recovery: one boot and one bootstatus. A second reset
+        # would boot again; the cleanup shutdown is not a recovery.
+        self.assertEqual(len(self.simctl(calls, "boot")), 1, calls)
+        self.assertEqual(len(self.simctl(calls, "bootstatus")), 1, calls)
+        self.assertGreaterEqual(len(self.simctl(calls, "shutdown")), 1, calls)
+
+    def test_a_driver_that_recovers_on_the_retry_proceeds(self):
+        result, calls = self.runtime(recover_after=1)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("driver-check: ok", result.stdout)
+        self.assertEqual(len(self.probes(calls)), 2, calls)
+        # The retry was preceded by the one service-hub reset.
+        self.assertEqual(len(self.simctl(calls, "boot")), 1, calls)
 
 
 if __name__ == "__main__":
