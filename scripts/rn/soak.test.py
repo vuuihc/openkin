@@ -65,6 +65,7 @@ def fixture(
     drop_marker_at=None,
     live_edge_from=None,
     duplicate_edge_at=None,
+    edge_copies=1,
     include_stall=True,
     include_restart=True,
     blips=2,
@@ -119,9 +120,12 @@ def fixture(
         if drop_marker_at is not None and t_s >= drop_marker_at:
             texts = [text for text in texts if MARKER not in text]
         if live_edge_from is not None and t_s >= live_edge_from:
-            texts.append(EDGE)
+            # The same tree duplication the marker gets: RN exposes the answer's
+            # final row as `edge_copies` accessibility nodes, one per copy.
+            texts.extend([EDGE] * edge_copies)
         if duplicate_edge_at is not None and t_s >= duplicate_edge_at:
-            texts.append(EDGE)
+            # A second delivered copy carries the same tree duplication again.
+            texts.extend([EDGE] * edge_copies)
         samples.append({"t_s": t_s, "texts": texts})
 
     requests = [{"t_s": 0.5, "target": "/api/events?after_seq=41"}]
@@ -255,12 +259,27 @@ class SoakClassifierTests(unittest.TestCase):
         verdict = self.assert_ok(fixture(drop_marker_at=475, live_edge_from=475))
         self.assertNotIn("lost it", " ".join(verdict["reasons"]))
 
+    def test_a_single_answer_repeated_by_the_tree_is_not_a_duplicate(self):
+        # The real 22:24 shape: RN exposes each Text as two accessibility
+        # nodes, so one answer's marker and its live-edge row both count 2.
+        # The edge row was below the fold before the stall (edge_baseline 0),
+        # so its expected count is the marker baseline measured on the same
+        # tree, not 1. Nothing here is a second delivery, so the run is ok.
+        verdict = self.assert_ok(fixture(live_edge_from=475, edge_copies=2))
+        self.assertNotIn("duplicated", " ".join(verdict["reasons"]))
+
     def test_a_repeated_live_edge_is_a_duplicated_turn(self):
         # With the top marker scrolled away, the tail is the only place a
-        # second delivery is visible. One row at the edge is the scroll; two
-        # are the reconnect duplicating the answer, and the run stays red.
+        # second delivery is visible. One answer shows its edge row twice (one
+        # per tree copy); a reconnect delivering the answer again makes that
+        # count 4, and the run stays red.
         self.assert_red(
-            fixture(drop_marker_at=475, live_edge_from=475, duplicate_edge_at=475),
+            fixture(
+                drop_marker_at=475,
+                live_edge_from=475,
+                duplicate_edge_at=475,
+                edge_copies=2,
+            ),
             "duplicated the answer",
         )
 
