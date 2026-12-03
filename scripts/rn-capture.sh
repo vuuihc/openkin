@@ -421,7 +421,10 @@ for appearance in $SCHEMES; do
   # A cold first appearance rebuilds the JS bundle before the pairing screen
   # answers; measured at over a minute on an erased simulator, and 60s inside
   # the flow was not enough on its own. Every wait stays bounded.
-  bounded_run "$MAESTRO_LIMIT" maestro test -e PAIR_URL="$PAIR_URL" -e EXP_URL="$EXP_URL" ${TARGET_ENV[@]+"${TARGET_ENV[@]}"} --debug-output "$BUILD_DIR/maestro" "$ROOT/scripts/rn/flows/$JOURNEY.yaml" >"$BUILD_DIR/maestro.log" 2>&1 || fail 'Maestro journey'
+  # Maestro picks its own device when none is named (`booted`), which with a
+  # foreign simulator up is that device, not this run's. Pin every call to the
+  # UDID resolved above.
+  bounded_run "$MAESTRO_LIMIT" maestro test --device "$SIM_UDID" -e PAIR_URL="$PAIR_URL" -e EXP_URL="$EXP_URL" ${TARGET_ENV[@]+"${TARGET_ENV[@]}"} --debug-output "$BUILD_DIR/maestro" "$ROOT/scripts/rn/flows/$JOURNEY.yaml" >"$BUILD_DIR/maestro.log" 2>&1 || fail 'Maestro journey'
   # The tablet's 1180x820 reading is the same journey rotated after it reaches
   # its surface: the app must keep its state, so rotate here and let the
   # re-layout settle before the screenshot rather than re-running the flow.
@@ -434,7 +437,7 @@ appId: host.exp.Exponent
 - waitForAnimationToEnd:
     timeout: 10000
 YAML
-    bounded_run 120 maestro test --debug-output "$BUILD_DIR/maestro" "$ROTATE_FLOW" >"$BUILD_DIR/maestro-landscape.log" 2>&1 || fail 'Maestro landscape rotation'
+    bounded_run 120 maestro test --device "$SIM_UDID" --debug-output "$BUILD_DIR/maestro" "$ROTATE_FLOW" >"$BUILD_DIR/maestro-landscape.log" 2>&1 || fail 'Maestro landscape rotation'
   fi
   FILE="$OUT/$WIDTH-$JOURNEY-$appearance.png"
   bounded_run 15 xcrun simctl io "$SIM_UDID" screenshot "$FILE" >"$BUILD_DIR/screenshot.log" 2>&1
@@ -478,7 +481,7 @@ appId: host.exp.Exponent
 - waitForAnimationToEnd:
     timeout: 8000
 YAML
-  bounded_run "$MAESTRO_LIMIT" maestro test --debug-output "$BUILD_DIR/maestro" "$FOLLOW_FLOW" >"$BUILD_DIR/maestro-follow-up.log" 2>&1 || fail 'Maestro follow-up journey'
+  bounded_run "$MAESTRO_LIMIT" maestro test --device "$SIM_UDID" --debug-output "$BUILD_DIR/maestro" "$FOLLOW_FLOW" >"$BUILD_DIR/maestro-follow-up.log" 2>&1 || fail 'Maestro follow-up journey'
   READY=0
   for ((i=0; i<10; i++)); do
     TASK="$(bounded_run 5 curl -fsS --max-time 3 -H "Authorization: Bearer $KIN_TOKEN" "$BASE/api/tasks/$TASK_ID")"
@@ -507,7 +510,7 @@ appId: host.exp.Exponent
 YAML
   for appearance in $SCHEMES; do
     bounded_run 30 xcrun simctl ui "$SIM_UDID" appearance "$appearance"
-    bounded_run "$MAESTRO_LIMIT" maestro test --debug-output "$BUILD_DIR/maestro" "$RUN_FLOW" >"$BUILD_DIR/maestro-running.log" 2>&1 || fail 'Maestro running journey'
+    bounded_run "$MAESTRO_LIMIT" maestro test --device "$SIM_UDID" --debug-output "$BUILD_DIR/maestro" "$RUN_FLOW" >"$BUILD_DIR/maestro-running.log" 2>&1 || fail 'Maestro running journey'
     FILE="$OUT/$WIDTH-thread-running-$appearance.png"
     bounded_run 15 xcrun simctl io "$SIM_UDID" screenshot "$FILE" >"$BUILD_DIR/screenshot.log" 2>&1
     SIZE="$(python3 - "$FILE" <<'PY'

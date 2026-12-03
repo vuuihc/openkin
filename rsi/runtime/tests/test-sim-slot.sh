@@ -196,6 +196,31 @@ grep -qx 'simctl shutdown UDID-A' "$T/xcrun-g2.log" \
   || fail "case g2: the ending lane's own simulator was not shut down: $(cat "$T/xcrun-g2.log" 2>/dev/null) $(cat "$T/e-g2")"
 ! grep -q 'UDID-B' "$T/xcrun-g2.log" \
   || fail "case g2: a live lane's claimed simulator was shut down: $(cat "$T/xcrun-g2.log")"
+pass "lane_release_host leaves a live lane's claimed simulator up"
+
+# g3. A live lane that names no claim may still be driving a simulator booted
+#     by a booter older than the claim convention (scripts/rn/soak.sh before
+#     the claim). The ending lane must keep the old interlock: with no claims
+#     to refine it, every simulator booted after its snapshot stays up —
+#     including its own — rather than shutting down a device it cannot see an
+#     owner for.
+mkdir -p "$T/state-g3/lanes/1.lock" "$T/state-g3/lanes/2.lock" "$T/wt-g3"
+OWNER3="$(live_pid)"; PIDS="$PIDS $OWNER3"
+echo "$OWNER3" > "$T/state-g3/lanes/2.lock/pid"
+printf '#complete\n' > "$T/state-g3/lanes/1.sims-before"
+: > "$T/xcrun-g3.log"
+XCRUN_LOG="$T/xcrun-g3.log" RSI_CTRL="$T/ctrl" bash -c '
+  source "$1"; export PATH="$5:$PATH"; eval "$2"
+  STATE="$3"; N=1; WT="$4"; LK="$STATE/lanes/$N.lock"
+  echo $$ > "$LK/pid"
+  lane_release_host
+' _ "$COMMON" "$RELEASE_FN" "$T/state-g3" "$T/wt-g3" "$T/bin" 2>"$T/e-g3" \
+  || fail "case g3: lane_release_host failed"
+grep -q 'left new simulators booted: lane 2 is live' "$T/e-g3" \
+  || fail "case g3: a live lane with no claim was not named: $(cat "$T/e-g3")"
+! grep -q 'simctl shutdown' "$T/xcrun-g3.log" \
+  || fail "case g3: a simulator was shut down while a claim-less live lane ran: $(cat "$T/xcrun-g3.log")"
+pass "lane_release_host keeps a claim-less live lane's simulators up"
 # Restore the pass-through fake the later cases resolve through the shim: a
 # missing fake would fall through to the host's real xcrun.
 cat > "$T/bin/xcrun" <<'SH'
@@ -204,7 +229,6 @@ echo "$@" >> "$XCRUN_LOG"
 exit 0
 SH
 chmod +x "$T/bin/xcrun"
-pass "lane_release_host leaves a live lane's claimed simulator up"
 
 # h. Wiring: lane.sh exports the lane pid, lane number and slot path before the
 #    dispatch.sh worker launch, so the shim inside the worker can see them.

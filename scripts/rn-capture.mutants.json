@@ -488,5 +488,26 @@
     "test": "bash rsi/runtime/tests/test-sim-slot.sh",
     "old": "    for lk in \"$STATE\"/lanes/*.lock; do\n      [ -d \"$lk\" ] && [ \"$lk\" != \"$LK\" ] || continue",
     "new": "    for lk in \"$STATE\"/lanes/*.lock; do\n      continue"
+  },
+  {
+    "label": "the capture leaves Maestro unpinned, so it drives whichever simulator is booted, possibly another lane's (R-rn-capture-parallel)",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_every_maestro_call_runs_on_the_captures_own_device",
+    "old": "maestro test --device \"$SIM_UDID\" -e PAIR_URL=\"$PAIR_URL\"",
+    "new": "maestro test -e PAIR_URL=\"$PAIR_URL\""
+  },
+  {
+    "label": "the capture stops claiming its simulator in the lane lock, so a lane ending can shut down a device the capture is still driving (R-rn-capture-parallel)",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_the_capture_claims_its_device_in_the_lane_lock_only_while_it_runs",
+    "old": "  : > \"$SIM_CLAIM\"",
+    "new": "  : # mutant: the capture never writes its claim"
+  },
+  {
+    "label": "the soak stops claiming its simulator in the lane lock, so a lane ending can shut down a device the soak is still driving (R-rn-capture-parallel)",
+    "file": "scripts/rn/soak.sh",
+    "test": "python3 -B scripts/rn-capture.test.py SoakDeviceTests.test_the_soak_resolves_its_device_to_a_udid_and_claims_it",
+    "old": "    : > \"$SIM_CLAIM\"",
+    "new": "    : # mutant: the soak never writes its claim"
   }
 ]

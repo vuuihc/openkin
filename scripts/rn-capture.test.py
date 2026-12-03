@@ -12,6 +12,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts/rn-capture.sh"
+SOAK_RUNNER = ROOT / "scripts/rn/soak.sh"
 DEVICES = (("iPhone 17e", "390"), ("iPad Air 11-inch (M4)", "820"))
 # Every simctl call after resolution names the device by UDID, so a capture
 # run can coexist with another lane's booted simulator instead of driving
@@ -946,7 +947,7 @@ class CaptureTests(unittest.TestCase):
     def runtime(self, *, fail=False, memory=5000, swap=1000, dry=False, missing=None,
                 boot_fail=False, foreign_slot=False, held_slot=False, journey="list",
                 seed='print("seeded")\n', landscape=False,
-                booted_udid="", omit_device=""):
+                booted_udid="", omit_device="", lane_lock=False):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -1012,6 +1013,11 @@ elif name == 'npx':
     time.sleep(120)
 elif name == 'xcrun':
     if args[:2] == ['simctl', 'boot']:
+        # What this lane's lock dir named at the moment the device was booted:
+        # the claim must exist while the capture drives it, not only after.
+        lock = os.environ.get('RSI_LANE_LOCK', '')
+        names = sorted(p.name for p in pathlib.Path(lock).glob('*')) if lock else []
+        (root/'claims-at-boot.json').write_text(json.dumps(names))
         if os.environ['FOREIGN_SLOT'] == '1':
             sys.exit(75)
         (root/'sim-booted').touch()
@@ -1086,6 +1092,12 @@ elif name == 'maestro':
                    FIXTURE_BOOTED_UDID=booted_udid, FIXTURE_OMIT_DEVICE=omit_device)
         env.pop('RSI_LANE_PID', None)
         env.pop('RSI_SIM_SLOT', None)
+        env.pop('RSI_LANE_LOCK', None)
+        if lane_lock:
+            # A real lane lock dir: the capture names the UDID it drives here.
+            lock = root/'lane-lock'
+            lock.mkdir()
+            env['RSI_LANE_LOCK'] = str(lock)
         if foreign_slot:
             slot = root/'foreign-slot'
             slot.mkdir()
@@ -1379,6 +1391,43 @@ elif name == 'maestro':
                    and args[1] not in ('list',)]
         self.assertTrue(targets, calls)
         self.assertEqual(set(targets), {PHONE_UDID}, calls)
+        # Maestro is a device target too: with no --device it drives whichever
+        # simulator is `booted` — here the other lane's tablet.
+        self._assert_maestro_device(calls, PHONE_UDID)
+
+    def _assert_maestro_device(self, calls, udid):
+        maestros = [args for name, args in calls if name == 'maestro']
+        self.assertTrue(maestros, calls)
+        for args in maestros:
+            self.assertIn('--device', args, args)
+            self.assertEqual(args[args.index('--device') + 1], udid, args)
+        return {Path(args[-1]).name for args in maestros}
+
+    def test_every_maestro_call_runs_on_the_captures_own_device(self):
+        # Four Maestro call sites drive the simulator: the journey per
+        # appearance, the tablet rotation, the composer follow-up and the
+        # running-footer scroll. Each must name the UDID resolved for this run.
+        _, result, calls = self.runtime(journey="thread")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        flows = self._assert_maestro_device(calls, PHONE_UDID)
+        self.assertLessEqual({'thread-follow-up.yaml', 'thread-running.yaml'}, flows, calls)
+        _, lresult, lcalls = self.runtime(journey="thread", landscape=True)
+        self.assertEqual(lresult.returncode, 0, lresult.stdout + lresult.stderr)
+        lflows = self._assert_maestro_device(lcalls, TABLET_UDID)
+        self.assertIn('landscape.yaml', lflows, lcalls)
+
+    def test_the_capture_claims_its_device_in_the_lane_lock_only_while_it_runs(self):
+        # lane_release_host protects a live lane's simulator by the sim.<udid>
+        # name in that lane's lock dir. The capture must name its device before
+        # booting it and remove the name when the run ends, or a lane ending
+        # either shuts down a device still being driven or leaves an abandoned
+        # one up.
+        root, result, calls = self.runtime(lane_lock=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads((root/'claims-at-boot.json').read_text()),
+                         ['sim.' + PHONE_UDID])
+        self.assertEqual(list((root/'lane-lock').glob('sim.*')), [],
+                         'the claim outlived the capture')
 
     def test_every_simctl_call_after_boot_names_its_own_device_not_booted(self):
         # The literal `booted` targets whichever simulator happens to be up,
@@ -1468,6 +1517,76 @@ elif name == 'maestro':
         _, result, calls = self.runtime(dry=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(calls, [])
+
+
+class SoakDeviceTests(unittest.TestCase):
+    """The soak resolves and claims its own device, like the capture.
+
+    The runner's device block is one shell function, so it can be executed
+    here without a daemon, Metro or a simulator: the function is extracted
+    from the runner unchanged and run against a fake xcrun — the same shape
+    rsi/runtime/tests/test-sim-slot.sh uses for lane_release_host.
+    """
+
+    def soak_resolve(self, *, booted):
+        match = re.search(r"^soak_resolve_device\(\) \{\n.*?^\}\n",
+                          SOAK_RUNNER.read_text(), re.M | re.S)
+        if match is None:
+            self.fail('scripts/rn/soak.sh has no soak_resolve_device')
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        (root/'bin').mkdir()
+        lock = root/'lane-lock'
+        lock.mkdir()
+        xcrun = root/'bin/xcrun'
+        xcrun.write_text((
+            '#!/bin/bash\n'
+            'if [ "$1 $2 $3" = "simctl list devices" ]; then\n'
+            '  if [ "$4" = available ]; then\n'
+            '    printf \'%s\\n\' \'{"devices":{"r":['
+            '{"name":"iPhone 17e","udid":"@PHONE@","state":"Shutdown"},'
+            '{"name":"iPad Air 11-inch (M4)","udid":"@TABLET@","state":"Shutdown"}]}}\'\n'
+            '  else\n'
+            '    printf \'%s\\n\' \'{"devices":{"r":[{"udid":"@BOOTED@","state":"Booted"}]}}\'\n'
+            '  fi\n'
+            'fi\n'
+            'exit 0\n'
+        ).replace('@PHONE@', PHONE_UDID)
+         .replace('@TABLET@', TABLET_UDID)
+         .replace('@BOOTED@', booted))
+        xcrun.chmod(0o755)
+        program = '\n'.join([
+            'bounded_run() { local limit="$1"; shift; "$@"; }',
+            'precondition() { printf "PRECONDITION %s\\n" "$*" >&2; exit 2; }',
+            match.group(0),
+            'soak_resolve_device',
+            'printf "UDID=%s\\nCLAIM=%s\\n" "$SOAK_UDID" "$SIM_CLAIM"',
+        ])
+        env = dict(os.environ, PATH=str(root/'bin') + ':' + os.environ['PATH'],
+                   DEVICE=PHONE, RSI_LANE_LOCK=str(lock))
+        env.pop('RSI_LANE_PID', None)
+        env.pop('RSI_SIM_SLOT', None)
+        result = subprocess.run(['/bin/bash', '-c', program], cwd=root, env=env,
+                                text=True, capture_output=True, timeout=30)
+        return lock, result
+
+    def test_the_soak_resolves_its_device_to_a_udid_and_claims_it(self):
+        # A foreign tablet is booted: the soak proceeds, drives the phone's
+        # UDID and names it in the lane lock while it owns the device.
+        lock, result = self.soak_resolve(booted=TABLET_UDID)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('UDID=' + PHONE_UDID, result.stdout)
+        self.assertIn('CLAIM=' + str(lock/('sim.' + PHONE_UDID)), result.stdout)
+        self.assertTrue((lock/('sim.' + PHONE_UDID)).is_file())
+
+    def test_the_soak_refuses_only_when_its_own_device_is_booted(self):
+        # A real conflict is still refused before the soak claims anything.
+        lock, result = self.soak_resolve(booted=PHONE_UDID)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(f'PRECONDITION simulator: {PHONE} ({PHONE_UDID}) is already booted',
+                      result.stdout + result.stderr)
+        self.assertEqual(list(lock.glob('sim.*')), [])
 
 
 if __name__ == "__main__":

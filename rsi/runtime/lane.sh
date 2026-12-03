@@ -883,22 +883,29 @@ lane_release_host() {
   # Shut down only the ones that were not booted when this lane launched. A
   # capture running in another live lane names its UDID in that lane's lock dir
   # (sim.<udid>); treating those UDIDs as pre-existing keeps this lane's exit
-  # from shutting down a device another lane is still capturing through.
+  # from shutting down a device another lane is still capturing through. A live
+  # lane that names no claim may still be driving a simulator it booted (a
+  # booter older than the claim convention), so nothing new is reaped then: the
+  # old interlock stays as the floor the claims refine.
   if [ -f "$STATE/lanes/$N.sims-before" ]; then
     other_live="$(rsi_other_live_lane "$LK")"
-    if [ -n "$other_live" ]; then
-      echo "left new simulators booted: lane ${other_live%.lock} is live" >&2
-    fi
+    claimed=0
     for lk in "$STATE"/lanes/*.lock; do
       [ -d "$lk" ] && [ "$lk" != "$LK" ] || continue
       lp="$(cat "$lk/pid" 2>/dev/null || true)"
       if [ -n "$lp" ] && kill -0 "$lp" 2>/dev/null; then
         for f in "$lk"/sim.*; do
-          [ -f "$f" ] && printf '%s\n' "${f##*sim.}" >>"$STATE/lanes/$N.sims-before"
+          [ -f "$f" ] || continue
+          claimed=1
+          printf '%s\n' "${f##*sim.}" >>"$STATE/lanes/$N.sims-before"
         done
       fi
     done
-    rsi_sim_shutdown_new "$STATE/lanes/$N.sims-before" || true
+    if [ -n "$other_live" ] && [ "$claimed" = 0 ]; then
+      echo "left new simulators booted: lane ${other_live%.lock} is live" >&2
+    else
+      rsi_sim_shutdown_new "$STATE/lanes/$N.sims-before" || true
+    fi
     rm -f "$STATE/lanes/$N.sims-before"
   fi
   # Hand back the simulator slot only while its pid file still names this lane:
