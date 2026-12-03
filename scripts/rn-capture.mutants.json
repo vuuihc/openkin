@@ -227,8 +227,8 @@
     "label": "the dev-button preference is written outside Expo Go, so the floating button still covers the entry",
     "file": "scripts/rn-capture.sh",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_appearance_is_a_clean_install",
-    "old": "bounded_run 60 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false\n# The first launch",
-    "new": "bounded_run 60 xcrun simctl spawn booted defaults write com.example.other EXDevMenuShowFloatingActionButton -bool false\n# The first launch"
+    "old": "bounded_run 180 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false\n# The first launch",
+    "new": "bounded_run 180 xcrun simctl spawn booted defaults write com.example.other EXDevMenuShowFloatingActionButton -bool false\n# The first launch"
   },
   {
     "label": "the first appearance reuses the previous run's install instead of a clean device",
@@ -320,5 +320,82 @@
     "old": "        if (root/'follow-up').exists():",
     "new": "        if False:",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_thread_capture_photographs_the_running_footer_after_a_follow_up"
+  },
+  {
+    "label": "list flow leaves iOS's keyboard tutorial over the pair field, so the typed link loses its first characters",
+    "file": "scripts/rn/flows/list.yaml",
+    "old": "- tapOn:\n    id: \"pair-node-link\"\n# iOS can show its one-time keyboard tutorial over the first software\n# keyboard. Dismiss it before typing; optional because a device that already\n# answered it never shows the card.\n- tapOn:\n    text: \"Continue|继续\"\n    optional: true",
+    "new": "- tapOn:\n    id: \"pair-node-link\"",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_flow_clears_the_pair_field_before_typing"
+  },
+  {
+    "label": "thread flow leaves iOS's keyboard tutorial over the pair field, so the typed link loses its first characters",
+    "file": "scripts/rn/flows/thread.yaml",
+    "old": "- tapOn:\n    id: \"pair-node-link\"\n# iOS can show its one-time keyboard tutorial over the first software\n# keyboard. Dismiss it before typing; optional because a device that already\n# answered it never shows the card.\n- tapOn:\n    text: \"Continue|继续\"\n    optional: true",
+    "new": "- tapOn:\n    id: \"pair-node-link\"",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_flow_clears_the_pair_field_before_typing"
+  },
+  {
+    "label": "thread-focus flow leaves iOS's keyboard tutorial over the pair field, so the typed link loses its first characters",
+    "file": "scripts/rn/flows/thread-focus.yaml",
+    "old": "- tapOn:\n    id: \"pair-node-link\"\n# iOS can show its one-time keyboard tutorial over the first software\n# keyboard. Dismiss it before typing; optional because a device that already\n# answered it never shows the card.\n- tapOn:\n    text: \"Continue|继续\"\n    optional: true",
+    "new": "- tapOn:\n    id: \"pair-node-link\"",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_flow_clears_the_pair_field_before_typing"
+  },
+  {
+    "label": "keyboard flow leaves iOS's keyboard tutorial over the pair field, so the typed link loses its first characters",
+    "file": "scripts/rn/flows/keyboard.yaml",
+    "old": "- tapOn:\n    id: \"pair-node-link\"\n# iOS can show its one-time keyboard tutorial over the first software\n# keyboard. Dismiss it before typing; optional because a device that already\n# answered it never shows the card.\n- tapOn:\n    text: \"Continue|继续\"\n    optional: true",
+    "new": "- tapOn:\n    id: \"pair-node-link\"",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_flow_clears_the_pair_field_before_typing"
+  },
+  {
+    "label": "the reading wrapper leaves the fake-agent directory, so the seed refuses every conversation (R-mobile-visual-overhaul rework)",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_reading_wrapper_keeps_the_seeds_fake_agent_directory",
+    "old": "READING_AGENT=\"$BUILD_DIR/journeys_fake_agent/claude\"",
+    "new": "READING_AGENT=\"$BUILD_DIR/claude-reading\""
+  },
+  {
+    "label": "landscape keeps the portrait mapping, so the 1180 capture checks an 820 frame (R-mobile-visual-overhaul rework)",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_landscape_names_the_1180_frame_on_the_tablet",
+    "old": "  WIDTH=1180; PIXELS=2360x1640",
+    "new": "  WIDTH=820; PIXELS=1640x2360"
+  },
+  {
+    "label": "landscape is accepted on the phone, so a 390pt capture can name the 1180 frame (R-mobile-visual-overhaul rework)",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_landscape_is_refused_on_the_phone",
+    "old": "  [[ \"$DEVICE\" == 'iPad Air 11-inch (M4)' ]] || precondition 'landscape: the 1180x820 frame is the iPad capture; the phone stays portrait'",
+    "new": "  :"
+  },
+  {
+    "label": "landscape test accepts the portrait frame, so the 1180 proof cannot fail (R-mobile-visual-overhaul rework)",
+    "file": "scripts/rn-capture.test.py",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_landscape_names_the_1180_frame_on_the_tablet",
+    "old": "        self.assertIn(\"1180-thread-light.png\", result.stdout)",
+    "new": "        self.assertIn(\"820-thread-light.png\", result.stdout)"
+  },
+  {
+    "label": "landscape skips the tablet rotation, so the 1180 capture never rotates (R-mobile-visual-overhaul round 5)",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_landscape_rotates_before_the_tablet_screenshot",
+    "old": "    bounded_run 120 maestro test --debug-output \"$BUILD_DIR/maestro\" \"$ROTATE_FLOW\" >\"$BUILD_DIR/maestro-landscape.log\" 2>&1 || fail 'Maestro landscape rotation'",
+    "new": "    : maestro test --debug-output \"$BUILD_DIR/maestro\" \"$ROTATE_FLOW\" >\"$BUILD_DIR/maestro-landscape.log\" 2>&1"
+  },
+  {
+    "label": "the generated landscape flow rotates to portrait, so the tablet keeps its portrait layout (R-mobile-visual-overhaul round 5)",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_landscape_rotates_before_the_tablet_screenshot",
+    "old": "- setOrientation: LANDSCAPE_RIGHT",
+    "new": "- setOrientation: PORTRAIT"
+  },
+  {
+    "label": "the landscape fixture writes a portrait PNG, so the rotated capture's size check cannot pass (R-mobile-visual-overhaul round 5)",
+    "file": "scripts/rn-capture.test.py",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_landscape_rotates_before_the_tablet_screenshot",
+    "old": "        width, height = ((2360, 1640) if os.environ.get('FIXTURE_LANDSCAPE') == '1'\n                         else (1170, 2532))",
+    "new": "        width, height = (1170, 2532)"
   }
 ]

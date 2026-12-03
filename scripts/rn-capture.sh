@@ -3,7 +3,7 @@
 set -euo pipefail
 set +x
 umask 077
-SLUG= JOURNEY= SCHEME= DEVICE= OUT= DRY=0
+SLUG= JOURNEY= SCHEME= DEVICE= OUT= DRY=0 LANDSCAPE=0
 precondition() { EVIDENCE_REASON="$*"; printf 'PRECONDITION %s\n' "$*" >&2; exit 2; }
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -15,6 +15,7 @@ while [[ $# -gt 0 ]]; do
       esac
       shift 2 ;;
     --dry-run) DRY=1; shift ;;
+    --landscape) LANDSCAPE=1; shift ;;
     *) precondition "arguments: unknown option $1" ;;
   esac
 done
@@ -36,6 +37,13 @@ case "$DEVICE" in
   'iPad Air 11-inch (M4)') WIDTH=820; PIXELS=1640x2360 ;;
   *) precondition 'device: choose iPhone 17e or iPad Air 11-inch (M4)' ;;
 esac
+# The landscape frame exists only on the tablet: rotating the iPhone would
+# photograph a width the phone never has, so refuse it instead of naming a
+# 1180 file from a 390pt device.
+if [[ "$LANDSCAPE" == 1 ]]; then
+  [[ "$DEVICE" == 'iPad Air 11-inch (M4)' ]] || precondition 'landscape: the 1180x820 frame is the iPad capture; the phone stays portrait'
+  WIDTH=1180; PIXELS=2360x1640
+fi
 # This first check uses only shell builtins, including with a stripped PATH.
 if [[ "$DRY" == 0 && -z "${JAVA_HOME:-}" ]] && ! command -v java >/dev/null; then
   precondition 'java: set JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home'
@@ -154,7 +162,9 @@ if [[ "$DRY" == 1 ]]; then
   # seed yet, so name the source rather than inventing an id.
   [[ "$JOURNEY" == thread-focus ]] && printf 'target=seed:j15\n'
   for appearance in $SCHEMES; do
-    printf 'appearance=%s\noutput=%s/%s-%s-%s.png\n' "$appearance" "$OUT" "$WIDTH" "$JOURNEY" "$appearance"
+    printf 'appearance=%s\n' "$appearance"
+    printf 'pixels=%s\n' "$PIXELS"
+    printf 'output=%s/%s-%s-%s.png\n' "$OUT" "$WIDTH" "$JOURNEY" "$appearance"
   done
   # The thread capture photographs the same conversation twice: settled, then
   # with a follow-up turn still working so the running footer is painted.
@@ -201,7 +211,12 @@ export PATH="$ROOT/scripts/journeys_fake_agent:$PATH"
 # The shared fake agent already speaks every other prompt; this wrapper only
 # adds that history for the reading marker and delegates the rest byte for
 # byte, so the seed's own conversations keep their exact behaviour.
-READING_AGENT="$BUILD_DIR/claude-reading"
+# The seed only seeds conversations when the daemon's claude-code binary sits
+# under a directory named journeys_fake_agent (journeys_seed.py:976); a wrapper
+# anywhere else makes the list journey lose Project Alpha/Beta before its
+# screenshot. Keep the wrapper's directory name part of the contract.
+READING_AGENT="$BUILD_DIR/journeys_fake_agent/claude"
+mkdir -p "$(dirname "$READING_AGENT")"
 cat >"$READING_AGENT" <<'WRAPPER'
 #!/bin/sh
 set -u
@@ -302,12 +317,14 @@ bounded_run 120 xcrun simctl install booted "$EXPO_APP"
 # new-conversation square at the top right. The first `simctl spawn` after a
 # cold boot waits for launchd_sim inside the freshly erased device: measured on
 # an erased iPad Air 11-inch (M4) on 2026-12-03, a 10s bound killed the run
-# before Maestro ever started. Bound it like the launch below; still bounded.
-bounded_run 60 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false
+# before Maestro ever started; a 60s bound died the same way at host load 405
+# later that day. Bound it like the launch below; still bounded.
+bounded_run 180 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false
 # The first launch after a cold boot waits for SpringBoard and the app's own
 # first-run setup; a 10s bound fires before Expo Go ever draws, which is the
-# clean-install path this harness exists to photograph. Still bounded.
-bounded_run 60 xcrun simctl launch booted host.exp.Exponent
+# clean-install path this harness exists to photograph. The 2026-12-03 17:53
+# run at host load 405 also outlived 60s here. Still bounded.
+bounded_run 180 xcrun simctl launch booted host.exp.Exponent
 mkdir -p "$OUT"
 # The landing journey is the only one that needs the seed's target; the other
 # flows must not see a half-set pair, so thread it only when it was required.
@@ -329,8 +346,8 @@ for appearance in $SCHEMES; do
     bounded_run 45 xcrun simctl boot "$DEVICE"
     bounded_run 60 xcrun simctl bootstatus "$DEVICE" -b
     bounded_run 120 xcrun simctl install booted "$EXPO_APP"
-    bounded_run 60 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false
-    bounded_run 60 xcrun simctl launch booted host.exp.Exponent
+    bounded_run 180 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false
+    bounded_run 180 xcrun simctl launch booted host.exp.Exponent
   fi
   FIRST_APPEARANCE=0
   bounded_run 30 xcrun simctl ui booted appearance "$appearance"
@@ -342,6 +359,20 @@ for appearance in $SCHEMES; do
   # answers; measured at over a minute on an erased simulator, and 60s inside
   # the flow was not enough on its own. Every wait stays bounded.
   bounded_run "$MAESTRO_LIMIT" maestro test -e PAIR_URL="$PAIR_URL" -e EXP_URL="$EXP_URL" ${TARGET_ENV[@]+"${TARGET_ENV[@]}"} --debug-output "$BUILD_DIR/maestro" "$ROOT/scripts/rn/flows/$JOURNEY.yaml" >"$BUILD_DIR/maestro.log" 2>&1 || fail 'Maestro journey'
+  # The tablet's 1180x820 reading is the same journey rotated after it reaches
+  # its surface: the app must keep its state, so rotate here and let the
+  # re-layout settle before the screenshot rather than re-running the flow.
+  if [[ "$LANDSCAPE" == 1 ]]; then
+    ROTATE_FLOW="$BUILD_DIR/landscape.yaml"
+    cat >"$ROTATE_FLOW" <<'YAML'
+appId: host.exp.Exponent
+---
+- setOrientation: LANDSCAPE_RIGHT
+- waitForAnimationToEnd:
+    timeout: 10000
+YAML
+    bounded_run 120 maestro test --debug-output "$BUILD_DIR/maestro" "$ROTATE_FLOW" >"$BUILD_DIR/maestro-landscape.log" 2>&1 || fail 'Maestro landscape rotation'
+  fi
   FILE="$OUT/$WIDTH-$JOURNEY-$appearance.png"
   bounded_run 15 xcrun simctl io booted screenshot "$FILE" >"$BUILD_DIR/screenshot.log" 2>&1
   SIZE="$(python3 - "$FILE" <<'PY'
