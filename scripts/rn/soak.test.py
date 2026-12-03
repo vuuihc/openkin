@@ -72,10 +72,9 @@ def fixture(
 
     stall = next((p for p in phases if p["kind"] == "stall"), None)
     restart = next((p for p in phases if p["kind"] == "restart"), None)
-    if stall is not None:
-        stall["expected_after_seq"] = after_seq
-    if restart is not None:
-        restart["expected_after_seq"] = after_seq
+    for phase in phases:
+        if phase["kind"] in ("blip", "stall", "restart"):
+            phase["expected_after_seq"] = after_seq
 
     last = max(p["end_s"] for p in phases)
     if duration is not None:
@@ -197,6 +196,21 @@ class SoakClassifierTests(unittest.TestCase):
         self.assert_red(fixture(stall_after_seq=0), "resume from 0")
         self.assert_red(fixture(stall_after_seq=40), "resumed after seq 40")
         self.assert_red(fixture(drop_stall_request=True), "no /api/events request")
+        payload = fixture()
+        payload["stream_requests"].append(
+            {"t_s": 160, "target": "/api/events?after_seq=40"}
+        )
+        self.assert_red(payload, "blip-1: a reconnect resumed after seq 40")
+        payload = fixture()
+        payload["stream_requests"].append(
+            {"t_s": 520, "target": "/api/events?after_seq=0"}
+        )
+        self.assert_red(payload, "outside every disruption")
+        payload = fixture()
+        next(
+            phase for phase in payload["phases"] if phase["name"] == "blip-1"
+        )["expected_after_seq"] = 40
+        self.assert_ok(payload)
         # Each seeded answer exactly once on the reading surface.
         self.assert_red(fixture(duplicate_marker_at=500), "duplicated the answer")
         self.assert_red(fixture(drop_marker_at=500), "missing at")

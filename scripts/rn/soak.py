@@ -258,8 +258,10 @@ def classify(soak):
                 f"(raised at {episode['start_s']:.0f}s)"
             )
 
-    # 3. Reconnects resume after the last applied event.
-    for phase in stalls + restarts:
+    # 3. Reconnects resume after the last applied event. A short blip is
+    # expected to keep the live stream open, so it only fails when a reconnect
+    # did happen with the wrong cursor; a stall/restart must produce evidence.
+    for phase in stalls + restarts + blips:
         expected = phase.get("expected_after_seq")
         if not isinstance(expected, int) or expected <= 0:
             reasons.append(
@@ -268,10 +270,12 @@ def classify(soak):
             )
             continue
         window_end = phase["end_s"]
-        for later in phases:
-            if later["start_s"] >= phase["end_s"] and later.get("kind") == "recover":
-                window_end = later["end_s"]
-                break
+        following = next(
+            (later for later in phases if later["start_s"] >= phase["end_s"]),
+            None,
+        )
+        if following is not None and following.get("kind") == "recover":
+            window_end = following["end_s"]
         opened = [
             request
             for request in requests
@@ -279,10 +283,11 @@ def classify(soak):
             and (request.get("target") or "").startswith("/api/events")
         ]
         if not opened:
-            reasons.append(
-                f"{phase['name']}: no /api/events request was observed in its "
-                "window; the resume cursor has no evidence"
-            )
+            if phase.get("kind") != "blip":
+                reasons.append(
+                    f"{phase['name']}: no /api/events request was observed in its "
+                    "window; the resume cursor has no evidence"
+                )
             continue
         for request in opened:
             seq = _int_after_seq(request)
@@ -297,6 +302,21 @@ def classify(soak):
                     f"{phase['name']}: a reconnect resumed after seq {seq}, but "
                     f"the last applied event was {expected}"
                 )
+
+    disruption_windows = [
+        (phase["start_s"], phase["end_s"]) for phase in stalls + restarts + blips
+    ]
+    for request in requests:
+        if not (request.get("target") or "").startswith("/api/events"):
+            continue
+        if any(start <= request["t_s"] <= end for start, end in disruption_windows):
+            continue
+        seq = _int_after_seq(request)
+        if seq is None or seq == 0:
+            reasons.append(
+                f"a reconnect at {request['t_s']:.0f}s outside every disruption "
+                "resumed without after_seq; a resume from 0 replays the whole log"
+            )
 
     # 4. The transcript keeps every seeded answer exactly once.
     if not markers:

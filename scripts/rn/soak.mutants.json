@@ -54,5 +54,12 @@
     "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_the_ten_minute_run_covers_the_planned_phases",
     "old": "    if duration < MIN_RUN_SECONDS:",
     "new": "    if False:"
+  },
+  {
+    "label": "outside-disruption cursor check removed",
+    "file": "scripts/rn/soak.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_recovery_resumes_after_the_applied_seq",
+    "old": "        seq = _int_after_seq(request)\n        if seq is None or seq == 0:\n            reasons.append(\n                f\"a reconnect at {request['t_s']:.0f}s outside every disruption \"",
+    "new": "        seq = _int_after_seq(request)\n        if False:\n            reasons.append(\n                f\"a reconnect at {request['t_s']:.0f}s outside every disruption \""
   }
 ]
