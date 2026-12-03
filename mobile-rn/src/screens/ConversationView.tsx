@@ -1517,13 +1517,13 @@ const makeStyles = (
   },
   activityDot: {
     backgroundColor: colors.blueInk,
-    borderRadius: 4,
-    height: 8,
-    width: 8,
+    borderRadius: 3,
+    height: 6,
+    width: 6,
   },
   activityText: {
     color: colors.blueInk,
-    fontSize: 15,
+    fontSize: 13,
   },
   /**
    * The docked approval band: the capsule's inset, no colours of its own. The
@@ -1545,7 +1545,7 @@ const makeStyles = (
   },
   backText: {
     color: colors.blueInk,
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: "600",
   },
   body: {
@@ -1726,6 +1726,7 @@ const makeStyles = (
   item: {
     color: colors.text,
     fontSize: 16,
+    lineHeight: 23,
   },
   note: {
     color: colors.secondary,
@@ -1825,9 +1826,12 @@ const makeStyles = (
   },
   toolSummary: {
     alignItems: "center",
+    backgroundColor: colors.fill,
+    borderRadius: 8,
     flexDirection: "row",
     gap: 8,
     minHeight: BACK_SIZE,
+    paddingHorizontal: 12,
     paddingVertical: 8,
   },
   toolSummaryLabel: {
@@ -1885,7 +1889,7 @@ const makeStyles = (
   },
   usageEntryText: {
     color: colors.blueInk,
-    fontSize: 15,
+    fontSize: 17,
     fontWeight: "600",
   },
   withdraw: {
