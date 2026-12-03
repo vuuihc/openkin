@@ -227,8 +227,8 @@
     "label": "the dev-button preference is written outside Expo Go, so the floating button still covers the entry",
     "file": "scripts/rn-capture.sh",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_appearance_is_a_clean_install",
-    "old": "bounded_run 60 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false\n# The first launch",
-    "new": "bounded_run 60 xcrun simctl spawn booted defaults write com.example.other EXDevMenuShowFloatingActionButton -bool false\n# The first launch"
+    "old": "bounded_run 180 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false\n# The first launch",
+    "new": "bounded_run 180 xcrun simctl spawn booted defaults write com.example.other EXDevMenuShowFloatingActionButton -bool false\n# The first launch"
   },
   {
     "label": "the first appearance reuses the previous run's install instead of a clean device",
