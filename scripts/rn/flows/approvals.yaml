@@ -1,0 +1,143 @@
+appId: host.exp.Exponent
+---
+# The approval card's current-tree capture: the held turn's waiting card on the
+# conversation it belongs to. CONVERSATION and FOCUS come from the seed's
+# `j1 targets approve …` line (scripts/journeys_seed.py:36) — a walk must never
+# open a made-up id. Nothing may decide the card: the screenshot is the waiting
+# state (mobile-rn/DESIGN.md:49, KIN-MOBILE-002 frame 04).
+- openLink: "${EXP_URL}/--/pair"
+- tapOn:
+    text: "Open|打开"
+    optional: true
+# Expo Go's first-launch developer sheet can mount after the link opens; wait
+# for its Continue (optional: a warm install never shows it) so the taps below
+# cannot run before it exists and leave it covering the pairing controls.
+- extendedWaitUntil:
+    visible: "Continue"
+    timeout: 15000
+    optional: true
+# Same first-launch developer-menu dismissal as thread.yaml: it covers the
+# pairing screen on a freshly erased simulator.
+- waitForAnimationToEnd:
+    timeout: 8000
+- tapOn:
+    text: "Continue"
+    optional: true
+- tapOn:
+    text: "Close"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "pair-segment-node"
+    timeout: 180000
+- tapOn:
+    id: "pair-segment-node"
+# Cold first bundle (measured 2026-12-03, iPad Air 11-inch): the first tap can be
+# swallowed while Expo Go finishes its first load, leaving the Hub form on screen.
+# Wait for the node form by testID, and tap the segment again once only when the
+# form never mounted.
+- extendedWaitUntil:
+    visible:
+      id: "pair-node-link"
+    timeout: 30000
+    optional: true
+- runFlow:
+    when:
+      notVisible:
+        id: "pair-node-link"
+    commands:
+      - tapOn:
+          id: "pair-segment-node"
+      - extendedWaitUntil:
+          visible:
+            id: "pair-node-link"
+          timeout: 30000
+# The input has its own testID; the hint above it repeats the same paste text.
+- tapOn:
+    id: "pair-node-link"
+# iOS can show its one-time keyboard tutorial over the first software
+# keyboard. Dismiss it before typing; optional because a device that already
+# answered it never shows the card.
+- tapOn:
+    text: "Continue|继续"
+    optional: true
+# The keyboard mounts with the tap, and Maestro types the first characters
+# before the field holds focus: measured 2026-12-03, `inputText` dropped
+# "http://127.0." and the field rejected the link. Let the focus settle and
+# clear the field before typing the one-time link.
+- waitForAnimationToEnd:
+    timeout: 2000
+- eraseText: 200
+- inputText: "${PAIR_URL}"
+- pressKey: Enter
+# The one-time ask can mount as soon as the list route does and is modal over
+# list-root; wait for it (optional: a decided phone never shows it), dismiss by
+# testID, then assert the list.
+- extendedWaitUntil:
+    visible:
+      id: "push-ask-card"
+    timeout: 20000
+    optional: true
+- tapOn:
+    id: "push-ask-dismiss"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "list-root"
+    timeout: 30000
+- assertVisible:
+    id: "list-root"
+# Same one-time ask as the other journeys. It stays mounted over the next
+# screen, so the deep link below would land behind a modal nobody can tap.
+- waitForAnimationToEnd:
+    timeout: 8000
+- tapOn:
+    text: "关闭|Close"
+    optional: true
+# The ask's probe reads the Keychain and the notification module after the
+# list mounts, so on a cold device the card can land after the optional tap
+# above has given up. Wait for it (optional: a decided phone never shows it),
+# then dismiss by testID before the landing.
+- extendedWaitUntil:
+    visible:
+      id: "push-ask-card"
+    timeout: 30000
+    optional: true
+- tapOn:
+    id: "push-ask-dismiss"
+    optional: true
+# The exact link a waiting-card push builds: route.ts `toHref` renders
+# `/thread/<task>?focus=<record>`, and Expo Go reaches it through `/--/`. The
+# dock translates the bare record id to `approval:<id>` and leads with it.
+- openLink: "${EXP_URL}/--/thread/${CONVERSATION}?focus=${FOCUS}"
+# Maestro measures an extendedWaitUntil's timeout from the last interaction,
+# not from the command's own start: the openLink above is that interaction, and
+# Expo Go restarts the experience for the deep link (measured: 41s), so a 30s
+# bound fails while the bundle is still loading. Stay well past the reload.
+- extendedWaitUntil:
+    visible:
+      id: "conversation:composer"
+    timeout: 240000
+- assertVisible:
+    id: "conversation:title"
+# The card the seed's approve pair names; 180s because the turn's dock may
+# still be reading when the conversation paints.
+- extendedWaitUntil:
+    visible:
+      id: "card:approval:${FOCUS}"
+    timeout: 180000
+- assertVisible:
+    id: "card:approval:${FOCUS}"
+# The card's two actions are the frame's point: deny outlined on the left,
+# approve the one filled primary on the right (DESIGN.md:49).
+- assertVisible:
+    id: "deny:${FOCUS}"
+- assertVisible:
+    id: "approve:${FOCUS}"
+- waitForAnimationToEnd:
+    timeout: 5000
+# End on the waiting card above the composer; nothing dismissed or decided.
+- assertVisible:
+    id: "card:approval:${FOCUS}"
+- assertVisible:
+    id: "conversation:composer"

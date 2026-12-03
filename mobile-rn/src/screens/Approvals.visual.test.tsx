@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { render, waitFor, within } from "@testing-library/react-native";
 import * as Haptics from "expo-haptics";
 import {
+  Platform,
   StyleSheet,
   useColorScheme,
   type StyleProp,
@@ -58,6 +59,14 @@ const systemScheme = jest.mocked(useColorScheme) as jest.MockedFunction<
 const t = (key: string): string => key;
 
 const COMMAND = "ls -la";
+
+/**
+ * The command's family as `Approvals.tsx` selects it per platform: iOS silently
+ * ignores the generic `monospace` family and paints SF Pro, so the app names
+ * Menlo there. Pinning the same selection keeps the assertion true on Android,
+ * where `monospace` is the family the platform really resolves.
+ */
+const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 
 function approval(id: string, createdAt = 1): Approval {
   return {
@@ -243,7 +252,10 @@ describe("KIN-MOBILE-002 R5 approval card visual", () => {
       const command = StyleSheet.flatten(
         screen.getByText(COMMAND).props.style,
       ) as TextStyle;
-      expect(command.fontFamily).toContain("monospace");
+      // iOS silently ignores the generic `monospace` family and paints SF Pro:
+      // the 820 capture showed the command as body text even though the style
+      // said `monospace`. Pin the family the platform really resolves.
+      expect(command.fontFamily).toBe(MONO);
     }
   });
 });
