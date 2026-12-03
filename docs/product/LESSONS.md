@@ -2142,7 +2142,7 @@ seen: 1
 
 发生了什么：手机阅读面在冷启动时对 Keychain 的第二次读取永不返回，屏幕可以无限停在骨架/等待态，用户看到的是「打不开会话」。#975 的 820 证据先拍到这个空白等待，产品侧 #976 才把根因修掉：写过的 session 先由内存回答、同一 backend 同时只允许一个读、读有 8 s 上限并允许一次 `fresh` 重试，写入/登出用 generation 让在途读失效（`mobile-rn/src/auth/tokenStore.ts:144-199`、`mobile-rn/src/screens/ConversationScreen.tsx:89`、`:294-295`）。
 
-为什么没拦住：既有测试只覆盖读取成功、返回 null 与抛错三种终态，没有覆盖「Promise 永不 settle」；这个 native 卡读只能在 Jest 里注入，模拟器截图只能证明它发生了，不能防它复发（`rsi/state/STATUS.md` 2026-12-03 07:49 的候选行记录）。
+为什么没拦住：既有测试只覆盖读取成功、返回 null 与抛错三种终态，没有覆盖「Promise 永不 settle」；这个 native 卡读只能在 Jest 里注入，模拟器截图只能证明它发生了，不能防它复发（`mobile-rn/EVIDENCE.md`「2026-12-03 R-rn-session-read-stall」一节：「模拟器截图未拍」）。
 
 规则：任何在用户可见路径上 await 的安全存储/网络读取都要有截止时间、同一资源的单飞与一次可用的重试；测试必须注入一个永不 settle 的读，断言页面进入带重试的错误态而不是无限 loading，并断言写入后新值立即生效。
 
@@ -2162,10 +2162,10 @@ seen: 1
 ## 2026-12-03 · 证据截图要点名它拍的是哪个提交；把 base 钉在 PR head 会拍旧树
 seen: 1
 
-发生了什么：keyboard capture 的 lane 分支停在 #975、不含 #976；第一次 dark capture 拍的是旧树，直到 CEO 在 07:00 发现并备份证据、要求同步 `origin/main` 后才在新树上重拍（`rsi/state/decisions-pending.md` 2026-12-03 07:00 行；`rsi/runtime/runs/2026-12-03-070335-pulse.jsonl.result.txt`）。
+发生了什么：keyboard capture 的 lane 分支停在 #975、不含 #976；第一次 dark capture 拍的是旧树，直到 CEO 在 07:00 发现并备份证据、要求同步 `origin/main` 后才在新树上重拍（`rsi/state/needs-ceo.md` 2026-12-03 07:00 `[顾问/CEO/capture]` 行；归档的 06:18/07:10 keyboard 认领行见 `rsi/state/archive/2026-12-03-decisions-pending.md`；`rsi/runtime/runs/2026-12-03-070335-pulse.jsonl.result.txt`）。
 
 为什么没拦住：brief 把 base 写成一个具体 PR 的 head（#975），lane 照做；证据段只写「拍了什么」，没有写「拍的是哪个 commit」，所以旧树截图与合并树截图无法区分。
 
 规则：capture/证据 brief 必须要求在拍摄前同步 `origin/main`，证据段必须记录拍到的 `origin/main` SHA；把 base 钉在某个 PR head 上的 brief 视为已过期，不得据此收证据。
 
-证据：#979 的 `mobile-rn/EVIDENCE.md` 与 `scripts/rn-capture.sh`（390 keyboard light/dark 两张，记录拍摄树）；`rsi/state/decisions-pending.md` 2026-12-03 07:00 行。
+证据：#979 的 `mobile-rn/EVIDENCE.md` 与 `scripts/rn-capture.sh`（390 keyboard light/dark 两张，记录拍摄树）；`rsi/state/needs-ceo.md` 2026-12-03 07:00 `[顾问/CEO/capture]` 行。
