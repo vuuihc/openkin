@@ -12,5 +12,19 @@
     "old": "    router.setParams({ thread: undefined });\n    router.push(`/thread/${encodeURIComponent(selected)}`);\n",
     "new": "    router.setParams({ thread: undefined });\n",
     "test": "cd mobile-rn && npx jest app/list.split.test.tsx -t \"KIN-MOBILE-001: shrinking 820 to 390 keeps the task id on the stack route over the list\""
+  },
+  {
+    "label": "a settled pending decision in the list route's split leaves the list's badges stale (R-rn-split-list-freshness)",
+    "file": "mobile-rn/app/list.tsx",
+    "old": "              onPendingSettled={refreshAfterConversation}\n",
+    "new": "              onPendingSettled={() => {}}\n",
+    "test": "cd mobile-rn && npx jest app/list.split.test.tsx -t \"a settled pending decision in the list route\""
+  },
+  {
+    "label": "a send that starts a run in the list route's split leaves the row saying 已完成 beside a 运行中 detail pane (R-rn-split-list-freshness)",
+    "file": "mobile-rn/app/list.tsx",
+    "old": "              onRunChanged={refreshAfterConversation}\n",
+    "new": "              onRunChanged={() => {}}\n",
+    "test": "cd mobile-rn && npx jest app/list.split.test.tsx -t \"a send that starts a run in the list route\""
   }
 ]
