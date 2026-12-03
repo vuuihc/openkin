@@ -216,6 +216,13 @@ gate_load_replay_step() { # <label> <slug> <head-key> <state> <worktree> <gate-l
     ( cd "$wt" && env "${LOAD_REPLAY_ENV[@]}" "$@" ) > "$gl" 2>&1; rc=$?
     rm -rf "$state"/.gate.lock
   fi
+  if grep -q '^GATE_RESULT=NO_VERDICT' "$gl" 2>/dev/null; then
+    # The replay could not judge either (exit 3: ENOSPC / failed probe). That is not green and
+    # not a verdict on the branch: skip the cycle without spending an attempt, like the gate's
+    # own no-verdict arm. The marker stays consumed (two runs per head, never three).
+    say "$label: load-timeout replay could not judge ($(grep '^GATE_RESULT=NO_VERDICT' "$gl" | head -1 | sed 's/^GATE_RESULT=NO_VERDICT:[[:space:]]*//')); no verdict, retry next cycle"
+    return 4
+  fi
   if [ $rc -eq 0 ] && grep -q '^GATE_RESULT=PASS' "$gl"; then
     say "$label: load-timeout replay PASS on the same tree; gate failure cleared, review still runs"
     return 0
@@ -1478,6 +1485,7 @@ batch_run_gate() { # <id> <worktree> <log> -> prints the verdict; one flake re-r
     case $? in
       0) v=PASS ;;
       3) say "batch $id: gate lock timeout on the load-timeout replay; retry next cycle" >&2 ;;
+      4) v="$(batch_gate_verdict "$gl" 3)" ;;
     esac
   fi
   echo "$v"
@@ -2477,6 +2485,7 @@ if [ "${1:-}" != "--one" ]; then
     case $lr in
       0) echo "REPLAY PASS"; exit 0 ;;
       3) echo "REPLAY LOCK"; exit 3 ;;
+      4) echo "REPLAY NO_VERDICT"; exit 4 ;;
     esac
     if [ "$LOAD_REPLAY_RAN" -eq 1 ]; then echo "REPLAY FAIL"; else echo "NO REPLAY $LOAD_REPLAY_REASON"; fi
     exit 1
@@ -3173,6 +3182,8 @@ if [ $NEED_GATE -eq 1 ]; then
           3) gate_lock_decision timeout "$SLUG" "$SHA" "$STATE"
              say "#$N $SLUG: $GATE_LOCK_REASON (load-timeout replay); skipping this cycle"
              exit 0 ;;
+          4) NVR="$(gate_no_verdict_reason "$GL")"
+             gate_no_verdict_skip "$N" "$SLUG" "${NVR:-load-timeout replay could not judge}" ;;
         esac
       fi
     fi

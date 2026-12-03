@@ -52,6 +52,7 @@ case "$mode" in
     echo "FAIL src/components/x.test.tsx > adds two numbers"
     echo "AssertionError: expected 1 to be 2"
     echo "GATE_RESULT=FAIL: test"; exit 1 ;;
+  no_verdict) echo "GATE_RESULT=NO_VERDICT: probe write failed"; exit 3 ;;
   mixed)
     echo "case_slow: test timed out after 30s"
     echo "FAIL src/x.test.ts > adds"
@@ -216,8 +217,28 @@ case_every_timeout_shape_arms_the_replay() {
   first_run
   seam_run
   [ "$RC" -eq 0 ] || fail "a 'hanging worker was not started' failure was not replayed ($OUT)"
-  # A log whose only failure is failure-shaped but neither a timeout nor a known assertion is
-  # never replayed (fail closed).
+  pass every-timeout-shape-arms-the-replay
+}
+
+# --- 8. a replay that cannot judge reports no verdict, never green ----------------------------
+case_replay_no_verdict_is_not_green() {
+  CASE=replay-no-verdict-is-not-green; want "$CASE" || return 0
+  new_case timeout no_verdict
+  first_run; [ "$FIRST_RC" -ne 0 ] || fail "first run was not red"
+  seam_run
+  [ "$RC" -eq 4 ] || fail "exit $RC, want 4 (no verdict) ($OUT)"
+  case "$OUT" in
+    *"could not judge"*) ;;
+    *) fail "no no-verdict line ($OUT)" ;;
+  esac
+  [ "$(runs)" = 2 ] || fail "expected 2 runs, got $(runs)"
+  grep -q '^GATE_RESULT=NO_VERDICT' "$T/state/gate.log" || fail "the kept log is not NO_VERDICT"
+  pass replay-no-verdict-is-not-green
+}
+
+# --- 7b. fail closed on an unclassifiable failure --------------------------------------------
+case_unclassified_failure_is_not_replayed() {
+  CASE=unclassified-failure-is-not-replayed; want "$CASE" || return 0
   new_case timeout pass
   printf 'something broke rc=7\nGATE_RESULT=FAIL: check\n' > "$T/state/gate.log"
   seam_run HEADC
@@ -226,6 +247,18 @@ case_every_timeout_shape_arms_the_replay() {
     *"NO REPLAY UNKNOWN"*) ;;
     *) fail "an unclassified failure did not fail closed ($OUT)" ;;
   esac
+  pass unclassified-failure-is-not-replayed
+}
+
+# --- 7. every timeout shape the classifier names arms the replay -----------------------------
+case_every_timeout_shape_arms_the_replay() {
+  CASE=every-timeout-shape-arms-the-replay; want "$CASE" || return 0
+  new_case timeout_nostart pass
+  first_run
+  seam_run
+  [ "$RC" -eq 0 ] || fail "a 'hanging worker was not started' failure was not replayed ($OUT)"
+  # A log whose only failure is failure-shaped but neither a timeout nor a known assertion is
+  # never replayed (fail closed).
   pass every-timeout-shape-arms-the-replay
 }
 
@@ -236,3 +269,5 @@ case_replay_runs_with_reduced_parallelism
 case_green_replay_does_not_mask_another_failure
 case_replay_marker_is_one_shot_per_head
 case_every_timeout_shape_arms_the_replay
+case_unclassified_failure_is_not_replayed
+case_replay_no_verdict_is_not_green

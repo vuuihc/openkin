@@ -40,5 +40,12 @@
     "test": "bash rsi/runtime/tests/test-wiring.sh",
     "old": "  bash rsi/runtime/tests/test-gate-load-replay.sh || return 1",
     "new": "  : # mutant: suite unwired"
+  },
+  {
+    "label": "no-verdict replay read as red: a machine that could not judge spends a rework attempt",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=replay-no-verdict-is-not-green bash rsi/runtime/tests/test-gate-load-replay.sh",
+    "old": "  if grep -q '^GATE_RESULT=NO_VERDICT' \"$gl\" 2>/dev/null; then",
+    "new": "  if false; then"
   }
 ]
