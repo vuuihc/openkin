@@ -177,6 +177,9 @@ describe("KIN-MOBILE-001 R4 reading a long conversation", () => {
       expect(scrollToEnd).toHaveBeenCalledTimes(1);
 
       // The reader drags to the top of the thread: far outside the 48pt band.
+      // The gesture begins with the platform's drag event; a bare scroll frame
+      // can also be the opening clamp, which is not the reader taking the page.
+      await fireEvent(list(view), "scrollBeginDrag");
       await scrollTo(view, 0, 1600);
 
       await view.rerender(element([userTurn("one"), userTurn("two"), userTurn("three")]));
