@@ -156,6 +156,13 @@ if [[ "$DRY" == 1 ]]; then
   for appearance in $SCHEMES; do
     printf 'appearance=%s\noutput=%s/%s-%s-%s.png\n' "$appearance" "$OUT" "$WIDTH" "$JOURNEY" "$appearance"
   done
+  # The thread capture photographs the same conversation twice: settled, then
+  # with a follow-up turn still working so the running footer is painted.
+  if [[ "$JOURNEY" == thread ]]; then
+    for appearance in $SCHEMES; do
+      printf 'output=%s/%s-thread-running-%s.png\n' "$OUT" "$WIDTH" "$appearance"
+    done
+  fi
   exit 0
 fi
 for tool in timeout python3 go curl npx; do
@@ -189,12 +196,44 @@ import sys
 sys.exit(0 if float(sys.argv[1]) >= 4096 and float(sys.argv[2]) >= 512 else 1)
 PY
 export PATH="$ROOT/scripts/journeys_fake_agent:$PATH"
-export KIN_CLAUDE_BIN="$ROOT/scripts/journeys_fake_agent/claude"
+# The reading fixture's answer is preceded by two completed read-only calls, so
+# the capture photographs the collapsed tool group above the reading content.
+# The shared fake agent already speaks every other prompt; this wrapper only
+# adds that history for the reading marker and delegates the rest byte for
+# byte, so the seed's own conversations keep their exact behaviour.
+READING_AGENT="$BUILD_DIR/claude-reading"
+cat >"$READING_AGENT" <<'WRAPPER'
+#!/bin/sh
+set -u
+prompt=""
+previous=""
+for argument in "$@"; do
+  if [ "$previous" = "-p" ]; then prompt="$argument"; break; fi
+  previous="$argument"
+done
+case "$prompt" in
+  *"[seed] reading"*)
+    cat <<'EOF'
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_seed_reading_1","name":"Bash","input":{"command":"git status --short"}},{"type":"tool_use","id":"toolu_seed_reading_2","name":"Bash","input":{"command":"git log -1 --oneline"}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_seed_reading_1","is_error":false,"content":"clean workspace"}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_seed_reading_2","is_error":false,"content":"0000000 seed fixture"}]}}
+EOF
+    ;;
+esac
+exec "${KIN_READING_REAL_AGENT:?}" "$@"
+WRAPPER
+chmod +x "$READING_AGENT"
+export KIN_READING_REAL_AGENT="$ROOT/scripts/journeys_fake_agent/claude"
+export KIN_CLAUDE_BIN="$READING_AGENT"
 # Every child process tree has its own timeout group, also used on early exit.
 bounded_run 180 go build -o "$BUILD_DIR/kin" ./cmd/kin >"$BUILD_DIR/build.log" 2>&1 || fail 'go build'
 mkdir -p "$BUILD_DIR/seed-tmp"
 export KIN_STATE_DIR="$STATE" KIN_BASE="$BASE" TMPDIR="$BUILD_DIR/seed-tmp"
-timeout --kill-after=3 600 "$BUILD_DIR/kin" serve --port "$PORT" >"$BUILD_DIR/daemon.log" 2>&1 &
+# The thread capture keeps this daemon through both appearances and then the
+# running state after them; 600s covered two appearances but not the third
+# pass, and a daemon that dies at the follow-up turns the round into a fail
+# with no running shot. Still bounded, far under the lane watchdog.
+timeout --kill-after=3 1200 "$BUILD_DIR/kin" serve --port "$PORT" >"$BUILD_DIR/daemon.log" 2>&1 &
 PIDS+=("$!")
 wait_http() {
   local url="$1" limit="$2" until_time=$((SECONDS + $2))
@@ -217,7 +256,9 @@ read -r CONVERSATION FOCUS <<<"$(sed -n 's/^j15 target conversation=\([^ ]*\) fo
 if [[ "$JOURNEY" == thread-focus && ( -z "$CONVERSATION" || -z "$FOCUS" ) ]]; then
   precondition "seed: no j15 target line in $BUILD_DIR/seed.log; the thread-focus journey needs the seeded waiting card"
 fi
-# The standard seed has no long reading answer. Create one before pairing on either device.
+# The standard seed has no long reading answer. Create one before pairing on
+# either device; the wrapper agent above puts two completed tool calls before
+# that answer so the collapsed tool group is in the frame.
 TASK_BODY="$(python3 - "$STATE" <<'PYBODY'
 import json, sys
 print(json.dumps(dict(cwd=sys.argv[1], prompt="[seed] reading", title="[seed] reading",
@@ -315,3 +356,75 @@ PY
   printf 'written=%s pixels=%s\n' "$FILE" "$SIZE"
   unset PAIR_URL SECRET PAIR_JSON
 done
+# The reading surface's running state: a follow-up turn keeps the task row
+# running while the finished turn's usage stays accumulated on it, so the
+# footer paints the frame's 「运行中 · 已用 49 Token」 instead of a zero. The
+# follow-up is typed and sent through the app's own composer, not posted from
+# here: the screen sets its running flag from the send it made itself, so a
+# prompt delivered from outside streams its answer in but leaves `running`
+# false and the footer never paints (measured 2026-12-03). The app is still
+# on the seeded conversation from the last appearance.
+if [[ "$JOURNEY" == thread ]]; then
+  FOLLOW_FLOW="$BUILD_DIR/thread-follow-up.yaml"
+  cat >"$FOLLOW_FLOW" <<'YAML'
+appId: host.exp.Exponent
+---
+# The held turn is the shared journey fake's own: it answers with one line and
+# no result, so the round stays open while the capture photographs it. Tapping
+# Send is what flips the screen's running flag.
+- tapOn:
+    id: "conversation:composer"
+- waitForAnimationToEnd:
+    timeout: 5000
+- inputText: "[seed] hold"
+- waitForAnimationToEnd:
+    timeout: 2000
+- tapOn:
+    id: "conversation:send"
+- waitForAnimationToEnd:
+    timeout: 8000
+YAML
+  bounded_run "$MAESTRO_LIMIT" maestro test --debug-output "$BUILD_DIR/maestro" "$FOLLOW_FLOW" >"$BUILD_DIR/maestro-follow-up.log" 2>&1 || fail 'Maestro follow-up journey'
+  READY=0
+  for ((i=0; i<10; i++)); do
+    TASK="$(bounded_run 5 curl -fsS --max-time 3 -H "Authorization: Bearer $KIN_TOKEN" "$BASE/api/tasks/$TASK_ID")"
+    read -r STATUS TOKENS <<<"$(python3 -c 'import json,sys; t=json.load(sys.stdin); print(t["status"], (t.get("tokens_in") or 0) + (t.get("tokens_out") or 0))' <<<"$TASK")"
+    if [[ "$STATUS" == running && "$TOKENS" -gt 0 ]]; then READY=1; break; fi
+    [[ "$STATUS" != failed && "$STATUS" != canceled ]] || fail "running fixture: $STATUS"
+    sleep 1
+  done
+  [[ "$READY" == 1 ]] || fail 'running fixture never reported a working turn with a token count'
+  RUN_FLOW="$BUILD_DIR/thread-running.yaml"
+  cat >"$RUN_FLOW" <<'YAML'
+appId: host.exp.Exponent
+---
+# The app is already on the seeded conversation when the follow-up turn starts.
+# The footer is the transcript's last item, so scroll it into the screenshot;
+# the settle wait lets the live appearance switch repaint first.
+- waitForAnimationToEnd:
+    timeout: 2000
+- scrollUntilVisible:
+    element:
+      id: "conversation:activity"
+    direction: DOWN
+    timeout: 30000
+- assertVisible:
+    id: "conversation:activity"
+YAML
+  for appearance in $SCHEMES; do
+    bounded_run 30 xcrun simctl ui booted appearance "$appearance"
+    bounded_run "$MAESTRO_LIMIT" maestro test --debug-output "$BUILD_DIR/maestro" "$RUN_FLOW" >"$BUILD_DIR/maestro-running.log" 2>&1 || fail 'Maestro running journey'
+    FILE="$OUT/$WIDTH-thread-running-$appearance.png"
+    bounded_run 15 xcrun simctl io booted screenshot "$FILE" >"$BUILD_DIR/screenshot.log" 2>&1
+    SIZE="$(python3 - "$FILE" <<'PY'
+import struct, sys
+with open(sys.argv[1], 'rb') as f:
+    header = f.read(24)
+assert header[:8] == b'\x89PNG\r\n\x1a\n', 'not a PNG'
+print('%sx%s' % struct.unpack('>II', header[16:24]))
+PY
+)"
+    [[ "$SIZE" == "$PIXELS" ]] || fail "unexpected screenshot size: $SIZE (expected $PIXELS)"
+    printf 'written=%s pixels=%s\n' "$FILE" "$SIZE"
+  done
+fi
