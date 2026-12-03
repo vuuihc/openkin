@@ -4,6 +4,7 @@ import {
   PUSH_KEY,
   createPushRegistration,
   isAskVisible,
+  nodePushApi,
   type AppStateLike,
   type AppStateStatus,
   type PushApi,
@@ -456,6 +457,54 @@ describe("KIN-MOBILE-001 R7 push registration", () => {
       "rowId",
       "status",
     ]);
+  });
+
+  it("KIN-NOTIFY-001: registration posts the platform token and environment to the node's push endpoint", async () => {
+    const requests: Array<{ url: string; init: RequestInit }> = [];
+    const fetchImpl = jest.fn(
+      async (url: unknown, init?: unknown): Promise<Response> => {
+        requests.push({
+          url: String(url),
+          init: (init ?? {}) as RequestInit,
+        });
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({ id: "row-1" }),
+        } as unknown as Response;
+      },
+    );
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchImpl as unknown as typeof fetch;
+    const installId = `push-${"8".repeat(32)}`;
+    try {
+      const result = await nodePushApi.register({
+        install_id: installId,
+        platform: "ios",
+        token: TOKEN,
+        environment: "production",
+        session: SESSION,
+      });
+      expect(result).toEqual({ ok: true, data: { id: "row-1" } });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    // The phone half of the node contract: one authenticated POST carrying the
+    // APNs token and the build's environment, never the token in the URL.
+    expect(requests).toHaveLength(1);
+    expect(requests[0].url).toBe(`${ORIGIN}/api/push/devices`);
+    expect(requests[0].init.method).toBe("POST");
+    expect(requests[0].init.headers).toMatchObject({
+      Authorization: `Bearer ${SESSION.token}`,
+      "Content-Type": "application/json",
+    });
+    expect(JSON.parse(String(requests[0].init.body))).toEqual({
+      install_id: installId,
+      platform: "ios",
+      token: TOKEN,
+      environment: "production",
+    });
   });
 });
 
