@@ -1,5 +1,12 @@
 [
   {
+    "label": "the command falls back to the generic monospace family iOS ignores, so the approval reads as body text (R-rn-visual-craft-surfaces)",
+    "file": "mobile-rn/src/screens/Approvals.tsx",
+    "old": "const MONO = Platform.select({ ios: \"Menlo\", default: \"monospace\" });",
+    "new": "const MONO = \"monospace\";",
+    "test": "cd mobile-rn && npx jest src/screens/Approvals.visual.test.tsx -t \"KIN-MOBILE-002 R5: the approval card sits\""
+  },
+  {
     "label": "approve loses its fill, so the card's one primary reads as another quiet control (R-rn-composer-approvals-b)",
     "file": "mobile-rn/src/screens/Approvals.tsx",
     "old": "  approve: {\n    backgroundColor: colors.blue,\n    borderRadius: 22,",
