@@ -77,11 +77,25 @@
     "new": "                if (\n                    False\n                    and not at_live_edge"
   },
   {
-    "label": "live edge read as presence again: a repeated tail row passes as still on screen",
+    "label": "live edge expects one row again: the tree's own duplication reads as a duplicate delivery",
+    "file": "scripts/rn/soak.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_a_single_answer_repeated_by_the_tree_is_not_a_duplicate",
+    "old": "            expected_edge = edge_baseline or baseline",
+    "new": "            expected_edge = edge_baseline or 1"
+  },
+  {
+    "label": "duplicate live-edge comparison disabled: a redoubled tail row passes as one answer",
     "file": "scripts/rn/soak.py",
     "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_a_repeated_live_edge_is_a_duplicated_turn",
-    "old": "                edge_count = sum(_count_marker(sample, edge) for edge in live_edges)\n                # A second copy of the answer's final row is a duplicate\n                # delivery, not a scroll: the pane holds one row at its edge.\n                if live_edges and edge_count > expected_edge:\n                    reasons.append(\n                        f\"marker {marker!r}: its live edge appears \"\n                        f\"{edge_count} times at {sample['t_s']:.0f}s, up from \"\n                        f\"{expected_edge}: a reconnect duplicated the answer\"\n                    )\n                    break\n",
-    "new": "                edge_count = sum(_count_marker(sample, edge) for edge in live_edges)\n"
+    "old": "                if live_edges and edge_count > expected_edge:",
+    "new": "                if False:"
+  },
+  {
+    "label": "one extra live-edge row passes as one answer with the marker scrolled away",
+    "file": "scripts/rn/soak.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_one_extra_live_edge_row_is_a_duplicated_turn",
+    "old": "                if live_edges and edge_count > expected_edge:",
+    "new": "                if False:"
   },
   {
     "label": "scrolled-away fixture stops showing the answer's live edge",
