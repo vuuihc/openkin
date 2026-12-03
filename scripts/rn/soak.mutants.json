@@ -1,0 +1,72 @@
+[
+  {
+    "label": "banner detector goes blind: every sample reads quiet",
+    "file": "scripts/rn/soak.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_a_stall_past_the_stream_bound_names_one_banner",
+    "old": "        if any(needle in text for text in texts):",
+    "new": "        if False:"
+  },
+  {
+    "label": "control case stops carrying the blind fixture it proves",
+    "file": "scripts/rn/soak.test.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_a_stall_past_the_stream_bound_names_one_banner",
+    "old": "self.assert_red(fixture(stall_banner=None), \"blind\")",
+    "new": "self.assert_red(fixture(stall_banner=\"resuming\"), \"blind\")"
+  },
+  {
+    "label": "runner plans a stall shorter than the stream's idle bound",
+    "file": "scripts/rn/soak.sh",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_the_runner_plan_covers_the_soak_rules",
+    "old": "PHASE_SECONDS=(150 20 90 20 90 90 90 5 90)",
+    "new": "PHASE_SECONDS=(150 20 90 20 90 10 90 5 90)"
+  },
+  {
+    "label": "gate stops executing the soak classifier suite",
+    "file": "scripts/check.sh",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_check_job_is_listed_and_executed",
+    "old": "start rn-stream-soak job_rn_stream_soak",
+    "new": ": rn-stream-soak job_rn_stream_soak"
+  },
+  {
+    "label": "short-blip banner check removed",
+    "file": "scripts/rn/soak.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_short_blip_keeps_the_banner_quiet",
+    "old": "        if painted:",
+    "new": "        if False:"
+  },
+  {
+    "label": "resume cursor check removed",
+    "file": "scripts/rn/soak.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_recovery_resumes_after_the_applied_seq",
+    "old": "            if seq is None or seq == 0:",
+    "new": "            if False:"
+  },
+  {
+    "label": "duplicate-answer check removed",
+    "file": "scripts/rn/soak.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_recovery_resumes_after_the_applied_seq",
+    "old": "                if count > baseline:",
+    "new": "                if False:"
+  },
+  {
+    "label": "ten-minute floor removed",
+    "file": "scripts/rn/soak.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_the_ten_minute_run_covers_the_planned_phases",
+    "old": "    if duration < MIN_RUN_SECONDS:",
+    "new": "    if False:"
+  },
+  {
+    "label": "outside-disruption cursor check removed",
+    "file": "scripts/rn/soak.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_recovery_resumes_after_the_applied_seq",
+    "old": "        seq = _int_after_seq(request)\n        if seq is None or seq == 0:\n            reasons.append(\n                f\"a reconnect at {request['t_s']:.0f}s outside every disruption \"",
+    "new": "        seq = _int_after_seq(request)\n        if False:\n            reasons.append(\n                f\"a reconnect at {request['t_s']:.0f}s outside every disruption \""
+  },
+  {
+    "label": "carry deny-list forgets the soak scripts the gate body names",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_regates_every_script_the_gate_runs bash rsi/runtime/tests/test-gate-carry.sh",
+    "old": "    \"scripts/rn-capture.sh\", \"scripts/rn-capture.test.py\",\n    \"scripts/rn/soak.py\", \"scripts/rn/soak.sh\", \"scripts/rn/soak.test.py\",\n}",
+    "new": "    \"scripts/rn-capture.sh\", \"scripts/rn-capture.test.py\",\n}"
+  }
+]
