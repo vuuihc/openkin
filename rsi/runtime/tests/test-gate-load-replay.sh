@@ -5,7 +5,8 @@
 # timeout under the gate's parallel load, not an assertion (rsi/state/rework-attrib.md and the
 # two sendback notes quoted in the PR body). A semantic line anywhere in the log is never
 # replayed; a timeout that reproduces stays red; at most two runs; the one-shot marker is per
-# head and a lock-timeout skip keeps it.
+# head and a lock-timeout skip keeps it. A unittest `FAILED` summary is neutral only after the
+# same log's `case_` timeout line; a cropped traceback plus summary stays fail-closed.
 #
 # Hermetic: a temp control tree (runtime symlinked), a fake gate runner that records its
 # environment and appends the run count, and logs on disk. No network, gh, review or dispatch.
@@ -65,6 +66,13 @@ case "$mode" in
     echo "ERROR: test_a (x.y.T)"
     echo "FAILED (errors=1)"
     echo "GATE_RESULT=FAIL: shell-test"; exit 1 ;;
+  unittest_error_cropped)
+    # gate.sh's head-20/tail-25 copy can drop the `ERROR: test_` header and keep the
+    # TimeoutExpired traceback tail plus the unittest summary; that is a real failure.
+    echo "FAIL rn-capture"
+    echo "subprocess.TimeoutExpired: Command 'x' timed out after 20 seconds"
+    echo "FAILED (errors=1)"
+    echo "GATE_RESULT=FAIL: check"; exit 1 ;;
   semantic)
     echo "--- shell-test"
     echo "FAIL shell-test"
@@ -372,6 +380,22 @@ case_unittest_error_is_semantic() {
   pass unittest-error-is-semantic
 }
 
+# --- 7f. a cropped unittest tail stays fail-closed: a real TimeoutExpired is not a load replay --
+case_unittest_error_cropped_keeps_the_replay_shut() {
+  CASE=unittest-error-cropped-keeps-the-replay-shut; want "$CASE" || return 0
+  new_case unittest_error_cropped
+  first_run; [ "$FIRST_RC" -ne 0 ] || fail "first run was not red"
+  seam_run
+  [ "$RC" -eq 1 ] || fail "exit $RC, want 1 ($OUT)"
+  case "$OUT" in
+    *"NO REPLAY UNKNOWN"*|*"NO REPLAY SEMANTIC"*) ;;
+    *) fail "a cropped unittest failure was replayed ($OUT)" ;;
+  esac
+  [ "$(runs)" = 1 ] || fail "expected exactly 1 run, got $(runs)"
+  [ ! -e "$T/state/merge/t.gate-load-replay.HEADA" ] || fail "a real failure consumed the marker"
+  pass unittest-error-cropped-keeps-the-replay-shut
+}
+
 case_load_timeout_is_replayed_once_and_green_clears
 case_semantic_failure_is_not_replayed
 case_fail_test_file_is_semantic
@@ -384,5 +408,6 @@ case_unclassified_failure_is_not_replayed
 case_non_124_rc_beats_not_reached
 case_unittest_tail_does_not_stop_a_timeout_replay
 case_unittest_error_is_semantic
+case_unittest_error_cropped_keeps_the_replay_shut
 case_replay_no_verdict_is_not_green
 case_exit3_with_fail_verdict_stays_red

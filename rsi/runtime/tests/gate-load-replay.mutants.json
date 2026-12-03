@@ -73,8 +73,22 @@
     "label": "unittest tail read as an independent failure: a timed-out step's FAILED (errors=1) blocks the replay",
     "file": "rsi/runtime/load-timeout.py",
     "test": "RSI_TEST_ONLY=unittest-tail-does-not-stop-a-timeout-replay bash rsi/runtime/tests/test-gate-load-replay.sh",
-    "old": "    re.compile(r'\\bFAILURE\\b'),",
-    "new": "    re.compile(r'\\b(?:FAILED|FAILURE)\\b'),"
+    "old": "                if FAILED_SUMMARY.search(line) and case_timeout_seen:\n                    continue",
+    "new": "                if False:  # mutant: every FAILED summary is fail-closed again\n                    continue"
+  },
+  {
+    "label": "cropped unittest tail replayed: a real TimeoutExpired plus FAILED summary is read as a load timeout",
+    "file": "rsi/runtime/load-timeout.py",
+    "test": "RSI_TEST_ONLY=unittest-error-cropped-keeps-the-replay-shut bash rsi/runtime/tests/test-gate-load-replay.sh",
+    "old": "                if FAILED_SUMMARY.search(line) and case_timeout_seen:",
+    "new": "                if FAILED_SUMMARY.search(line):  # mutant: every FAILED summary is neutral"
+  },
+  {
+    "label": "FAILED summary neutral again: a cropped real failure replays while only FAILURE stays unknown",
+    "file": "rsi/runtime/load-timeout.py",
+    "test": "RSI_TEST_ONLY=unittest-error-cropped-keeps-the-replay-shut bash rsi/runtime/tests/test-gate-load-replay.sh",
+    "old": "    re.compile(r'\\b(?:FAILED|FAILURE)\\b'),",
+    "new": "    re.compile(r'\\bFAILURE\\b'),"
   },
   {
     "label": "unittest ERROR header dropped: a real unittest error reads as no failure",

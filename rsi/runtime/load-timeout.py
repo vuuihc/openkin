@@ -12,7 +12,9 @@ line and every failure line matches:
 
 Exit 1 with `SEMANTIC <line>` for an assertion/compile/test failure, `UNKNOWN <line>` for a
 failure-shaped line that is neither (fail closed: a log we cannot classify is never
-replayed), or `NO_FAILURE <reason>` when nothing failure-shaped was found.
+replayed), or `NO_FAILURE <reason>` when nothing failure-shaped was found. A unittest
+`FAILED (…)` summary is not a failure of its own when the same log already classified the
+`case_` timeout it summarizes; otherwise it is UNKNOWN.
 """
 import re
 import sys
@@ -38,9 +40,10 @@ STRUCTURAL = [
 
 TIMEOUT = [
     (re.compile(r'\brc=124\b'), 'rc=124'),
-    # `rc=124` is the only load exit (test-lane-dogfood-report.sh:193), so a `not reached` line
-    # that carries a different exit code (`FAIL case_x: dispatch not reached (rc=1; )`) is a real
-    # failure: the non-124 rc= wins and the line falls through to UNKNOWN, never the replay.
+    # `rc=124` is the only load exit (test-lane-dogfood-report.sh:193, printed at :197), so a
+    # `not reached` line carrying a different exit code (`FAIL case_x: dispatch not reached
+    # (rc=1; )`) is a real failure: the non-124 rc= wins and the line falls through to UNKNOWN,
+    # never the replay.
     (re.compile(r'\bnot reached\b(?![^\n]*\brc=(?!124\b)[0-9]+\b)'), 'not reached'),
     (re.compile(r'\btest timed out\b'), 'test timed out'),
     (re.compile(r'\btimed out\b'), 'timed out'),
@@ -70,11 +73,16 @@ SEMANTIC = [
 UNKNOWN = [
     re.compile(r'\brc=[1-9][0-9]*\b'),
     re.compile(r'\b(?:killed|aborted|segfault)\b'),
-    # Not `FAILED`: gate.sh copies a timed-out shell-test step's `FAILED (errors=1)` unittest
-    # tail into the gate log, and that summary describes the same step as the `case_` timeout
-    # line above it. A unittest ERROR header is SEMANTIC instead.
-    re.compile(r'\bFAILURE\b'),
+    re.compile(r'\b(?:FAILED|FAILURE)\b'),
 ]
+
+# gate.sh copies a timed-out shell-test step's unittest tail into the gate log. That
+# `FAILED (errors=1)` summary describes the same step as the `case_` timeout line above it, so
+# it is not a second failure — but only those `case_` shapes license the exemption. A log
+# cropped to a traceback (`TimeoutExpired ... timed out after 20 seconds`) plus the summary is a
+# real failure, and an `ERROR: test_` header is SEMANTIC on its own line.
+FAILED_SUMMARY = re.compile(r'^FAILED \(.*\)$')
+SUMMARY_TIMEOUT = ('rc=124', 'not reached', 'was not started', 'hanging worker was not started')
 
 
 def classify(line):
@@ -105,16 +113,24 @@ def main(argv):
         except OSError as exc:
             print('NO_FAILURE unreadable log %s: %s' % (path, exc))
             return 1
+        case_timeout_seen = False
         for line in lines:
             kind, detail = classify(line)
             if kind == 'semantic':
                 print('SEMANTIC %s' % detail)
                 return 1
             if kind == 'unknown':
+                # The summary is neutral only when this log already classified the `case_`
+                # timeout it summarizes; otherwise it is the one line that names the failure.
+                if FAILED_SUMMARY.search(line) and case_timeout_seen:
+                    continue
                 print('UNKNOWN %s' % detail)
                 return 1
-            if kind == 'timeout' and detail not in shapes:
-                shapes.append(detail)
+            if kind == 'timeout':
+                if detail in SUMMARY_TIMEOUT:
+                    case_timeout_seen = True
+                if detail not in shapes:
+                    shapes.append(detail)
     if not shapes:
         print('NO_FAILURE no timeout-shaped failure line in the log')
         return 1
