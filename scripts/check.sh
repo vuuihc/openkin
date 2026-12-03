@@ -547,6 +547,13 @@ job_rn_capture() {
   python3 -B scripts/rn-capture.test.py
 }
 
+# The ten-minute simulator soak's classifier contracts: the phase plan, the
+# banner rules, the resume cursor and the transcript counts. Hermetic: every
+# fixture is a soak.json, so no simulator or daemon boots here.
+job_rn_stream_soak() {
+  python3 -B scripts/rn/soak.test.py
+}
+
 # The smoke summarizer reads the same journeys.json and walk.json, and its
 # fixture cases are hermetic and cheap, so they run beside the walk contract.
 job_journeys_smoke() {
@@ -622,6 +629,7 @@ start journeys-smoke job_journeys_smoke
 start quality-reading-contract job_quality_reading_contract
 start mobile-rn job_mobile_rn
 start rn-capture job_rn_capture
+start rn-stream-soak job_rn_stream_soak
 
 # doc-refs exists only inside a docs-scoped run — it reads $KIN_CHECK_CHANGED, which the
 # default and --all runs do not carry — so its start line lives behind the same kind of
