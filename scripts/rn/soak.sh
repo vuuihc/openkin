@@ -164,6 +164,37 @@ simulator_free_or_owned() {
   simulator_owned && return 0
   [[ -n "${RSI_LANE_PID:-}" && -n "${RSI_SIM_SLOT:-}" && ! -e "$RSI_SIM_SLOT" ]]
 }
+# Resolve this soak's device to its UDID before touching it, for the same
+# reason the capture does: the literal `booted` target would drive whichever
+# simulator happens to be up — possibly a parallel capture's — and "any device
+# is booted" would refuse a soak beside an unrelated booted device. While this
+# soak owns the device it names the UDID in its lane's lock dir, so a lane
+# ending leaves it up (lane_release_host reads live lanes' claims).
+soak_resolve_device() {
+  local available booted BOOTED_STATE allow_booted="${1:-}"
+  available="$(bounded_run 10 xcrun simctl list devices available -j)" || precondition 'simulator: xcrun simctl list devices available failed'
+  SOAK_UDID="$(python3 -c 'import json,sys
+name = sys.argv[1]
+for devices in json.load(sys.stdin)["devices"].values():
+    for device in devices:
+        if device.get("name") == name and device.get("udid"):
+            print(device["udid"])
+            sys.exit(0)
+sys.exit(3)' "$DEVICE" <<<"$available")" || precondition "simulator: $DEVICE is not an available simulator on this host"
+  booted="$(bounded_run 10 xcrun simctl list devices booted -j)" || precondition 'simulator: the booted device list could not be read'
+  BOOTED_STATE="$(python3 -c 'import json,sys
+udid = sys.argv[1]
+print("booted" if any(d.get("udid") == udid for ds in json.load(sys.stdin)["devices"].values() for d in ds) else "free")' "$SOAK_UDID" <<<"$booted")" || precondition 'simulator: the booted device list could not be read'
+  if [[ "$BOOTED_STATE" == booted && "$allow_booted" != allow-booted ]]; then
+    precondition "simulator: $DEVICE ($SOAK_UDID) is already booted; leave its owner alone"
+  fi
+  SIM_CLAIM=""
+  if [[ -n "${RSI_LANE_LOCK:-}" && -d "$RSI_LANE_LOCK" ]]; then
+    SIM_CLAIM="$RSI_LANE_LOCK/sim.$SOAK_UDID"
+    : > "$SIM_CLAIM"
+  fi
+}
+
 # The last line that looks like the driver's own failure, or the last output
 # line when it printed no recognisable exception. The precondition quotes it
 # verbatim; a summary would hide which service wedged.
@@ -176,22 +207,22 @@ driver_error_line() {
   printf '%s' "${line:-the probe produced no output}"
 }
 driver_probe() {
-  bounded_run "$DRIVER_PROBE_TIMEOUT_S" maestro hierarchy --no-ansi >"$1" 2>&1
+  bounded_run "$DRIVER_PROBE_TIMEOUT_S" maestro hierarchy --device "$SOAK_UDID" --no-ansi >"$1" 2>&1
 }
 # One bounded service-hub reset: shutdown, boot, bootstatus. Only a shutdown
 # that hangs earns the Simulator app kill; every step has its own bound.
 driver_reset() {
   local log="$BUILD_DIR/driver-reset.log" rc=0
-  bounded_run 20 xcrun simctl shutdown "$DEVICE" >>"$log" 2>&1 || rc=$?
+  bounded_run 20 xcrun simctl shutdown "$SOAK_UDID" >>"$log" 2>&1 || rc=$?
   # Only a shutdown that hit its bound is the wedge the Simulator app kill
   # recovers from; an immediate error (the device is already down) is not.
   if [[ "$rc" == 124 || "$rc" == 137 ]]; then
     bounded_run 10 killall Simulator >>"$log" 2>&1 || true
-    bounded_run 20 xcrun simctl shutdown "$DEVICE" >>"$log" 2>&1 || true
+    bounded_run 20 xcrun simctl shutdown "$SOAK_UDID" >>"$log" 2>&1 || true
   fi
   SIM_ATTEMPTED=1
-  bounded_run 45 xcrun simctl boot "$DEVICE" >>"$log" 2>&1 || return 1
-  bounded_run 60 xcrun simctl bootstatus "$DEVICE" -b >>"$log" 2>&1 || return 1
+  bounded_run 45 xcrun simctl boot "$SOAK_UDID" >>"$log" 2>&1 || return 1
+  bounded_run 60 xcrun simctl bootstatus "$SOAK_UDID" -b >>"$log" 2>&1 || return 1
 }
 # One probe, at most one reset, one retry. A second failure is a precondition
 # and the phase table is never started, so a blind run leaves no samples.
@@ -227,6 +258,8 @@ PIDS=()
 DAEMON_PID=""
 SAMPLER_PID=""
 SIM_ATTEMPTED=0
+SOAK_UDID=""
+SIM_CLAIM=""
 RUN_START="$(now_s)"
 PHASES_LOG="$BUILD_DIR/phases.jsonl"
 SAMPLES_LOG="$BUILD_DIR/samples.jsonl"
@@ -257,9 +290,11 @@ cleanup() {
     [[ -z "$pid" ]] && continue
     wait "$pid" 2>/dev/null || true
   done
-  if [[ "$SIM_ATTEMPTED" == 1 ]] && simulator_owned; then
-    bounded_run 20 xcrun simctl shutdown "$DEVICE" >/dev/null 2>&1 || true
+  if [[ "$SIM_ATTEMPTED" == 1 ]] && simulator_owned && [[ -n "$SOAK_UDID" ]]; then
+    bounded_run 20 xcrun simctl shutdown "$SOAK_UDID" >/dev/null 2>&1 || true
   fi
+  # The claim is this run's alone: it ends with the device this trap shut down.
+  [[ -z "${SIM_CLAIM:-}" ]] || rm -f "$SIM_CLAIM"
   rm -rf "$BUILD_DIR"
   exit "$status"
 }
@@ -279,6 +314,7 @@ if [[ "$DRIVER_CHECK_ONLY" == 1 ]]; then
   # self-test, not permission to take a device a live lane owns: a foreign slot
   # owner stops the run before the first probe touches anything.
   simulator_free_or_owned || precondition 'simulator: the lane slot is held by another owner; leave its device alone'
+  soak_resolve_device allow-booted
   driver_preflight
   printf 'driver-check: ok\n'
   exit 0
@@ -449,28 +485,26 @@ if ! bounded_run 3 curl -fsS --max-time 2 "http://127.0.0.1:$METRO_PORT/" >/dev/
 fi
 wait_http "http://127.0.0.1:$METRO_PORT/" 90 || fail 'Metro readiness'
 
-DEVICES="$(bounded_run 10 xcrun simctl list devices booted -j)"
-python3 -c 'import json,sys; sys.exit(0 if not any(d["state"] == "Booted" for ds in json.load(sys.stdin)["devices"].values() for d in ds) else 1)' <<<"$DEVICES" \
-  || precondition 'simulator: a device is already booted; leave its owner alone'
+soak_resolve_device
 SIM_ATTEMPTED=1
-bounded_run 60 xcrun simctl erase "$DEVICE"
-bounded_run 45 xcrun simctl boot "$DEVICE"
-bounded_run 60 xcrun simctl bootstatus "$DEVICE" -b
-bounded_run 120 xcrun simctl install booted "$EXPO_APP"
+bounded_run 60 xcrun simctl erase "$SOAK_UDID"
+bounded_run 45 xcrun simctl boot "$SOAK_UDID"
+bounded_run 60 xcrun simctl bootstatus "$SOAK_UDID" -b
+bounded_run 120 xcrun simctl install "$SOAK_UDID" "$EXPO_APP"
 # A dead XCTest driver would otherwise consume the whole pairing step (600s)
 # before the first phase; probe it under the phase-derived bound, reset the
 # service hub once, retry once, and only then start the run.
 driver_preflight
 # Expo Go's floating dev button covers the header; hide it before launch.
-bounded_run 60 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false
-bounded_run 60 xcrun simctl launch booted host.exp.Exponent
+bounded_run 60 xcrun simctl spawn "$SOAK_UDID" defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false
+bounded_run 60 xcrun simctl launch "$SOAK_UDID" host.exp.Exponent
 
 PAIR_JSON="$(bounded_run 10 curl -fsS --max-time 8 -X POST -H "Authorization: Bearer $KIN_TOKEN" \
   -H 'Content-Type: application/json' -d '{"label":"rn-stream-soak"}' "$BASE/api/pairing/sessions")" || fail 'pairing session'
 SECRET="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["secret"])' <<<"$PAIR_JSON")"
 pairing_link() { printf '%s/pair?pairing=1&token=%s' "$PROXY_BASE" "$1"; }
 export PAIR_URL="$(pairing_link "$SECRET")" EXP_URL
-bounded_run 600 maestro test -e PAIR_URL="$PAIR_URL" -e EXP_URL="$EXP_URL" \
+bounded_run 600 maestro test --device "$SOAK_UDID" -e PAIR_URL="$PAIR_URL" -e EXP_URL="$EXP_URL" \
   --debug-output "$BUILD_DIR/maestro" "$ROOT/scripts/rn/flows/soak.yaml" \
   >"$BUILD_DIR/maestro.log" 2>&1 || fail 'Maestro pairing/reading journey'
 printf 'opened=%s marker=%s\n' "$TASK_ID" 'Tablet reading fixture'
@@ -490,8 +524,8 @@ task_max_seq() {
 sampler() {
   python3 -B "$ROOT/scripts/rn/soak_sample.py" \
     --plan "$PLAN_FILE" \
-    --probe 'maestro hierarchy --no-ansi --no-reinstall-driver' \
-    --shot 'xcrun simctl io booted screenshot' \
+    --probe "maestro hierarchy --device $SOAK_UDID --no-ansi --no-reinstall-driver" \
+    --shot "xcrun simctl io $SOAK_UDID screenshot" \
     --log "$SAMPLES_LOG" \
     --stop-file "$BUILD_DIR/sampling.stop" \
     --shots-dir "$SHOTS" \
@@ -568,7 +602,7 @@ for index in "${!PHASE_NAMES[@]}"; do
   record_phase "$name" "$kind" "$start_s" "$end_s" "$expected" "$phase_error"
   # A shot at every phase boundary, beside the fixed cadence: the transition is
   # the moment a banner would appear, and the sampler may be mid-poll then.
-  bounded_run 15 xcrun simctl io booted screenshot \
+  bounded_run 15 xcrun simctl io "$SOAK_UDID" screenshot \
     "$SHOTS/phase-$(printf '%02d' "$index")-$name.png" >/dev/null 2>&1 \
     || printf 'phase %s: boundary screenshot failed\n' "$name" >&2
   [[ -z "$phase_error" ]] || printf 'phase-error %s: %s\n' "$name" "$phase_error" >&2

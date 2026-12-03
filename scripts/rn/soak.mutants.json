@@ -213,7 +213,7 @@
     "label": "8c driver reset retries the probe without shutting the hung service hub down",
     "file": "scripts/rn/soak.sh",
     "test": "python3 -B scripts/rn/soak.test.py SoakDriverPreflightTests.test_one_service_hub_reset_is_attempted_before_giving_up",
-    "old": "  bounded_run 20 xcrun simctl shutdown \"$DEVICE\" >>\"$log\" 2>&1 || rc=$?",
+    "old": "  bounded_run 20 xcrun simctl shutdown \"$SOAK_UDID\" >>\"$log\" 2>&1 || rc=$?",
     "new": "  true"
   },
   {

@@ -722,9 +722,14 @@ elif name == "killall":
     sys.exit(0)
 elif name == "xcrun":
     if args[:3] == ["simctl", "list", "devices"]:
-        if os.environ.get("BOOTED") == "1":
-            print('{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-26-0":'
-                  '[{"state":"Booted","name":"iPhone 17e"}]}}')
+        runtime = "com.apple.CoreSimulator.SimRuntime.iOS-26-0"
+        udid = "TEST-PHONE-UDID"
+        if args[3:4] == ["available"]:
+            print('{"devices":{"' + runtime + '":'
+                  '[{"state":"Shutdown","name":"iPhone 17e","udid":"' + udid + '"}]}}')
+        elif os.environ.get("BOOTED") == "1":
+            print('{"devices":{"' + runtime + '":'
+                  '[{"state":"Booted","name":"iPhone 17e","udid":"' + udid + '"}]}}')
         else:
             print('{"devices":{}}')
         sys.exit(0)
@@ -805,6 +810,7 @@ elif name == "sysctl":
         env.pop("RSI_LANE_PID", None)
         env.pop("RSI_SIM_SLOT", None)
         env.pop("RSI_SIM_SLOT_WAIT", None)
+        env.pop("RSI_LANE_LOCK", None)
         return env
 
     def runtime(self, *, recover_after=1, dead_output=None, shutdown_rc=0,
@@ -932,9 +938,14 @@ elif name == "sysctl":
         result, calls = self.runtime(recover_after=1)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("driver-check: ok", result.stdout)
-        self.assertEqual(len(self.probes(calls)), 2, calls)
+        probes = self.probes(calls)
+        self.assertEqual(len(probes), 2, calls)
+        for probe in probes:
+            self.assertIn("--device", probe)
+            self.assertIn("TEST-PHONE-UDID", probe)
         # The retry was preceded by the one service-hub reset.
         self.assertEqual(len(self.simctl(calls, "boot")), 1, calls)
+        self.assertTrue(all(args[2] == "TEST-PHONE-UDID" for args in self.simctl(calls, "boot")), calls)
 
     def test_a_foreign_slot_owner_is_never_probed_reset_or_killed(self):
         # Another lane's booted iPhone 17e and a failing driver: a check-only
@@ -1024,6 +1035,7 @@ elif name == "sysctl":
             if name == "xcrun" and args[:2] == ["simctl", "install"]
         ]
         self.assertEqual(len(installed), 1, calls)
+        self.assertEqual(calls[installed[0]][1][2], "TEST-PHONE-UDID", calls)
         self.assertLess(installed[0], probes[0], calls)
 
 
