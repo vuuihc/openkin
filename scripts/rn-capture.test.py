@@ -253,48 +253,118 @@ class CaptureTests(unittest.TestCase):
                     f"{journey}.yaml: the first-launch sheet must be dismissed "
                     f"before waiting for the pairing link (saw {optional_before})",
                 )
-            paste_wait = next(
+            # Cold first bundle (measured 2026-12-03, iPad Air 11-inch): the
+            # first segment tap can be swallowed while Expo Go finishes its
+            # first load, leaving the Hub form on screen. The flow must wait
+            # for the node form by its testID after the tap, and retry that
+            # one tap only while the form is absent.
+            form_waits = [
                 position for position, step in enumerate(steps)
                 if isinstance(step.get("extendedWaitUntil"), dict)
-                and "粘贴节点打印的链接" in str(step["extendedWaitUntil"].get("visible", ""))
-            )
-            paste_tap = next(
-                position for position, step in enumerate(steps)
-                if isinstance(step.get("tapOn"), dict)
-                and "粘贴节点打印的链接" in str(step["tapOn"].get("text", ""))
+                and isinstance(step["extendedWaitUntil"].get("visible"), dict)
+                and step["extendedWaitUntil"]["visible"].get("id") == "pair-node-link"
+            ]
+            self.assertTrue(
+                form_waits,
+                f"{journey}.yaml: after selecting the node segment the flow must "
+                "wait for id: pair-node-link, the form's stable selector",
             )
             self.assertLess(
-                paste_wait, paste_tap,
-                f"{journey}.yaml: the node form mounts after the toggle, so the "
-                "paste tap must wait for the section to render",
+                link_tap, form_waits[0],
+                f"{journey}.yaml: the node-form wait must follow the segment tap",
+            )
+            self.assertEqual(
+                steps[form_waits[0]]["extendedWaitUntil"].get("optional"), "true",
+                f"{journey}.yaml: the first node-form wait must be optional, or "
+                "a swallowed segment tap fails the flow before the retry runs",
+            )
+            retries = [
+                (position, step["runFlow"])
+                for position, step in enumerate(steps)
+                if isinstance(step.get("runFlow"), dict)
+                and isinstance(step["runFlow"].get("when"), dict)
+                and isinstance(step["runFlow"]["when"].get("notVisible"), dict)
+                and step["runFlow"]["when"]["notVisible"].get("id") == "pair-node-link"
+            ]
+            self.assertTrue(
+                retries,
+                f"{journey}.yaml: the segment tap needs one retry guarded by "
+                "`when: notVisible: id: pair-node-link`",
+            )
+            retry_at, retry = retries[0]
+            self.assertLess(
+                form_waits[0], retry_at,
+                f"{journey}.yaml: retry only after the first node-form wait gave up",
+            )
+            commands = retry.get("commands") or []
+            self.assertTrue(
+                any(isinstance(entry.get("tapOn"), dict)
+                    and entry["tapOn"].get("id") == "pair-segment-node"
+                    for entry in commands),
+                f"{journey}.yaml: the guarded retry must tap pair-segment-node again",
+            )
+            self.assertTrue(
+                any(isinstance(entry.get("extendedWaitUntil"), dict)
+                    and isinstance(entry["extendedWaitUntil"].get("visible"), dict)
+                    and entry["extendedWaitUntil"]["visible"].get("id") == "pair-node-link"
+                    for entry in commands),
+                f"{journey}.yaml: the retry must wait for pair-node-link before typing",
+            )
+            # The hint above the input carries the same accessibility name, so
+            # tapping the localized text selected the wrong node or nothing;
+            # the input has its own testID.
+            input_taps = [
+                position for position, step in enumerate(steps)
+                if isinstance(step.get("tapOn"), dict)
+                and step["tapOn"].get("id") == "pair-node-link"
+            ]
+            self.assertTrue(
+                input_taps,
+                f"{journey}.yaml: select the node input by id: pair-node-link",
+            )
+            self.assertLess(
+                retry_at, input_taps[0],
+                f"{journey}.yaml: type into the input only after the guarded retry",
+            )
+            localized_taps = [
+                step["tapOn"].get("text") for step in steps
+                if isinstance(step.get("tapOn"), dict)
+                and "粘贴节点打印的链接" in str(step["tapOn"].get("text", ""))
+            ]
+            self.assertEqual(
+                localized_taps, [],
+                f"{journey}.yaml: the hint and input share the paste text, so "
+                "the input tap must use its testID instead",
             )
 
-    def test_thread_flow_clears_the_pair_field_before_typing(self):
+    def test_each_flow_clears_the_pair_field_before_typing(self):
         # Measured 2026-12-03 on an erased iPad Air 11-inch (M4): Maestro typed
         # the first 11 characters of the pairing URL before the field held
-        # focus and the app rejected "h.0.1:64614/pair?...". The flow must let
+        # focus and the app rejected "h.0.1:64614/pair?...". Every flow pastes
+        # the same one-time link into the same input, so every flow must let
         # the keyboard settle and clear the field before `inputText`.
-        steps = parse_flow(ROOT / "scripts/rn/flows/thread.yaml")
-        tap = next(
-            position for position, step in enumerate(steps)
-            if isinstance(step.get("tapOn"), dict)
-            and "粘贴节点打印的链接" in str(step["tapOn"].get("text", ""))
-        )
-        erase = next(
-            position for position, step in enumerate(steps)
-            if "eraseText" in step
-        )
-        typed = next(
-            position for position, step in enumerate(steps)
-            if step.get("inputText") == "${PAIR_URL}"
-        )
-        self.assertLess(tap, erase, "clear the field only after selecting it")
-        self.assertLess(erase, typed, "clear the field before typing the link")
-        self.assertTrue(
-            any(isinstance(step.get("waitForAnimationToEnd"), dict)
-                for step in steps[tap:erase]),
-            "the keyboard mounts with the tap; wait for focus before typing",
-        )
+        for journey in ("list", "thread", "thread-focus"):
+            steps = parse_flow(ROOT / f"scripts/rn/flows/{journey}.yaml")
+            tap = next(
+                position for position, step in enumerate(steps)
+                if isinstance(step.get("tapOn"), dict)
+                and step["tapOn"].get("id") == "pair-node-link"
+            )
+            erase = next(
+                position for position, step in enumerate(steps)
+                if "eraseText" in step
+            )
+            typed = next(
+                position for position, step in enumerate(steps)
+                if step.get("inputText") == "${PAIR_URL}"
+            )
+            self.assertLess(tap, erase, f"{journey}.yaml: clear the field only after selecting it")
+            self.assertLess(erase, typed, f"{journey}.yaml: clear the field before typing the link")
+            self.assertTrue(
+                any(isinstance(step.get("waitForAnimationToEnd"), dict)
+                    for step in steps[tap:erase]),
+                f"{journey}.yaml: the keyboard mounts with the tap; wait for focus before typing",
+            )
 
     def test_list_and_thread_flows_dismiss_the_first_run_notification_ask(self):
         list_steps = list_flow_steps()
