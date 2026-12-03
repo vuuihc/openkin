@@ -376,5 +376,26 @@
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_landscape_names_the_1180_frame_on_the_tablet",
     "old": "        self.assertIn(\"1180-thread-light.png\", result.stdout)",
     "new": "        self.assertIn(\"820-thread-light.png\", result.stdout)"
+  },
+  {
+    "label": "landscape skips the tablet rotation, so the 1180 capture never rotates (R-mobile-visual-overhaul round 5)",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_landscape_rotates_before_the_tablet_screenshot",
+    "old": "    bounded_run 120 maestro test --debug-output \"$BUILD_DIR/maestro\" \"$ROTATE_FLOW\" >\"$BUILD_DIR/maestro-landscape.log\" 2>&1 || fail 'Maestro landscape rotation'",
+    "new": "    : maestro test --debug-output \"$BUILD_DIR/maestro\" \"$ROTATE_FLOW\" >\"$BUILD_DIR/maestro-landscape.log\" 2>&1"
+  },
+  {
+    "label": "the generated landscape flow rotates to portrait, so the tablet keeps its portrait layout (R-mobile-visual-overhaul round 5)",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_landscape_rotates_before_the_tablet_screenshot",
+    "old": "- setOrientation: LANDSCAPE_RIGHT",
+    "new": "- setOrientation: PORTRAIT"
+  },
+  {
+    "label": "the landscape fixture writes a portrait PNG, so the rotated capture's size check cannot pass (R-mobile-visual-overhaul round 5)",
+    "file": "scripts/rn-capture.test.py",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_landscape_rotates_before_the_tablet_screenshot",
+    "old": "        width, height = ((2360, 1640) if os.environ.get('FIXTURE_LANDSCAPE') == '1'\n                         else (1170, 2532))",
+    "new": "        width, height = (1170, 2532)"
   }
 ]

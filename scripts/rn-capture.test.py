@@ -223,6 +223,30 @@ class CaptureTests(unittest.TestCase):
         self.assertIn("PRECONDITION landscape", result.stdout)
         self.assertNotIn("output=", result.stdout)
 
+    def test_landscape_rotates_before_the_tablet_screenshot(self):
+        # The tablet's 1180 frame is the journey rotated after it reaches its
+        # surface. The rotation is a production Maestro flow the capture
+        # generates and runs itself, so its call must land after the journey
+        # and before the screenshot; deleting that block or skipping its
+        # Maestro call leaves the landscape proof a no-op.
+        root, result, calls = self.runtime(landscape=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.count("pixels=2360x1640"), 2, result.stdout)
+        self.assertIn("setOrientation: LANDSCAPE_RIGHT",
+                      (root / "landscape.yaml").read_text())
+        events = []
+        for name, args in calls:
+            if name == "maestro":
+                events.append(Path(args[-1]).name)
+            elif name == "xcrun" and args[:3] == ["simctl", "io", "booted"]:
+                events.append("screenshot")
+        self.assertEqual(
+            events,
+            ["list.yaml", "landscape.yaml", "screenshot",
+             "list.yaml", "landscape.yaml", "screenshot"],
+            calls,
+        )
+
     def test_java_home_precondition_names_the_measured_keg(self):
         with tempfile.TemporaryDirectory() as stripped:
             env = dict(os.environ, PATH=stripped)
@@ -696,7 +720,9 @@ class CaptureTests(unittest.TestCase):
         self.assertRegex(result.stdout, r"ok\s+rn-capture")
 
 
-    def runtime(self, *, fail=False, memory=5000, swap=1000, dry=False, missing=None, boot_fail=False, foreign_slot=False, journey="list", seed='print("seeded")\n'):
+    def runtime(self, *, fail=False, memory=5000, swap=1000, dry=False, missing=None,
+                boot_fail=False, foreign_slot=False, journey="list",
+                seed='print("seeded")\n', landscape=False):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -770,7 +796,10 @@ elif name == 'xcrun':
     if args[:3] == ['simctl', 'list', 'devices']:
         print('{"devices":{}}')
     if args[:3] == ['simctl', 'io', 'booted']:
-        pathlib.Path(args[-1]).write_bytes(b'\x89PNG\r\n\x1a\n'+b'\0'*8+struct.pack('>II',1170,2532))
+        # A rotated tablet screenshot is 2360x1640; the phone stays portrait.
+        width, height = ((2360, 1640) if os.environ.get('FIXTURE_LANDSCAPE') == '1'
+                         else (1170, 2532))
+        pathlib.Path(args[-1]).write_bytes(b'\x89PNG\r\n\x1a\n'+b'\0'*8+struct.pack('>II', width, height))
 elif name == 'maestro':
     flow = pathlib.Path(args[-1])
     if flow.name == 'thread-follow-up.yaml':
@@ -783,6 +812,10 @@ elif name == 'maestro':
         # The running capture reuses the already-paired app; keep the generated
         # flow so a test can read the step the screenshot depends on.
         (root/'thread-running.yaml').write_text(flow.read_text())
+    elif flow.name == 'landscape.yaml':
+        # The rotation flow is generated inside the build directory, which
+        # cleanup deletes; keep it so a test can read what the capture rotated.
+        (root/'landscape.yaml').write_text(flow.read_text())
     else:
         assert ('pairing=1&token=example-' + 'code') in os.environ['PAIR_URL']
     debug = pathlib.Path(args[args.index('--debug-output')+1])
@@ -806,7 +839,8 @@ elif name == 'maestro':
         env = dict(os.environ, FIXTURE_ROOT=str(root), HOME=str(root/'home'),
                    PATH=str(root/'bin')+':'+os.environ['PATH'], JAVA_HOME=str(root),
                    FAIL_JOURNEY=str(int(fail)), MEMORY=str(memory), SWAP=str(swap),
-                   BOOT_FAIL=str(int(boot_fail)), FOREIGN_SLOT=str(int(foreign_slot)))
+                   BOOT_FAIL=str(int(boot_fail)), FOREIGN_SLOT=str(int(foreign_slot)),
+                   FIXTURE_LANDSCAPE=str(int(landscape)))
         env.pop('RSI_LANE_PID', None)
         env.pop('RSI_SIM_SLOT', None)
         if foreign_slot:
@@ -815,7 +849,10 @@ elif name == 'maestro':
             (slot/'pid').write_text('other-lane')
             env.update(RSI_LANE_PID='this-lane', RSI_SIM_SLOT=str(slot))
         args = ['/bin/bash', str(root/'scripts/rn-capture.sh'), '--slug', 'fixture',
-                '--journey', journey, '--scheme', 'both', '--device', 'iPhone 17e']
+                '--journey', journey, '--scheme', 'both',
+                '--device', 'iPad Air 11-inch (M4)' if landscape else 'iPhone 17e']
+        if landscape:
+            args.append('--landscape')
         if dry:
             args.append('--dry-run')
         result = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True, timeout=20)
