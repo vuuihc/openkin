@@ -534,6 +534,39 @@ class SoakSamplerTests(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertTrue(verdict["ok"], text)
 
+    def test_run_records_mounted_and_visible_texts_separately(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stop = root / "stop"
+            hierarchy = self.hierarchy(root, "[0,-88][390,-8]")
+            probe = root / "probe.py"
+            probe.write_text(
+                "import pathlib, sys\n"
+                f"print(pathlib.Path({str(hierarchy)!r}).read_text(), end='')\n"
+                f"pathlib.Path({str(stop)!r}).write_text('stop')\n"
+            )
+            plan = self.plan(
+                probe_timeout_s=5,
+                sample_interval_s=1,
+                screenshot_interval_s=3600,
+            )
+            log = root / "samples.jsonl"
+            soak_sample.run(
+                plan,
+                probe_cmd=[sys.executable, str(probe)],
+                shot_cmd=[sys.executable, "-c", "pass"],
+                log_path=log,
+                stop_file=stop,
+                duration_s=10,
+                shots_dir=root / "shots",
+            )
+            samples = [json.loads(line) for line in log.read_text().splitlines()]
+            self.assertEqual(len(samples), 1, samples)
+            sample = samples[0]
+            self.assertIn(self.BAND, sample["texts"])
+            self.assertNotIn(self.BAND, sample["visible_texts"])
+            self.assertIn("conversation:composer", sample["visible_texts"])
+
     def test_a_hung_probe_still_takes_the_shot_on_time(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

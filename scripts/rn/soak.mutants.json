@@ -143,7 +143,14 @@
     "label": "6f the offscreen fixture moves the band inside the window, so the blind case disappears",
     "file": "scripts/rn/soak.test.py",
     "test": "python3 -B scripts/rn/soak.test.py SoakSamplerTests.test_an_offscreen_band_is_not_an_observation",
-    "old": "\"[0,-88][390,-8]\"",
-    "new": "\"[0,44][390,108]\""
+    "old": "            offscreen = self.sampled_payload(directory, screen, \"[0,-88][390,-8]\")",
+    "new": "            offscreen = self.sampled_payload(directory, screen, \"[0,44][390,108]\")"
+  },
+  {
+    "label": "6g the sample record goes back to counting every mounted text as visible",
+    "file": "scripts/rn/soak_sample.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakSamplerTests.test_run_records_mounted_and_visible_texts_separately",
+    "old": "\"visible_texts\": visible_texts(elements, screen_rect),",
+    "new": "\"visible_texts\": texts,"
   }
 ]
