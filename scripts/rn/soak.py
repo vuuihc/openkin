@@ -31,8 +31,19 @@ banner it publishes (`mobile-rn/src/thread/threadModel.ts`):
   sample carried `Final row: the tablet reading answer ends here…`, and no
   sample ever counted above baseline. A real loss removes the tail as well and
   stays red; a second copy of the tail is a duplicate delivery, counted against
-  the same pre-disruption baseline. This rule only stops reading a scroll as a
-  loss; it does not excuse a repeated answer.
+  the same pre-disruption baseline.
+
+  The expected count is the answer's own multiplicity, not the number of
+  deliveries. RN exposes each `Text` as two accessibility nodes (#991 measured
+  the marker baseline at 2), and the live-edge row is one more such `Text`.
+  When the edge row was on screen before the disruption, its own baseline is
+  that multiplicity. Below the fold (`edge_baseline == 0`), that multiplicity is
+  the marker baseline measured on the same tree: a ten-minute run measured the
+  edge row twice with no baseline sample, and one answer is not a duplicate.
+  A second delivery doubles both counts, so the red comparison stays
+  `edge_count > expected_edge` and a real duplicate is still caught. This rule
+  only stops reading the tree's duplication (and a scroll) as a defect; it
+  does not excuse a repeated answer.
 
 An unobserved banner during the long stall is not a pass: it means the sampler
 was blind, and the run is not evidence. Observed means on screen: the sampler
@@ -367,8 +378,10 @@ def classify(soak):
                 continue
             # The live edge has its own pre-disruption baseline: the final
             # row may only come on screen once the pane follows the answer, so
-            # absence before the disruption is not a loss. One row is what the
-            # pane holds at its edge when no baseline sample carried it.
+            # absence before the disruption is not a loss. When no baseline
+            # sample carried it, the answer's multiplicity is the marker
+            # baseline measured on the same tree (RN duplicates each Text),
+            # not 1: one answer must not read as a duplicate.
             edge_baseline = max(
                 (
                     sum(_count_marker(sample, edge) for edge in live_edges)
@@ -376,7 +389,7 @@ def classify(soak):
                 ),
                 default=0,
             )
-            expected_edge = edge_baseline or 1
+            expected_edge = edge_baseline or baseline
             disrupted = min(
                 (p["start_s"] for p in phases if p.get("kind") != "settle"),
                 default=samples[-1]["t_s"] + 1,
@@ -393,8 +406,9 @@ def classify(soak):
                     )
                     break
                 edge_count = sum(_count_marker(sample, edge) for edge in live_edges)
-                # A second copy of the answer's final row is a duplicate
-                # delivery, not a scroll: the pane holds one row at its edge.
+                # A second copy of the answer's final row doubles its own
+                # multiplicity, so a count above `expected_edge` is a
+                # duplicate delivery, not a scroll.
                 if live_edges and edge_count > expected_edge:
                     reasons.append(
                         f"marker {marker!r}: its live edge appears "
