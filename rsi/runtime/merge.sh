@@ -181,14 +181,14 @@ gate_watched() { # <pr> <sha> <state> <slug> <gate-log> <worktree> <cmd...>
   if oid "$live" && [ "$live" != "$sha" ]; then GATE_LIVE_HEAD="$live"; return 2; fi
   return 0
 }
-# Load-timeout replay (R-loop-gate-load-replay). 22 of 128 gate+review sendbacks in the 7d window
-# ending 2026-12-03 named a FAIL shell-test whose text was a wall-clock timeout under the gate's
-# parallel load, not an assertion (rsi/state/rework-attrib.md; the two sendback notes quoted in
-# the PR body). Such a failure is replayed ONCE on the same tree, quieter, before it spends a
-# rework attempt; a semantic line anywhere in the log is never replayed. load-timeout.py is the
-# one classifier and gate.sh stays a pure judge. The marker is per head, like the
-# outside-footprint retry's, and is touched only when the replay really runs: a lock timeout
-# keeps it for the next cycle.
+# Load-timeout replay (R-loop-gate-load-replay). `gate+review` is the rework ledger's top catcher
+# and `gate+review·rsi` its top shape (rsi/state/rework-attrib.md, 7d to 2026-12-03), and a
+# wall-clock failure under the gate's parallel load (rc=124 / not reached / timed out / killed)
+# was being sent back as if it were an assertion. Such a failure is replayed ONCE on the same
+# tree, quieter, before it spends a rework attempt; a semantic line anywhere in the log is never
+# replayed. load-timeout.py is the one classifier and gate.sh stays a pure judge. The marker is
+# per head, like the outside-footprint retry's, and is touched only when the replay really runs:
+# a lock timeout keeps it for the next cycle.
 LOAD_REPLAY_ENV=(GOMAXPROCS=1 GO_TEST_P=1 VITEST_MAX_WORKERS=1)  # the knobs check.sh and gate.sh already read
 LOAD_REPLAY_REASON=""
 LOAD_REPLAY_RAN=0
