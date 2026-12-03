@@ -22,9 +22,9 @@ done
 case "$JOURNEY" in list|thread|thread-focus|keyboard) ;; *) precondition 'journey: choose list, thread, thread-focus or keyboard' ;; esac
 # The flow's own `timeout:` values are the real deadline; this outer bound only
 # catches a wedged Maestro, so it must exceed their sum. thread-focus waits up
-# to 746s across its steps (240s composer + 180s card after the landing); the
+# to 778s across its steps (240s composer + 180s card after the landing); the
 # keyboard flow's cold conversation bundle needs the same 240s composer bound
-# (578s of waits); list and thread fit inside 420s.
+# (598s of waits); list and thread fit inside 420s.
 case "$JOURNEY" in
   thread-focus) MAESTRO_LIMIT=800 ;;
   keyboard) MAESTRO_LIMIT=600 ;;
