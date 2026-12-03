@@ -1249,7 +1249,8 @@ Expo Go 的悬浮 dev 按钮会压住 composer 右下角，先把它拖到屏幕
   - 落地：#944 `5f8b9935`。
   - 已证明（2026-12-03，`rsi/rn-start-keyboard-avoidance` 分支）：草稿面的软键盘有读数了。
     `mobile-rn/src/screens/StartScreen.tsx:308` 的根是 `KeyboardAvoidingView`
-    （`:309` iOS 为 `padding`、其他平台为 `height`；`:310` `keyboardVerticalOffset={0}`），
+    （`:309` iOS 为 `padding`、`else` 为 `height`；`:310` `keyboardVerticalOffset={0}`；
+    Android 分支只有代码路径，模拟器上未验证），
     输入区（`:365`）与底行（`:390` 运行设置、`:408` 发送）同在这一个框里。
     `mobile-rn/src/screens/Start.keyboard.test.tsx` 的两条
     `KIN-START-002 §3: the prompt and send ride inside one keyboard-avoiding box`、
@@ -1257,10 +1258,14 @@ Expo Go 的悬浮 dev 按钮会压住 composer 右下角，先把它拖到屏幕
     钉住同框与参数；`mobile-rn/src/screens/Start.keyboard.mutants.json` 的三条 mutant
     （换成普通 `View`、底行移出框、offset 改 12）都被这两条测试判红。
     模拟器读数（2026-12-03；列表 → 新建 → 点输入区 → 打字，键盘未收起）：
-    `origin/main` 的同一流程在 `rsi/state/shots/rn-start-keyboard-avoidance/before/`
-    （iPhone 17e 390×844、iPad Air 11-inch (M4) 820×1180、同机横屏 1180×820 的 1100 档）
-    里键盘压住运行设置与发送；本分支在 `rsi/state/shots/rn-start-keyboard-avoidance/after/`
-    的同尺寸截图里底行在键盘上方。
+    390×844（iPhone 17e）：`rsi/state/shots/rn-start-keyboard-avoidance/before/390-keyboard.png`
+    里键盘压住运行设置与发送；`after/390-keyboard.png` 在修复提交 `c4c93ad6` 之后、
+    本分支 HEAD 上重拍，运行设置与发送在键盘上方。
+    820×1180（iPad Air 11-inch (M4) 竖屏）：`before/820-keyboard.png` 里底行被键盘压住，
+    `after/820-keyboard.png` 里底行在键盘上方。
+    1180×820（同机横屏，只按宽度档检查；`mobile-rn/app.json:7` 锁竖屏，不是发布配置下的
+    手机姿态）：`before/1180-keyboard.png` 里底行同样被键盘压住，
+    `after/1180-keyboard.png` 里底行在键盘上方。
     旧句「草稿面的软键盘没有读数」到此作废。仍未证明：真机与第三方输入法下的键盘高度未验。
 
 ## 运行经验（给下一个人）
