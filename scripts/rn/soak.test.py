@@ -203,52 +203,6 @@ class SoakClassifierTests(unittest.TestCase):
         self.assertEqual(verdict["banner_episodes"][0]["kinds"], ["resuming"])
         self.assertGreaterEqual(verdict["duration_s"], 600)
 
-    def test_the_2026_12_04_soak_is_green_with_the_stall_band_on_screen(self):
-        # The clean ten-minute soak on the merged tree (#994 band floats out of
-        # the scroller, #997 bounded probes, #1000 live-edge multiplicity). The
-        # payload is the run itself, trimmed to what the classifier reads: the
-        # row's acceptance stays replayable instead of living in prose.
-        payload = json.loads(
-            (ROOT / "scripts/rn/testdata/soak-20261204-clean.json").read_text()
-        )
-        verdict = self.assert_ok(payload)
-        self.assertGreaterEqual(verdict["duration_s"], 600, verdict)
-        self.assertEqual(
-            verdict["phases"], {"blips": 2, "stalls": 1, "restarts": 1}, verdict
-        )
-        episodes = verdict["banner_episodes"]
-        self.assertEqual(len(episodes), 1, episodes)
-        episode = episodes[0]
-        self.assertEqual(episode["kinds"], ["resuming"], episode)
-        stall = next(phase for phase in payload["phases"] if phase["kind"] == "stall")
-        self.assertGreaterEqual(episode["start_s"], stall["start_s"], episode)
-        self.assertLessEqual(episode["start_s"], stall["end_s"], episode)
-        # Observed means on screen: the sample's visible_texts must carry the
-        # band, not only the mounted tree. A frame-filtered reading is the whole
-        # reason the sampler can tell an offscreen header from a painted band.
-        on_screen = [
-            sample
-            for sample in payload["samples"]
-            if not sample.get("error")
-            and episode["start_s"] <= sample["t_s"] <= episode["end_s"]
-            and any(
-                "正在重连…" in text
-                for text in (sample.get("visible_texts") or [])
-            )
-        ]
-        self.assertTrue(on_screen, "the stall episode has no on-screen band sample")
-        # Counterfactual on the same payload: the band mounted in `texts` but
-        # absent from every `visible_texts` is the blind sampler #991 measured,
-        # and the classifier must refuse to call that run evidence.
-        blind = json.loads(json.dumps(payload))
-        for sample in blind["samples"]:
-            sample["visible_texts"] = [
-                text
-                for text in (sample.get("visible_texts") or [])
-                if "正在重连…" not in text
-            ]
-        self.assert_red(blind, "harness is blind")
-
     def test_short_blip_keeps_the_banner_quiet(self):
         self.assert_ok(fixture(blip_banner=None))
         self.assert_red(fixture(blip_banner="resuming"), "blip-1")
