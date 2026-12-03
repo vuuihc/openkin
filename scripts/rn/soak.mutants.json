@@ -101,7 +101,49 @@
     "label": "carry deny-list forgets the soak scripts the gate body names",
     "file": "rsi/runtime/merge.sh",
     "test": "RSI_TEST_ONLY=test_regates_every_script_the_gate_runs bash rsi/runtime/tests/test-gate-carry.sh",
-    "old": "    \"scripts/rn-capture.sh\", \"scripts/rn-capture.test.py\",\n    \"scripts/rn/soak.py\", \"scripts/rn/soak.sh\", \"scripts/rn/soak.test.py\",\n}",
+    "old": "    \"scripts/rn-capture.sh\", \"scripts/rn-capture.test.py\",\n    \"scripts/rn/soak.py\", \"scripts/rn/soak.sh\", \"scripts/rn/soak.test.py\",\n    \"scripts/rn/soak_sample.py\",\n}",
     "new": "    \"scripts/rn-capture.sh\", \"scripts/rn-capture.test.py\",\n}"
+  },
+  {
+    "label": "6a probe bound reverts to the 45s literal that consumed the stall",
+    "file": "scripts/rn/soak.sh",
+    "test": "python3 -B scripts/rn/soak.test.py SoakSamplerTests.test_the_runner_plan_bounds_a_probe_under_the_stall",
+    "old": "PROBE_TIMEOUT_S=$(( STALL_SECONDS / 6 ))",
+    "new": "PROBE_TIMEOUT_S=45"
+  },
+  {
+    "label": "6b visible texts ignore the element frame: every mounted text counts as seen",
+    "file": "scripts/rn/soak_sample.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakSamplerTests.test_an_offscreen_band_is_not_an_observation",
+    "old": "        if right <= x1 or left >= x2 or bottom <= y1 or top >= y2:\n            continue\n",
+    "new": ""
+  },
+  {
+    "label": "6c a timed-out probe kills the driver but leaves its process group alive",
+    "file": "scripts/rn/soak_sample.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakSamplerTests.test_a_hung_probe_cannot_consume_the_stall",
+    "old": "        try:\n            os.killpg(process.pid, signal.SIGKILL)\n        except ProcessLookupError:\n            pass\n",
+    "new": "        process.kill()\n"
+  },
+  {
+    "label": "6d the screenshot goes back after the probe, so a hung poll delays it",
+    "file": "scripts/rn/soak.sh",
+    "test": "python3 -B scripts/rn/soak.test.py SoakSamplerTests.test_a_hung_probe_still_takes_the_shot_on_time",
+    "old": "\"screenshot_before_probe\":true,",
+    "new": "\"screenshot_before_probe\":false,"
+  },
+  {
+    "label": "6e banner detection ignores visibility and reads the whole mounted tree",
+    "file": "scripts/rn/soak.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakSamplerTests.test_an_offscreen_band_is_not_an_observation",
+    "old": "    texts = sample.get(\"visible_texts\")\n    if texts is None:\n        texts = sample.get(\"texts\") or []\n",
+    "new": "    texts = sample.get(\"texts\") or []\n"
+  },
+  {
+    "label": "6f the offscreen fixture moves the band inside the window, so the blind case disappears",
+    "file": "scripts/rn/soak.test.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakSamplerTests.test_an_offscreen_band_is_not_an_observation",
+    "old": "\"[0,-88][390,-8]\"",
+    "new": "\"[0,44][390,108]\""
   }
 ]
