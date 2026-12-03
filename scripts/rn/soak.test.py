@@ -57,6 +57,7 @@ def fixture(
     duplicate_marker_at=None,
     drop_marker_at=None,
     live_edge_from=None,
+    duplicate_edge_at=None,
     include_stall=True,
     include_restart=True,
     blips=2,
@@ -111,6 +112,8 @@ def fixture(
         if drop_marker_at is not None and t_s >= drop_marker_at:
             texts = [text for text in texts if MARKER not in text]
         if live_edge_from is not None and t_s >= live_edge_from:
+            texts.append(EDGE)
+        if duplicate_edge_at is not None and t_s >= duplicate_edge_at:
             texts.append(EDGE)
         samples.append({"t_s": t_s, "texts": texts})
 
@@ -238,6 +241,15 @@ class SoakClassifierTests(unittest.TestCase):
         # not a lost turn.
         verdict = self.assert_ok(fixture(drop_marker_at=475, live_edge_from=475))
         self.assertNotIn("lost it", " ".join(verdict["reasons"]))
+
+    def test_a_repeated_live_edge_is_a_duplicated_turn(self):
+        # With the top marker scrolled away, the tail is the only place a
+        # second delivery is visible. One row at the edge is the scroll; two
+        # are the reconnect duplicating the answer, and the run stays red.
+        self.assert_red(
+            fixture(drop_marker_at=475, live_edge_from=475, duplicate_edge_at=475),
+            "duplicated the answer",
+        )
 
     def test_a_marker_missing_without_its_live_edge_is_a_lost_turn(self):
         # The real loss the rule must keep red: the answer is gone, so the

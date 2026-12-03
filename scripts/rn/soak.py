@@ -30,7 +30,9 @@ banner it publishes (`mobile-rn/src/thread/threadModel.ts`):
   measured the blind spot: the marker went 2 → 0 at 849.1s while that same
   sample carried `Final row: the tablet reading answer ends here…`, and no
   sample ever counted above baseline. A real loss removes the tail as well and
-  stays red; this rule only stops reading a scroll as a loss.
+  stays red; a second copy of the tail is a duplicate delivery, counted against
+  the same pre-disruption baseline. This rule only stops reading a scroll as a
+  loss; it does not excuse a repeated answer.
 
 An unobserved banner during the long stall is not a pass: it means the sampler
 was blind, and the run is not evidence.
@@ -350,6 +352,18 @@ def classify(soak):
                     "disruption; the transcript was not open"
                 )
                 continue
+            # The live edge has its own pre-disruption baseline: the final
+            # row may only come on screen once the pane follows the answer, so
+            # absence before the disruption is not a loss. One row is what the
+            # pane holds at its edge when no baseline sample carried it.
+            edge_baseline = max(
+                (
+                    sum(_count_marker(sample, edge) for edge in live_edges)
+                    for sample in baseline_samples
+                ),
+                default=0,
+            )
+            expected_edge = edge_baseline or 1
             disrupted = min(
                 (p["start_s"] for p in phases if p.get("kind") != "settle"),
                 default=samples[-1]["t_s"] + 1,
@@ -365,12 +379,22 @@ def classify(soak):
                         "reconnect duplicated the answer"
                     )
                     break
+                edge_count = sum(_count_marker(sample, edge) for edge in live_edges)
+                # A second copy of the answer's final row is a duplicate
+                # delivery, not a scroll: the pane holds one row at its edge.
+                if live_edges and edge_count > expected_edge:
+                    reasons.append(
+                        f"marker {marker!r}: its live edge appears "
+                        f"{edge_count} times at {sample['t_s']:.0f}s, up from "
+                        f"{expected_edge}: a reconnect duplicated the answer"
+                    )
+                    break
                 owner = _phase_of(sample["t_s"], phases)
                 # The answer's first line can scroll out of the visible tree;
                 # if its final row is on screen, the turn survived and only the
                 # viewport moved. A real loss takes the live edge with it.
-                at_live_edge = any(
-                    _count_marker(sample, edge) > 0 for edge in live_edges
+                at_live_edge = bool(live_edges) and (
+                    edge_count == edge_baseline if edge_baseline else edge_count >= 1
                 )
                 if (
                     count < baseline
