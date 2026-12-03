@@ -61,5 +61,12 @@
     "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_recovery_resumes_after_the_applied_seq",
     "old": "        seq = _int_after_seq(request)\n        if seq is None or seq == 0:\n            reasons.append(\n                f\"a reconnect at {request['t_s']:.0f}s outside every disruption \"",
     "new": "        seq = _int_after_seq(request)\n        if False:\n            reasons.append(\n                f\"a reconnect at {request['t_s']:.0f}s outside every disruption \""
+  },
+  {
+    "label": "carry deny-list forgets the soak scripts the gate body names",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_regates_every_script_the_gate_runs bash rsi/runtime/tests/test-gate-carry.sh",
+    "old": "    \"scripts/rn-capture.sh\", \"scripts/rn-capture.test.py\",\n    \"scripts/rn/soak.py\", \"scripts/rn/soak.sh\", \"scripts/rn/soak.test.py\",\n}",
+    "new": "    \"scripts/rn-capture.sh\", \"scripts/rn-capture.test.py\",\n}"
   }
 ]
