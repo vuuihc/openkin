@@ -202,6 +202,27 @@ class CaptureTests(unittest.TestCase):
             self.assertNotIn("~/.kin", text)
             self.assertNotIn("$HOME/.kin", text)
 
+    def test_landscape_names_the_1180_frame_on_the_tablet(self):
+        # The tablet's landscape reading is 1180x820pt / 2360x1640px (the
+        # 2026-11-28 and 2026-12-02 iPad captures). The rotated capture must
+        # name that frame and check that size, not the portrait 820 one.
+        result = self.run_capture("--journey", "thread", "--scheme", "light",
+                                  "--device", "iPad Air 11-inch (M4)",
+                                  "--landscape", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("1180-thread-light.png", result.stdout)
+        self.assertIn("pixels=2360x1640", result.stdout)
+        self.assertNotIn("820-", result.stdout)
+
+    def test_landscape_is_refused_on_the_phone(self):
+        # An iPhone has no 1180pt frame; rotating one would photograph a
+        # width the phone never has and name it as the tablet's evidence.
+        result = self.run_capture("--journey", "list", "--scheme", "light",
+                                  "--device", "iPhone 17e", "--landscape", "--dry-run")
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("PRECONDITION landscape", result.stdout)
+        self.assertNotIn("output=", result.stdout)
+
     def test_java_home_precondition_names_the_measured_keg(self):
         with tempfile.TemporaryDirectory() as stripped:
             env = dict(os.environ, PATH=stripped)
@@ -711,10 +732,12 @@ elif name == 'go':
         'time.sleep(120)\n')
     binary.chmod(0o755)
     # The reading agent the capture installs before this build is the only
-    # proof of the fixture's tool history; keep the exact text it exported.
+    # proof of the fixture's tool history; keep the exact text and path it
+    # exported (the seed reads the path's parent directory name).
     agent = os.environ.get('KIN_CLAUDE_BIN')
     if agent and pathlib.Path(agent).is_file():
         (root/'reading-agent.sh').write_text(pathlib.Path(agent).read_text())
+        (root/'reading-agent-path.txt').write_text(agent)
 elif name == 'curl':
     url = args[-1]
     running = '{"id":"test-reading","status":"running","tokens_in":42,"tokens_out":7}'
@@ -817,6 +840,17 @@ elif name == 'maestro':
         self.assertIn(['xcrun', ['simctl', 'shutdown', 'iPhone 17e']], calls)
         self.assertNotIn('example-' + 'code', result.stdout + result.stderr)
         self.assert_cleaned(root)
+
+    def test_reading_wrapper_keeps_the_seeds_fake_agent_directory(self):
+        # journeys_seed.py:976 refuses every conversation fixture unless the
+        # daemon's claude-code binary lives under a directory named
+        # journeys_fake_agent. A wrapper in the build root leaves the list
+        # journey without Project Alpha/Beta, so its flow fails before the
+        # screenshot instead of photographing the seeded list.
+        root, result, calls = self.runtime(journey="thread")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        path = Path((root/'reading-agent-path.txt').read_text())
+        self.assertEqual(path.parent.name, 'journeys_fake_agent', path)
 
     def test_reading_fixture_puts_two_completed_tool_calls_before_the_answer(self):
         # The reading capture must photograph the collapsed tool group, not a

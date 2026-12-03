@@ -348,5 +348,33 @@
     "old": "- tapOn:\n    id: \"pair-node-link\"\n# iOS can show its one-time keyboard tutorial over the first software\n# keyboard. Dismiss it before typing; optional because a device that already\n# answered it never shows the card.\n- tapOn:\n    text: \"Continue|继续\"\n    optional: true",
     "new": "- tapOn:\n    id: \"pair-node-link\"",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_flow_clears_the_pair_field_before_typing"
+  },
+  {
+    "label": "the reading wrapper leaves the fake-agent directory, so the seed refuses every conversation (R-mobile-visual-overhaul rework)",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_reading_wrapper_keeps_the_seeds_fake_agent_directory",
+    "old": "READING_AGENT=\"$BUILD_DIR/journeys_fake_agent/claude\"",
+    "new": "READING_AGENT=\"$BUILD_DIR/claude-reading\""
+  },
+  {
+    "label": "landscape keeps the portrait mapping, so the 1180 capture checks an 820 frame (R-mobile-visual-overhaul rework)",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_landscape_names_the_1180_frame_on_the_tablet",
+    "old": "  WIDTH=1180; PIXELS=2360x1640",
+    "new": "  WIDTH=820; PIXELS=1640x2360"
+  },
+  {
+    "label": "landscape is accepted on the phone, so a 390pt capture can name the 1180 frame (R-mobile-visual-overhaul rework)",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_landscape_is_refused_on_the_phone",
+    "old": "  [[ \"$DEVICE\" == 'iPad Air 11-inch (M4)' ]] || precondition 'landscape: the 1180x820 frame is the iPad capture; the phone stays portrait'",
+    "new": "  :"
+  },
+  {
+    "label": "landscape test accepts the portrait frame, so the 1180 proof cannot fail (R-mobile-visual-overhaul rework)",
+    "file": "scripts/rn-capture.test.py",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_landscape_names_the_1180_frame_on_the_tablet",
+    "old": "        self.assertIn(\"1180-thread-light.png\", result.stdout)",
+    "new": "        self.assertIn(\"820-thread-light.png\", result.stdout)"
   }
 ]
