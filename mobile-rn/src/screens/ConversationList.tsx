@@ -1343,8 +1343,8 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     justifyContent: "center",
     // The design's ≥54pt grouped row; the whole box is the touch target.
     minHeight: ROW_HEIGHT,
-    // A group's last row carries the card's 14pt corners; clipping keeps the
-    // focused ring's square border from painting outside them.
+    // A group's last entry (last row or folded project heading) carries the
+    // card's 14pt corners; clipping keeps the focused ring inside them.
     overflow: "hidden",
     paddingHorizontal: 16,
     paddingVertical: 8,
