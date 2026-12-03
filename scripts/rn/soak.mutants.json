@@ -236,5 +236,19 @@
     "test": "python3 -B scripts/rn/soak.test.py SoakDriverPreflightTests.test_a_fresh_lane_with_no_slot_can_still_run_the_check",
     "old": "  simulator_owned && return 0\n  [[ -n \"${RSI_LANE_PID:-}\" && -n \"${RSI_SIM_SLOT:-}\" && ! -e \"$RSI_SIM_SLOT\" ]]",
     "new": "  simulator_owned"
+  },
+  {
+    "label": "8g a check-only run probes and resets a simulator it did not boot",
+    "file": "scripts/rn/soak.sh",
+    "test": "python3 -B scripts/rn/soak.test.py SoakDriverPreflightTests.test_an_already_booted_device_is_never_probed_reset_or_killed",
+    "old": "  if [[ \"$BOOTED_STATE\" == booted ]]; then",
+    "new": "  if false; then"
+  },
+  {
+    "label": "8h the driver probe drops the ansi flag the check asserts",
+    "file": "scripts/rn/soak.sh",
+    "test": "python3 -B scripts/rn/soak.test.py SoakDriverPreflightTests.test_a_driver_that_recovers_on_the_retry_proceeds",
+    "old": "  bounded_run \"$DRIVER_PROBE_TIMEOUT_S\" maestro hierarchy --no-ansi >\"$1\" 2>&1",
+    "new": "  bounded_run \"$DRIVER_PROBE_TIMEOUT_S\" maestro hierarchy >\"$1\" 2>&1"
   }
 ]

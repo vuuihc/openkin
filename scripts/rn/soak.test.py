@@ -814,7 +814,7 @@ elif name == "sysctl":
         return env
 
     def runtime(self, *, recover_after=1, dead_output=None, shutdown_rc=0,
-                foreign_owner=False, booted=False):
+                foreign_owner=False, booted=False, fresh_lane=False):
         """Run `--driver-check-only` against PATH shims; return (result, calls)."""
         root = self.fixture_root()
         env = self.base_env(
@@ -829,6 +829,9 @@ elif name == "sysctl":
             slot.mkdir()
             (slot / "pid").write_text("other-lane")
             env.update(RSI_LANE_PID="this-lane", RSI_SIM_SLOT=str(slot))
+        elif fresh_lane:
+            # This lane's slot is missing, so no other owner holds the device.
+            env.update(RSI_LANE_PID="this-lane", RSI_SIM_SLOT=str(root / "sim-slot"))
         result = subprocess.run(
             ["/bin/bash", str(root / "scripts/rn/soak.sh"), "--driver-check-only"],
             cwd=root,
@@ -941,22 +944,38 @@ elif name == "sysctl":
         probes = self.probes(calls)
         self.assertEqual(len(probes), 2, calls)
         for probe in probes:
-            self.assertIn("--device", probe)
-            self.assertIn("TEST-PHONE-UDID", probe)
+            self.assertEqual(probe, ["hierarchy", "--no-ansi"], calls)
         # The retry was preceded by the one service-hub reset.
         self.assertEqual(len(self.simctl(calls, "boot")), 1, calls)
         self.assertTrue(all(args[2] == "TEST-PHONE-UDID" for args in self.simctl(calls, "boot")), calls)
 
     def test_a_foreign_slot_owner_is_never_probed_reset_or_killed(self):
-        # Another lane's booted iPhone 17e and a failing driver: a check-only
-        # probe would reset (shutdown, killall, boot) a device this lane does
-        # not own. The slot's pid file names its holder, so a foreign owner
-        # stops the run before the first probe touches anything.
+        # Another lane's iPhone 17e and a failing driver: a check-only probe
+        # would reset (shutdown, killall, boot) a device this lane does not
+        # own. The slot's pid file names its holder, so a foreign owner stops
+        # the run before the first probe touches anything. The device is left
+        # shut down so the booted-device refusal cannot mask this guard.
         result, calls = self.runtime(
-            recover_after=1, foreign_owner=True, booted=True
+            recover_after=1, foreign_owner=True, booted=False
         )
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("PRECONDITION simulator:", result.stderr)
+        self.assertEqual(self.probes(calls), [], calls)
+        self.assertEqual(self.simctl(calls, "shutdown"), [], calls)
+        self.assertEqual(self.simctl(calls, "boot"), [], calls)
+        self.assertFalse(any(name == "killall" for name, _ in calls), calls)
+
+    def test_an_already_booted_device_is_never_probed_reset_or_killed(self):
+        # The check is a self-test, not permission to take a device it did not
+        # boot. No foreign owner holds the slot here: the booted device itself
+        # refuses the check before the first probe, so the reset (shutdown,
+        # killall, boot) and the cleanup shutdown never run.
+        result, calls = self.runtime(
+            recover_after=1, fresh_lane=True, booted=True
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("PRECONDITION simulator:", result.stderr)
+        self.assertIn("already booted", result.stderr)
         self.assertEqual(self.probes(calls), [], calls)
         self.assertEqual(self.simctl(calls, "shutdown"), [], calls)
         self.assertEqual(self.simctl(calls, "boot"), [], calls)

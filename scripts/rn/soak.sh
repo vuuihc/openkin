@@ -171,7 +171,7 @@ simulator_free_or_owned() {
 # soak owns the device it names the UDID in its lane's lock dir, so a lane
 # ending leaves it up (lane_release_host reads live lanes' claims).
 soak_resolve_device() {
-  local available booted BOOTED_STATE allow_booted="${1:-}"
+  local available booted BOOTED_STATE
   available="$(bounded_run 10 xcrun simctl list devices available -j)" || precondition 'simulator: xcrun simctl list devices available failed'
   SOAK_UDID="$(python3 -c 'import json,sys
 name = sys.argv[1]
@@ -185,7 +185,7 @@ sys.exit(3)' "$DEVICE" <<<"$available")" || precondition "simulator: $DEVICE is 
   BOOTED_STATE="$(python3 -c 'import json,sys
 udid = sys.argv[1]
 print("booted" if any(d.get("udid") == udid for ds in json.load(sys.stdin)["devices"].values() for d in ds) else "free")' "$SOAK_UDID" <<<"$booted")" || precondition 'simulator: the booted device list could not be read'
-  if [[ "$BOOTED_STATE" == booted && "$allow_booted" != allow-booted ]]; then
+  if [[ "$BOOTED_STATE" == booted ]]; then
     precondition "simulator: $DEVICE ($SOAK_UDID) is already booted; leave its owner alone"
   fi
   SIM_CLAIM=""
@@ -207,7 +207,7 @@ driver_error_line() {
   printf '%s' "${line:-the probe produced no output}"
 }
 driver_probe() {
-  bounded_run "$DRIVER_PROBE_TIMEOUT_S" maestro hierarchy --device "$SOAK_UDID" --no-ansi >"$1" 2>&1
+  bounded_run "$DRIVER_PROBE_TIMEOUT_S" maestro hierarchy --no-ansi >"$1" 2>&1
 }
 # One bounded service-hub reset: shutdown, boot, bootstatus. Only a shutdown
 # that hangs earns the Simulator app kill; every step has its own bound.
@@ -314,7 +314,7 @@ if [[ "$DRIVER_CHECK_ONLY" == 1 ]]; then
   # self-test, not permission to take a device a live lane owns: a foreign slot
   # owner stops the run before the first probe touches anything.
   simulator_free_or_owned || precondition 'simulator: the lane slot is held by another owner; leave its device alone'
-  soak_resolve_device allow-booted
+  soak_resolve_device
   driver_preflight
   printf 'driver-check: ok\n'
   exit 0
@@ -524,7 +524,7 @@ task_max_seq() {
 sampler() {
   python3 -B "$ROOT/scripts/rn/soak_sample.py" \
     --plan "$PLAN_FILE" \
-    --probe "maestro hierarchy --device $SOAK_UDID --no-ansi --no-reinstall-driver" \
+    --probe "maestro --device $SOAK_UDID hierarchy --no-ansi --no-reinstall-driver" \
     --shot "xcrun simctl io $SOAK_UDID screenshot" \
     --log "$SAMPLES_LOG" \
     --stop-file "$BUILD_DIR/sampling.stop" \
