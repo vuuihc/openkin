@@ -9,6 +9,32 @@
 「2026-12-02 · 配对 / 连接页（帧 01）」一节（#953，`cb53c186`），本文件不再认领它的验收。
 下方 2026-11-26 与 `14918d30` 的表仍是历史，不证明当前画面或真机表现。**
 
+## 2026-12-04 R-rn-session-read-capture：390 与 820 阅读态补拍，超时重试仍由测试证明
+
+**结论：`scripts/rn-capture.sh` 的 thread 流程在 iPhone 17e 与 iPad Air 11-inch (M4) 上各拍到浅色阅读态；打开的是已完成的会话——标题、状态、种子长回答都在屏，不是加载骨架，也没有 `加载中…`。390 阅读帧停在回答开头，表格末行由同轮的运行帧拍到；820 阅读帧把 5 行表格与末句完整拍到。超时重试本身仍是测试证明，不是设备证明：harness 无法制造 Keychain 停摆。**
+
+| 项 | 值 |
+|---|---|
+| 代码树 | 截图树为 `origin/main` `28d64a63`（capture 时工作树干净）；本行只改 `mobile-rn/EVIDENCE.md`，未改产品代码、flow 或 harness |
+| 设备 | iPhone 17e，iOS 27.2，390×844 pt（输出 1170×2532 px）；iPad Air 11-inch (M4)，iOS 27.2，820×1180 pt（输出 1640×2360 px） |
+| 外观 | light；每次运行都 erase → boot → 安装 Expo Go 58.0.7 → 全新配对 |
+| 命令（390） | `JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home bash scripts/rn-capture.sh --slug rn-session-read-capture --journey thread --device 'iPhone 17e' --scheme light --out rsi/state/shots/rn-session-read-capture` |
+| 命令（820） | `JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home bash scripts/rn-capture.sh --slug rn-session-read-capture --journey thread --device 'iPad Air 11-inch (M4)' --scheme light --out rsi/state/shots/rn-session-read-capture` |
+| 输出（390） | `written=<out>/390-thread-light.png pixels=1170x2532`、`written=<out>/390-thread-running-light.png pixels=1170x2532`（`<out>` 为命令里的输出目录） |
+| 输出（820） | `written=<out>/820-thread-light.png pixels=1640x2360`、`written=<out>/820-thread-running-light.png pixels=1640x2360` |
+| 配对腿 | 两台设备的 Maestro 日志都在首次等待里看到 `pair-node-link`（`Run flow when id: pair-node-link is not visible... SKIPPED`），守卫重试没有触发 |
+
+| cell | file | pixels | what it shows |
+|---|---|---|---|
+| 390 浅色阅读态 | `390-thread-light.png` | 1170×2532 | 圆形返回 + `[seed] reading` 标题 + 绿点「已完成 · Claude Code」+「用量 49」胶囊；蓝色 `[seed] reading` 回合；左缘绿色活动脊与橙点身份行 `Claude Code`；折叠的「2 个工具调用 · 全部完成 · 详情」；长回答开头三段与两条发现列表；底部 composer「跟 Kin 说…」。表格在首屏之下，本帧没有拍到 |
+| 390 运行态 | `390-thread-running-light.png` | 1170×2532 | 同一会话滚到回答末尾：表格末段与 `Final row: the tablet reading answer ends here, and this sentence must be fully readable at the bottom of the pane.` 完整入画；`[seed] hold` 蓝色回合、假 agent 的 `Fake turn still working; no result will arrive.`、`运行中 · 已用 49 Token` 页脚与「停止」按钮；键盘展开 |
+| 820 浅色阅读态 | `820-thread-light.png` | 1640×2360 | 左列表（`对话` 标题、`+ 新建`、搜索、`state` 分组下的 `[seed] reading` 选中行与折叠的 Alpha/Beta/Gamma）+ 右阅读栏；标题 `[seed] reading`、绿点「已完成 · Claude Code」、`用量 49`；蓝色回合；橙点身份行与折叠的「2 个工具调用 · 全部完成 · 详情」；长回答与 5 行表格（Surface / Before / After）；末句 `Final row: … fully readable at the bottom of the pane.` 完整，composer 在底部。第三列在静止位置只露出部分宽度；`TableBlock` 是横向滚动容器（`mobile-rn/src/screens/ConversationView.table.test.tsx:92` 钉住 `horizontal`），沿用 2026-12-03 的判定，不记缺陷 |
+| 820 运行态 | `820-thread-running-light.png` | 1640×2360 | 同一分栏，阅读栏滚到表格与末句；`[seed] hold` 回合、假 agent 回答、`运行中 · 已用 49 Token` 页脚与「停止」；头部状态转为「运行中 · Claude Code」；键盘展开，左列表仍选中同一行 |
+
+**证明什么。** 两个宽度都从一次全新配对进入种子会话：`scripts/rn/flows/thread.yaml:113-120` 的四条断言（`conversation:composer`、`conversation:title`、`.*Tablet reading fixture.*`、`conversation:md:table:4`）在 390 与 820 上都通过（Maestro 每条 `COMPLETED`），画面是已完成会话而不是加载骨架或 `加载中…`；820 阅读帧把 5 行表格与末尾句完整拍进像素，390 运行帧拍到表格末行。
+
+**不证明什么。** 不证明真机表现，也不证明深色或横屏（本行只跑 light 竖屏）；390 阅读帧本身没有拍到表格（表格节点由 flow 断言与同轮运行帧证明）。超时重试没有在设备上触发：harness 无法让 Keychain 停摆，因此「8 秒到点给出重试、重试真的再读一次 Keychain、迟到的答案接管」仍由 `mobile-rn/src/screens/Conversation.session.test.tsx` 的三条用例与 `SESSION_READ_TIMEOUT_MS`（`mobile-rn/src/screens/ConversationScreen.tsx:89`）证明：`KIN-MOBILE-001 R4: a session read that never answers leaves the loading skeleton at the bound and offers one retry`、`KIN-MOBILE-001 R4: retry after a timed-out session read opens the conversation once the read answers`、`KIN-MOBILE-001 R4: retry after a timed-out session read asks the Keychain a second time`。本行不声称在模拟器或真机上验证过超时重试的状态，也没有物理设备声明。
+
 ## 2026-12-03 R-rn-band-placement：横幅浮在正文之上，打开滚动按来源结算（stall 内横幅已由 soak 证明）
 
 **结论：代码、测试与 mutant 已落地；第 3 次 10 分钟 soak 在 stall 内观测到恰好一次「正在重连…」并留下截图；整轮分类器仍红于一个与本切片无关的重连重复答案（944s）。**
