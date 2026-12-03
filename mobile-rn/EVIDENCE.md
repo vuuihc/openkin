@@ -9,6 +9,33 @@
 「2026-12-02 · 配对 / 连接页（帧 01）」一节（#953，`cb53c186`），本文件不再认领它的验收。
 下方 2026-11-26 与 `14918d30` 的表仍是历史，不证明当前画面或真机表现。**
 
+## 2026-12-03 R-rn-band-placement：横幅浮在正文之上，打开滚动按来源结算（stall 内横幅已由 soak 证明）
+
+**结论：代码、测试与 mutant 已落地；第 3 次 10 分钟 soak 在 stall 内观测到恰好一次「正在重连…」并留下截图；整轮分类器仍红于一个与本切片无关的重连重复答案（944s）。**
+「正在重连…」不再挂在列表头，也不占用滚动容器的流式高度：
+`mobile-rn/src/screens/ConversationView.tsx:1432` 把它渲染成绝对定位的兄弟节点
+（`position: "absolute"` 与 `top: headerTotalHeight(insets.top)`，`:1449`），
+所以它出现时列表视口与行的流式位置都不变，正文增长与滚动也无法把它带出视口；
+它出现时不发任何滚动（测试断言 `scrollToEnd` 零调用）。打开对话的 `follow` 策略新增
+`opening` 状态（`mobile-rn/src/thread/follow.ts:50`）：视图在每次重发 `scrollToEnd` 前
+把该帧标记为自己发出的（`ConversationView.tsx:1142`、`:1157`），`onScroll` 只在该标记
+存在时才把远离末尾的帧当作截断（`follow.ts:80`）；任何读者产生的帧——拖动、键盘、
+辅助功能、惯性——没有拖动事件也结束重发，之后增长不再跟随。第二轮的守卫
+（`ConversationView.tsx:1086`）把这个标记只交给真正向末尾移动过的帧：
+`contentOffset.y > (place.current?.offset ?? 0)`；被截断的 `scrollToEnd` 可能一帧都不发，
+读者自己的下一帧没有向末尾移动，因此按读者处理，随后增长不再跟随。拖动入口
+（`ConversationView.tsx:1519`）仍同步结束重发。
+
+| 项 | 值 |
+|---|---|
+| 代码树 | lane 工作树 HEAD `e1f33ca8`（已并入 `origin/main` `8c7e02b1`）；本轮提交见 PR |
+| 测试 | `cd mobile-rn && npx jest src/screens/Conversation.reconnectBand.test.tsx src/thread/follow.test.ts src/screens/ConversationView.reading.test.tsx src/screens/ConversationView.readingReturn.test.tsx --runInBand` → 32/32 绿（band 8、follow 6、reading 11、reading-return 7）；`npx tsc --noEmit` 0 错 |
+| 红先 | 新视图测试在 `origin/main` 的 `ConversationView.tsx` 上红（横幅回到列表头、没有 programmatic 标记）；`follow.test.ts` 的新用例在 `origin/main` 的 `follow.ts` 上红（`opening` 缺失）；第二轮后 `ConversationView.reading.test.tsx` 在回退视图上红 2 个（clamped 与「不移动的读者帧」，`origin/main` 没有 `opening` 重发）。`origin/main` 上不红的两条（无帧后的 0 偏移读者帧、拖动后向末尾移动的读者帧）由 manifest mutant 证明红，见下 |
+| mutant | `follow.mutants.json` 5/5 红（重发、拖动、忽略来路、原有两条）；`Conversation.reconnectBand.mutants.json` 6/6 红（横幅放回列表头；横幅回到流式布局并带 `marginTop`；增长重发不带 programmatic 标记；丢掉 `contentOffset.y >` 守卫两处，分别打两条新视图用例；拖动入口的整块接管被删）；`ConversationView.readingReturn.mutants.json` 9/9 红（两个锚点按新块更新）；`Conversation.glass.mutants.json` 5/5 红（`position` 锚点按新的绝对定位块消歧）；每次恢复逐字节一致 |
+| soak | 第 3 次完整跑完（HEAD `e1f33ca8` + 本轮工作树，iPhone 17e 模拟器，`JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home bash scripts/rn/soak.sh --out rsi/state/shots/rn-band-placement`，`duration_s=659.3`）。stall 内恰好一次 `resuming` episode：810.0s–841.3s，849.8s 清除；层级样本 810.03/820.82/829.64/841.29 含「正在重连…」，截图 `phase-05-stall.png` / `0022-t810.png` 显示横幅压在该长答案（含 markdown 表）上方。分类器 `ok:false`，唯一原因与横幅无关：944s（restart 后的 recover-2）marker 的 live edge 出现 2 次，`a reconnect duplicated the answer` |
+| 未验证 | 整轮 `ok:true` 未达成：重连后的答案重复是 `threadModel` / stream 侧的独立缺陷，不属本切片；本切片只认领「stall 内恰好一次 resuming banner + 至少一张含『正在重连…』的截图」，已达成。分类器 JSON 在 `rsi/state/rn-stream-soak-sim.soak.json` |
+| 剩余 | 重连重复答案另开 followup：`recover-2` 在 944s 把同一条答案渲染两次。复现：同上 soak 命令，随后 `python3 -B scripts/rn/soak.py rsi/state/rn-stream-soak-sim.soak.json` |
+
 ## 2026-12-03 R-rn-stall-band-soak：90s stall 的横幅仍未被观测到
 
 **结论：在 `origin/main` `866c8991`（含 #987 `9b586b9c` 与 #990 本身）上重跑同一条

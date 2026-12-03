@@ -4,10 +4,14 @@ import {
   fireEvent,
   render,
   waitFor,
+  within,
 } from "@testing-library/react-native";
+import { FlatList, StyleSheet } from "react-native";
+import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { Task, TaskEvent } from "../../../ui/src/api/contract";
 import type { Session } from "../auth/tokenStore";
 import { t } from "../i18n";
+import { headerTotalHeight } from "../native/insets";
 import type { AppStateLike, AppStateStatus } from "../native/reconnect";
 import {
   projectThread,
@@ -430,5 +434,164 @@ describe("KIN-MOBILE-001 §8 reconnect band", () => {
     );
     await fireEvent.press(screen.getByTestId("conversation:send"));
     expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("KIN-MOBILE-001 R4: the band lives outside the scrolling transcript and its appearance never scrolls the list", async () => {
+    // A long answer with a markdown table: the reading state the band has to
+    // stay visible over. Content height 2400 in an 800pt viewport leaves the
+    // live edge at offset 1600.
+    const longAnswer = [
+      "## 结论",
+      "",
+      "| 检查 | 结果 |",
+      "| --- | --- |",
+      ...Array.from({ length: 40 }, (_, i) => `| 第 ${i + 1} 项 | 通过 |`),
+    ].join("\n");
+    const history: TaskEvent[] = [
+      event(1, "message", {
+        speaker: "user",
+        role: "user",
+        content: "跑一下检查",
+        visibility: { user: true, task: true },
+      }),
+      event(2, "message", {
+        speaker: "kin",
+        content: longAnswer,
+        visibility: { user: true, task: true },
+      }),
+      event(3, "result", { is_error: false }),
+    ];
+    const state: ThreadState = {
+      taskId: TASK_ID,
+      title: "A conversation",
+      status: "ready",
+      turns: projectThread(history, task()),
+      running: false,
+      sendQueue: [],
+      banner: null,
+      reason: null,
+    };
+    const onBack = jest.fn();
+    const screen = await render(
+      <ConversationView onBack={onBack} state={state} t={t} />,
+    );
+    const list = screen.getByTestId("conversation:turns");
+
+    // The opening layout lands, then the reader settles at the live edge:
+    // distance 0, pinned, the opening move settled.
+    await fireEvent(list, "contentSizeChange", 390, 2400);
+    await fireEvent.scroll(list, {
+      nativeEvent: {
+        contentOffset: { x: 0, y: 1600 },
+        contentSize: { width: 390, height: 2400 },
+        layoutMeasurement: { width: 390, height: 800 },
+      },
+    });
+
+    const scrollToEnd = jest.spyOn(FlatList.prototype, "scrollToEnd");
+    try {
+      await act(async () => {
+        screen.rerender(
+          <ConversationView
+            onBack={onBack}
+            state={{ ...state, banner: "resuming" }}
+            t={t}
+          />,
+        );
+      });
+
+      // One polite line, still exactly one.
+      await waitFor(() =>
+        expect(screen.getAllByText(t("app.reconnecting"))).toHaveLength(1),
+      );
+      // The band is outside the list's own content, so no scroll position —
+      // and no transcript growth — can carry it out of the viewport.
+      expect(
+        within(screen.getByTestId("conversation:turns")).queryByTestId(
+          "conversation:reconnect-band",
+        ),
+      ).toBeNull();
+      // Its appearance moves nothing: the reader keeps the place they read.
+      expect(scrollToEnd).not.toHaveBeenCalled();
+    } finally {
+      scrollToEnd.mockRestore();
+    }
+  });
+
+  it("KIN-MOBILE-001 R4: the band is out of flow, so the scroller keeps its full viewport", async () => {
+    const state: ThreadState = {
+      taskId: TASK_ID,
+      title: "A conversation",
+      status: "ready",
+      turns: projectThread(HISTORY, task()),
+      running: false,
+      sendQueue: [],
+      banner: null,
+      reason: null,
+    };
+    const frame = { x: 0, y: 0, width: 390, height: 844 };
+    const insets = { top: 59, left: 0, right: 0, bottom: 34 };
+    const screen = await render(
+      <SafeAreaProvider initialMetrics={{ frame, insets }}>
+        <ConversationView onBack={jest.fn()} state={state} t={t} />
+      </SafeAreaProvider>,
+    );
+
+    await act(async () => {
+      screen.rerender(
+        <SafeAreaProvider initialMetrics={{ frame, insets }}>
+          <ConversationView
+            onBack={jest.fn()}
+            state={{ ...state, banner: "resuming" }}
+            t={t}
+          />
+        </SafeAreaProvider>,
+      );
+    });
+
+    const band = screen.getByTestId("conversation:reconnect-band");
+    const style = StyleSheet.flatten(band.props.style);
+    // Absolutely positioned under the glass header: it takes no flow space,
+    // so the scroller's viewport is the same height with the band up or not,
+    // and a reader at the live edge stays inside the 48pt band without moving.
+    expect(style.position).toBe("absolute");
+    expect(style.top).toBe(headerTotalHeight(59));
+    expect(style.marginTop ?? 0).toBe(0);
+    // A scroll gesture that starts on the band reaches the transcript.
+    expect(band.props.pointerEvents).toBe("none");
+  });
+
+  it("KIN-MOBILE-001 R4: a drag ends the opening re-issue before the late height lands", async () => {
+    const state: ThreadState = {
+      taskId: TASK_ID,
+      title: "A conversation",
+      status: "ready",
+      turns: projectThread(HISTORY, task()),
+      running: false,
+      sendQueue: [],
+      banner: null,
+      reason: null,
+    };
+    const screen = await render(
+      <ConversationView onBack={jest.fn()} state={state} t={t} />,
+    );
+    const list = screen.getByTestId("conversation:turns");
+    const scrollToEnd = jest.spyOn(FlatList.prototype, "scrollToEnd");
+    try {
+      // The first layout is short: the opening move has nowhere to go, so the
+      // policy is still waiting to see the end.
+      await fireEvent(list, "contentSizeChange", 390, 300);
+      expect(scrollToEnd).toHaveBeenCalledTimes(1);
+
+      // The reader takes the page before the long answer's height lands.
+      await fireEvent(list, "scrollBeginDrag");
+      scrollToEnd.mockClear();
+
+      // The late height must not drag them to the end behind their back.
+      await fireEvent(list, "contentSizeChange", 390, 2400);
+      expect(scrollToEnd).not.toHaveBeenCalled();
+    } finally {
+      scrollToEnd.mockRestore();
+    }
   });
 });
