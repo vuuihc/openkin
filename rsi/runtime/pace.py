@@ -352,7 +352,7 @@ def baseline(repo, state):
     return old
 
 
-NON_SHIPPED_PREFIXES = ("docs/", "rsi/", ".github/", "scripts/")
+NON_SHIPPED_PREFIXES = ("docs/", "rsi/", ".github/", "scripts/", "mobile-rn/")
 NON_SHIPPED_SUFFIXES = (".md", ".mdx", "_test.go", ".snap", ".mutants.json")
 NON_SHIPPED_DIRS = ("testdata", "__snapshots__")
 
@@ -361,7 +361,8 @@ def non_shipped(path):
     """True when this path never reaches a shipped surface.
 
     Same rule as release-check.sh: a commit is user-visible unless every path it changes
-    is one of these. An unknown path is visible.
+    is one of these. An unknown path is visible. mobile-rn/ is the RN phone client: it
+    ships through its own TestFlight cutover, not through the node or the Hub.
     """
     parts = path.split("/")
     if any(part in NON_SHIPPED_DIRS for part in parts[:-1]):
