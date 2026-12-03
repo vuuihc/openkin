@@ -1079,9 +1079,13 @@ export default function ConversationView({
     event: NativeSyntheticEvent<NativeScrollEvent>,
   ): void => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-    // One frame answers one issued scroll: whatever arrives next is either
-    // that answer or the reader's own move.
-    const programmatic = programmaticScroll.current;
+    // One frame spends one issued scroll, and only a move toward the end can
+    // be its answer: a clamped `scrollToEnd` can emit no frame at all, so the
+    // frame that arrives next — the keyboard, an accessibility action,
+    // momentum — is the reader's own place unless it got closer to the end.
+    const programmatic =
+      programmaticScroll.current &&
+      contentOffset.y > (place.current?.offset ?? 0);
     programmaticScroll.current = false;
     const target = restoring.current;
     if (target !== null) {

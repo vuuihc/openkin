@@ -19,5 +19,26 @@
     "old": "    if (onContentGrew(follow.current).scrollToEnd) {\n      programmaticScroll.current = true;\n      listRef.current?.scrollToEnd({ animated: false });\n    }",
     "new": "    if (onContentGrew(follow.current).scrollToEnd) {\n      listRef.current?.scrollToEnd({ animated: false });\n    }",
     "test": "cd mobile-rn && npx jest src/screens/ConversationView.reading.test.tsx -t \"the view's own clamped scroll frames keep the opening in flight\""
+  },
+  {
+    "label": "a reader frame that never moved toward the end is taken as the view's own answer, so the opening yanks them to the end (R-rn-band-placement)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "    const programmatic =\n      programmaticScroll.current &&\n      contentOffset.y > (place.current?.offset ?? 0);",
+    "new": "    const programmatic = programmaticScroll.current;",
+    "test": "cd mobile-rn && npx jest src/screens/ConversationView.reading.test.tsx -t \"a reader frame that never moved toward the end settles the opening\""
+  },
+  {
+    "label": "a reader frame that did not move is taken as the answer to the re-issue, so the next growth scrolls again (R-rn-band-placement)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "    const programmatic =\n      programmaticScroll.current &&\n      contentOffset.y > (place.current?.offset ?? 0);",
+    "new": "    const programmatic = programmaticScroll.current;",
+    "test": "cd mobile-rn && npx jest src/screens/ConversationView.reading.test.tsx -t \"a reader frame that does not move settles the re-issue\""
+  },
+  {
+    "label": "a drag no longer takes the page from the opening, so the next growth follows the reader to the end (R-rn-band-placement)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "          restoring.current = null;\n          programmaticScroll.current = false;\n          // A drag is the reader taking the page: whatever the opening move\n          // was still chasing is over, and growth must not follow them again\n          // until their own scrolling re-pins them (AGENTS.md §11).\n          follow.current = followOnDragStart(follow.current);",
+    "new": "          restoring.current = null;",
+    "test": "cd mobile-rn && npx jest src/screens/ConversationView.reading.test.tsx -t \"a drag takes the page from a clamped opening\""
   }
 ]
