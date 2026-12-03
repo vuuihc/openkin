@@ -306,5 +306,19 @@
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_keyboard_flow_ends_with_the_software_keyboard_up",
     "old": "            steps[-1].get(\"assertVisible\", {}).get(\"id\"), \"conversation:composer\",",
     "new": "            steps[-1].get(\"assertVisible\", {}).get(\"id\"), \"list-root\","
+  },
+  {
+    "label": "the reading fixture drops its two completed tool calls, so the capture photographs a conversation with no collapsed tool group (R-rn-visual-craft-reading)",
+    "file": "scripts/rn-capture.sh",
+    "old": "  *\"[seed] reading\"*)",
+    "new": "  *\"[seed] no-reading\"*)",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_reading_fixture_puts_two_completed_tool_calls_before_the_answer"
+  },
+  {
+    "label": "the harness reports the followed-up task as settled instead of running, so the running capture poll is never satisfied (R-rn-visual-craft-reading)",
+    "file": "scripts/rn-capture.test.py",
+    "old": "        if (root/'follow-up').exists():",
+    "new": "        if False:",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_thread_capture_photographs_the_running_footer_after_a_follow_up"
   }
 ]
