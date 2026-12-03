@@ -2,8 +2,8 @@
   {
     "label": "the header always says 运行中, so a settled round never reads 已完成 (R-rn-turn-status)",
     "file": "mobile-rn/src/screens/ConversationView.tsx",
-    "old": "        {state.running ? (\n          <Text style={styles.running}>{t(\"sessions.statusRunning\")}</Text>\n        ) : statusKey === null ? null : (\n          <Text style={styles.running}>{t(statusKey)}</Text>\n        )}",
-    "new": "        {true ? (\n          <Text style={styles.running}>{t(\"sessions.statusRunning\")}</Text>\n        ) : statusKey === null ? null : (\n          <Text style={styles.running}>{t(statusKey)}</Text>\n        )}",
+    "old": "  const headerStatus = state.running\n    ? t(\"sessions.statusRunning\")\n    : statusKey === null\n      ? null\n      : t(statusKey);",
+    "new": "  const headerStatus = true\n    ? t(\"sessions.statusRunning\")\n    : statusKey === null\n      ? null\n      : t(statusKey);",
     "test": "cd mobile-rn && npx jest src/screens/Conversation.turnStatus.test.tsx --maxWorkers=2 -t \"a settled round reads\""
   },
   {

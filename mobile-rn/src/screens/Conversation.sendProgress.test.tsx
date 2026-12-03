@@ -200,10 +200,11 @@ describe("KIN-MOBILE-001 §5 slow sends", () => {
     // indicator stands where 发送 stood, speaking the catalogue's sentence.
     const cue = screen.getByTestId("conversation:sending");
     expect(cue.props.accessibilityLabel).toBe(t("composer.sending"));
-    // The word keeps the control's width but leaves the reader: the text
-    // query follows the accessibility tree, so 发送 is gone while the cue is
-    // up and a screen reader hears 正在发送… only.
-    expect(screen.queryByText(t("composer.send"))).toBeNull();
+    // The arrow keeps the control's width but leaves the reader: while the
+    // cue is up the control itself speaks 正在发送…, not 发送.
+    expect(screen.getByTestId("conversation:send").props.accessibilityLabel).toBe(
+      t("composer.sending"),
+    );
     // The control is closed to a second post and announced as busy.
     expect(
       screen.getByTestId("conversation:send").props.accessibilityState,
@@ -270,10 +271,14 @@ describe("KIN-MOBILE-001 §5 slow sends", () => {
 
     await settleHeld(release, { body: task() });
     // Accepted: no cue is left behind, and the control is the one it always
-    // was — the catalogue's 发送 label, not a permanent spinner.
+    // was — the arrow glyph with the catalogue's spoken 发送 label, not a
+    // permanent spinner.
     await waitFor(() =>
       expect(screen.queryByTestId("conversation:sending")).toBeNull(),
     );
-    expect(screen.getByText(t("composer.send"))).toBeTruthy();
+    expect(screen.getByTestId("conversation:send").props.accessibilityLabel).toBe(
+      t("composer.send"),
+    );
+    expect(screen.getByText("↑")).toBeTruthy();
   });
 });

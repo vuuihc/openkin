@@ -6,7 +6,6 @@ import {
   waitFor,
   within,
 } from "@testing-library/react-native";
-import { Children, type ReactElement } from "react";
 import { StyleSheet } from "react-native";
 import type { Task, TaskEvent } from "../../../ui/src/api/contract";
 import type { ProvidersView } from "../providers/providersModel";
@@ -502,34 +501,19 @@ describe("KIN-MOBILE-001 R4 conversation", () => {
       />,
     );
     const header = screen.getByTestId("conversation:header");
-    const children = Children.toArray(
-      header.props.children,
-    ) as ReactElement<Record<string, unknown>>[];
-    const position = (matches: (child: ReactElement<Record<string, unknown>>) => boolean) =>
-      children.findIndex(matches);
+    const cells = within(header)
+      .getAllByTestId(/^conversation:(?:back|title|usage)$/)
+      .map((cell) => cell.props.testID);
 
-    const back = position((child) => child.props.testID === "conversation:back");
-    const title = position(
-      (child) => child.props.accessibilityRole === "header",
-    );
-    const running = position(
-      (child) => child.props.children === t("sessions.statusRunning"),
-    );
-    const usage = position((child) => child.props.testID === "conversation:usage");
-
-    // The glass layer is the header's first child and is decoration: the back
-    // control is still the first thing the reader can reach.
-    const firstControl = position(
-      (child) =>
-        typeof child.props.onPress === "function" ||
-        child.props.accessibilityRole === "button",
-    );
-    expect(firstControl).toBe(back);
-    expect(title).toBeGreaterThan(back);
-    expect(running).toBeGreaterThan(title);
-    expect(usage).toBeGreaterThan(running);
+    // The glass layer is decoration: the back control is still the first
+    // thing the reader can reach, then the title block, then usage.
+    expect(cells).toEqual([
+      "conversation:back",
+      "conversation:title",
+      "conversation:usage",
+    ]);
     // One line, so a long name truncates instead of growing the 56pt row.
-    expect(children[title]?.props.numberOfLines).toBe(1);
+    expect(screen.getByTestId("conversation:title").props.numberOfLines).toBe(1);
     expect(within(header).getByText(t("sessions.statusRunning"))).toBeTruthy();
     expect(within(header).getByText(t("usage.title"))).toBeTruthy();
   });

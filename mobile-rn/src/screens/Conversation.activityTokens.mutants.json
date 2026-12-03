@@ -9,8 +9,8 @@
   {
     "label": "the count guard is dropped, so a round with no count draws a zero-token line (R-rn-activity-tokens)",
     "file": "mobile-rn/src/screens/ConversationView.tsx",
-    "old": "    state.tokensUsed != null",
-    "new": "    true",
+    "old": "    !showThinking &&\n    state.tokensUsed != null\n  );",
+    "new": "    !showThinking &&\n    true\n  );",
     "test": "cd mobile-rn && npx jest src/screens/Conversation.activityTokens.test.tsx -t \"without a token count the line stays away\""
   },
   {

@@ -188,9 +188,9 @@ describe("KIN-MOBILE-002 R5 composer capsule visual", () => {
     expect(empty.height).toBe(44);
     expect(empty.borderRadius).toBe(radius.composer);
     expect(empty.backgroundColor).toBe("transparent");
-    const emptyLabel = labelStyle(view, "conversation:send", t("composer.send"));
+    const emptyLabel = labelStyle(view, "conversation:send", "↑");
     expect(emptyLabel.color).toBe(palette.light.blueInk);
-    expect(emptyLabel.fontSize).toBe(13);
+    expect(emptyLabel.fontSize).toBe(22);
 
     // A draft makes it the screen's filled primary: brand fill, on-brand ink.
     await fireEvent.changeText(
@@ -199,9 +199,9 @@ describe("KIN-MOBILE-002 R5 composer capsule visual", () => {
     );
     const filled = style(view, "conversation:send");
     expect(filled.backgroundColor).toBe(palette.light.blue);
-    const filledLabel = labelStyle(view, "conversation:send", t("composer.send"));
+    const filledLabel = labelStyle(view, "conversation:send", "↑");
     expect(filledLabel.color).toBe(palette.light.onBrand);
-    expect(filledLabel.fontSize).toBe(13);
+    expect(filledLabel.fontSize).toBe(22);
 
     // And it still sends.
     await fireEvent.press(view.getByTestId("conversation:send"));
@@ -231,8 +231,11 @@ describe("KIN-MOBILE-002 R5 composer capsule visual", () => {
     const send = style(view, "conversation:send");
     expect(send.backgroundColor).toBe("transparent");
     expect(
-      labelStyle(view, "conversation:send", t("composer.send")).color,
+      labelStyle(view, "conversation:send", "↑").color,
     ).toBe(palette.light.blueInk);
+    expect(view.getByTestId("conversation:send").props.accessibilityLabel).toBe(
+      t("composer.send"),
+    );
     expect(view.getByTestId("conversation:send").props.accessibilityState).toEqual(
       { disabled: false, busy: false },
     );

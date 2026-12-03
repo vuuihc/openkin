@@ -56,6 +56,12 @@ appId: host.exp.Exponent
 # The input has its own testID; the hint above it repeats the same paste text.
 - tapOn:
     id: "pair-node-link"
+# iOS can show its one-time keyboard tutorial over the first software
+# keyboard. Dismiss it before typing; optional because a device that already
+# answered it never shows the card.
+- tapOn:
+    text: "Continue|继续"
+    optional: true
 # The keyboard mounts with the tap, and Maestro types the first characters
 # before the field holds focus: measured 2026-12-03, `inputText` dropped
 # "http://127.0." and the field rejected the link. Let the focus settle and

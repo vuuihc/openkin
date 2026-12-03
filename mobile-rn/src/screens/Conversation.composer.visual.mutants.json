@@ -7,6 +7,13 @@
     "test": "cd mobile-rn && npx jest src/screens/Conversation.composer.visual.test.tsx -t \"KIN-MOBILE-002 R5: the composer is one capsule on the composer radius above the home indicator\""
   },
   {
+    "label": "Send falls back to a text label, losing the approved arrow glyph while keeping the same control (R-rn-mobile-visual-overhaul)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "            <Text\n              style={[styles.circleLabel, filled && styles.circleLabelFilled]}\n            >\n              ↑\n            </Text>",
+    "new": "            <Text\n              style={[styles.circleLabel, filled && styles.circleLabelFilled]}\n            >\n              {t(\"composer.send\")}\n            </Text>",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.composer.visual.test.tsx -t \"KIN-MOBILE-002 R5: Send is a 44pt circle\""
+  },
+  {
     "label": "Send is filled on an empty draft, so the screen shows a hot primary with nothing to send (R-rn-composer-approvals-c)",
     "file": "mobile-rn/src/screens/ConversationView.tsx",
     "old": "  const filled = canSend && !primaryTaken;",
