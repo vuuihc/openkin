@@ -101,6 +101,7 @@ export default function ThreadRoute() {
           onBack={leave}
           onFocusConsumed={dropFocus}
           onPendingSettled={settlePending}
+          onRunChanged={settlePending}
           taskId={taskId}
         />
       }

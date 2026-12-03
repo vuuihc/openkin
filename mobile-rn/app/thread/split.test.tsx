@@ -20,18 +20,41 @@ const mockRouter = {
   setParams: jest.fn(),
 };
 
-function mockListProbe({ onOpen }: { onOpen: (taskId: string) => void }) {
+function mockListProbe({
+  onOpen,
+  focusEpoch,
+}: {
+  onOpen: (taskId: string) => void;
+  focusEpoch?: number;
+}) {
   return (
     <View testID="list-probe">
       <Text onPress={() => onOpen("task-9")} testID="row-nine">
         task-9
       </Text>
+      <Text testID="epoch">{String(focusEpoch ?? 0)}</Text>
     </View>
   );
 }
 
-function mockConversationProbe({ taskId }: { taskId: string }) {
-  return <Text testID="conversation">{taskId}</Text>;
+function mockConversationProbe({
+  taskId,
+  onRunChanged,
+}: {
+  taskId: string;
+  onRunChanged?: () => void;
+}) {
+  return (
+    <View>
+      <Text testID="conversation">{taskId}</Text>
+      <Text testID="run-wiring">
+        {onRunChanged === undefined ? "none" : "wired"}
+      </Text>
+      <Text onPress={() => onRunChanged?.()} testID="run-changed">
+        run changed
+      </Text>
+    </View>
+  );
 }
 
 jest.mock("../../src/layout/useListWidth", () => ({
@@ -71,6 +94,30 @@ describe("KIN-MOBILE-001: the conversation route across the split boundary", () 
     const screen = await render(<ThreadRoute />);
     expect(screen.getByTestId("conversation").props.children).toBe("task-7");
     expect(screen.queryByTestId("list-probe")).toBeNull();
+  });
+
+  it("KIN-MOBILE-001 §2: a run change in the thread route's split re-reads the list", async () => {
+    // A send accepted in the right pane starts a run; the row beside it must
+    // stop saying 已完成 without the reader switching rows or leaving.
+    mockWidth = 820;
+    const screen = await render(<ThreadRoute />);
+
+    expect(screen.getByTestId("run-wiring").props.children).toBe("wired");
+    expect(screen.getByTestId("epoch").props.children).toBe("0");
+
+    await fireEvent.press(screen.getByTestId("run-changed"));
+
+    expect(screen.getByTestId("epoch").props.children).toBe("1");
+  });
+
+  it("KIN-MOBILE-001 §2: the thread route's phone branch hands the conversation no run callback", async () => {
+    // No list is mounted on a phone: a callback here would bump an epoch for
+    // a screen that does not exist. Going back remounts the list, which reads.
+    mockWidth = 390;
+    const screen = await render(<ThreadRoute />);
+
+    expect(screen.queryByTestId("list-probe")).toBeNull();
+    expect(screen.getByTestId("run-wiring").props.children).toBe("none");
   });
 
   it("KIN-MOBILE-001: rotating 390 to 820 keeps the task id and draws the list beside it", async () => {

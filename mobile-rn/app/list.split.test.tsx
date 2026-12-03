@@ -41,8 +41,32 @@ function mockListProbe({
   );
 }
 
-function mockConversationProbe({ taskId }: { taskId: string }) {
-  return <Text testID="conversation">{taskId}</Text>;
+function mockConversationProbe({
+  taskId,
+  onPendingSettled,
+  onRunChanged,
+}: {
+  taskId: string;
+  onPendingSettled?: () => void;
+  onRunChanged?: () => void;
+}) {
+  return (
+    <View>
+      <Text testID="conversation">{taskId}</Text>
+      <Text testID="pending-wiring">
+        {onPendingSettled === undefined ? "none" : "wired"}
+      </Text>
+      <Text testID="run-wiring">
+        {onRunChanged === undefined ? "none" : "wired"}
+      </Text>
+      <Text onPress={() => onPendingSettled?.()} testID="settle">
+        settle
+      </Text>
+      <Text onPress={() => onRunChanged?.()} testID="run-changed">
+        run changed
+      </Text>
+    </View>
+  );
 }
 
 jest.mock("../src/layout/useListWidth", () => ({
@@ -126,6 +150,57 @@ describe("KIN-MOBILE-001: the list route across the split boundary", () => {
     expect(screen.getByTestId("conversation").props.children).toBe("task-7");
     expect(screen.getByTestId("list-probe")).toBeTruthy();
     expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+
+  it("KIN-MOBILE-001 §8: a settled pending decision in the list route's split re-reads the list's badges", async () => {
+    // The list beside the conversation counts 待批 from its own read; a
+    // decision made in the right pane must drop that count without leaving
+    // the route (story §8: 待批计数以服务端为准). The conversation route
+    // already wires this; the list route did not.
+    mockParams = { thread: "task-a" };
+    const screen = await renderLoaded();
+
+    expect(screen.getByTestId("pending-wiring").props.children).toBe("wired");
+    expect(screen.getByTestId("epoch").props.children).toBe("0");
+
+    await fireEvent.press(screen.getByTestId("settle"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("epoch").props.children).toBe("1"),
+    );
+  });
+
+  it("KIN-MOBILE-001 §2: a send that starts a run in the list route's split re-reads the list's row statuses", async () => {
+    // The detail pane says 运行中 from the moment the prompt is accepted; the
+    // row beside it still says 已完成 until something bumps the data epoch.
+    // The conversation's own running transition is that signal.
+    mockParams = { thread: "task-a" };
+    const screen = await renderLoaded();
+
+    expect(screen.getByTestId("run-wiring").props.children).toBe("wired");
+    expect(screen.getByTestId("epoch").props.children).toBe("0");
+
+    await fireEvent.press(screen.getByTestId("run-changed"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("epoch").props.children).toBe("1"),
+    );
+  });
+
+  it("KIN-MOBILE-001 §2: at 390 the list route hands the conversation off and draws no conversation pane", async () => {
+    // A phone has no list pane beside the conversation: the route pushes the
+    // stack route and the split layout draws only the list, so the
+    // conversation (and any callback it was given) is never mounted and
+    // cannot re-read a screen that is not there.
+    mockWidth = 390;
+    mockParams = { thread: "task-a" };
+    const screen = await renderLoaded();
+
+    await waitFor(() =>
+      expect(mockRouter.push).toHaveBeenCalledWith("/thread/task-a"),
+    );
+    expect(screen.queryByTestId("conversation")).toBeNull();
+    expect(screen.queryByTestId("run-wiring")).toBeNull();
   });
 
   it("KIN-MOBILE-001: at 820 Android's system back closes the conversation instead of the app", async () => {

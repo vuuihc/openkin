@@ -187,7 +187,12 @@ export default function ListRoute() {
       <SplitListLayout
         conversation={
           selected === null ? null : (
-            <ConversationScreen onBack={clearSelection} taskId={selected} />
+            <ConversationScreen
+              onBack={clearSelection}
+              onPendingSettled={refreshAfterConversation}
+              onRunChanged={refreshAfterConversation}
+              taskId={selected}
+            />
           )
         }
         emptyLabel={t("sessions.selectConversation")}
