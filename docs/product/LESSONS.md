@@ -2164,7 +2164,7 @@ seen: 1
 
 发生了什么：keyboard capture 的 lane 分支停在 #975、不含 #976；第一次 dark capture 拍的是旧树，CEO 在 07:00 发现并备份证据后要求 lane 同步 `origin/main`；两张 390 截图仍拍在 `7f3845df` 的树上，合并后的树没有重拍，证据段如实记下了拍摄提交（`mobile-rn/EVIDENCE.md:18-19`；`rsi/state/needs-ceo.md` 2026-12-03 07:00 `[顾问/CEO/capture]` 行与 07:02「未取消 lane」行；归档的 06:18/07:10 keyboard 认领行见 `rsi/state/archive/2026-12-03-decisions-pending.md`）。
 
-为什么没拦住：brief 把 base 写成一个具体 PR 的 head（#975），lane 照做；证据段只写「拍了什么」，没有写「拍的是哪个 commit」，所以旧树截图与合并树截图无法区分。
+为什么没拦住：brief 把 base 写成一个具体 PR 的 head（#975），lane 照做；lane 在拍摄前没有同步 `origin/main`，证据段如实记下了拍摄提交 `7f3845df`（`mobile-rn/EVIDENCE.md:18-19`），但记下提交不能在拍摄前拦住旧树截图。
 
 规则：capture/证据 brief 必须要求在拍摄前同步 `origin/main`，证据段必须记录拍到的 `origin/main` SHA；把 base 钉在某个 PR head 上的 brief 视为已过期，不得据此收证据。
 
