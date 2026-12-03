@@ -28,15 +28,29 @@ appId: host.exp.Exponent
     timeout: 180000
 - tapOn:
     id: "pair-segment-node"
-# The node form mounts after the toggle's state change; wait for it so the
-# paste tap cannot run while only the toggle exists.
+# Cold first bundle (measured 2026-12-03, iPad Air 11-inch): the first tap can be
+# swallowed while Expo Go finishes its first load, leaving the Hub form on screen.
+# Wait for the node form by testID, and tap the segment again once only when the
+# form never mounted.
 - extendedWaitUntil:
-    visible: "粘贴节点打印的链接|Paste the link the node printed"
+    visible:
+      id: "pair-node-link"
     timeout: 30000
-# The hint precedes the input with the same accessibility name. Select the input.
+    optional: true
+- runFlow:
+    when:
+      notVisible:
+        id: "pair-node-link"
+    commands:
+      - tapOn:
+          id: "pair-segment-node"
+      - extendedWaitUntil:
+          visible:
+            id: "pair-node-link"
+          timeout: 30000
+# The input has its own testID; the hint above it repeats the same paste text.
 - tapOn:
-    text: "粘贴节点打印的链接|Paste the link the node printed"
-    index: 1
+    id: "pair-node-link"
 # The keyboard mounts with the tap, and Maestro types the first characters
 # before the field holds focus: measured 2026-12-03, `inputText` dropped
 # "http://127.0." and the field rejected the link. Let the focus settle and
