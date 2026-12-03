@@ -59,6 +59,12 @@ if [[ "$DRY" == 0 && -z "${JAVA_HOME:-}" ]] && ! command -v java >/dev/null; the
 fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+# Defense in depth for the same contract: if the early guard is ever removed
+# or bypassed, a real run still may not fall back to the dry-run directory.
+# The message differs from the early guard's on purpose: an identical one
+# would make deleting that guard unobservable (same exit 2, same text), and
+# this line is what should name the fallback it just prevented.
+[[ -n "$SLUG" || -n "$OUT" || "$DRY" == 1 ]] || precondition 'slug: a real run may not fall back to the dry-run evidence directory; pass --slug or --out'
 OUT="${OUT:-$ROOT/rsi/state/shots/${SLUG:-dry-run}/rn}"
 SCHEMES=light
 [[ "$SCHEME" == dark ]] && SCHEMES=dark

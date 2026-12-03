@@ -439,5 +439,12 @@
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_dry_run_plans_without_a_slug",
     "old": "                    self.assertIn(f\"1180-{journey}-{scheme}.png\", result.stdout)",
     "new": "                    self.assertIn(f\"820-{journey}-{scheme}.png\", result.stdout)"
+  },
+  {
+    "label": "the real-run slug guard is deleted, so a capture falls through to the dry-run evidence directory (R-rn-landscape-craft)",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_real_run_without_a_slug_is_refused_before_the_java_check",
+    "old": "elif [[ \"$DRY\" != 1 ]]; then\n  precondition 'slug: a capture run needs the evidence directory name (--slug)'",
+    "new": ""
   }
 ]

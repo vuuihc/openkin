@@ -195,6 +195,30 @@ class CaptureTests(unittest.TestCase):
                 for scheme in ("light", "dark"):
                     self.assertIn(f"1180-{journey}-{scheme}.png", result.stdout)
 
+    def test_real_run_without_a_slug_is_refused_before_the_java_check(self):
+        # The dry-run exemption must not become a bypass: a real run with no
+        # --slug and no --out has no evidence directory to name, and its
+        # refusal must fire before the java precondition so a stripped-PATH
+        # host reads the missing slug, not a missing JDK. Deleting the
+        # `elif [[ "$DRY" != 1 ]]` guard lets the run fall through to the
+        # dry-run OUT fallback, so this is the only test that pins it.
+        with tempfile.TemporaryDirectory() as stripped:
+            env = dict(os.environ, PATH=stripped, JAVA_HOME="/java-home-is-set")
+            result = subprocess.run(
+                ["/bin/bash", str(RUNNER), "--journey", "list", "--scheme", "both",
+                 "--device", "iPhone 17e"],
+                cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, timeout=15,
+            )
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn(
+            "PRECONDITION slug: a capture run needs the evidence directory name (--slug)",
+            result.stdout)
+        self.assertNotIn("PRECONDITION java", result.stdout)
+        # The fallback guard behind the OUT assignment names itself: if the
+        # early guard is deleted, this message is what the host reads.
+        self.assertNotIn("fall back to the dry-run evidence directory", result.stdout)
+
     def test_dry_run_plan_names_a_free_loopback_port_and_temp_state(self):
         names = []
         for device, width in DEVICES:
