@@ -5,20 +5,78 @@
 `1` pill；审批卡是「批准」实心 +「拒绝」描边；用量 sheet 在两种宽度与两种外观下
 都完整（provider 行、占比条、四格数字与降级说明）。同日复拍轮另有 8 张
 （`3156ad74`）：390 与 820 的列表、对话各明暗一张；D4 由其中 820 暗色列表关闭。
-配对 / 连接页（帧 01）的视觉仍未拍，它的验收归 #825（owner 持有），本文件不认领。
+配对 / 连接页（帧 01）的八张当前画面在 `docs/product/stories/KIN-MOBILE-002.md` 的
+「2026-12-02 · 配对 / 连接页（帧 01）」一节（#953，`cb53c186`），本文件不再认领它的验收。
 下方 2026-11-26 与 `14918d30` 的表仍是历史，不证明当前画面或真机表现。**
 
-## 2026-12-03 820 阅读态与配对腿（R-rn-capture-pair-proof）
+## 2026-12-03 390 键盘场景（R-rn-keyboard-evidence）
 
-**结论：配对腿不再依赖被冷启动吞掉的单次段点击——三份 flow 都先等 `id: pair-node-link`，
-只在表单缺席时用 `when: notVisible` 守卫重点一次 `pair-segment-node`，再按 testID 点输入框；
-`scripts/rn-capture.test.py` 的三个 journey 断言与 3 个 mutant 钉住这个结构。820 对话阅读态
-的浅色与深色各拍到一张 1640×2360 的画面，两张都已读图：左侧列表 + 右侧阅读栏，代理身份行
-（Claude Code）在回答上方，长回答、5 行表格与末句完整可读。**
+**结论：390×844 的「继续问」主路径第一次有键盘证据。`keyboard` journey 在 iPhone
+17e 亮色与暗色各拍一张 1170×2532：软件键盘的 QWERTY 键排、`123`、退格与回车都在
+画面里，composer 胶囊完整落在键盘上缘之上（输入框里是流程输入的
+`keyboard evidence 123`，蓝色「发送」整颗可见），没有一张把 composer 压到键盘下面。
+产品代码未改一行；两张都在 `origin/main` `7f3845df` 的树上由
+`scripts/rn-capture.sh --journey keyboard` 拍摄。**
+
+### 环境读数
 
 | 项 | 值 |
 |---|---|
-| 代码树 | `origin/main` `9cc59af4b7bc538ed4d38c4a6f014ee329b1265d`（#973）；本分支只改三份 flow、`scripts/rn-capture.test.py`、`scripts/rn-capture.mutants.json` 与本文，未改产品代码 |
+| 日期 | 2026-12-03：亮色 06:40、暗色 07:00 写入（本机 +08；模拟器时钟 17:40 / 18:00） |
+| 代码树 | `origin/main` `7f3845df`；`mobile-rn/` 产品代码无改动（本分支只改 harness、流与文档） |
+| 方式 | Expo Go 58.0.7 + Metro 离线（临时端口）；一次性 `kin serve`（`mktemp` 状态目录，绑 `127.0.0.1` 临时端口）、`scripts/journeys_fake_agent`、`scripts/journeys_seed.py`（`summary: created 24, existing 0, skipped 2`）与一条 `[seed] reading` 任务；未读 `:7777`、`~/.kin` |
+| 内存门槛 | 亮色启动前 available 7622 MiB / swap free 1095.12 MiB；暗色 7107 MiB / 764.81 MiB（门槛 4096 / 512） |
+| 设备 | iPhone 17e（390×844 逻辑，截图 1170×2532），iOS 27.2；一次只启动一台，每次先 erase、boot、装 Expo Go |
+| 配对 | `POST /api/pairing/sessions` 铸一次性 secret，由 Maestro 粘贴并 Enter；secret 不入图、不入库 |
+| 命令 | `bash scripts/rn-capture.sh --slug rn-keyboard-evidence --journey keyboard --scheme both --device "iPhone 17e" --out rsi/state/shots/rn-keyboard-evidence`。亮色成功后，第二外观的重新配对停在对话路由 spinner，超过 240s 未出 composer；暗色随后用同一命令的 `--scheme dark` 单独重拍，流与 harness 未改 |
+| 截图目录 | `rsi/state/shots/rn-keyboard-evidence/`（本地，不入库；2 张 PNG） |
+
+### 两张画面
+
+| 设备 | 外观 | 文件 | 像素 |
+|---|---|---|---|
+| iPhone 17e 390×844 | 亮 | `390-keyboard-light.png` | 1170×2532 |
+| iPhone 17e 390×844 | 暗 | `390-keyboard-dark.png` | 1170×2532 |
+
+### 读数
+
+两张读数一致，只有外观不同：
+
+- **(a) 软件键盘可见**：底部 QWERTY 键排（Q–P、A–L、Z–M）、左下 `123`、空格、退格与
+  回车图标都在画面内；键帽是系统键盘的圆角块，不是硬件键盘或占位图。
+- **(b) composer 在键盘之上**：输入胶囊下缘 y=1398 px（亮暗一致），键盘上缘
+  y=1546 px（亮）/ y=1548 px（暗），中间约 150 px（≈50 pt）的正文背景可见。胶囊
+  没有被键盘覆盖，也没有只露出上半截。
+- **(c) 发送可达**：胶囊右侧的蓝色「发送」圆钮整颗在键盘上方，未与键盘或安全区相叠；
+  胶囊内是 `keyboard evidence 123`，说明输入焦点就在 composer。会话已完成，正常态是
+  「发送」，不是「停止」。
+- 标题栏保留 `[seed] reading`、返回、已完成与用量，说明这是真实对话页，不是独立测试页。
+- 暗色图的键盘没有候选词条（系统暗色键盘在该状态下不显示候选），键排与 composer 位置
+  与亮色一致。
+
+**这组证据证明什么。** 390×844 上 composer 的键盘避让在当前实现里成立：组件配置
+（`mobile-rn/src/screens/ConversationView.tsx:1274` 的 `KeyboardAvoidingView`，行号钉在截图树
+`7f3845df`；本分支合并 #973 后同一组件在 `:1301`。测试
+`mobile-rn/src/screens/Conversation.safearea.test.tsx:98`）在模拟器里渲染为「键盘顶起
+composer」，亮暗两种外观都如此；截图是 Maestro 退出后由 `simctl io screenshot` 直接
+拍的，键盘仍处于挂载状态。
+
+**不证明什么。** 不证明真机键盘的手感、动画时序、玻璃模糊或第三方键盘（模拟器只跑
+系统键盘）；没有拍 820，也没有覆盖硬件键盘连接时的行为；画面读数是像素目测，不是
+元素 bounds。真机键盘表现仍留在 parked device 清单上。
+
+## 2026-12-03 820 阅读态与配对腿（R-rn-capture-pair-proof）
+
+**结论：配对腿不再依赖被冷启动吞掉的单次段点击——四份 flow（list / thread / thread-focus /
+keyboard）都先等 `id: pair-node-link`，只在表单缺席时用 `when: notVisible` 守卫重点一次
+`pair-segment-node`，再按 testID 点输入框；`scripts/rn-capture.test.py` 对每个 journey 断言
+这个结构，3 个 flow mutant 与 1 个契约 mutant 钉住它。820 对话阅读态的浅色与深色各拍到一张
+1640×2360 的画面，两张都已读图：左侧列表 + 右侧阅读栏，代理身份行（Claude Code）在回答上方，
+长回答、5 行表格与末句完整可读。**
+
+| 项 | 值 |
+|---|---|
+| 代码树 | 截图树：`origin/main` `9cc59af4b7bc538ed4d38c4a6f014ee329b1265d`（#973）+ 本分支的 flow 改动；同步 #979 后 `origin/main` 为 `9f2002cf4010de4f6c607779f1ada4643c8e7be8`，820 画面未重拍（#979 只改 keyboard flow、harness、测试与 EVIDENCE）。本分支未改产品代码 |
 | 设备 | iPad Air 11-inch (M4)，iOS 27.2，820×1180 pt（输出 1640×2360 px） |
 | 外观 | light + dark，各自一次干净安装（erase → boot → install Expo Go → pair） |
 | 命令（深色） | `JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home bash scripts/rn-capture.sh --slug rn-capture-pair-proof --journey thread --scheme dark --device 'iPad Air 11-inch (M4)' --out /Users/vuuihc/.kin/worktrees/rsi-ceo/rsi/state/shots/rn-capture-pair-proof`；浅色用同一命令把 `--scheme dark` 换成 `--scheme light`，来自本轮先跑的 `--scheme both` 第一次外观 |
@@ -1196,8 +1254,9 @@ Expo Go 的悬浮 dev 按钮会压住 composer 右下角，先把它拖到屏幕
   （`mobile-rn/src/auth/pairingLink.ts:82`），屏幕报「链接已过期」。
 - 2026-12-03 的配对测量：冷启动第一次 bundle 时，单次 `tapOn id: pair-segment-node` 会
   `COMPLETED` 但被吞掉，屏幕仍停在 Hub 表单（07:52 的诊断 `maestro-step-011` 就是这一帧）。
-  三份 flow 现在等 `id: pair-node-link`（30s，optional），缺席时用 `when: notVisible` 守卫
-  再点一次段，然后按 testID 点输入框并沿用 `waitForAnimationToEnd` + `eraseText: 200`。
+  四份 flow（含 #979 的 keyboard）现在等 `id: pair-node-link`（30s，optional），缺席时用
+  `when: notVisible` 守卫再点一次段，然后按 testID 点输入框并沿用 `waitForAnimationToEnd` +
+  `eraseText: 200`。
 - 同一轮测量：`--scheme both` 的双外观合并跑会撞上 `scripts/rn-capture.sh:195` 的 600s
   daemon 生命期——第二次外观在列表加载后开始报节点不可达。要一次跑完双外观，需要 owner
   放宽或按外观分段；本轮按 `--scheme light` / `--scheme dark` 各跑一次，各自 exit 0。

@@ -1,0 +1,113 @@
+appId: host.exp.Exponent
+---
+# The 继续问 main path: the composer with the software keyboard up. The harness
+# screenshots right after Maestro exits, so this flow ends on the composer and
+# nothing after `inputText` may dismiss the keyboard.
+- openLink: "${EXP_URL}/--/pair"
+- tapOn:
+    text: "Open|打开"
+    optional: true
+- extendedWaitUntil:
+    visible: "Continue"
+    timeout: 15000
+    optional: true
+- waitForAnimationToEnd:
+    timeout: 8000
+- tapOn:
+    text: "Continue"
+    optional: true
+- tapOn:
+    text: "Close"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "pair-segment-node"
+    timeout: 180000
+- tapOn:
+    id: "pair-segment-node"
+# Cold first bundle (measured 2026-12-03, iPad Air 11-inch): the first tap can be
+# swallowed while Expo Go finishes its first load, leaving the Hub form on screen.
+# Wait for the node form by testID, and tap the segment again once only when the
+# form never mounted.
+# This journey's Maestro bound is 600s, so this optional wait is 20s: the
+# worst-case sum (180s for the segment, 20s here, 30s in the retry) stays
+# inside it while the retry still gets a full 30s for the form to mount.
+- extendedWaitUntil:
+    visible:
+      id: "pair-node-link"
+    timeout: 20000
+    optional: true
+- runFlow:
+    when:
+      notVisible:
+        id: "pair-node-link"
+    commands:
+      - tapOn:
+          id: "pair-segment-node"
+      - extendedWaitUntil:
+          visible:
+            id: "pair-node-link"
+          timeout: 30000
+# The input has its own testID; the hint above it repeats the same paste text.
+- tapOn:
+    id: "pair-node-link"
+- waitForAnimationToEnd:
+    timeout: 2000
+- eraseText: 200
+- inputText: "${PAIR_URL}"
+- pressKey: Enter
+- extendedWaitUntil:
+    visible:
+      id: "push-ask-card"
+    timeout: 20000
+    optional: true
+- tapOn:
+    id: "push-ask-dismiss"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "list-root"
+    timeout: 30000
+- assertVisible:
+    id: "list-root"
+- waitForAnimationToEnd:
+    timeout: 8000
+- tapOn:
+    text: "关闭|Close"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "push-ask-card"
+    timeout: 30000
+    optional: true
+- tapOn:
+    id: "push-ask-dismiss"
+    optional: true
+- assertVisible:
+    text: ".*\\[seed\\] reading.*"
+- waitForAnimationToEnd:
+    timeout: 5000
+- tapOn:
+    text: ".*\\[seed\\] reading.*"
+# The first navigation to the conversation route comes from Expo Go's cold
+# bundle: measured 2026-12-03, 30s ended on the route's spinner. Expo Go
+# restarts the experience for the deep link in thread-focus and needs 240s
+# there; the same cold-bundle bound applies to this first in-app navigation.
+- extendedWaitUntil:
+    visible:
+      id: "conversation:composer"
+    timeout: 240000
+# Focus the composer; the software keyboard animates up from the bottom. Wait
+# for the animation before typing so the text lands in a settled field.
+- tapOn:
+    id: "conversation:composer"
+- waitForAnimationToEnd:
+    timeout: 5000
+- inputText: "keyboard evidence 123"
+# The composer grows and the keyboard settles after the text lands. End here:
+# no hideKeyboard, back, Return or send tap, so the post-Maestro screenshot
+# still has the keyboard mounted under the composer.
+- waitForAnimationToEnd:
+    timeout: 5000
+- assertVisible:
+    id: "conversation:composer"
