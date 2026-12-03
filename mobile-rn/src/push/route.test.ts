@@ -5,6 +5,7 @@ import { routeForPush, toHref, type PushContext, type PushRoute } from "./route"
 
 /**
  * KIN-MOBILE-001 §8 / R7 — where a tapped push lands.
+ * KIN-NOTIFY-001 — the iPhone surface is this RN client; route.ts is its tap landing.
  *
  * The node sends `{"kin":{"kind","id","url"}}` (`internal/apns/apns.go`,
  * `payloadWith`) and the web console link inside `url` names the conversation
