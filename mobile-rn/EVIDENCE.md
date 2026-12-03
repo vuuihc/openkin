@@ -9,6 +9,46 @@
 「2026-12-02 · 配对 / 连接页（帧 01）」一节（#953，`cb53c186`），本文件不再认领它的验收。
 下方 2026-11-26 与 `14918d30` 的表仍是历史，不证明当前画面或真机表现。**
 
+## 2026-12-04 R-rn-stall-band-clean：模拟器首启风暴里 XCTest driver 未就绪，10 分钟 soak 未开始采样
+
+**结论：在本 lane 工作树 `20450329`（`origin/main` `96932ebd` 加本行改动）上执行
+同一条 10 分钟模拟器 soak，运行在 Maestro 打开对话之前就失败（exit 1）：全新
+`erase` 的 iPhone 17e 上，Maestro 的 iOS XCTest driver 一直连不上
+`127.0.0.1:64888`，`xcodebuild` 的安装日志记录
+`DTServiceHubClient failed to bless service hub` /
+`Connection to Simulator service hub (14769) interrupted`，Maestro 随后以
+`IOSDriverTimeoutException: iOS driver not ready in time` 退出。daemon、日志代理、
+Metro、种子长回答与配对会话都已就绪，Expo Go 也已安装并启动（仍在 Home 屏）；
+失败限于 UI driver。没有 `soak.json`、没有样本、没有截图：90s stall 与
+「正在重连…」本轮既未被观测到，也未被否定。归类为模拟器首启风暴，不是产品回归；
+下一步是在 driver 能就绪时重跑同一 soak，本轮不改产品代码。**
+
+| 项 | 值 |
+|---|---|
+| 日期与时间 | 2026-12-04 04:04:09 +08 起跑，04:08:59 退出（290s） |
+| 代码树 | lane 工作树 HEAD `204503299ebff0f40ebb57e189312ac0fb11b255`（`origin/main` `96932ebd` + 本行改动）；`go build ./cmd/kin` 由本轮 soak 从该树构建 |
+| 设备 | iPhone 17e 模拟器（UDID 在本轮 mktemp 日志里，未入库），iOS 27.2，`xcrun simctl erase` 后冷启；Expo Go 58.0.7 |
+| 命令 | `JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home bash scripts/rn/soak.sh --out rsi/state/shots/rn-stall-band-clean` |
+| 前置 | 起跑前 `python3 rsi/runtime/lanes.py host-ok` 退出 0；无已启动模拟器、无 maestro / `xcrun simctl` 进程；headroom `memory_available_mib=5864`、`swap_free_mib=1725.44` |
+| 运行结果 | runner 打印 `FAIL: Maestro pairing/reading journey` 并退出 1；`rsi/state/rn-stream-soak-sim.soak.json` 未生成 |
+| 失败位置 | Maestro 2.12.1 安装 iOS XCTest driver：04:06:54 起状态检查持续 `java.net.ConnectException: Failed to connect to /127.0.0.1:64888`；04:07:04 `xcodebuild` 记录 `DTServiceHubClient failed to bless service hub for simulator iPhone 17e`、`Connection to Simulator service hub (14769) interrupted. Simulator service hub IS still alive.`（该行来自本轮 mktemp 目录里的 xctest runner 日志，随运行目录删除）；约 04:08:59 抛出 `IOSDriverTimeoutException: iOS driver not ready in time, consider increasing timeout by configuring MAESTRO_DRIVER_STARTUP_TIMEOUT env variable` |
+| 相位 | 未开始。runner 只在 Maestro 流程成功后记录 baseline 150s → blip-1 20s → settle-1 90s → blip-2 20s → settle-2 90s → stall 90s → recover-1 90s → restart 5s → recover-2 90s |
+| 横幅 | 无 `banner_episodes`：分类器没有输入文件，`python3 -B scripts/rn/soak.py` 无从运行 |
+| 采样 | 0 个样本；sampler 从未启动 |
+| 屏幕证据 | 无。`rsi/state/shots/rn-stall-band-clean/` 为空；stall 内截图、baseline 截图、恢复后截图均不存在 |
+| 设备侧探针 | 04:08:43 的 `xcrun simctl io booted screenshot`（未入库）显示 Expo Go 仍在 Home、开发服务器行在列；设备本身可截图，失败只在 XCTest driver 的 service hub |
+
+**证明什么。** 证明这条 soak 命令在本树、本机、本轮按计划起跑：daemon、日志代理、
+Metro、种子长回答与配对会话都已就绪，Expo Go 已安装并启动；失败发生在 Maestro 的
+iOS driver 安装阶段，早于任何 UI 操作与采样，因此本轮没有产生任何可分类的
+stall / 横幅 / 重连证据。失败由有界步骤在 290s 内报出（Maestro 自身的 driver
+startup timeout），没有骑到 50 分钟 watchdog；本轮也没有改动产品代码或 harness。
+
+**不证明什么。** 不证明 90s stall 是否被诱导、横幅是否绘制、`after_seq` 是否续传、
+转录是否存活；不证明产品侧是否存在回归；不证明真机行为（物理 iPhone 的 10 分钟
+soak 仍 parked 在 `STATUS.md`）。它不是一次「横幅没画」的读数，而是一次「采样没有
+开始」的读数。
+
 ## 2026-12-04 R-rn-split-list-freshness：分栏里发送后，左侧行与右侧同时读「运行中」
 
 **结论：820 竖屏与 1180 横屏的运行帧里，左栏 `[seed] reading` 行的第二行是
