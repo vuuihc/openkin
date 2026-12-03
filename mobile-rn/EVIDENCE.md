@@ -13,7 +13,8 @@
 
 **结论：在本 lane 工作树（`origin/main` `e3c53793` 加本 PR 的
 `scripts/rn/soak.sh` / `soak.test.py` / `soak.mutants.json`，代码提交
-`b18d9fb4`）上执行同一条 10 分钟模拟器 soak 两次，都在采样前死在 Maestro 的 iOS
+`b18d9fb4`，其后仅 driver 错误行兜底的健壮性修复与回归测试）上执行同一条 10 分钟
+模拟器 soak 两次，都在采样前死在 Maestro 的 iOS
 XCTest driver，没有 `soak.json`、样本或截图。第一次（04:31:23–04:36:15）在
 Maestro 的 driver startup 里约 145s 后抛 `IOSDriverTimeoutException`，runner 以
 `FAIL: Maestro pairing/reading journey` 退出；本轮给 runner 加了有界预检后，第二次

@@ -151,9 +151,9 @@ bounded_run() {
 # verbatim; a summary would hide which service wedged.
 driver_error_line() {
   local line
-  line="$(grep -E 'IOSDriverTimeoutException|ConnectException|DTServiceHubClient|Exception|[Ee]rror' "$1" 2>/dev/null | tail -1)"
+  line="$(grep -E 'IOSDriverTimeoutException|ConnectException|DTServiceHubClient|Exception|[Ee]rror' "$1" 2>/dev/null | tail -1 || true)"
   if [[ -z "$line" ]]; then
-    line="$(grep -v '^[[:space:]]*$' "$1" 2>/dev/null | tail -1)"
+    line="$(grep -v '^[[:space:]]*$' "$1" 2>/dev/null | tail -1 || true)"
   fi
   printf '%s' "${line:-the probe produced no output}"
 }

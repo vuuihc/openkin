@@ -187,5 +187,12 @@
     "test": "python3 -B scripts/rn/soak.test.py SoakDriverPreflightTests.test_a_driver_that_recovers_on_the_retry_proceeds",
     "old": "        result, calls = self.runtime(recover_after=1)",
     "new": "        result, calls = self.runtime(recover_after=999)"
+  },
+  {
+    "label": "7d an unrecognised driver log loses its last line instead of naming it",
+    "file": "scripts/rn/soak.sh",
+    "test": "python3 -B scripts/rn/soak.test.py SoakDriverPreflightTests.test_an_unrecognised_driver_error_still_names_the_precondition",
+    "old": "  if [[ -z \"$line\" ]]; then",
+    "new": "  if false; then"
   }
 ]

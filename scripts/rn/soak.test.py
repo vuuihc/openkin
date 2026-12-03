@@ -686,7 +686,7 @@ class SoakDriverPreflightTests(unittest.TestCase):
         "configuring MAESTRO_DRIVER_STARTUP_TIMEOUT env variable\n"
     )
 
-    def runtime(self, *, recover_after=1):
+    def runtime(self, *, recover_after=1, dead_output=None):
         """Run `--driver-check-only` against PATH shims; return (result, calls)."""
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -716,7 +716,7 @@ elif name == "maestro":
     count = int(count_file.read_text()) if count_file.exists() else 0
     count_file.write_text(str(count + 1))
     if count < int(os.environ["RECOVER_AFTER"]):
-        sys.stderr.write({self.DEAD_DRIVER!r})
+        sys.stderr.write(os.environ["DEAD_OUTPUT"])
         sys.exit(1)
     print("{{}}")
 elif name == "xcrun":
@@ -733,6 +733,7 @@ elif name == "xcrun":
             FIXTURE_ROOT=str(root),
             PATH=str(root / "bin") + ":" + os.environ["PATH"],
             RECOVER_AFTER=str(recover_after),
+            DEAD_OUTPUT=dead_output or self.DEAD_DRIVER,
         )
         env.pop("RSI_LANE_PID", None)
         env.pop("RSI_SIM_SLOT", None)
@@ -793,6 +794,18 @@ elif name == "xcrun":
         self.assertEqual(bound, 180)
         timed = [args for name, args in calls if name == "timeout" and args[1:2] == [str(bound)]]
         self.assertTrue(timed, f"no probe ran under timeout {bound}: {calls}")
+
+    def test_an_unrecognised_driver_error_still_names_the_precondition(self):
+        # A log with no line the pattern recognises must still quote its last
+        # line: under `set -euo pipefail` the empty grep may not kill the run
+        # into a bare exit 1 that names nothing.
+        result, calls = self.runtime(
+            recover_after=999, dead_output="unexpected driver failure\n"
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("PRECONDITION maestro-driver:", result.stderr)
+        self.assertIn("unexpected driver failure", result.stderr)
+        self.assertEqual(len(self.probes(calls)), 2, calls)
 
     def test_one_service_hub_reset_is_attempted_before_giving_up(self):
         result, calls = self.runtime(recover_after=999)
