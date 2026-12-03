@@ -86,7 +86,7 @@ done
 PROBE_TIMEOUT_S=$(( STALL_SECONDS / 6 ))
 # The UI driver is the first thing that can wedge before sampling: on
 # 2026-12-04 a freshly erased iPhone 17e spent 290s (04:04) and then 146s
-# (04:32) inside Maestro's XCTest-driver startup before exiting
+# (04:33) inside Maestro's XCTest-driver startup before exiting
 # IOSDriverTimeoutException, so neither run took one sample. One hierarchy
 # probe is bound to two stall phases (90 x 2 = 180s): Maestro's own readiness
 # timeout reported at 146s, so 180s leaves 34s of headroom over the slowest
