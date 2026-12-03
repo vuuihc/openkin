@@ -95,10 +95,10 @@ iPhone：`mobile-rn/` 是出货的 RN 客户端，推送走 Expo Notifications /
 |---|---|
 | 起点 | 一台已授权并登记过的手机 |
 | 动作 | 在手机上退出登录；或在节点上解除与这台手机的配对 |
-| 立刻看到 | 退出登录时这台手机的登记一并删除，换账号登录不会收到上一个账号的工作（`internal/api/push_devices_test.go` 的 `TestSignOutDeletesThePhonesRegistration`、`ui/src/api/account.test.ts`）；解除配对时登记随设备凭据在同一事务里删除（`internal/api/devices_test.go` 的 `TestDevicePairingScopesAndRevocation`） |
-| 慢 / 空 / 失败 / 断线 | 删除失败：退出登录不被阻塞，登记删除留待节点侧登出清理；离线：本地先清掉 token（`ui/src/api/account.test.ts`），节点侧的登出仍会删除登记（`internal/api/push_devices_test.go` 的 `TestSignOutDeletesThePhonesRegistration`） |
+| 立刻看到 | 在节点上解除配对时，这台手机的登记随设备凭据在同一事务里删除（`internal/api/devices_test.go` 的 `TestDevicePairingScopesAndRevocation`）；在手机上退出 Hub 登录只结束登录会话，不会删除 RN 客户端按设备凭据登记的行（`mobile-rn/src/auth/hub.ts:286`、`internal/api/push_devices.go:73`） |
+| 慢 / 空 / 失败 / 断线 | 解除配对失败：设备仍可能收到通知，必须在节点侧重试；手机退出登录离线：本地登录状态仍会清掉，但这不删除通知登记；要停止通知需解除配对或在系统设置关闭 |
 | 键盘与焦点 | 不适用：控制台没有通知关闭控件；开关在系统设置里（`docs/product/IA.md:69`） |
-| 离开再回来 | 控制台没有「关闭」开关；要停止接收，退出登录（删除登记）或在系统设置里关掉通知；登录状态下已授权的手机下次启动会静默重登记，重新登录后也会补登记（`mobile-rn/src/push/register.test.ts:174`、`docs/product/IA.md:75`） |
+| 离开再回来 | 控制台没有「关闭」开关；要停止接收，在节点上解除配对（删除登记）或在系统设置里关掉通知；登录状态下已授权的手机下次启动会静默重登记（`mobile-rn/src/push/register.test.ts:174`、`docs/product/IA.md:75`） |
 
 ### 6. 收尾：处理完就安静
 
@@ -204,4 +204,4 @@ iPhone：`mobile-rn/` 是出货的 RN 客户端，推送走 Expo Notifications /
 - 2026-11-13 ADR 0030（Node 上例行任务的手机通知）：例行任务仍在 Node 上，Node 通过已鉴权的控制通道把「noteworthy 例行报告 / 电路熔断禁用」告警内容上报 Hub；Hub 用自己登记的设备和 `notify.Sender` 扇出 APNs，绝不复制 APNs token/私钥到 Node。报告落点改为 `/machines/:device/tasks/:id`，禁用告警落到 `/routines?device=<id>`；`hello_ack` 增加可选 `routine_notify` 能力位，旧 Hub 先升、Node 后升。第二轮独立复查后收紧可靠性合同：报告在能力未知时也先有界排队、绝不向旧 Hub 发未知帧；Node 转发改为单一异步发送者，网络写不再占用任务引擎/读循环/心跳；Hub 只接受当前连接的 generation、失败关闭并给 APNs 扇出设并发上限；4 KiB 上限改为按实际序列化 payload 在 APNs 边界截断；`/routines?device=` 的机器选择与 URL 双向同步。本故事原有的"登记与发送在同一 daemon"约束对 Hub 自己的任务仍成立（例行任务的扇出是唯一例外）。
 - 2026-11-21 真机验收第一轮（Ethan，iPhone）：点批准/提问通知能打开应用，但落不到那条对话的卡片上。根因：节点写 `/tasks/<id>?focus=<item>`，`parseNotificationRoute` 只对 `/inbox` 保留 `?focus=`，任务对话的 query 被丢掉，`TaskDetailPage.tsx:1286` 的揭示从不触发；`notificationRoute.test.ts` 只断言过不带 focus 的 `/tasks/<id>`。修复 PR #536（`rsi/notify-tap-focus`）；`covered` 仍等装一次含该修复的包，再点一次批准/提问通知确认卡片出现且 VoiceOver 焦点在它上面。
 - 2026-11-26 · CEO 代签修订：合同与设计页按已落地的 R0b-2 / R0b-3 改写——控制台没有「设置 → 通知」面（`docs/product/IA.md:69`），唯一控件是 iPhone 未授权时「设置 → 通用」的一行（`:75`），落点是对话 + `?focus=`（`:76`）；验收表里指向已删组件的那一行改用实际存在的 `PushPermissionRow.dom.test.tsx`。「做 / 不做」里的 Go、桌面行与验收的同名行未动。
-- 2026-12-03 手机面从旧手机壳改写为 RN 客户端（`mobile-rn/`）：权限、一次性询问、注册/注销与点按落点已由 `a13bb8e1`、`641d6bf9` 落地；前台不弹系统横幅，应用内以现有待批准卡片/计数呈现；真实 APNs 凭据与真机横幅仍在待补。验收、registry 与 `docs/product/IA.md` 同步改指 RN。
+- 2026-12-03 手机面从旧手机壳改写为 RN 客户端（`mobile-rn/`）：权限、一次性询问、注册/注销与点按落点已由 `a13bb8e1`、`641d6bf9` 落地；前台不弹系统横幅，应用内以现有待批准卡片/计数呈现；真实 APNs 凭据与真机横幅仍在待补。验收、registry 与 `docs/product/IA.md` 同步改指 RN。同日复审更正：RN 手机退出 Hub 登录不会删除按设备凭据登记的推送行；只有节点解除配对才同事务删除登记。
