@@ -9,6 +9,34 @@
 「2026-12-02 · 配对 / 连接页（帧 01）」一节（#953，`cb53c186`），本文件不再认领它的验收。
 下方 2026-11-26 与 `14918d30` 的表仍是历史，不证明当前画面或真机表现。**
 
+## 2026-12-04 R-rn-split-list-freshness：分栏里发送后，左侧行与右侧同时读「运行中」
+
+**结论：820 竖屏与 1180 横屏的运行帧里，左栏 `[seed] reading` 行的第二行是
+`claude-code · 6 分钟前 · 运行中`，与右侧头部「运行中 · Claude Code」和页脚
+「运行中 · 已用 49 Token」一致；发送后列表行不再停在「已完成」。390 竖屏仍是
+单栏栈，只有对话页，行为未变。**
+
+| 项 | 值 |
+|---|---|
+| 代码树 | 截图树为 lane 工作树（`origin/main` `a486e417` + 本 PR 改动；harness、flow 未改） |
+| 设备 | iPad Air 11-inch (M4)，iOS 27.2：820×1180 pt（1640×2360 px）、横屏 1180×820 pt（2360×1640 px）；iPhone 17e 390×844 pt（1170×2532 px） |
+| 外观 | light；每次运行 erase → boot → 安装 Expo Go → 全新配对 |
+| 命令（820） | `JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home bash scripts/rn-capture.sh --slug rn-split-list-freshness --journey thread --device 'iPad Air 11-inch (M4)' --scheme light --out rsi/state/shots/rn-split-list-freshness` |
+| 命令（1180） | 同上加 `--landscape` |
+| 命令（390） | 同上，`--device 'iPhone 17e'` |
+| 输出 | `820-thread-running-light.png` 1640×2360、`1180-thread-running-light.png` 2360×1640、`390-thread-running-light.png` 1170×2532（各另有同名阅读帧） |
+| 画面读数 | 820/1180：左行 `[seed] reading … 运行中`，右头「运行中 · Claude Code」，页脚「运行中 · 已用 49 Token」；390：头部与页脚同为「运行中」，无左栏 |
+
+**证明什么。** 运行帧由 `scripts/rn-capture.sh:422-431` 的 follow-up 流程产生：
+`[seed] hold` 从应用自己的 composer 输入并点 `conversation:send`，假 agent 只回一行、
+不发 result，所以回合保持运行；截图前脚本轮询任务行确认 `running` 且 Token 数大于 0
+（`:436-443`）。
+
+**不证明什么。** 不证明深色或真机。列表行的「运行中」来自服务端 `/api/tasks` 的重读，
+重读由 `onRunChanged` 的 false→true 转换触发；该规则由
+`mobile-rn/src/screens/Conversation.activity.test.tsx` 的四个用例和
+`Conversation.activity.mutants.json` 的 3 个 mutant 证明，不是截图本身证明的。
+
 ## 2026-12-04 R-rn-session-read-capture：390 与 820 阅读态补拍，超时重试仍由测试证明
 
 **结论：`scripts/rn-capture.sh` 的 thread 流程在 iPhone 17e 与 iPad Air 11-inch (M4) 上各拍到浅色阅读态；打开的是已完成的会话——标题、状态、种子长回答都在屏，不是加载骨架，也没有 `加载中…`。390 阅读帧停在回答开头，表格末行由同轮的运行帧拍到；820 阅读帧把 5 行表格与末句完整拍到。超时重试本身仍是测试证明，不是设备证明：harness 无法制造 Keychain 停摆。**

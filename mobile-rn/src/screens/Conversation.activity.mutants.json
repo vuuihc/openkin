@@ -1,0 +1,23 @@
+[
+  {
+    "label": "a run transition never reaches the list, so the sibling row keeps saying 已完成 (R-rn-split-list-freshness)",
+    "file": "mobile-rn/src/screens/ConversationScreen.tsx",
+    "old": "              onRunChangedRef.current?.();\n",
+    "new": "              // mutant: the list is never told\n",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.activity.test.tsx -t \"a send that starts a run tells the list once\""
+  },
+  {
+    "label": "every state delivery tells the list, so a streamed token hammers it with re-reads (R-rn-split-list-freshness)",
+    "file": "mobile-rn/src/screens/ConversationScreen.tsx",
+    "old": "          if (next.status !== \"loading\") {\n            if (toldRunning === null) toldRunning = next.running;\n            else if (toldRunning !== next.running) {\n              toldRunning = next.running;\n              onRunChangedRef.current?.();\n            }\n          }\n",
+    "new": "          if (next.status !== \"loading\") {\n            toldRunning = next.running;\n            onRunChangedRef.current?.();\n          }\n",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.activity.test.tsx -t \"streamed items that leave running unchanged\""
+  },
+  {
+    "label": "the first settled read tells the list, so opening an already-running conversation causes a second read (R-rn-split-list-freshness)",
+    "file": "mobile-rn/src/screens/ConversationScreen.tsx",
+    "old": "            if (toldRunning === null) toldRunning = next.running;\n",
+    "new": "            if (toldRunning === null) {\n              toldRunning = next.running;\n              onRunChangedRef.current?.();\n            }\n",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.activity.test.tsx -t \"the first read does not tell the list\""
+  }
+]
