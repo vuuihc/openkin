@@ -91,6 +91,13 @@
     "new": "                if False:"
   },
   {
+    "label": "one extra live-edge row passes as one answer with the marker scrolled away",
+    "file": "scripts/rn/soak.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_one_extra_live_edge_row_is_a_duplicated_turn",
+    "old": "                if live_edges and edge_count > expected_edge:",
+    "new": "                if False:"
+  },
+  {
     "label": "scrolled-away fixture stops showing the answer's live edge",
     "file": "scripts/rn/soak.test.py",
     "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_a_scrolled_away_marker_is_not_a_lost_turn",

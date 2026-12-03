@@ -65,6 +65,7 @@ def fixture(
     drop_marker_at=None,
     live_edge_from=None,
     duplicate_edge_at=None,
+    extra_edge_at=None,
     edge_copies=1,
     include_stall=True,
     include_restart=True,
@@ -126,6 +127,10 @@ def fixture(
         if duplicate_edge_at is not None and t_s >= duplicate_edge_at:
             # A second delivered copy carries the same tree duplication again.
             texts.extend([EDGE] * edge_copies)
+        if extra_edge_at is not None and t_s >= extra_edge_at:
+            # A second delivery of which only one further accessibility node
+            # is exposed: exactly one row above the answer's own multiplicity.
+            texts.append(EDGE)
         samples.append({"t_s": t_s, "texts": texts})
 
     requests = [{"t_s": 0.5, "target": "/api/events?after_seq=41"}]
@@ -278,6 +283,21 @@ class SoakClassifierTests(unittest.TestCase):
                 drop_marker_at=475,
                 live_edge_from=475,
                 duplicate_edge_at=475,
+                edge_copies=2,
+            ),
+            "duplicated the answer",
+        )
+
+    def test_one_extra_live_edge_row_is_a_duplicated_turn(self):
+        # The marker scrolled away before the disruption, so the tail is the
+        # only signal. One answer's edge row counts 2 on RN's tree; a second
+        # delivery that exposes one more row makes it 3 — one above the
+        # multiplicity, not the doubled 4 — and must still be red.
+        self.assert_red(
+            fixture(
+                drop_marker_at=475,
+                live_edge_from=475,
+                extra_edge_at=475,
                 edge_copies=2,
             ),
             "duplicated the answer",
