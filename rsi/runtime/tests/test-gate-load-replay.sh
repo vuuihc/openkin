@@ -68,10 +68,10 @@ fail() { echo "FAIL ${CASE:+$CASE: }$*" >&2; exit 1; }
 want() { [ -z "$ONLY" ] || [ "$ONLY" = "$1" ]; }
 CASE=""
 
-# Fail fast on a tree without the seam: on origin/main merge.sh would fall through to the
-# dispatcher instead of judging a log, so the red run must stop here rather than start one.
-grep -q -- '--gate-load-replay-check' "$MERGE" \
-  || fail "merge.sh has no --gate-load-replay-check seam"
+# A tree without the seam (origin/main) must fail inside the case that asked, never fall
+# through to the dispatcher: calling merge.sh without the seam would start one.
+HAS_SEAM=1
+grep -q -- '--gate-load-replay-check' "$MERGE" || HAS_SEAM=0
 
 new_case() { # <mode-1> [mode-2 ...]
   rm -rf "$T/state"; mkdir -p "$T/state/merge" "$T/state/sendback"
@@ -82,6 +82,7 @@ new_case() { # <mode-1> [mode-2 ...]
 # applies the same decision the verifier applies after that run failed.
 first_run() { ( cd "$T/wt" && bash "$T/fx/gate.sh" ) > "$T/state/gate.log" 2>&1; FIRST_RC=$?; }
 seam_run() { # [head-key]
+  [ "$HAS_SEAM" -eq 1 ] || fail "merge.sh has no --gate-load-replay-check seam"
   OUT="$(RSI_CTRL="$T/ctrl" bash "$MERGE" --gate-load-replay-check "#7 t" t "${1:-HEADA}" \
     "$T/state" "$T/wt" "$T/state/gate.log" bash "$T/fx/gate.sh" 2>&1)"
   RC=$?
@@ -90,7 +91,7 @@ runs() { cat "$T/fx/count" 2>/dev/null || echo 0; }
 
 # --- 1. a load timeout is replayed once and a green replay clears the gate -------------------
 case_load_timeout_is_replayed_once_and_green_clears() {
-  CASE=load-timeout-green; want "$CASE" || return 0
+  CASE=load-timeout-is-replayed-once-and-green-clears; want "$CASE" || return 0
   new_case timeout pass
   first_run; [ "$FIRST_RC" -ne 0 ] || fail "first run was not red"
   seam_run
@@ -114,7 +115,7 @@ case_load_timeout_is_replayed_once_and_green_clears() {
 
 # --- 2. a semantic failure is never replayed -------------------------------------------------
 case_semantic_failure_is_not_replayed() {
-  CASE=semantic; want "$CASE" || return 0
+  CASE=semantic-failure-is-not-replayed; want "$CASE" || return 0
   new_case semantic
   first_run; [ "$FIRST_RC" -ne 0 ] || fail "first run was not red"
   seam_run
@@ -131,7 +132,7 @@ case_semantic_failure_is_not_replayed() {
 
 # --- 3. a timeout that reproduces stays red, and there is no third run -----------------------
 case_timeout_twice_stays_red() {
-  CASE=timeout-twice; want "$CASE" || return 0
+  CASE=timeout-twice-stays-red; want "$CASE" || return 0
   new_case timeout timeout
   first_run; [ "$FIRST_RC" -ne 0 ] || fail "first run was not red"
   seam_run
@@ -155,7 +156,7 @@ case_timeout_twice_stays_red() {
 
 # --- 4. the replay runs with reduced parallelism; the first run does not ---------------------
 case_replay_runs_with_reduced_parallelism() {
-  CASE=reduced; want "$CASE" || return 0
+  CASE=replay-runs-with-reduced-parallelism; want "$CASE" || return 0
   new_case timeout pass
   first_run
   [ "$(cat "$T/fx/env.1")" = "GOMAXPROCS=2 GO_TEST_P=2 VITEST_MAX_WORKERS=2" ] \
@@ -169,7 +170,7 @@ case_replay_runs_with_reduced_parallelism() {
 
 # --- 5. a mixed log is semantic: a green replay must not mask another failure ----------------
 case_green_replay_does_not_mask_another_failure() {
-  CASE=mixed; want "$CASE" || return 0
+  CASE=green-replay-does-not-mask-another-failure; want "$CASE" || return 0
   new_case mixed
   first_run; [ "$FIRST_RC" -ne 0 ] || fail "first run was not red"
   seam_run
@@ -184,7 +185,7 @@ case_green_replay_does_not_mask_another_failure() {
 
 # --- 6. the marker is one-shot per head; a later head may replay again -----------------------
 case_replay_marker_is_one_shot_per_head() {
-  CASE=one-shot; want "$CASE" || return 0
+  CASE=replay-marker-is-one-shot-per-head; want "$CASE" || return 0
   new_case timeout pass
   first_run
   seam_run HEADA
@@ -210,7 +211,7 @@ case_replay_marker_is_one_shot_per_head() {
 
 # --- 7. every timeout shape the classifier names arms the replay -----------------------------
 case_every_timeout_shape_arms_the_replay() {
-  CASE=shapes; want "$CASE" || return 0
+  CASE=every-timeout-shape-arms-the-replay; want "$CASE" || return 0
   new_case timeout_nostart pass
   first_run
   seam_run
