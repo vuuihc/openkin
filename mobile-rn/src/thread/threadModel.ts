@@ -786,11 +786,13 @@ export function createThread(options: ThreadOptions): Thread {
         // The first retry after a drop is usually a Wi-Fi flap that heals at
         // once; catching up quietly is then invisible, which is the point. A
         // retry that follows a failed retry is a network state the person
-        // needs to read, so only that one paints the band. This still only
-        // fires on a stream that delivered bytes before (`stream.ts` guards
-        // it with `everConnected`), so a first connect can never paint it. A
-        // give-up is the newer, stronger fact: it is not overwritten by a
-        // retry that follows it.
+        // needs to read, so only that one paints the band. The stream owns
+        // the count: a connection that delivered bytes marks its first retry
+        // 0 (`everConnected`), while an accepted-but-silent attempt is itself
+        // a failure the person waited through, so the retry after it reports
+        // 1 and paints — a first connect with no silent attempt still cannot
+        // paint. A give-up is the newer, stronger fact: it is not overwritten
+        // by a retry that follows it.
         if (
           failedAttempts > 0 &&
           state.banner !== "offline" &&
