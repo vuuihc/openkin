@@ -237,7 +237,10 @@ export type TaskStreamOptions = {
   onTask?: (task: Task) => void;
   onStatus?: (status: StreamStatus) => void;
   /** Before a reconnect opens, with the seq to resume after and how many
-   * consecutive retries already failed before this one (0 = the first retry). */
+   * consecutive attempts already failed before this one (0 = the first retry
+   * after a connection that delivered bytes). An accepted attempt that
+   * delivers none counts too: a network that takes the connection and starves
+   * it must not read as a transient first retry. */
   onReconnect?: (afterSeq: number, failedAttempts: number) => void;
   /**
    * The stream is accepted but delivers no bytes on this network (a buffering
@@ -293,6 +296,12 @@ export function startTaskStream(options: TaskStreamOptions): TaskStream {
   let generation = 0;
   let failures = 0;
   let barrenAttempts = 0;
+  // Consecutive accepted attempts that delivered no byte, reset by the first
+  // byte of a response. A stream that has never connected still accumulates
+  // this: the network answering the handshake and then saying nothing is
+  // already evidence, so the retry that follows it is not the transient first
+  // retry the model keeps quiet.
+  let barrenStreak = 0;
   let everConnected = false;
   // `event_epoch >= 0` in the contract (`ui/src/api/contract.ts`), so 0 is the
   // first epoch: starting at -1 would treat a normal first event as a rewritten
@@ -320,8 +329,14 @@ export function startTaskStream(options: TaskStreamOptions): TaskStream {
     cancelTimer = null;
     // `failures` counts this attempt too (it was incremented when the retry
     // was scheduled), so one less is the number of retries already spent on
-    // this outage: 0 on the first retry after a drop.
-    if (everConnected) onReconnect?.(lastSeq, Math.max(0, failures - 1));
+    // this outage: 0 on the first retry after a delivered byte. A stream that
+    // has never delivered one has no such transient first retry to protect:
+    // every accepted-but-silent attempt before this one is a failure the
+    // person already waited through, so `barrenStreak` raises the report and
+    // the model can paint the band on the retry that follows.
+    if (everConnected || barrenStreak > 0) {
+      onReconnect?.(lastSeq, Math.max(0, failures - 1, barrenStreak));
+    }
     onStatus?.("connecting");
 
     const controller = new AbortController();
@@ -377,6 +392,7 @@ export function startTaskStream(options: TaskStreamOptions): TaskStream {
           sawBytes = true;
           failures = 0;
           barrenAttempts = 0;
+          barrenStreak = 0;
           everConnected = true;
           onStatus?.("connected");
         }
@@ -403,6 +419,11 @@ export function startTaskStream(options: TaskStreamOptions): TaskStream {
       // Aborted by a bound, offline, or the node closed: all retried the same.
     }
     if (stopped || myGeneration !== generation) return;
+    // The connection was accepted (every rejected status returned above) and
+    // the body produced no byte: the network took the connection and starved
+    // it. Count it whether or not this stream ever connected, so the next
+    // attempt reports a real failure rather than a first retry.
+    if (!sawBytes) barrenStreak += 1;
     if (!sawBytes && !everConnected) {
       // The response was accepted and then produced no byte: a buffering
       // proxy, not a transient drop. Two attempts are enough evidence, and
