@@ -2146,7 +2146,7 @@ seen: 1
 
 规则：任何在用户可见路径上 await 的安全存储/网络读取都要有截止时间、同一资源的单飞与一次可用的重试；测试必须注入一个永不 settle 的读，断言页面进入带重试的错误态而不是无限 loading，并断言写入后新值立即生效。
 
-证据：#976 `e4c1f280`（7 文件 +682/−15，7 条行为测试与 7 个 mutant）；`mobile-rn/src/auth/tokenStore.test.ts`、`mobile-rn/src/screens/Conversation.session.test.tsx`。
+证据：#976 `e4c1f280`（7 文件 +682/−15，8 条行为测试与 9 个 mutant）；`mobile-rn/src/auth/tokenStore.test.ts`、`mobile-rn/src/screens/Conversation.session.test.tsx`。
 
 ## 2026-12-03 · 一个控制存在不等于它有效：重试必须证明它改变了下一次读取
 seen: 1
