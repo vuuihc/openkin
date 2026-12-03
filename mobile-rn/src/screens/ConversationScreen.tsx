@@ -148,6 +148,16 @@ export type ConversationScreenProps = {
    * passes nothing because there is no mounted list to re-read.
    */
   onPendingSettled?: () => void;
+  /**
+   * The conversation's running fact changed (a send opened a round, the round
+   * ended, a stop landed): the sibling list's row for this task may still say
+   * 已完成 while this pane says 运行中. The split route raises the same focus
+   * epoch it raises for a settled decision, so the list re-reads the server's
+   * status (story §2; TASTE 15 — one signal on a real transition, never a
+   * poll or a repaint per streamed token). A phone route passes nothing
+   * because there is no mounted list to re-read.
+   */
+  onRunChanged?: () => void;
   /** Tests inject the Keychain read; production reads the paired session. */
   readSessionImpl?: () => Promise<Session | null>;
   /**
@@ -202,6 +212,7 @@ export default function ConversationScreen({
   taskId,
   onBack,
   onPendingSettled,
+  onRunChanged,
   focus,
   onFocusConsumed,
   focusNodeImpl,
@@ -267,6 +278,13 @@ export default function ConversationScreen({
   // repaint, a streamed event or a re-read must not move the reader again
   // (AGENTS.md §11).
   const announced = useRef<string | null>(null);
+  // The outward run signal's current handler, kept in a ref so a route that
+  // re-renders with a fresh closure never tears down and rebuilds the thread
+  // just to hand over a callback.
+  const onRunChangedRef = useRef(onRunChanged);
+  useEffect(() => {
+    onRunChangedRef.current = onRunChanged;
+  }, [onRunChanged]);
 
   useEffect(() => {
     let live = true;
@@ -325,9 +343,27 @@ export default function ConversationScreen({
           queueMemory,
         });
         threadRef.current = thread;
+        // The running fact this visit's list was last told about. `null`
+        // until the first settled state: that state is the baseline the
+        // list's own initial load already covers, so opening an
+        // already-running conversation is not news. Each later false→true /
+        // true→false transition is exactly one outward signal; streamed
+        // items, text growth, queue and banner changes leave `running` alone
+        // and tell the list nothing (TASTE 15).
+        let toldRunning: boolean | null = null;
         unsubscribeRef.current = thread.subscribe((next) => {
           if (!live) return;
           setState(next);
+          // KIN-MOBILE-001 §2 — the detail pane's 运行中 and the sibling row's
+          // status are the same server fact; the row re-reads when this
+          // conversation starts or ends a run, never on a token.
+          if (next.status !== "loading") {
+            if (toldRunning === null) toldRunning = next.running;
+            else if (toldRunning !== next.running) {
+              toldRunning = next.running;
+              onRunChangedRef.current?.();
+            }
+          }
           // KIN-MOBILE-001 §6 断线: the card that blocks the next turn reads
           // the same network fact the conversation's banner draws. Either
           // network cause disables — a resume already in flight may yet
