@@ -1,0 +1,30 @@
+[
+  {
+    "label": "返回 drops back to the pre-craft 16pt, so the header action no longer takes the signed nav-title role (R-rn-visual-craft-reading)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "  backText: {\n    color: colors.blueInk,\n    fontSize: 17,",
+    "new": "  backText: {\n    color: colors.blueInk,\n    fontSize: 16,",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.craft.visual.test.tsx -t \"KIN-MOBILE-002 R4b craft: the header\""
+  },
+  {
+    "label": "the answer style loses its 1.45 leading, so paragraphs and list rows paint at RN's default line height again (R-rn-visual-craft-reading)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "  item: {\n    color: colors.text,\n    fontSize: 16,\n    lineHeight: 23,\n  },",
+    "new": "  item: {\n    color: colors.text,\n    fontSize: 16,\n  },",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.craft.visual.test.tsx -t \"KIN-MOBILE-002 R4b craft: an answer paragraph\""
+  },
+  {
+    "label": "the collapsed tool group is a bare line again, losing the frame's elevated row, radius and 12pt inset (R-rn-visual-craft-reading)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "  toolSummary: {\n    alignItems: \"center\",\n    backgroundColor: colors.fill,\n    borderRadius: 8,\n    flexDirection: \"row\",\n    gap: 8,\n    minHeight: BACK_SIZE,\n    paddingHorizontal: 12,",
+    "new": "  toolSummary: {\n    alignItems: \"center\",\n    flexDirection: \"row\",\n    gap: 8,\n    minHeight: BACK_SIZE,",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.craft.visual.test.tsx -t \"KIN-MOBILE-002 R4b craft: a collapsed tool group\""
+  },
+  {
+    "label": "the running footer swells back to 15pt, so the frame's 13pt caption no longer matches the signed activity line (R-rn-visual-craft-reading)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "  activityText: {\n    color: colors.blueInk,\n    fontSize: 13,",
+    "new": "  activityText: {\n    color: colors.blueInk,\n    fontSize: 15,",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.craft.visual.test.tsx -t \"KIN-MOBILE-002 R4b craft: the running footer\""
+  }
+]
