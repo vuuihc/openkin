@@ -1,5 +1,33 @@
 [
   {
+    "label": "capture refuses the approvals and usage journeys, so neither surface can be walked (R-rn-visual-craft-surfaces)",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_approvals_and_usage_journeys_are_accepted_and_named",
+    "old": "case \"$JOURNEY\" in list|thread|thread-focus|keyboard|approvals|usage) ;; *) precondition 'journey: choose list, thread, thread-focus, keyboard, approvals or usage' ;; esac",
+    "new": "case \"$JOURNEY\" in list|thread|thread-focus|keyboard) ;; *) precondition 'journey: choose list, thread, thread-focus or keyboard' ;; esac"
+  },
+  {
+    "label": "the approvals landing loses its own Maestro bound, so its 778s of waits fall under the 420s default (R-rn-visual-craft-surfaces)",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_flow_fits_its_journeys_maestro_bound",
+    "old": "  approvals) MAESTRO_LIMIT=800 ;;\n",
+    "new": "# mutant: the approvals bound is removed\n"
+  },
+  {
+    "label": "the usage flow never taps the token pill, so the sheet is never opened (R-rn-visual-craft-surfaces)",
+    "file": "scripts/rn/flows/usage.yaml",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_usage_flow_opens_the_sheet_with_real_rows",
+    "old": "- tapOn:\n    id: \"conversation:usage\"\n",
+    "new": "# mutant: the usage tap is removed\n"
+  },
+  {
+    "label": "the approvals flow never waits for the named card, so the landing may photograph a dock mid-reveal (R-rn-visual-craft-surfaces)",
+    "file": "scripts/rn/flows/approvals.yaml",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_approvals_flow_lands_on_the_seeded_approval_card",
+    "old": "- extendedWaitUntil:\n    visible:\n      id: \"card:approval:${FOCUS}\"\n    timeout: 180000\n",
+    "new": "# mutant: the approval-card wait is removed\n"
+  },
+  {
     "label": "pairing link loses one-time exchange flag",
     "file": "scripts/rn-capture.sh",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_pairing_flow_keeps_the_pairing_flag",
@@ -178,8 +206,8 @@
     "label": "capture refuses the thread-focus journey, so a push landing can never be walked",
     "file": "scripts/rn-capture.sh",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_capture_accepts_a_thread_focus_journey CaptureTests.test_each_flow_fits_its_journeys_maestro_bound",
-    "old": "case \"$JOURNEY\" in list|thread|thread-focus|keyboard) ;; *) precondition 'journey: choose list, thread, thread-focus or keyboard' ;; esac",
-    "new": "case \"$JOURNEY\" in list|thread|keyboard) ;; *) precondition 'journey: choose list, thread or keyboard' ;; esac"
+    "old": "case \"$JOURNEY\" in list|thread|thread-focus|keyboard|approvals|usage) ;; *) precondition 'journey: choose list, thread, thread-focus, keyboard, approvals or usage' ;; esac",
+    "new": "case \"$JOURNEY\" in list|thread|keyboard|approvals|usage) ;; *) precondition 'journey: choose list, thread, keyboard, approvals or usage' ;; esac"
   },
   {
     "label": "seed target parses to a bogus conversation, so the landing link is invented",
@@ -283,8 +311,8 @@
     "label": "capture refuses the keyboard journey, so the 继续问 keyboard evidence can never be walked",
     "file": "scripts/rn-capture.sh",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_keyboard_journey_is_accepted_and_named",
-    "old": "case \"$JOURNEY\" in list|thread|thread-focus|keyboard) ;; *) precondition 'journey: choose list, thread, thread-focus or keyboard' ;; esac",
-    "new": "case \"$JOURNEY\" in list|thread|thread-focus) ;; *) precondition 'journey: choose list, thread or thread-focus' ;; esac"
+    "old": "case \"$JOURNEY\" in list|thread|thread-focus|keyboard|approvals|usage) ;; *) precondition 'journey: choose list, thread, thread-focus, keyboard, approvals or usage' ;; esac",
+    "new": "case \"$JOURNEY\" in list|thread|thread-focus|approvals|usage) ;; *) precondition 'journey: choose list, thread, thread-focus, approvals or usage' ;; esac"
   },
   {
     "label": "keyboard flow dismisses the keyboard after typing, so the screenshot shows a plain thread",

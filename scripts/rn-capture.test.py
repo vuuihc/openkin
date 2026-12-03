@@ -261,7 +261,7 @@ class CaptureTests(unittest.TestCase):
     def test_pairing_flow_keeps_the_pairing_flag(self):
         plan = self.plan()
         self.assertIn("/pair?pairing=1&token=<redacted>", plan)
-        for journey in ("list", "thread", "thread-focus", "keyboard"):
+        for journey in ("list", "thread", "thread-focus", "keyboard", "approvals", "usage"):
             flow = (ROOT / f"scripts/rn/flows/{journey}.yaml").read_text()
             self.assertIn("${PAIR_URL}", flow)
             self.assertIn("timeout:", flow)
@@ -272,7 +272,7 @@ class CaptureTests(unittest.TestCase):
         # covers the pairing screen while it loads, and the node form mounts
         # only after the toggle's state change. A tap that runs before either
         # is on screen is swallowed, so both waits must precede their tap.
-        for journey in ("list", "thread", "thread-focus", "keyboard"):
+        for journey in ("list", "thread", "thread-focus", "keyboard", "approvals", "usage"):
             steps = parse_flow(ROOT / f"scripts/rn/flows/{journey}.yaml")
             link_wait = next(
                 position for position, step in enumerate(steps)
@@ -392,7 +392,7 @@ class CaptureTests(unittest.TestCase):
         # focus and the app rejected "h.0.1:64614/pair?...". Every flow pastes
         # the same one-time link into the same input, so every flow must let
         # the keyboard settle and clear the field before `inputText`.
-        for journey in ("list", "thread", "thread-focus", "keyboard"):
+        for journey in ("list", "thread", "thread-focus", "keyboard", "approvals", "usage"):
             steps = parse_flow(ROOT / f"scripts/rn/flows/{journey}.yaml")
             tap = next(
                 position for position, step in enumerate(steps)
@@ -515,6 +515,179 @@ class CaptureTests(unittest.TestCase):
                                   "--device", "iPhone 17e", "--dry-run")
         self.assertEqual(result.returncode, 2, result.stdout)
         self.assertIn("PRECONDITION journey", result.stdout)
+
+    def test_approvals_and_usage_journeys_are_accepted_and_named(self):
+        # The approval card and the usage sheet are the two surfaces the
+        # R-rn-visual-craft row still judged without a current-tree capture
+        # (docs/plans/2026-11-29-mobile-parity-inventory.md:24). The dry-run
+        # plan is the harness contract: both journeys are accepted and their
+        # files are named by width, journey and appearance like every other
+        # one.
+        for journey in ("approvals", "usage"):
+            plan = self.plan(journey=journey)
+            files = re.findall(r"^output=(.+)$", plan, re.M)
+            self.assertEqual(
+                [Path(path).name for path in files],
+                [f"390-{journey}-light.png", f"390-{journey}-dark.png"],
+            )
+            self.assertNotIn("PRECONDITION journey", plan)
+            if journey == "approvals":
+                self.assertIn("target=seed:j1", plan,
+                              "the approval plan must name the seed's j1 target")
+        result = self.run_capture("--journey", "no-such-journey", "--scheme", "both",
+                                  "--device", "iPhone 17e", "--dry-run")
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("PRECONDITION journey", result.stdout)
+
+    def test_approvals_flow_lands_on_the_seeded_approval_card(self):
+        # The seed's `j1 targets` line names the conversation and the approval
+        # record (scripts/journeys_seed.py:36). The flow must open that exact
+        # deep link, wait for the card the push route addresses as
+        # `card:approval:<record>`, and leave the card and composer on screen:
+        # the capture photographs the waiting card, so nothing may decide it.
+        flow_path = ROOT / "scripts/rn/flows/approvals.yaml"
+        self.assertTrue(flow_path.exists(), "the approval card has no committed flow")
+        steps = parse_flow(flow_path)
+        self.assertIn(
+            'openLink: "${EXP_URL}/--/thread/${CONVERSATION}?focus=${FOCUS}"',
+            flow_path.read_text(),
+        )
+        card_waits = [
+            (position, int(step["extendedWaitUntil"]["timeout"]))
+            for position, step in enumerate(steps)
+            if isinstance(step.get("extendedWaitUntil"), dict)
+            and isinstance(step["extendedWaitUntil"].get("visible"), dict)
+            and step["extendedWaitUntil"]["visible"].get("id")
+            == "card:approval:${FOCUS}"
+        ]
+        self.assertTrue(
+            card_waits,
+            "approvals.yaml: the landing must wait for the named approval card "
+            "by id, or the screenshot may catch the dock mid-reveal",
+        )
+        card_at, card_timeout = card_waits[0]
+        self.assertGreaterEqual(
+            card_timeout, 180000,
+            "approvals.yaml: the card wait must stay at the landing's own bound; "
+            "a shorter one fires while Expo Go reloads the deep link",
+        )
+        asserted = {
+            step["assertVisible"].get("id")
+            for step in steps[card_at:]
+            if isinstance(step.get("assertVisible"), dict)
+        }
+        self.assertIn("approve:${FOCUS}", asserted,
+                      "approvals.yaml: the seeded card must show its approve action")
+        self.assertIn("deny:${FOCUS}", asserted,
+                      "approvals.yaml: the seeded card must show its deny action")
+        dismissals = [
+            step["tapOn"].get("id") for step in steps[card_at:]
+            if isinstance(step.get("tapOn"), dict)
+            and step["tapOn"].get("id") in (
+                "approve:${FOCUS}", "deny:${FOCUS}", "usage-close")
+        ]
+        self.assertEqual(dismissals, [],
+                         "approvals.yaml: the capture must photograph the waiting "
+                         "card, never decide or close it")
+        self.assertEqual(
+            [steps[-2].get("assertVisible", {}).get("id"),
+             steps[-1].get("assertVisible", {}).get("id")],
+            ["card:approval:${FOCUS}", "conversation:composer"],
+            "approvals.yaml: end on the card and the composer, both still on screen",
+        )
+
+    def test_usage_flow_opens_the_sheet_with_real_rows(self):
+        # The usage sheet must be photographed in its reading state, not its
+        # empty one: open the seeded conversation, wait for its turn to settle,
+        # open the sheet through the conversation's token pill, and assert a
+        # real `usage-agent:` row is on screen before the screenshot.
+        flow_path = ROOT / "scripts/rn/flows/usage.yaml"
+        self.assertTrue(flow_path.exists(), "the usage sheet has no committed flow")
+        steps = parse_flow(flow_path)
+        reading_taps = [
+            position for position, step in enumerate(steps)
+            if isinstance(step.get("tapOn"), dict)
+            and "[seed] reading" in str(step["tapOn"].get("text", "")).replace("\\", "")
+        ]
+        self.assertTrue(reading_taps,
+                        "usage.yaml: open the seeded reading conversation")
+        composer_waits = [
+            position for position, step in enumerate(steps)
+            if isinstance(step.get("extendedWaitUntil"), dict)
+            and isinstance(step["extendedWaitUntil"].get("visible"), dict)
+            and step["extendedWaitUntil"]["visible"].get("id") == "conversation:composer"
+        ]
+        self.assertTrue(composer_waits and reading_taps[0] < composer_waits[0],
+                        "usage.yaml: wait for the composer after the conversation tap")
+        usage_taps = [
+            position for position, step in enumerate(steps)
+            if isinstance(step.get("tapOn"), dict)
+            and step["tapOn"].get("id") == "conversation:usage"
+        ]
+        self.assertTrue(usage_taps, "usage.yaml: open the sheet through conversation:usage")
+        sheet_waits = [
+            position for position, step in enumerate(steps)
+            if isinstance(step.get("extendedWaitUntil"), dict)
+            and isinstance(step["extendedWaitUntil"].get("visible"), dict)
+            and step["extendedWaitUntil"]["visible"].get("id") == "provider-usage-screen"
+        ]
+        self.assertTrue(sheet_waits and usage_taps[0] < sheet_waits[0],
+                        "usage.yaml: wait for the sheet after tapping the token pill")
+        asserted = {
+            step["assertVisible"].get("id")
+            for step in steps[sheet_waits[0]:]
+            if isinstance(step.get("assertVisible"), dict)
+        }
+        self.assertIn("usage-window-control", asserted,
+                      "usage.yaml: the segmented window must be in the frame")
+        self.assertTrue(
+            any(isinstance(value, str) and re.fullmatch(r"usage-agent:.*", value)
+                for value in asserted),
+            "usage.yaml: assert a real usage-agent row (regex), or the capture "
+            "may photograph the sheet's empty state",
+        )
+        closes = [
+            step["tapOn"].get("id") for step in steps[sheet_waits[0]:]
+            if isinstance(step.get("tapOn"), dict) and step["tapOn"].get("id") == "usage-close"
+        ]
+        self.assertEqual(closes, [], "usage.yaml: leave the sheet open — that is the shot")
+        # The runner must name the seeded target for approvals, and each new
+        # flow needs its own outer Maestro bound (the existing bound contract).
+        bounds = dict(re.findall(
+            r"^\s*(\S+)\) MAESTRO_LIMIT=(\d+) ;;$", RUNNER.read_text(), re.M))
+        self.assertIn("approvals", bounds,
+                      "the approval landing needs its own Maestro bound")
+        self.assertIn("usage", bounds,
+                      "the usage flow needs its own Maestro bound")
+
+    def test_approvals_runner_reads_the_seeded_j1_target(self):
+        # Like the thread-focus landing, the approvals link may only name ids
+        # the seed printed. Threading the *approve* pair through TARGET_ENV is
+        # what makes `${CONVERSATION}` and `${FOCUS}` real in the flow.
+        seed = ('print("seeded")\n'
+                'print("j1 targets approve conversation=task-9 focus=ap-2 deny '
+                'conversation=task-7 focus=ap-3")\n')
+        root, result, calls = self.runtime(journey="approvals", seed=seed)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        maestro = [args for name, args in calls if name == "maestro"]
+        self.assertEqual(len(maestro), 2)
+        for args in maestro:
+            self.assertIn("CONVERSATION=task-9", args)
+            self.assertIn("FOCUS=ap-2", args)
+        self.assertEqual(
+            sorted(p.name for p in (root / "rsi/state/shots/fixture/rn").glob("*.png")),
+            ["390-approvals-dark.png", "390-approvals-light.png"],
+        )
+        self.assert_cleaned(root)
+
+    def test_approvals_runner_refuses_a_seed_without_the_j1_line(self):
+        root, result, calls = self.runtime(journey="approvals")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("PRECONDITION seed", result.stderr)
+        self.assertIn("j1 targets", result.stderr)
+        self.assertFalse(any(name == "maestro" for name, _ in calls),
+                         "a seed without the approve pair must not run a made-up link")
+        self.assert_cleaned(root)
 
     def test_thread_focus_flow_opens_the_seeded_focus_link(self):
         flow_path = ROOT / "scripts/rn/flows/thread-focus.yaml"
@@ -680,7 +853,7 @@ class CaptureTests(unittest.TestCase):
         bounds = dict(re.findall(
             r"^\s*(\S+)\) MAESTRO_LIMIT=(\d+) ;;$", RUNNER.read_text(), re.M))
         self.assertEqual(bounds.get("*"), "420", "list and thread keep the 420s bound")
-        for journey in ("list", "thread", "thread-focus", "keyboard"):
+        for journey in ("list", "thread", "thread-focus", "keyboard", "approvals", "usage"):
             total_ms = flow_timeouts_ms(parse_flow(ROOT / f"scripts/rn/flows/{journey}.yaml"))
             limit_ms = int(bounds.get(journey, bounds["*"])) * 1000
             self.assertLessEqual(
@@ -693,7 +866,7 @@ class CaptureTests(unittest.TestCase):
 
     def test_output_files_are_named_by_width_journey_scheme(self):
         for device, width in DEVICES:
-            for journey in ("list", "thread", "keyboard"):
+            for journey in ("list", "thread", "keyboard", "approvals", "usage"):
                 files = re.findall(r"^output=(.+)$", self.plan(device, journey), re.M)
                 expected = [f"{width}-{journey}-light.png", f"{width}-{journey}-dark.png"]
                 if journey == "thread":

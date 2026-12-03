@@ -20,14 +20,17 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ "$SLUG" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || precondition 'slug: use letters, digits, _ or -'
-case "$JOURNEY" in list|thread|thread-focus|keyboard) ;; *) precondition 'journey: choose list, thread, thread-focus or keyboard' ;; esac
+case "$JOURNEY" in list|thread|thread-focus|keyboard|approvals|usage) ;; *) precondition 'journey: choose list, thread, thread-focus, keyboard, approvals or usage' ;; esac
 # The flow's own `timeout:` values are the real deadline; this outer bound only
-# catches a wedged Maestro, so it must exceed their sum. thread-focus waits up
-# to 778s across its steps (240s composer + 180s card after the landing); the
-# keyboard flow's cold conversation bundle needs the same 240s composer bound
-# (598s of waits); list and thread fit inside 420s.
+# catches a wedged Maestro, so it must exceed their sum. The two landing
+# journeys wait up to 778s across their steps (240s composer + 180s card after
+# the openLink); the keyboard flow's cold conversation bundle needs the same
+# 240s composer bound (598s of waits); usage adds that 240s bundle and two 30s
+# sheet waits (663s); list and thread fit inside 420s.
 case "$JOURNEY" in
   thread-focus) MAESTRO_LIMIT=800 ;;
+  approvals) MAESTRO_LIMIT=800 ;;
+  usage) MAESTRO_LIMIT=700 ;;
   keyboard) MAESTRO_LIMIT=600 ;;
   *) MAESTRO_LIMIT=420 ;;
 esac
@@ -161,6 +164,7 @@ if [[ "$DRY" == 1 ]]; then
   # The live run reads the conversation and card from the seed; a plan has no
   # seed yet, so name the source rather than inventing an id.
   [[ "$JOURNEY" == thread-focus ]] && printf 'target=seed:j15\n'
+  [[ "$JOURNEY" == approvals ]] && printf 'target=seed:j1\n'
   for appearance in $SCHEMES; do
     printf 'appearance=%s\n' "$appearance"
     printf 'pixels=%s\n' "$PIXELS"
@@ -271,6 +275,15 @@ read -r CONVERSATION FOCUS <<<"$(sed -n 's/^j15 target conversation=\([^ ]*\) fo
 if [[ "$JOURNEY" == thread-focus && ( -z "$CONVERSATION" || -z "$FOCUS" ) ]]; then
   precondition "seed: no j15 target line in $BUILD_DIR/seed.log; the thread-focus journey needs the seeded waiting card"
 fi
+# The approval card's target comes from the seed's own `j1 targets approve …`
+# line (scripts/journeys_seed.py:36). Only the approve pair is this capture's
+# target; the deny pair is the other card on the same turn. A missing line is
+# again a precondition failure, never an id this harness invents.
+APPROVAL_CONVERSATION= APPROVAL_FOCUS=
+read -r APPROVAL_CONVERSATION APPROVAL_FOCUS <<<"$(sed -n 's/^j1 targets approve conversation=\([^ ]*\) focus=\([^ ]*\) deny .*$/\1 \2/p' "$BUILD_DIR/seed.log")" || true
+if [[ "$JOURNEY" == approvals && ( -z "$APPROVAL_CONVERSATION" || -z "$APPROVAL_FOCUS" ) ]]; then
+  precondition "seed: no j1 targets line in $BUILD_DIR/seed.log; the approvals journey needs the seeded waiting card"
+fi
 # The standard seed has no long reading answer. Create one before pairing on
 # either device; the wrapper agent above puts two completed tool calls before
 # that answer so the collapsed tool group is in the frame.
@@ -326,11 +339,14 @@ bounded_run 180 xcrun simctl spawn booted defaults write host.exp.Exponent EXDev
 # run at host load 405 also outlived 60s here. Still bounded.
 bounded_run 180 xcrun simctl launch booted host.exp.Exponent
 mkdir -p "$OUT"
-# The landing journey is the only one that needs the seed's target; the other
+# The two landing journeys are the only ones that need a seed target; the other
 # flows must not see a half-set pair, so thread it only when it was required.
 TARGET_ENV=()
 if [[ "$JOURNEY" == thread-focus ]]; then
   export CONVERSATION FOCUS
+  TARGET_ENV=(-e CONVERSATION="$CONVERSATION" -e FOCUS="$FOCUS")
+elif [[ "$JOURNEY" == approvals ]]; then
+  export CONVERSATION="$APPROVAL_CONVERSATION" FOCUS="$APPROVAL_FOCUS"
   TARGET_ENV=(-e CONVERSATION="$CONVERSATION" -e FOCUS="$FOCUS")
 fi
 FIRST_APPEARANCE=1
