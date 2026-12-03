@@ -147,12 +147,18 @@ function routedFetch(route: Router): typeof fetch {
   }) as unknown as typeof fetch;
 }
 
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+function deferred<T>(): {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason?: unknown) => void;
+} {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
     resolve = done;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 type ChunkQueue = { iterable: AsyncIterable<string>; push(chunk: string): void; end(): void };
@@ -1681,7 +1687,13 @@ describe("KIN-MOBILE-002 §3 慢 activity token count", () => {
 });
 
 describe("KIN-MOBILE-001 §8 resume band", () => {
-  async function offlineModel() {
+  type OfflineModelOptions = {
+    /** Live-thread options; a `networkProbe` here makes the failed link 设备离线. */
+    thread?: Partial<ThreadOptions>;
+  };
+
+  async function offlineModel(options: OfflineModelOptions = {}) {
+    const { thread = {} } = options;
     const fake = fakeStream();
     const catchUp = deferred<Reply>();
     const prompts: string[] = [];
@@ -1695,6 +1707,7 @@ describe("KIN-MOBILE-001 §8 resume band", () => {
     });
     const model = liveThread(fetchImpl, fake.source, {
       backoff: { baseMs: 1, maxMs: 1, maxAttempts: 1 },
+      ...thread,
     });
     await model.start();
     await settle();
@@ -1761,9 +1774,11 @@ describe("KIN-MOBILE-001 §8 resume band", () => {
     model.close();
   });
 
-  it("KIN-MOBILE-001 §8: an unreachable catch-up settles the pending banner back to unreachable", async () => {
+  it("KIN-MOBILE-001 §8 慢: an unreachable catch-up leaves the reconnect band up while the stream still retries", async () => {
     const { model, fake, catchUp } = await offlineModel();
     fake.holdOpen();
+    const painted: Array<ThreadState["banner"]> = [];
+    model.subscribe((next) => painted.push(next.banner));
     const first = model.resume();
     expect(model.getState().banner).toBe("resuming");
 
@@ -1771,7 +1786,89 @@ describe("KIN-MOBILE-001 §8 resume band", () => {
     await first;
     await settle();
 
+    // The catch-up failed, but that failure is the same outage the retry
+    // series is already naming — not a newer fact. 「正在重连…」 stays the one
+    // sentence on screen until the stream gives up or bytes arrive, instead
+    // of turning into 「网络不可达」 under a live retry series.
+    expect(model.getState().banner).toBe("resuming");
+    expect(painted.filter((banner) => banner === "unreachable")).toEqual([]);
+    model.close();
+  });
+
+  it("KIN-MOBILE-001 §8 慢: a give-up after a failed catch-up ends the band on unreachable", async () => {
+    const fake = fakeStream();
+    const retries: Array<() => void> = [];
+    const manual = (run: () => void): (() => void) => {
+      retries.push(run);
+      return () => undefined;
+    };
+    const catchUp = deferred<Reply>();
+    const fetchImpl = routedFetch((url) => {
+      if (url.includes("since_seq=")) return catchUp.promise;
+      return url.includes("/events") ? { body: RUNNING } : { body: task() };
+    });
+    const model = liveThread(fetchImpl, fake.source, {
+      schedule: manual,
+      backoff: { baseMs: 1, maxMs: 1, maxAttempts: 2 },
+    });
+    await model.start();
+    await settle();
+    const painted: Array<ThreadState["banner"]> = [];
+    model.subscribe((next) => painted.push(next.banner));
+
+    // The reading stream spends its own retry budget first, so the press
+    // starts from the failure sentence exactly like the other resume tests.
+    fake.failOpen();
+    fake.connections[0].end();
+    await settle();
+    retries[0]();
+    await settle();
+    retries[1]();
+    await settle();
     expect(model.getState().banner).toBe("unreachable");
+
+    // The press paints the pending sentence; the replacement stream's first
+    // open fails and parks its own retry on the manual schedule.
+    const first = model.resume();
+    expect(model.getState().banner).toBe("resuming");
+    await settle();
+    expect(retries).toHaveLength(3);
+
+    // The catch-up fails unreachable. The band stays: the retry series is
+    // still live, and only its give-up is the newer, stronger fact.
+    catchUp.resolve({ status: 500, body: {} });
+    await first;
+    await settle();
+    expect(model.getState().banner).toBe("resuming");
+
+    // Spend the replacement stream's retries to `maxAttempts`: the give-up
+    // is the last word, and nothing repaints the pending sentence over it.
+    retries[2]();
+    await settle();
+    retries[3]();
+    await settle();
+    expect(model.getState().banner).toBe("unreachable");
+    expect(painted.lastIndexOf("resuming")).toBeLessThan(
+      painted.lastIndexOf("unreachable"),
+    );
+    model.close();
+  });
+
+  it("KIN-MOBILE-001 §8: a phone-offline catch-up still ends the band on 设备离线", async () => {
+    const { model, fake, catchUp } = await offlineModel({
+      thread: { networkProbe: async () => ({ isConnected: false }) },
+    });
+    fake.holdOpen();
+    const first = model.resume();
+    expect(model.getState().banner).toBe("resuming");
+
+    // The catch-up fails at the network layer and the phone itself reports no
+    // network: that answer is precise, so it outranks the pending sentence.
+    catchUp.reject(new Error("network down"));
+    await first;
+    await settle();
+
+    expect(model.getState().banner).toBe("offline");
     model.close();
   });
 
