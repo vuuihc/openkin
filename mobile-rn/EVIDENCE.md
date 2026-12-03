@@ -1256,9 +1256,11 @@ Expo Go 的悬浮 dev 按钮会压住 composer 右下角，先把它拖到屏幕
     `KIN-START-002 §3: a wide keyboard fits, so the box wraps the footer too`
     钉住同框与参数；`mobile-rn/src/screens/Start.keyboard.mutants.json` 的三条 mutant
     （换成普通 `View`、底行移出框、offset 改 12）都被这两条测试判红。
-    模拟器读数（iPhone 17e 390×844、iPad Air 11-inch (M4) 820×1180；列表 → 新建 →
-    点输入区 → 打字，键盘未收起）：`rsi/state/shots/rn-start-keyboard/390-keyboard.png`、
-    `rsi/state/shots/rn-start-keyboard/820-keyboard.png`。
+    模拟器读数（2026-12-03；列表 → 新建 → 点输入区 → 打字，键盘未收起）：
+    `origin/main` 的同一流程在 `rsi/state/shots/rn-start-keyboard-avoidance/before/`
+    （iPhone 17e 390×844、iPad Air 11-inch (M4) 820×1180、同机横屏 1180×820 的 1100 档）
+    里键盘压住运行设置与发送；本分支在 `rsi/state/shots/rn-start-keyboard-avoidance/after/`
+    的同尺寸截图里底行在键盘上方。
     旧句「草稿面的软键盘没有读数」到此作废。仍未证明：真机与第三方输入法下的键盘高度未验。
 
 ## 运行经验（给下一个人）
