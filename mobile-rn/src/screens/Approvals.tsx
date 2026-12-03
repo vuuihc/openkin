@@ -20,6 +20,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Ref, RefObject } from "react";
 import * as Haptics from "expo-haptics";
 import {
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -38,6 +39,15 @@ import type {
   QuestionEntry,
 } from "../approvals/approvalsModel";
 import type { Approval } from "../../../ui/src/api/contract";
+
+/**
+ * The frame's command face (`KIN-MOBILE-002.figma/frames/04-phone-composer-
+ * approval.svg` names `ui-monospace,'SF Mono',Menlo`). iOS does not resolve
+ * the generic `monospace` family and silently paints SF Pro, so the command
+ * read as body text in the 820 capture; the conversation's tool rows and
+ * markdown code use this same pair.
+ */
+const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 
 export type Translate = (
   key: string,
@@ -802,7 +812,11 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   detail: {
     color: colors.secondary,
-    fontFamily: "monospace",
+    // iOS ignores the generic `monospace` family and falls back to SF Pro, so
+    // the command read as body text in the 820 capture. Name the real family
+    // the frame asks for (`DESIGN.md:27`, frame 04), the same way the
+    // conversation's tool rows and markdown code do.
+    fontFamily: MONO,
     fontSize: 13,
   },
   empty: {
