@@ -1246,8 +1246,11 @@ Expo Go 的悬浮 dev 按钮会压住 composer 右下角，先把它拖到屏幕
     `docs/product/stories/registry.json:861` 为 `covered`；测试是
     `mobile-rn/src/screens/Start.entry.test.tsx`、`Start.send.test.tsx`。
   - 落地：#944 `5f8b9935`。
-  - 仍未证明：这里没有遗留的真机专属空白——入口与草稿面由代码和测试交付；本轮没有
-    重走真机，但不把「未重走」写成「未实现」。
+  - 仍未证明：草稿面的软键盘没有读数。`docs/product/stories/KIN-START-002.md:74`
+    要求点输入区后输入区在键盘上方、发送后焦点留在输入区；`mobile-rn/src/screens/StartScreen.tsx:343`
+    的输入区没有 `KeyboardAvoidingView`，`Start.entry.test.tsx` / `Start.send.test.tsx` /
+    `Start.failure.test.tsx` 与 `rsi/state/shots/rn-start-entry/after/` 的草稿图都没有键盘。
+    入口已由代码与测试交付；键盘避让是否有缺陷未验，不写成「没有空白」。
 
 ## 运行经验（给下一个人）
 
