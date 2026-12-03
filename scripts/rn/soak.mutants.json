@@ -63,6 +63,41 @@
     "new": "        seq = _int_after_seq(request)\n        if False:\n            reasons.append(\n                f\"a reconnect at {request['t_s']:.0f}s outside every disruption \""
   },
   {
+    "label": "live-edge guard removed: a scrolled-away marker reads as a lost turn again",
+    "file": "scripts/rn/soak.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_a_scrolled_away_marker_is_not_a_lost_turn",
+    "old": "                    and not at_live_edge",
+    "new": "                    and True"
+  },
+  {
+    "label": "real-lost-turn check never fires: a missing answer with no live edge stays green",
+    "file": "scripts/rn/soak.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_a_marker_missing_without_its_live_edge_is_a_lost_turn",
+    "old": "                if (\n                    count < baseline\n                    and not at_live_edge",
+    "new": "                if (\n                    False\n                    and not at_live_edge"
+  },
+  {
+    "label": "live edge read as presence again: a repeated tail row passes as still on screen",
+    "file": "scripts/rn/soak.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_a_repeated_live_edge_is_a_duplicated_turn",
+    "old": "                edge_count = sum(_count_marker(sample, edge) for edge in live_edges)\n                # A second copy of the answer's final row is a duplicate\n                # delivery, not a scroll: the pane holds one row at its edge.\n                if live_edges and edge_count > expected_edge:\n                    reasons.append(\n                        f\"marker {marker!r}: its live edge appears \"\n                        f\"{edge_count} times at {sample['t_s']:.0f}s, up from \"\n                        f\"{expected_edge}: a reconnect duplicated the answer\"\n                    )\n                    break\n",
+    "new": "                edge_count = sum(_count_marker(sample, edge) for edge in live_edges)\n"
+  },
+  {
+    "label": "scrolled-away fixture stops showing the answer's live edge",
+    "file": "scripts/rn/soak.test.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_a_scrolled_away_marker_is_not_a_lost_turn",
+    "old": "self.assert_ok(fixture(drop_marker_at=475, live_edge_from=475))",
+    "new": "self.assert_ok(fixture(drop_marker_at=475))"
+  },
+  {
+    "label": "runner plan stops naming the live-edge marker the classifier judges",
+    "file": "scripts/rn/soak.sh",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_the_runner_plan_covers_the_soak_rules",
+    "old": "\"transcript_live_edge_markers\":[\"%s\"],",
+    "new": "\"transcript_live_edge_markers\":[\"\"],"
+  },
+  {
     "label": "carry deny-list forgets the soak scripts the gate body names",
     "file": "rsi/runtime/merge.sh",
     "test": "RSI_TEST_ONLY=test_regates_every_script_the_gate_runs bash rsi/runtime/tests/test-gate-carry.sh",

@@ -62,6 +62,12 @@ SAMPLE_INTERVAL_S=5
 SCREENSHOT_INTERVAL_S=15
 MEMORY_FLOOR_MB=4096
 SWAP_FLOOR_MB=512
+# The seeded answer's first line and its final row (the live edge the reading
+# pane follows). `scripts/journeys_fake_agent/claude` writes both; the
+# classifier judges survival at the top and at the edge, because the top
+# scrolls out of the visible tree once the list follows the answer.
+TRANSCRIPT_MARKER='Tablet reading fixture'
+TRANSCRIPT_LIVE_EDGE_MARKER='Final row: the tablet reading answer ends here'
 
 plan_json() {
   local phases="" total=0 index
@@ -73,6 +79,8 @@ plan_json() {
     "$DEVICE" "$SAMPLE_INTERVAL_S" "$SCREENSHOT_INTERVAL_S"
   printf '"memory_floor_mb":%d,"swap_floor_mb":%d,"out":"%s",' \
     "$MEMORY_FLOOR_MB" "$SWAP_FLOOR_MB" "$OUT"
+  printf '"transcript_markers":["%s"],"transcript_live_edge_markers":["%s"],' \
+    "$TRANSCRIPT_MARKER" "$TRANSCRIPT_LIVE_EDGE_MARKER"
   printf '"phases":[%s],"total_seconds":%d}\n' "$phases" "$total"
 }
 if [[ "$PLAN" == 1 ]]; then
@@ -516,10 +524,20 @@ SAMPLER_PID=""
 
 # Assemble the one file the classifier reads. The phases are authoritative for
 # the windows; samples and requests carry epoch-relative seconds.
-python3 - "$SOAK_JSON" "$PHASES_LOG" "$SAMPLES_LOG" "$REQUESTS_LOG" "$RUN_START" "$DEVICE" <<'PY'
+python3 - "$SOAK_JSON" "$PHASES_LOG" "$SAMPLES_LOG" "$REQUESTS_LOG" "$RUN_START" "$DEVICE" \
+  "$TRANSCRIPT_MARKER" "$TRANSCRIPT_LIVE_EDGE_MARKER" <<'PY'
 import json, os, sys
 
-out, phases_log, samples_log, requests_log, run_start, device = sys.argv[1:]
+(
+    out,
+    phases_log,
+    samples_log,
+    requests_log,
+    run_start,
+    device,
+    marker,
+    live_edge_marker,
+) = sys.argv[1:]
 run_start = float(run_start)
 
 
@@ -547,7 +565,8 @@ payload = {
     "phases": phases,
     "samples": samples,
     "stream_requests": requests,
-    "transcript_markers": ["Tablet reading fixture"],
+    "transcript_markers": [marker],
+    "transcript_live_edge_markers": [live_edge_marker],
 }
 with open(out, "w") as handle:
     json.dump(payload, handle, ensure_ascii=False, indent=1)
