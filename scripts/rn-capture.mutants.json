@@ -425,5 +425,19 @@
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_landscape_rotates_before_the_tablet_screenshot",
     "old": "        width, height = ((2360, 1640) if os.environ.get('FIXTURE_LANDSCAPE') == '1'\n                         else (1170, 2532))",
     "new": "        width, height = (1170, 2532)"
+  },
+  {
+    "label": "a dry-run plan demands a slug, so the bare landscape comparison command is refused (R-rn-landscape-craft)",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_dry_run_plans_without_a_slug",
+    "old": "if [[ -n \"$SLUG\" ]]; then\n  [[ \"$SLUG\" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || precondition 'slug: use letters, digits, _ or -'\nelif [[ \"$DRY\" != 1 ]]; then\n  precondition 'slug: a capture run needs the evidence directory name (--slug)'\nfi",
+    "new": "[[ \"$SLUG\" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || precondition 'slug: use letters, digits, _ or -'"
+  },
+  {
+    "label": "the no-slug contract accepts the portrait frame, so a landscape plan can regress unseen (R-rn-landscape-craft)",
+    "file": "scripts/rn-capture.test.py",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_dry_run_plans_without_a_slug",
+    "old": "                    self.assertIn(f\"1180-{journey}-{scheme}.png\", result.stdout)",
+    "new": "                    self.assertIn(f\"820-{journey}-{scheme}.png\", result.stdout)"
   }
 ]

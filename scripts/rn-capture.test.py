@@ -177,6 +177,24 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         return result.stdout
 
+    def test_dry_run_plans_without_a_slug(self):
+        # A plan writes nothing, so it must not demand the slug a real run
+        # needs to name its evidence directory. The inventory row's dry-run
+        # contract is the bare landscape command for all four surfaces.
+        for journey in ("list", "thread", "approvals", "usage"):
+            with self.subTest(journey=journey):
+                result = subprocess.run(
+                    ["/bin/bash", str(RUNNER), "--device", "iPad Air 11-inch (M4)",
+                     "--landscape", "--scheme", "both", "--journey", journey,
+                     "--dry-run"],
+                    cwd=ROOT, text=True, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, timeout=15,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn("pixels=2360x1640", result.stdout)
+                for scheme in ("light", "dark"):
+                    self.assertIn(f"1180-{journey}-{scheme}.png", result.stdout)
+
     def test_dry_run_plan_names_a_free_loopback_port_and_temp_state(self):
         names = []
         for device, width in DEVICES:
