@@ -359,4 +359,25 @@ describe("KIN-MOBILE-001 R7 push tap wiring", () => {
     expect(stored(store)?.seenTarget).toBe("approval:appr-1");
     cleanup();
   });
+
+  it("KIN-NOTIFY-001: a task notification with no card lands on its conversation through wirePush", async () => {
+    const source = taps(null);
+    const store = memoryStore();
+    const navigations: string[] = [];
+    const cleanup = wirePush({
+      notifications: source.notifications,
+      session: async () => SESSION,
+      store,
+      navigate: (href) => navigations.push(href),
+    });
+
+    source.live(response("task", "task-7", `${ORIGIN}/tasks/task-7`));
+    await flush();
+
+    // The node's link is a web-console URL; the phone lands on its own
+    // conversation route, and the delivery is claimed in the same write.
+    expect(navigations).toEqual(["/thread/task-7"]);
+    expect(stored(store)?.seenTarget).toBe("task:task-7");
+    cleanup();
+  });
 });

@@ -112,18 +112,32 @@
     "new": "- extendedWaitUntil:\n    visible:\n      id: \"pair-segment-node\"\n    timeout: 180000\n"
   },
   {
-    "label": "list flow taps the paste field before the node form has mounted",
+    "label": "list flow stops waiting for the node form after the segment tap, so a swallowed tap types into the Hub form",
     "file": "scripts/rn/flows/list.yaml",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_pairing_flows_wait_for_the_first_run_screen_before_tapping_it",
-    "old": "- tapOn:\n    id: \"pair-segment-node\"\n# The node form mounts after the toggle's state change; on a cold first bundle\n# the paste tap can run before the section renders, when only the toggle exists.\n- extendedWaitUntil:\n    visible: \"粘贴节点打印的链接|Paste the link the node printed\"\n    timeout: 30000\n",
-    "new": "- tapOn:\n    id: \"pair-segment-node\"\n# mutant: the node section wait is removed\n"
+    "old": "- tapOn:\n    id: \"pair-segment-node\"\n# Cold first bundle (measured 2026-12-03, iPad Air 11-inch): the first tap can be\n# swallowed while Expo Go finishes its first load, leaving the Hub form on screen.\n# Wait for the node form by testID, and tap the segment again once only when the\n# form never mounted.\n- extendedWaitUntil:\n    visible:\n      id: \"pair-node-link\"\n    timeout: 30000\n    optional: true\n",
+    "new": "- tapOn:\n    id: \"pair-segment-node\"\n# mutant: the node-form wait is removed\n"
   },
   {
-    "label": "list flow waits for the node segment but never selects it",
-    "file": "scripts/rn/flows/list.yaml",
+    "label": "thread flow loses the guarded segment retry, so a cold first tap is never repeated",
+    "file": "scripts/rn/flows/thread.yaml",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_pairing_flows_wait_for_the_first_run_screen_before_tapping_it",
-    "old": "- tapOn:\n    id: \"pair-segment-node\"\n# The node form mounts",
-    "new": "# The node form mounts"
+    "old": "- runFlow:\n    when:\n      notVisible:\n        id: \"pair-node-link\"\n    commands:\n      - tapOn:\n          id: \"pair-segment-node\"\n      - extendedWaitUntil:\n          visible:\n            id: \"pair-node-link\"\n          timeout: 30000\n",
+    "new": "# mutant: the guarded segment retry is removed\n"
+  },
+  {
+    "label": "focus flow taps the localized paste hint instead of the input testID",
+    "file": "scripts/rn/flows/thread-focus.yaml",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_pairing_flows_wait_for_the_first_run_screen_before_tapping_it",
+    "old": "- tapOn:\n    id: \"pair-node-link\"\n",
+    "new": "- tapOn:\n    text: \"粘贴节点打印的链接|Paste the link the node printed\"\n"
+  },
+  {
+    "label": "pairing contract stops recognizing the guarded retry, so a flow without one would pass",
+    "file": "scripts/rn-capture.test.py",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_pairing_flows_wait_for_the_first_run_screen_before_tapping_it",
+    "old": "                and isinstance(step[\"runFlow\"][\"when\"].get(\"notVisible\"), dict)\n",
+    "new": "                and isinstance(step[\"runFlow\"][\"when\"].get(\"visible\"), dict)\n"
   },
   {
     "label": "list flow stops dismissing the one-time notification ask, so the first project tap is swallowed",
@@ -164,8 +178,8 @@
     "label": "capture refuses the thread-focus journey, so a push landing can never be walked",
     "file": "scripts/rn-capture.sh",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_capture_accepts_a_thread_focus_journey CaptureTests.test_each_flow_fits_its_journeys_maestro_bound",
-    "old": "case \"$JOURNEY\" in list|thread|thread-focus) ;; *) precondition 'journey: choose list, thread or thread-focus' ;; esac",
-    "new": "case \"$JOURNEY\" in list|thread) ;; *) precondition 'journey: choose list or thread' ;; esac"
+    "old": "case \"$JOURNEY\" in list|thread|thread-focus|keyboard) ;; *) precondition 'journey: choose list, thread, thread-focus or keyboard' ;; esac",
+    "new": "case \"$JOURNEY\" in list|thread|keyboard) ;; *) precondition 'journey: choose list, thread or keyboard' ;; esac"
   },
   {
     "label": "seed target parses to a bogus conversation, so the landing link is invented",
@@ -254,7 +268,7 @@
   {
     "label": "thread flow types the pairing link before the field holds focus, dropping its first characters",
     "file": "scripts/rn/flows/thread.yaml",
-    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_thread_flow_clears_the_pair_field_before_typing",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_flow_clears_the_pair_field_before_typing",
     "old": "- waitForAnimationToEnd:\n    timeout: 2000\n- eraseText: 200\n- inputText: \"${PAIR_URL}\"",
     "new": "- inputText: \"${PAIR_URL}\""
   },
@@ -264,5 +278,33 @@
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_failed_journey_preserves_a_redacted_diagnostic_bundle",
     "old": "| xargs -0 stat -f '%m %N' 2>/dev/null | sort -n | tail -20 | cut -d' ' -f2-)",
     "new": "| xargs -0 stat -f '%m %N' 2>/dev/null | sort -n | head -20 | cut -d' ' -f2-)"
+  },
+  {
+    "label": "capture refuses the keyboard journey, so the 继续问 keyboard evidence can never be walked",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_keyboard_journey_is_accepted_and_named",
+    "old": "case \"$JOURNEY\" in list|thread|thread-focus|keyboard) ;; *) precondition 'journey: choose list, thread, thread-focus or keyboard' ;; esac",
+    "new": "case \"$JOURNEY\" in list|thread|thread-focus) ;; *) precondition 'journey: choose list, thread or thread-focus' ;; esac"
+  },
+  {
+    "label": "keyboard flow dismisses the keyboard after typing, so the screenshot shows a plain thread",
+    "file": "scripts/rn/flows/keyboard.yaml",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_keyboard_flow_ends_with_the_software_keyboard_up",
+    "old": "- waitForAnimationToEnd:\n    timeout: 5000\n- assertVisible:\n    id: \"conversation:composer\"\n",
+    "new": "- hideKeyboard\n- assertVisible:\n    id: \"conversation:composer\"\n"
+  },
+  {
+    "label": "keyboard flow sends the draft after typing, so the screenshot shows a plain thread",
+    "file": "scripts/rn/flows/keyboard.yaml",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_keyboard_flow_ends_with_the_software_keyboard_up",
+    "old": "- waitForAnimationToEnd:\n    timeout: 5000\n- assertVisible:\n    id: \"conversation:composer\"\n",
+    "new": "- tapOn:\n    id: \"conversation:send\"\n- assertVisible:\n    id: \"conversation:composer\"\n"
+  },
+  {
+    "label": "keyboard flow test accepts any final step, so a dismissed keyboard passes",
+    "file": "scripts/rn-capture.test.py",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_keyboard_flow_ends_with_the_software_keyboard_up",
+    "old": "            steps[-1].get(\"assertVisible\", {}).get(\"id\"), \"conversation:composer\",",
+    "new": "            steps[-1].get(\"assertVisible\", {}).get(\"id\"), \"list-root\","
   }
 ]

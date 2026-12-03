@@ -261,6 +261,22 @@ function liveThread(
   });
 }
 
+/**
+ * The catch-up route a reconnect calls; RUNNING's high-water mark is seq 3.
+ * `extra` may answer any URL first (a dynamic log, a persona); null falls
+ * through to the quiet default.
+ */
+function reconnectFetch(
+  extra: (url: string) => Reply | Promise<Reply> | null = () => null,
+): typeof fetch {
+  return routedFetch((url) => {
+    const reply = extra(url);
+    if (reply) return reply;
+    if (url.includes("since_seq=")) return { body: [] };
+    return url.includes("/events") ? { body: RUNNING } : { body: task() };
+  });
+}
+
 /** The user bubbles' words, in transcript order. */
 function userTexts(turns: readonly Turn[]): string[] {
   return turns.flatMap((turn) => (turn.kind === "user" ? [turn.item.text] : []));
@@ -1826,18 +1842,6 @@ describe("KIN-MOBILE-001 §8 resume band", () => {
  * is sent the moment the connection is back.
  */
 describe("KIN-MOBILE-001 §8 慢 auto reconnect band", () => {
-  /** The catch-up route a reconnect calls; RUNNING's high-water mark is seq 3. */
-  function reconnectFetch(
-    extra: (url: string) => Reply | Promise<Reply> | null = () => null,
-  ): typeof fetch {
-    return routedFetch((url) => {
-      const reply = extra(url);
-      if (reply) return reply;
-      if (url.includes("since_seq=")) return { body: [] };
-      return url.includes("/events") ? { body: RUNNING } : { body: task() };
-    });
-  }
-
   it("KIN-MOBILE-001 §8 慢: the first connect paints no reconnecting band", async () => {
     const fake = fakeStream();
     const model = liveThread(reconnectFetch(), fake.source);
@@ -2417,6 +2421,375 @@ describe("R-rn-stream-stability durable fallback", () => {
     expect(rendered).not.toContain("do it");
     expect(since).toEqual([3]);
     expect(eventsReads).toBe(2);
+    model.close();
+  });
+});
+
+/**
+ * R-rn-stream-soak — ten simulated minutes on a flaky phone network.
+ *
+ * #971 (`1e9b056f`) made an automatic reconnect quiet the first time and the
+ * transcript merge idempotent, and unit-tested single cycles. The parity
+ * inventory's `R-rn-stream-stability` row asks for the soak proof: ten minutes
+ * without a band that flaps, and without a lost or duplicated event. This
+ * drives the production model through fourteen reconnect cycles — flaps, deep
+ * outages, two give-ups, and a buffering proxy that hands over to the durable
+ * fallback — on a hand-fired clock. No simulator and no real time: every retry
+ * delay the stream asks for is recorded and summed with the scripted uptime
+ * between drops.
+ */
+describe("R-rn-stream-soak — ten simulated minutes", () => {
+  /** How long each connection carried events between two drops. */
+  const CYCLE_UPTIME_MS = 45_000;
+
+  function sinceSeqOf(url: string): number {
+    const match = /since_seq=(\d+)/.exec(url);
+    return match ? Number(match[1]) : 0;
+  }
+
+  it("R-rn-stream-soak: ten simulated minutes of flaky network paint the band only for outages that survive a retry", async () => {
+    const fake = fakeStream();
+    // Every wait the stream asks for is recorded with its delay and fired by
+    // hand. The virtual clock is what the test owns; nothing sleeps.
+    type Wait = { run: () => void; delayMs: number; cancelled: boolean };
+    const waits: Wait[] = [];
+    const delays: number[] = [];
+    let virtualMs = 0;
+    const manual = (run: () => void, delayMs: number): (() => void) => {
+      const wait: Wait = { run, delayMs, cancelled: false };
+      waits.push(wait);
+      return () => {
+        wait.cancelled = true;
+      };
+    };
+    // The fallback poll is armed, never fired: this soak proves the handover,
+    // not the poll's cadence (the durable-fallback suite owns that).
+    const pollWaits: Array<() => void> = [];
+    const pollSchedule = (run: () => void): (() => void) => {
+      pollWaits.push(run);
+      return () => undefined;
+    };
+
+    // The server's authoritative log: the initial read's RUNNING prefix, then
+    // every event this soak's daemon writes. A stream delivers what it can; any
+    // reconnect catches up from its own cursor through `since_seq`.
+    const log: TaskEvent[] = [...RUNNING];
+    let nextSeq = 4;
+    let written = 0;
+    const catchUps: number[] = [];
+    const fetchImpl = reconnectFetch((url) => {
+      if (url.includes("since_seq=")) {
+        const since = sinceSeqOf(url);
+        catchUps.push(since);
+        return { body: log.filter((entry) => entry.seq > since) };
+      }
+      if (url.endsWith("/events")) return { body: [...log] };
+      return null;
+    });
+
+    const model = liveThread(fetchImpl, fake.source, {
+      schedule: manual,
+      pollSchedule,
+      backoff: { baseMs: 500, maxMs: 15_000, maxAttempts: 5 },
+    });
+
+    // The banner as the screen repaints it: a value change is one appearance,
+    // while the model may publish the same sentence on every retry. A paint
+    // caused by the person's own 重试 is tagged so an automatic flap can never
+    // hide in it.
+    let lastBanner: ThreadState["banner"] = null;
+    const paints: Array<{ banner: ThreadState["banner"]; manual: boolean }> = [];
+    let manualResume = false;
+    model.subscribe((next) => {
+      if (next.banner === lastBanner) return;
+      lastBanner = next.banner;
+      paints.push({ banner: next.banner, manual: manualResume });
+    });
+
+    const connection = () => {
+      const current = fake.connections[fake.connections.length - 1];
+      if (!current) throw new Error("the soak expected an open stream connection");
+      return current;
+    };
+    const pendingWaits = () => waits.filter((wait) => !wait.cancelled);
+
+    function writeMessage(label: string): TaskEvent {
+      written += 1;
+      const next = event(nextSeq, "message", {
+        speaker: "kin",
+        // A fixed-width counter keeps every server message a distinct string,
+        // so one occurrence can be counted without a prefix matching another.
+        content: `soak ${label} ${String(written).padStart(3, "0")}`,
+        visibility: { user: true, task: true },
+      });
+      nextSeq += 1;
+      log.push(next);
+      return next;
+    }
+
+    function writeResult(): TaskEvent {
+      const next = event(nextSeq, "result", { is_error: false });
+      nextSeq += 1;
+      log.push(next);
+      return next;
+    }
+
+    /** Fire the next armed retry, charging its delay to the virtual clock. */
+    async function fireWait(): Promise<void> {
+      const index = waits.findIndex((wait) => !wait.cancelled);
+      if (index < 0) throw new Error("the soak expected a scheduled retry");
+      const [wait] = waits.splice(index, 1);
+      delays.push(wait.delayMs);
+      virtualMs += wait.delayMs;
+      wait.run();
+      await settle();
+    }
+
+    /** The server's whole log, projected once: no missing and no duplicate. */
+    function expectTranscript(status: Task["status"] = "running"): void {
+      expect(model.getState().turns).toEqual(projectThread(log, task({ status })));
+      const rendered = JSON.stringify(model.getState().turns);
+      for (const entry of log) {
+        const content = entry.payload.content;
+        if (typeof content !== "string") continue;
+        expect(rendered.split(content)).toHaveLength(2);
+      }
+    }
+
+    async function drop(): Promise<void> {
+      connection().end();
+      await settle();
+    }
+
+    // The soak opens on a healthy, already-connected stream (the first connect
+    // is not a reconnect and has its own case above).
+    await model.start();
+    await settle();
+    expect(model.getState().status).toBe("ready");
+    connection().push(": ping\n\n");
+    await settle();
+    expect(model.getState().banner).toBeNull();
+    expectTranscript();
+
+    /**
+     * A one-second Wi-Fi flap: the connection drops and the first retry heals
+     * it. Nothing may appear on screen.
+     */
+    async function flap(label: string): Promise<void> {
+      const paintMark = paints.length;
+      await drop();
+      expect(pendingWaits()).toHaveLength(1);
+      const opensBefore = fake.connections.length;
+      await fireWait();
+      expect(fake.connections).toHaveLength(opensBefore + 1);
+      connection().push(frame(writeMessage(`${label} live`)));
+      connection().push(frame(writeMessage(`${label} again`)));
+      await settle();
+      expect(
+        paints.slice(paintMark).filter((paint) => paint.banner === "resuming"),
+      ).toHaveLength(0);
+      expect(model.getState().banner).toBeNull();
+      expectTranscript();
+      virtualMs += CYCLE_UPTIME_MS;
+    }
+
+    /**
+     * A real outage: at least two consecutive opens fail before one lands.
+     * The band appears once, and the durable catch-up is the only way the
+     * events the daemon wrote meanwhile reach the transcript.
+     */
+    async function deep(failedOpens: number, label: string): Promise<void> {
+      const paintMark = paints.length;
+      // Written while the phone is off the air: no stream can deliver these.
+      const missed = [
+        writeMessage(`${label} missed`),
+        writeMessage(`${label} late`),
+      ];
+      fake.failOpen();
+      await drop();
+      for (let attempt = 0; attempt < failedOpens; attempt += 1) {
+        await fireWait();
+      }
+      fake.allowOpen();
+      const opensBefore = fake.connections.length;
+      await fireWait();
+      expect(fake.connections).toHaveLength(opensBefore + 1);
+      // The daemon replays past the cursor, and the merge drops the seq the
+      // catch-up already applied: one row, not two.
+      connection().push(frame(missed[1]));
+      connection().push(frame(writeMessage(`${label} live`)));
+      await settle();
+      const resuming = paints
+        .slice(paintMark)
+        .filter((paint) => paint.banner === "resuming");
+      expect(resuming).toHaveLength(1);
+      expect(resuming[0].manual).toBe(false);
+      expect(model.getState().banner).toBeNull();
+      expectTranscript();
+      virtualMs += CYCLE_UPTIME_MS;
+    }
+
+    /**
+     * The outage that outlives the retry budget: five failed opens reach
+     * `offline`. The give-up sentence is the last word — no late retry may
+     * repaint the pending band over it.
+     */
+    async function giveUp(): Promise<void> {
+      const paintMark = paints.length;
+      fake.failOpen();
+      await drop();
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        await fireWait();
+      }
+      expect(pendingWaits()).toHaveLength(0);
+      expect(paints.slice(paintMark).map((paint) => paint.banner)).toEqual([
+        "resuming",
+        "unreachable",
+      ]);
+      expect(paints.slice(paintMark).every((paint) => !paint.manual)).toBe(true);
+      expect(model.getState().banner).toBe("unreachable");
+      // Nothing late arrives to overwrite the stronger fact.
+      await settle();
+      expect(paints.slice(paintMark).map((paint) => paint.banner)).toEqual([
+        "resuming",
+        "unreachable",
+      ]);
+    }
+
+    /** The person's own 重试 after a give-up: a fresh stream and a real recovery. */
+    async function recover(label: string): Promise<void> {
+      const opensBefore = fake.connections.length;
+      fake.allowOpen();
+      manualResume = true;
+      try {
+        await model.resume();
+      } finally {
+        manualResume = false;
+      }
+      await settle();
+      expect(fake.connections).toHaveLength(opensBefore + 1);
+      connection().push(frame(writeMessage(`${label} recovered`)));
+      await settle();
+      expect(model.getState().banner).toBeNull();
+      expectTranscript();
+      virtualMs += CYCLE_UPTIME_MS;
+    }
+
+    /**
+     * A give-up whose manual retry lands on a buffering proxy: the response is
+     * accepted, no byte arrives, twice — the stream stops retrying and the
+     * durable log becomes the live channel. The person then reopens a real
+     * stream, which is what the soak continues on.
+     */
+    async function proxyHandover(label: string): Promise<void> {
+      const paintMark = paints.length;
+      await giveUp();
+
+      fake.allowOpen();
+      manualResume = true;
+      try {
+        const resumed = model.resume();
+        await settle();
+        // First accepted, empty response.
+        connection().end();
+        await settle();
+        expect(pendingWaits()).toHaveLength(1);
+        // Second: enough evidence, hand over to the durable fallback.
+        await fireWait();
+        connection().end();
+        await settle();
+        await resumed;
+      } finally {
+        manualResume = false;
+      }
+      await settle();
+
+      expect(
+        paints
+          .slice(paintMark)
+          .some((paint) => paint.banner === "resuming" && paint.manual),
+      ).toBe(true);
+      expect(model.getState().banner).toBeNull();
+      expect(pollWaits.length).toBeGreaterThanOrEqual(1);
+      const opens = fake.connections.length;
+      await settle();
+      expect(fake.connections).toHaveLength(opens);
+      expectTranscript();
+
+      // The person reopens the conversation: a real stream takes the channel
+      // back from the poll.
+      await model.start();
+      await settle();
+      connection().push(frame(writeMessage(`${label} reopened`)));
+      await settle();
+      expect(model.getState().banner).toBeNull();
+      expectTranscript();
+      virtualMs += CYCLE_UPTIME_MS;
+    }
+
+    /**
+     * The last flap carries the round's own `result`: the retry recovers and
+     * the conversation settles, still without a band.
+     */
+    async function finalFlap(): Promise<void> {
+      const paintMark = paints.length;
+      await drop();
+      await fireWait();
+      connection().push(frame(writeResult()));
+      await settle();
+      expect(
+        paints.slice(paintMark).filter((paint) => paint.banner === "resuming"),
+      ).toHaveLength(0);
+      expect(model.getState().banner).toBeNull();
+      expect(model.getState().running).toBe(false);
+      expectTranscript("succeeded");
+    }
+
+    // Fourteen reconnect cycles: seven flaps, four deep outages, two
+    // give-ups (one recovered by a stream, one by the fallback). A flap is
+    // what Ethan's one-second Wi-Fi walk produced; the deep ones and the two
+    // give-ups are the outages a person must be able to read.
+    await flap("flap-01");
+    await deep(2, "deep-02");
+    await flap("flap-03");
+    await deep(3, "deep-04");
+    await flap("flap-05");
+    await giveUp();
+    await recover("recover-06");
+    await flap("flap-07");
+    await deep(2, "deep-08");
+    await flap("flap-09");
+    await proxyHandover("proxy-10");
+    await flap("flap-11");
+    await deep(2, "deep-12");
+    await flap("flap-13");
+    await finalFlap();
+
+    const automaticResuming = paints.filter(
+      (paint) => paint.banner === "resuming" && !paint.manual,
+    );
+    // Four deep outages and two give-ups. A give-up is the deepest outage:
+    // it paints once, then gives up. The seven flaps painted nothing.
+    expect(automaticResuming).toHaveLength(6);
+    expect(
+      paints.filter((paint) => paint.banner === "resuming" && paint.manual),
+    ).toHaveLength(2);
+    // Every cycle ended in a readable state, never on the pending sentence.
+    expect(paints[paints.length - 1].banner).toBeNull();
+    // Ten simulated minutes: 13 full cycles of 45 s uptime between drops plus
+    // every retry delay the stream actually asked to wait (8 flap drops at
+    // 0.5 s, including the final one; three 2-open outages at 3.5 s; one
+    // 3-open outage at 7.5 s; two give-ups at 15.5 s; one barren retry at
+    // 0.5 s). Pinned so the simulated clock cannot silently shrink.
+    expect(virtualMs).toBe(638_500);
+    expect(delays.length).toBe(32);
+    expect(catchUps.length).toBeGreaterThanOrEqual(12);
+    // Final recovery: the banner is down and the last thing the stream did was
+    // carry the round's result into the transcript.
+    expect(model.getState().banner).toBeNull();
+    expect(model.getState().running).toBe(false);
+    expect(model.getState().status).toBe("ready");
+    expectTranscript("succeeded");
     model.close();
   });
 });

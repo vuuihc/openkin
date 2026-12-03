@@ -19,13 +19,15 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ "$SLUG" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || precondition 'slug: use letters, digits, _ or -'
-case "$JOURNEY" in list|thread|thread-focus) ;; *) precondition 'journey: choose list, thread or thread-focus' ;; esac
+case "$JOURNEY" in list|thread|thread-focus|keyboard) ;; *) precondition 'journey: choose list, thread, thread-focus or keyboard' ;; esac
 # The flow's own `timeout:` values are the real deadline; this outer bound only
 # catches a wedged Maestro, so it must exceed their sum. thread-focus waits up
-# to 746s across its steps (240s composer + 180s card after the landing); list
-# and thread fit inside 420s.
+# to 778s across its steps (240s composer + 180s card after the landing); the
+# keyboard flow's cold conversation bundle needs the same 240s composer bound
+# (598s of waits); list and thread fit inside 420s.
 case "$JOURNEY" in
   thread-focus) MAESTRO_LIMIT=800 ;;
+  keyboard) MAESTRO_LIMIT=600 ;;
   *) MAESTRO_LIMIT=420 ;;
 esac
 case "$SCHEME" in light|dark|both) ;; *) precondition 'scheme: choose light, dark or both' ;; esac

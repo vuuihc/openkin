@@ -59,7 +59,11 @@ def parse_flow(path):
             if not body:
                 continue
         key, separator, value = body.partition(":")
-        assert separator, f"unsupported flow line: {raw!r}"
+        if not separator:
+            # Maestro also has valueless commands (`- hideKeyboard`, `- back`).
+            # They are valid flow steps, not malformed mappings.
+            container[body] = None
+            continue
         key, value = key.strip(), value.strip()
         if value:
             if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
@@ -212,7 +216,7 @@ class CaptureTests(unittest.TestCase):
     def test_pairing_flow_keeps_the_pairing_flag(self):
         plan = self.plan()
         self.assertIn("/pair?pairing=1&token=<redacted>", plan)
-        for journey in ("list", "thread", "thread-focus"):
+        for journey in ("list", "thread", "thread-focus", "keyboard"):
             flow = (ROOT / f"scripts/rn/flows/{journey}.yaml").read_text()
             self.assertIn("${PAIR_URL}", flow)
             self.assertIn("timeout:", flow)
@@ -223,7 +227,7 @@ class CaptureTests(unittest.TestCase):
         # covers the pairing screen while it loads, and the node form mounts
         # only after the toggle's state change. A tap that runs before either
         # is on screen is swallowed, so both waits must precede their tap.
-        for journey in ("list", "thread", "thread-focus"):
+        for journey in ("list", "thread", "thread-focus", "keyboard"):
             steps = parse_flow(ROOT / f"scripts/rn/flows/{journey}.yaml")
             link_wait = next(
                 position for position, step in enumerate(steps)
@@ -253,48 +257,118 @@ class CaptureTests(unittest.TestCase):
                     f"{journey}.yaml: the first-launch sheet must be dismissed "
                     f"before waiting for the pairing link (saw {optional_before})",
                 )
-            paste_wait = next(
+            # Cold first bundle (measured 2026-12-03, iPad Air 11-inch): the
+            # first segment tap can be swallowed while Expo Go finishes its
+            # first load, leaving the Hub form on screen. The flow must wait
+            # for the node form by its testID after the tap, and retry that
+            # one tap only while the form is absent.
+            form_waits = [
                 position for position, step in enumerate(steps)
                 if isinstance(step.get("extendedWaitUntil"), dict)
-                and "粘贴节点打印的链接" in str(step["extendedWaitUntil"].get("visible", ""))
-            )
-            paste_tap = next(
-                position for position, step in enumerate(steps)
-                if isinstance(step.get("tapOn"), dict)
-                and "粘贴节点打印的链接" in str(step["tapOn"].get("text", ""))
+                and isinstance(step["extendedWaitUntil"].get("visible"), dict)
+                and step["extendedWaitUntil"]["visible"].get("id") == "pair-node-link"
+            ]
+            self.assertTrue(
+                form_waits,
+                f"{journey}.yaml: after selecting the node segment the flow must "
+                "wait for id: pair-node-link, the form's stable selector",
             )
             self.assertLess(
-                paste_wait, paste_tap,
-                f"{journey}.yaml: the node form mounts after the toggle, so the "
-                "paste tap must wait for the section to render",
+                link_tap, form_waits[0],
+                f"{journey}.yaml: the node-form wait must follow the segment tap",
+            )
+            self.assertEqual(
+                steps[form_waits[0]]["extendedWaitUntil"].get("optional"), "true",
+                f"{journey}.yaml: the first node-form wait must be optional, or "
+                "a swallowed segment tap fails the flow before the retry runs",
+            )
+            retries = [
+                (position, step["runFlow"])
+                for position, step in enumerate(steps)
+                if isinstance(step.get("runFlow"), dict)
+                and isinstance(step["runFlow"].get("when"), dict)
+                and isinstance(step["runFlow"]["when"].get("notVisible"), dict)
+                and step["runFlow"]["when"]["notVisible"].get("id") == "pair-node-link"
+            ]
+            self.assertTrue(
+                retries,
+                f"{journey}.yaml: the segment tap needs one retry guarded by "
+                "`when: notVisible: id: pair-node-link`",
+            )
+            retry_at, retry = retries[0]
+            self.assertLess(
+                form_waits[0], retry_at,
+                f"{journey}.yaml: retry only after the first node-form wait gave up",
+            )
+            commands = retry.get("commands") or []
+            self.assertTrue(
+                any(isinstance(entry.get("tapOn"), dict)
+                    and entry["tapOn"].get("id") == "pair-segment-node"
+                    for entry in commands),
+                f"{journey}.yaml: the guarded retry must tap pair-segment-node again",
+            )
+            self.assertTrue(
+                any(isinstance(entry.get("extendedWaitUntil"), dict)
+                    and isinstance(entry["extendedWaitUntil"].get("visible"), dict)
+                    and entry["extendedWaitUntil"]["visible"].get("id") == "pair-node-link"
+                    for entry in commands),
+                f"{journey}.yaml: the retry must wait for pair-node-link before typing",
+            )
+            # The hint above the input carries the same accessibility name, so
+            # tapping the localized text selected the wrong node or nothing;
+            # the input has its own testID.
+            input_taps = [
+                position for position, step in enumerate(steps)
+                if isinstance(step.get("tapOn"), dict)
+                and step["tapOn"].get("id") == "pair-node-link"
+            ]
+            self.assertTrue(
+                input_taps,
+                f"{journey}.yaml: select the node input by id: pair-node-link",
+            )
+            self.assertLess(
+                retry_at, input_taps[0],
+                f"{journey}.yaml: type into the input only after the guarded retry",
+            )
+            localized_taps = [
+                step["tapOn"].get("text") for step in steps
+                if isinstance(step.get("tapOn"), dict)
+                and "粘贴节点打印的链接" in str(step["tapOn"].get("text", ""))
+            ]
+            self.assertEqual(
+                localized_taps, [],
+                f"{journey}.yaml: the hint and input share the paste text, so "
+                "the input tap must use its testID instead",
             )
 
-    def test_thread_flow_clears_the_pair_field_before_typing(self):
+    def test_each_flow_clears_the_pair_field_before_typing(self):
         # Measured 2026-12-03 on an erased iPad Air 11-inch (M4): Maestro typed
         # the first 11 characters of the pairing URL before the field held
-        # focus and the app rejected "h.0.1:64614/pair?...". The flow must let
+        # focus and the app rejected "h.0.1:64614/pair?...". Every flow pastes
+        # the same one-time link into the same input, so every flow must let
         # the keyboard settle and clear the field before `inputText`.
-        steps = parse_flow(ROOT / "scripts/rn/flows/thread.yaml")
-        tap = next(
-            position for position, step in enumerate(steps)
-            if isinstance(step.get("tapOn"), dict)
-            and "粘贴节点打印的链接" in str(step["tapOn"].get("text", ""))
-        )
-        erase = next(
-            position for position, step in enumerate(steps)
-            if "eraseText" in step
-        )
-        typed = next(
-            position for position, step in enumerate(steps)
-            if step.get("inputText") == "${PAIR_URL}"
-        )
-        self.assertLess(tap, erase, "clear the field only after selecting it")
-        self.assertLess(erase, typed, "clear the field before typing the link")
-        self.assertTrue(
-            any(isinstance(step.get("waitForAnimationToEnd"), dict)
-                for step in steps[tap:erase]),
-            "the keyboard mounts with the tap; wait for focus before typing",
-        )
+        for journey in ("list", "thread", "thread-focus", "keyboard"):
+            steps = parse_flow(ROOT / f"scripts/rn/flows/{journey}.yaml")
+            tap = next(
+                position for position, step in enumerate(steps)
+                if isinstance(step.get("tapOn"), dict)
+                and step["tapOn"].get("id") == "pair-node-link"
+            )
+            erase = next(
+                position for position, step in enumerate(steps)
+                if "eraseText" in step
+            )
+            typed = next(
+                position for position, step in enumerate(steps)
+                if step.get("inputText") == "${PAIR_URL}"
+            )
+            self.assertLess(tap, erase, f"{journey}.yaml: clear the field only after selecting it")
+            self.assertLess(erase, typed, f"{journey}.yaml: clear the field before typing the link")
+            self.assertTrue(
+                any(isinstance(step.get("waitForAnimationToEnd"), dict)
+                    for step in steps[tap:erase]),
+                f"{journey}.yaml: the keyboard mounts with the tap; wait for focus before typing",
+            )
 
     def test_list_and_thread_flows_dismiss_the_first_run_notification_ask(self):
         list_steps = list_flow_steps()
@@ -316,6 +390,67 @@ class CaptureTests(unittest.TestCase):
                            first_conversation_tap),
             "thread.yaml: the same ask card covers the list, so the first "
             "conversation tap needs the same conditional dismissal",
+        )
+
+    def test_keyboard_journey_is_accepted_and_named(self):
+        # The parity inventory's 继续问 row needs a 390 capture of the
+        # composer above the software keyboard. The dry-run plan is the
+        # harness contract: the journey is accepted and its files are named
+        # by width, journey and appearance like every other one.
+        plan = self.plan(journey="keyboard")
+        files = re.findall(r"^output=(.+)$", plan, re.M)
+        self.assertEqual([Path(path).name for path in files],
+                         ["390-keyboard-light.png", "390-keyboard-dark.png"])
+        self.assertNotIn("PRECONDITION journey", plan)
+        result = self.run_capture("--journey", "no-such-journey", "--scheme", "both",
+                                  "--device", "iPhone 17e", "--dry-run")
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("PRECONDITION journey", result.stdout)
+
+    def test_keyboard_flow_ends_with_the_software_keyboard_up(self):
+        # The harness screenshots right after Maestro exits, so the flow must
+        # end with the keyboard still mounted. Anything that dismisses it in
+        # the last steps (hideKeyboard, back, a send tap, Return) turns the
+        # capture into a plain thread shot that proves nothing about the
+        # composer's keyboard avoidance.
+        flow_path = ROOT / "scripts/rn/flows/keyboard.yaml"
+        self.assertTrue(flow_path.exists(), "the keyboard journey has no committed flow")
+        steps = parse_flow(flow_path)
+        self.assertIn("- openLink: \"${EXP_URL}/--/pair\"", flow_path.read_text())
+        composer_tap = next(
+            position for position, step in enumerate(steps)
+            if isinstance(step.get("tapOn"), dict)
+            and step["tapOn"].get("id") == "conversation:composer"
+        )
+        typed = next(
+            position for position in range(composer_tap + 1, len(steps))
+            if isinstance(steps[position].get("inputText"), str)
+            and steps[position]["inputText"].strip()
+        )
+        self.assertRegex(steps[typed]["inputText"], r"^[\x20-\x7e]+$",
+                         "type an ASCII string: the iOS keyboard has no IME here")
+        dismissals = []
+        for position in range(typed + 1, len(steps)):
+            step = steps[position]
+            key = next(iter(step), "")
+            if key in ("hideKeyboard", "back", "stopApp", "launchApp", "openLink",
+                       "clearState"):
+                dismissals.append((position, key))
+            elif key == "pressKey" and str(step[key]).strip().lower() in (
+                    "enter", "return", "escape"):
+                dismissals.append((position, key))
+            tap_spec = step.get("tapOn")
+            if isinstance(tap_spec, dict) and tap_spec.get("id") in (
+                    "conversation:send", "conversation:stop"):
+                dismissals.append((position, tap_spec.get("id")))
+        self.assertEqual(
+            dismissals, [],
+            "keyboard.yaml dismisses the keyboard after typing, so the screenshot "
+            f"cannot show the composer above it: {dismissals}",
+        )
+        self.assertEqual(
+            steps[-1].get("assertVisible", {}).get("id"), "conversation:composer",
+            "the flow must end on the composer, with the keyboard still up",
         )
 
     def test_capture_accepts_a_thread_focus_journey(self):
@@ -492,7 +627,7 @@ class CaptureTests(unittest.TestCase):
         bounds = dict(re.findall(
             r"^\s*(\S+)\) MAESTRO_LIMIT=(\d+) ;;$", RUNNER.read_text(), re.M))
         self.assertEqual(bounds.get("*"), "420", "list and thread keep the 420s bound")
-        for journey in ("list", "thread", "thread-focus"):
+        for journey in ("list", "thread", "thread-focus", "keyboard"):
             total_ms = flow_timeouts_ms(parse_flow(ROOT / f"scripts/rn/flows/{journey}.yaml"))
             limit_ms = int(bounds.get(journey, bounds["*"])) * 1000
             self.assertLessEqual(
@@ -501,11 +636,11 @@ class CaptureTests(unittest.TestCase):
                 "Maestro bound; a slow run would die as `no verdict`",
             )
         self.assertGreaterEqual(int(bounds.get("thread-focus", "0")), 800,
-                                "thread-focus needs its own bound past its 746s of waits")
+                                "thread-focus needs its own bound past its 778s of waits")
 
     def test_output_files_are_named_by_width_journey_scheme(self):
         for device, width in DEVICES:
-            for journey in ("list", "thread"):
+            for journey in ("list", "thread", "keyboard"):
                 files = re.findall(r"^output=(.+)$", self.plan(device, journey), re.M)
                 self.assertEqual([Path(p).name for p in files],
                                  [f"{width}-{journey}-light.png", f"{width}-{journey}-dark.png"])

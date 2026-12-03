@@ -16,7 +16,7 @@
 
 Mac：桌面壳自己听 WebSocket，只对批准和任务终态弹 macOS 通知；提问、额度、例行报告、worker 离线没有原生通知。设置页的"通知"只有 Bark / ntfy、UI base URL、额度阈值和"浏览器推送"；在桌面壳里 `pushSupported()` 为假，所以那一块显示"这个浏览器不能接收推送"。
 
-iPhone：`mobile/` 是 Capacitor 壳，加载 Hub 自己的控制台；没有推送 entitlement，没有 APNs 注册。Web Push 只在把控制台"加到主屏幕"的 PWA 里成立，壳里的 `PushManager` 不存在；所以壳内设置页同样显示"这个浏览器不能接收推送"。后台提醒只能靠 Bark / ntfy 这类第三方 app。
+iPhone：`mobile-rn/` 是出货的 RN 客户端，推送走 Expo Notifications / APNs：`src/push/register.ts` 负责权限、device token、向节点登记与注销，`src/push/ask.tsx`（`askGate.tsx`）是一次性询问 sheet，`src/push/wire.ts` + `src/push/route.ts` 把点按落到那条对话。登记、一次性询问和点按落点都已经在客户端里（`a13bb8e1`、`641d6bf9`）；前台不弹系统横幅，应用内以现有待批准卡片/计数呈现；真实 APNs 凭据与真机横幅仍待补。
 
 节点：只有一套 Bark / ntfy / Web Push 扇出；没有原生的设备登记表，没有 APNs，没有"这台设备能不能收到"的状态；payload 只有 title / body / url，通知里没有可用来定位的结构化 id。
 
@@ -25,11 +25,11 @@ iPhone：`mobile/` 是 Capacitor 壳，加载 Hub 自己的控制台；没有推
 ## 范围
 
 - 做：
-  - iPhone：Capacitor 壳接入 APNs（权限、注册、token 更新、注销），成为壳内唯一的通知通道。
+  - iPhone：RN 客户端（`mobile-rn/`）接入 APNs（权限、一次性询问、注册、token 更新、注销），成为手机唯一的通知通道；前台不弹系统横幅，应用内以现有待批准卡片/计数呈现。
   - Mac：桌面壳的通知改由节点统一的事件扇出驱动，覆盖批准、提问、任务终态、额度、例行报告、worker 离线；保留现有批准/拒绝按钮和"正在看的那条不弹"的规则。
   - 两端：同一份事件、同一套文案、同一个落点；批准/提问通知落到那段对话并让被点名的卡片获得焦点（`/tasks/<id>?focus=<item>`，`docs/product/IA.md:76`）。
   - 节点：`push_devices` 登记表（按安装 id 去重）、APNs provider、失效 token 清理、每个通道的结果。
-  - 设置 → 通用：iPhone 未授权时一行「开启通知」；已授权后每次启动自动重登记。控制台不提供设备列表、测试推送或按事件开关（R0b-3，`docs/product/IA.md:75`）。
+  - 手机：RN 客户端在没有权限且未关闭过询问时显示一次性 sheet「开启通知」；被系统阻止时主按钮改为「打开系统设置」；已授权后每次启动自动重登记。控制台不提供设备列表、测试推送或按事件开关（R0b-3，`docs/product/IA.md:75`）。
   - 删除 Bark / ntfy / Web Push 的通道、设置、配置和扇出；通知只走 macOS 通知中心和 APNs，不保留兼容开关。
   - 节点具备 APNs 凭据时才能发 iPhone；没有时控制台不假装已开启，凭据状态只在节点的非敏感 API 里报告（`internal/api/push_devices_test.go` 的 `TestPushDeviceListOmitsTokenAndReportsCredentials`）。
 - 不做：
@@ -47,12 +47,12 @@ iPhone：`mobile/` 是 Capacitor 壳，加载 Hub 自己的控制台；没有推
 
 | 项 | 预期 |
 |---|---|
-| 起点 | iPhone 壳里的 设置 → 通用：未授权时有一行「开启通知」；Mac 桌面壳没有这一行（`PushPermissionRow.dom.test.tsx:50`） |
-| 动作 | iPhone 壳里点「开启通知」并允许系统权限；Mac 没有这一步，通知由桌面壳自己的 macOS 权限管（`PushPermissionRow.dom.test.tsx:85`） |
-| 立刻看到 | 按钮进入「正在登记…」；授权成功后这一行消失，这台手机已登记给节点（`PushPermissionRow.dom.test.tsx:85,138`） |
-| 慢 / 空 / 失败 / 断线 | 授权成功但节点调用失败：保留这一行并显示可重试的失败，回到前台时自动补登记（`PushPermissionRow.dom.test.tsx:72,113`）；权限被系统阻止：不弹权限框，给「打开系统设置」（`:102`） |
-| 键盘与焦点 | 这一行是语义按钮（`getByRole("button")`），可 Tab 到并触发；失败提示是 `role="alert"`，读屏会播报（`PushPermissionRow.dom.test.tsx:72,85`） |
-| 离开再回来 | 已授权的手机每次启动自动重登记，不再弹权限；未授权的手机下次打开这一行仍在（`PushPermissionRow.dom.test.tsx:55,62,85,102`） |
+| 起点 | iPhone 的 RN 客户端在没有权限、也没有关闭过询问时显示一次性 sheet：标题 +「开启通知」；Mac 桌面壳没有这个 sheet，通知由 macOS 权限管（`mobile-rn/src/push/ask.test.tsx:139`） |
+| 动作 | 点「开启通知」；只有这次点按会打开系统权限框，sheet 挂载时只读权限、不弹框（`mobile-rn/src/push/ask.test.tsx:139,205`） |
+| 立刻看到 | 授权成功后 sheet 消失，`register.ts` 把 device token 与环境登记到节点并记下 row id（`mobile-rn/src/push/register.test.ts:140`、`mobile-rn/src/push/ask.test.tsx:139`） |
+| 慢 / 空 / 失败 / 断线 | 授权成功后节点登记失败：sheet 已经消失，登记状态保留为 `failed`，回到前台时自动补登记、不重复弹框（`mobile-rn/src/push/register.test.ts:268`）；权限被系统阻止：不再弹权限框，主按钮改为「打开系统设置」（`mobile-rn/src/push/ask.test.tsx:205`） |
+| 键盘与焦点 | sheet 是 `Modal` + `accessibilityViewIsModal`，主按钮与关闭都 ≥44pt、语义为 button，读屏只进入 sheet（`mobile-rn/src/push/ask.test.tsx:225`） |
+| 离开再回来 | 点关闭后本次询问不再出现，下次启动也不闪出 sheet；已授权的手机每次启动静默重登记（`mobile-rn/src/push/ask.test.tsx:168,276`、`mobile-rn/src/push/register.test.ts:174`） |
 
 ### 2. 定位 / 确认：通知叫的是哪一件事
 
@@ -72,20 +72,20 @@ iPhone：`mobile/` 是 Capacitor 壳，加载 Hub 自己的控制台；没有推
 | 起点 | 通知中心里的一条通知 |
 | 动作 | 点通知（Mac 上点横幅） |
 | 立刻看到 | Mac：窗口来到前台并打开那一条；iPhone：应用启动或回到前台，落到那段对话并让被点名的批准/提问卡片获得焦点（`/tasks/<id>?focus=<item>`） |
-| 慢 / 空 / 失败 / 断线 | 冷启动：先显示控制台自己的连接/加载状态，加载完再落到那一条，不丢目标；节点不可达：连接页可重试，目标保留到连接成功；通知里的地址不在已知路由里：落到收件箱，不打开任意 URL（`notificationRoute.ts:34,62-67`） |
-| 键盘与焦点 | Mac：窗口获得焦点，批准卡片的主按钮先接焦点；iPhone：VoiceOver 焦点落到被点名的卡片（`TaskDetailPage.tsx:1340-1410` 的 `?focus=` 揭示） |
+| 慢 / 空 / 失败 / 断线 | 冷启动：先显示客户端自己的连接/加载状态，加载完再落到那一条，不丢目标；节点不可达：连接页可重试，目标保留到连接成功；通知里的地址不在已知路由里：落到对话列表，不打开任意 URL（`mobile-rn/src/push/route.ts:89,108-112`） |
+| 键盘与焦点 | Mac：窗口获得焦点，批准卡片的主按钮先接焦点；iPhone：落到 `/thread/<id>?focus=<item>`，RN 对话页揭示被点名的卡片并消费该参数（`mobile-rn/app/thread/[id].tsx:19-43`、`mobile-rn/src/push/route.test.ts:103`） |
 | 离开再回来 | 同一条通知再点一次不重复跳转；目标只消费一次；返回后不再次自动跳转 |
 
 ### 4. 监控：没叫到、叫错了
 
 | 项 | 预期 |
 |---|---|
-| 起点 | iPhone 壳里的 设置 → 通用，这一行还在：未授权、被系统阻止，或授权后登记失败（`PushPermissionRow.dom.test.tsx:72,102,169`） |
-| 动作 | 点「开启通知」重试；被系统阻止时点「打开系统设置」（`PushPermissionRow.dom.test.tsx:85,102`） |
-| 立刻看到 | 成功：这一行消失；失败：这一行保留并显示失败提示（`PushPermissionRow.dom.test.tsx:72`） |
-| 慢 / 空 / 失败 / 断线 | 登记还在进行：显示「正在登记…」，这一行不移除（`PushPermissionRow.dom.test.tsx:138`）；授权成功但节点调用失败：回到前台时自动补登记，失败则继续保留这一行（`:113`） |
-| 键盘与焦点 | 失败提示是 `role="alert"`，按钮是语义按钮；都可用键盘与读屏到达（`PushPermissionRow.dom.test.tsx:72,85`） |
-| 离开再回来 | 从系统设置返回时重读权限：拿到授权就补登记并让这一行消失，没有授权则这一行仍在（`PushPermissionRow.dom.test.tsx:169`） |
+| 起点 | RN 客户端的一次性 sheet 仍在：未授权或被系统阻止（`mobile-rn/src/push/ask.test.tsx:139,205`） |
+| 动作 | 点「开启通知」重试；被系统阻止时点「打开系统设置」（`mobile-rn/src/push/ask.test.tsx:139,205`） |
+| 立刻看到 | 成功：sheet 消失；失败：sheet 已消失，登记状态留在 `failed`，下一次前台自动补登记（`mobile-rn/src/push/ask.test.tsx:139`、`mobile-rn/src/push/register.test.ts:268`） |
+| 慢 / 空 / 失败 / 断线 | 登记还在进行：主按钮显示「正在登记…」并停止接受点按（`mobile-rn/src/push/ask.tsx:57`）；授权成功但节点调用失败：回到前台时自动补登记，不再弹 sheet（`mobile-rn/src/push/register.test.ts:268`） |
+| 键盘与焦点 | sheet 是 `Modal` + `accessibilityViewIsModal`，动作都 ≥44pt，可用读屏到达（`mobile-rn/src/push/ask.test.tsx:225`） |
+| 离开再回来 | 从系统设置返回时重读权限：拿到授权就补登记并让 sheet 消失，没有授权则 sheet 仍在（`mobile-rn/src/push/register.test.ts:306`） |
 
 设备级接口只存在于 daemon：`POST /api/push/devices` 与 `POST /api/push/devices/test` 由 `internal/api/push_devices_test.go` 钉住；控制台不暴露设备列表、测试推送或按设备关闭（`docs/product/IA.md:75`）。
 
@@ -95,10 +95,10 @@ iPhone：`mobile/` 是 Capacitor 壳，加载 Hub 自己的控制台；没有推
 |---|---|
 | 起点 | 一台已授权并登记过的手机 |
 | 动作 | 在手机上退出登录；或在节点上解除与这台手机的配对 |
-| 立刻看到 | 退出登录时这台手机的登记一并删除，换账号登录不会收到上一个账号的工作（`internal/api/push_devices_test.go` 的 `TestSignOutDeletesThePhonesRegistration`、`ui/src/lib/nativePush.test.ts`、`ui/src/api/account.test.ts`）；解除配对时登记随设备凭据在同一事务里删除（`internal/api/devices_test.go` 的 `TestDevicePairingScopesAndRevocation`） |
-| 慢 / 空 / 失败 / 断线 | 删除失败：退出登录不被阻塞，删除留待下次重试，404/401/403 视为终态不再重试（`ui/src/lib/nativePush.test.ts`）；离线：本地先清掉 token（`ui/src/api/account.test.ts`），节点侧的登出仍会删除登记（`internal/api/push_devices_test.go` 的 `TestSignOutDeletesThePhonesRegistration`） |
+| 立刻看到 | 在节点上解除配对时，这台手机的登记随设备凭据在同一事务里删除（`internal/api/devices_test.go` 的 `TestDevicePairingScopesAndRevocation`）；在手机上退出 Hub 登录只结束登录会话，不会删除 RN 客户端按设备凭据登记的行（`mobile-rn/src/auth/hub.ts:286`、`internal/api/push_devices.go:73`） |
+| 慢 / 空 / 失败 / 断线 | 解除配对失败：设备仍可能收到通知，必须在节点侧重试；手机退出登录离线：本地登录状态仍会清掉，但这不删除通知登记；要停止通知需解除配对或在系统设置关闭 |
 | 键盘与焦点 | 不适用：控制台没有通知关闭控件；开关在系统设置里（`docs/product/IA.md:69`） |
-| 离开再回来 | 控制台没有「关闭」开关；要停止接收，退出登录（删除登记）或在系统设置里关掉通知；登录状态下已授权的手机下次启动会静默重登记，重新登录后也会补登记（`PushPermissionRow.dom.test.tsx:62`、`docs/product/IA.md:75`） |
+| 离开再回来 | 控制台没有「关闭」开关；要停止接收，在节点上解除配对（删除登记）或在系统设置里关掉通知；登录状态下已授权的手机下次启动会静默重登记（`mobile-rn/src/push/register.test.ts:174`、`docs/product/IA.md:75`） |
 
 ### 6. 收尾：处理完就安静
 
@@ -116,7 +116,7 @@ iPhone：`mobile/` 是 Capacitor 壳，加载 Hub 自己的控制台；没有推
 | 面 | 这一面怎么呈现 | 为什么不同 |
 |---|---|---|
 | Mac | 控制台没有通知设置面；macOS 通知中心是唯一通道，权限与开关归系统设置；批准/拒绝按钮保留；当前正在看的对话的终态不弹；Mac 本身不是 APNs 目标（`docs/product/IA.md:69,75`、`desktop/src/notifications.test.ts`） | Electron 的 Notification 走的就是 macOS 通知中心，不是网页通知；桌面壳未签名，不能接 APNs；这一条补齐触发范围和状态，不另写 Swift 壳 |
-| 手机 | 设置 → 通用里只有未授权时的一行「开启通知」；授权后每次启动自动重登记，这一行消失；通知由 APNs 送到 Capacitor 壳；点开落到那段对话并让被点名的卡片获得焦点；前台时用应用内横幅，不重复弹系统通知；被系统阻止时这一行给「打开系统设置」（`PushPermissionRow.dom.test.tsx:102,169`、`notificationRoute.ts:75-84`） | iOS 的后台送达只有 APNs；WKWebView 里没有 Web Push；控制台不提供设备列表、测试推送或按设备关闭（`docs/product/IA.md:75`） |
+| 手机 | 通知由 APNs 送到 RN 客户端（`mobile-rn/`）；客户端只在没有权限且未关闭过询问时显示一次性 sheet，未授权给「开启通知」，被系统阻止给「打开系统设置」；授权后每次启动自动重登记；点开落到 `/thread/<id>?focus=<item>` 并揭示被点名的卡片；前台不弹系统横幅，待批准与计数在应用内呈现，后台才由系统横幅叫回（`mobile-rn/src/push/ask.test.tsx:139,205,276`、`mobile-rn/src/push/register.test.ts:139`、`mobile-rn/src/push/route.test.ts:103`） | iOS 的后台送达只有 APNs；RN 客户端不加载控制台，前台没有系统横幅；控制台不提供设备列表、测试推送或按设备关闭（`docs/product/IA.md:75`） |
 | 两面 | 同一份事件、同一套标题/正文、同一个落点；对话是真相；发送成功不等于看到；通知丢了，东西还在对话里（`docs/product/IA.md:76-77`） | 两端平台能力不同，但用户要完成的动作相同 |
 
 浏览器控制台不是通知面：控制台不显示任何推送区块，也没有浏览器推送 / Bark / ntfy；原生通知只在 Mac / iPhone 应用里（`docs/product/IA.md:75`）。
@@ -125,7 +125,7 @@ iPhone：`mobile/` 是 Capacitor 壳，加载 Hub 自己的控制台；没有推
 
 草图：`KIN-NOTIFY-001.review.html`（`figma-flow-v1`；Figma 帧为主体，每个界面跟一段用户流程；手机可读，390px 不横滚）。Figma 设计源：`KIN-NOTIFY-001.figma/`（SVG 源帧，审批页直接引用；设计以此为准）。状态改成 `approved` 前两样都必须有。
 
-必须画到的状态：未授权（一行「开启通知」）、登记中、被系统阻止（「打开系统设置」）、登记失败 / 重试、已授权（这一行不再显示）。2026-11-02 画廊里的已开启 / 已关闭 / 测试失败属于已被 R0b-3 删除的通知设置面板（`docs/product/IA.md:69`）。
+必须画到的状态：未授权（「开启通知」）、登记中（「正在登记…」）、被系统阻止（「打开系统设置」）、登记失败 / 重试、已授权（sheet 不再显示）。2026-11-02 画廊里的已开启 / 已关闭 / 测试失败属于已被 R0b-3 删除的通知设置面板（`docs/product/IA.md:69`）。2026-12-03：手机面改为 RN 客户端（`mobile-rn/`）的一次性询问 sheet 与 APNs 登记；本页 Figma 帧仍是 2026-11-02 的签字设计记录，不随本次改写重画。
 
 实现边界（审批用，不是界面）：
 
@@ -156,9 +156,9 @@ iPhone：`mobile/` 是 Capacitor 壳，加载 Hub 自己的控制台；没有推
 | 单元 | `internal/notify/native_test.go`（新建） | Given 一个批准事件 When 扇出 Then APNs 和桌面通道都拿到 kind、id、url；Given 没有配置 APNs Then 该通道不出现，不算失败；Given 旧 Bark / ntfy / Web Push 配置 When 启动 Then 不加载、不发送、不报错；Given 登记绑定的登录已结束 When 扇出 Then 跳过那一行；Given 没有会话检查器 Then 同样跳过绑定的行；Given routine / eval / CLI 事件没有 task owner Then 送到 operator 账号的登记和无主行，不到成员手机；没有 operator 账号时只到无主行 |
 | 存储 | `internal/store/push_devices_test.go`（新建） | Given 同一安装换了一个 token When 再登记 Then 只留一行；Given 空库和已有数据的库 When 迁移 Then 都能读写；Given 旧库里有 Bark / ntfy / Web Push 配置 When 迁移 Then 旧配置被清理且启动不报错；Given 一个登录建立的登记 When 该登录登出、过期、被撤销或被密码重置 Then 只删那条登录的登记，operator 行与配对设备行不动；Given 一个 v46 文件没有登记表或丢了会话列 When 打开 Then 补表/补列成功，旧版本留下的无会话成员行被删 |
 | 接口 | `internal/api/push_devices_test.go`（新建） | Given 已配对的设备 When `POST /api/push/devices` Then 201 并只登记自己；Given 一个不属于这台机器的 principal When `DELETE` 登记 Then 403 且那一行还在；Given 同一安装重复登记 Then 仍然一行；Given 手机用会话 cookie 登记 When 登出 Then 那台手机的行被删除；Given 一个成员 principal 没有会话 id When 登记 Then 拒绝且不写行；Given 登记绑定的会话已结束 When 测试推送 Then 410、那一行被删且没有发给 Apple；Given 旧的 Bark / ntfy / Web Push 设置端点 When 调用 Then 404 |
-| 单元 | `ui/src/lib/nativePush.test.ts`（新建） | Given Capacitor iOS When 读状态 Then 是 native 而不是 browser；Given 权限 denied Then blocked；Given registration 事件 Then POST 带安装 id 和环境；Given 普通浏览器 Then 原生不可用，也不出现浏览器推送入口；Given 退出登录 When 注销 Then 删除这台设备记住的行、停止原生壳接收，删除失败留给下次重试（404/401/403 视为终态，不再重试） |
+| 单元 | `mobile-rn/src/push/register.test.ts` | Given iOS 已授权 When 启动 Then 只读权限、不弹框，取 device token 并向节点登记；Given 同一安装第二次启动 Then 复用安装 id 与 row id；Given 换节点 When 登记 Then 先删旧行；Given token 不可得 Then 是可重试失败而不是崩溃；Given 删除旧行遇到 404/401/403 Then 视为终态不再重试 |
 | 单元 | `ui/src/api/account.test.ts`（扩充） | Given 这台手机已登记推送 When 退出登录 Then 先注销这台设备的行、再结束会话；会话结束后它不再被扇出选中；Given 网络永不返回 Then 本地 token 已先清掉，两个请求仍带捕获的 token；Given 手机清理失败 Then 仍然结束会话 |
-| 组件 | `ui/src/components/settings/PushPermissionRow.dom.test.tsx`（修改） | Given 非 iPhone 壳 When 渲染 Then 什么都不画；Given 已授权 When 渲染 Then 不画这一行并静默重登记；Given 点「开启通知」 When 授权成功 Then 登记这台手机并让出位置；Given 被系统阻止 Then 不弹框并给「打开系统设置」；Given 启动重登记失败 Then 保留这一行并可重试；Given 从系统设置返回 Then 重读权限；中英两份文案都在（`ui/src/i18n/locales.test.ts`） |
+| 组件 | `mobile-rn/src/push/ask.test.tsx` | Given 未授权且未拒绝 When 打开 Then sheet 显示「开启通知」，挂载只读权限不弹框；Given 点「开启通知」 When 授权成功 Then 登记并让 sheet 消失；Given 被系统阻止 Then 主按钮改为「打开系统设置」，不再弹框；Given 关闭 When 下次启动 Then 不再出现；Given 已授权 When 启动 Then 不显示 sheet 并静默重登记；sheet 是 modal，动作 ≥44pt |
 | 单元 | `ui/src/lib/notificationRoute.test.ts`（新建） | Given `/inbox?focus=a1` Then 落到收件箱并点名叫 a1；Given 同源绝对 URL Then 取路径；Given 外站或 `javascript:` Then 落到收件箱；Given 冷启动待处理 Then 只消费一次 |
 | 组件 | `ui/src/components/NotificationTaps.dom.test.tsx`（新建） | Given 冷启动链接和同一次点按的事件同时到达 When 路由 Then 只导航一次；Given 已在该条目 When 再点同一条 Then 不跳；Given 离开该条目后 When 再点同一条 Then 重新落回；Given 条目在另一台设备被处理 When 它从 pending 消失 Then 移除已送达横幅；Given 回到前台 When 可见 Then 刷新一次 pending |
 | 单元 | `internal/node/routinenotify_test.go`（新建） | Given 首次 handshake 前的能力未知 When 上报报告 Then 有界排队，不对旧 Hub 发送未知帧；Given Hub 断开时写阻塞 When 入队 / SetSender / ACK Then 都不被网络写卡住；Given 超长多字节标题正文 Then 按 UTF-8 边界截到 wire 上限后才进帧 |
@@ -168,9 +168,9 @@ iPhone：`mobile/` 是 Capacitor 壳，加载 Hub 自己的控制台；没有推
 | 组件 | `ui/src/pages/RoutinesPage.dom.test.tsx`（新建） | Given 冷/热点按、手动切换、同一条再次点按、前进后退、离线/缺失机器 When 改 `?device=` 或选机器 Then 页面机器与 URL 一致，缺失机器落到现存机器并修正 URL |
 | 组件 | `desktop/src/notifications.test.ts`（扩充） | Given 正在看的对话终态 When 收到通知 Then 不弹；Given 批准/提问 When 收到 Then 弹；Given 重复事件 Then 只弹一次；Given 点击 Then 打开那一条；Given 旧 Bark / ntfy 配置 When 启动 Then 不再读取 |
 | 接线 | `desktop/src/native-notifications.wiring.test.ts`（新建） | Given 节点推来 `notify` 消息 When 桌面壳收到 Then Notifier 拿到 kind/id/url；Given APNs 不可用 Then 桌面通道仍然工作 |
-| iOS | 模拟器/真机，`mobile/scripts/build-ios.sh device` | Given 允许通知并登记 When 把应用切到后台 Then 在 Mac 上触发批准能看到横幅；点开落到那张卡片；杀进程冷启动也能落到那一条；拒绝权限时设置页给系统设置入口；关闭后不再收到；没有 Bark / ntfy / Web Push 回退 |
-| 真浏览器 | 1100 / 390，`/browse` | Given 浏览器控制台 When 打开设置 → 通用 Then 不出现原生设备块，也不出现浏览器推送 / Bark / ntfy；Given 未授权的 iPhone 壳 When 打开同一页 Then 只有一行「开启通知」；Given 已授权 Then 这一行不出现 |
-| 视觉 | 390 / 1100 截图 | iPhone 设置 → 通用这一行的五个状态：未授权（「开启通知」）、登记中（「正在登记…」）、被系统阻止（「打开系统设置」）、登记失败 · 重试（`role="alert"` +「开启通知」）、已授权（这一行消失）；Mac 和浏览器控制台都不出现任何通知区块（`PushPermissionRow.dom.test.tsx:50,55,72,85,102,113,138,169`） |
+| iOS | 模拟器/真机，`mobile-rn/src/push/{register,wire,route,ask}.test.*` 自动化 + `mobile-rn/scripts/release-ios.sh` 归档 → TestFlight（上传由 owner 决定，KIN-MOBILE-003） | Given 允许通知并登记 When 把应用切到后台 Then 在 Mac 上触发批准能看到横幅；点开落到那张卡片；杀进程冷启动也能落到那一条；拒绝权限时给「打开系统设置」；关闭后不再收到；没有 Bark / ntfy / Web Push 回退 |
+| 真浏览器 | 1100 / 390，`/browse` | Given 浏览器控制台 When 打开设置 → 通用 Then 不出现原生设备块，也不出现浏览器推送 / Bark / ntfy；Given 手机已授权 Then 控制台仍没有通知开关 |
+| 视觉 | 390 / 1100 截图 | RN 一次性询问 sheet 的五个状态：未授权（「开启通知」）、登记中（「正在登记…」）、被系统阻止（「打开系统设置」）、登记失败 · 重试（`ask.tsx` 的 `failed` 文案 +「开启通知」）、已授权（sheet 不显示）；未授权 / 被阻止 / 已授权由 `mobile-rn/src/push/ask.test.tsx:139,205,276` 钉住，modal 与 44pt 由 `:225` 钉住；Mac 和浏览器控制台都不出现任何通知区块（`mobile-rn/src/push/ask.tsx:55,57,62-65`） |
 
 ## 证据
 
@@ -187,7 +187,8 @@ iPhone：`mobile/` 是 Capacitor 壳，加载 Hub 自己的控制台；没有推
   - 桌面：`node --test "src/**/*.test.ts"` 96 个测试、23 个套件通过。
   - 42 个变异体全部变红，每个都先跑绿基线再变异，还原后逐字节比对；覆盖 APNs 扇出与错误脱敏、会话绑定与登出/撤销/过期/密码重置、迁移 046→047 与缺表缺列及执行顺序、无主事件路由、桌面横幅去重与替换、手机点按与冷启动、设置页 410 与终态删除、退役 API、SPA 回退。
   - 早前一轮 `go test ./...` 曾遇到 `internal/github` 一个 2 秒宽限计时测试在并行负载下超时一次，单独重跑通过；与本次改动无关。
-- 待补：iOS 真机/模拟器（登记、拒绝权限、后台横幅、点开冷启动、关闭后安静）。当前环境没有网络，Xcode 无法解析 Capacitor SwiftPM 依赖，本轮只做了 Swift 语法解析。真实 APNs 送达、Electron 通知外观与 macOS 权限读取同样未在此环境验证。
+- 之后（RN 客户端，2026-12-03）：手机面由 `mobile-rn/` 承接。`register.test.ts` 证明权限、device token、安装 id 与节点登记/删除；`wire.test.ts` 与 `route.test.ts` 证明点按落到 `/thread/<id>?focus=<item>` 且只消费一次；`ask.test.tsx` 证明一次性询问 sheet、被系统阻止时「打开系统设置」以及 modal + 44pt。接线提交 `a13bb8e1`、`641d6bf9`。
+- 待补：真实 APNs 凭据与真机横幅（后台/锁屏送达、点开冷启动、关闭后安静）；RN 的 TestFlight 构建 `202612022225` 已上传（`mobile-rn/EVIDENCE.md:11`，归档走 `mobile-rn/scripts/release-ios.sh`），尚未安装到真机，后续上传由 owner 决定（KIN-MOBILE-003 做 2）。当前环境没有网络，Xcode 无法解析旧壳的 SwiftPM 依赖，旧壳只做了 Swift 语法解析。Electron 通知外观与 macOS 权限读取同样未在此环境验证。
 
 ## 变更记录
 
@@ -203,3 +204,4 @@ iPhone：`mobile/` 是 Capacitor 壳，加载 Hub 自己的控制台；没有推
 - 2026-11-13 ADR 0030（Node 上例行任务的手机通知）：例行任务仍在 Node 上，Node 通过已鉴权的控制通道把「noteworthy 例行报告 / 电路熔断禁用」告警内容上报 Hub；Hub 用自己登记的设备和 `notify.Sender` 扇出 APNs，绝不复制 APNs token/私钥到 Node。报告落点改为 `/machines/:device/tasks/:id`，禁用告警落到 `/routines?device=<id>`；`hello_ack` 增加可选 `routine_notify` 能力位，旧 Hub 先升、Node 后升。第二轮独立复查后收紧可靠性合同：报告在能力未知时也先有界排队、绝不向旧 Hub 发未知帧；Node 转发改为单一异步发送者，网络写不再占用任务引擎/读循环/心跳；Hub 只接受当前连接的 generation、失败关闭并给 APNs 扇出设并发上限；4 KiB 上限改为按实际序列化 payload 在 APNs 边界截断；`/routines?device=` 的机器选择与 URL 双向同步。本故事原有的"登记与发送在同一 daemon"约束对 Hub 自己的任务仍成立（例行任务的扇出是唯一例外）。
 - 2026-11-21 真机验收第一轮（Ethan，iPhone）：点批准/提问通知能打开应用，但落不到那条对话的卡片上。根因：节点写 `/tasks/<id>?focus=<item>`，`parseNotificationRoute` 只对 `/inbox` 保留 `?focus=`，任务对话的 query 被丢掉，`TaskDetailPage.tsx:1286` 的揭示从不触发；`notificationRoute.test.ts` 只断言过不带 focus 的 `/tasks/<id>`。修复 PR #536（`rsi/notify-tap-focus`）；`covered` 仍等装一次含该修复的包，再点一次批准/提问通知确认卡片出现且 VoiceOver 焦点在它上面。
 - 2026-11-26 · CEO 代签修订：合同与设计页按已落地的 R0b-2 / R0b-3 改写——控制台没有「设置 → 通知」面（`docs/product/IA.md:69`），唯一控件是 iPhone 未授权时「设置 → 通用」的一行（`:75`），落点是对话 + `?focus=`（`:76`）；验收表里指向已删组件的那一行改用实际存在的 `PushPermissionRow.dom.test.tsx`。「做 / 不做」里的 Go、桌面行与验收的同名行未动。
+- 2026-12-03 手机面从旧手机壳改写为 RN 客户端（`mobile-rn/`）：权限、一次性询问、注册/注销与点按落点已由 `a13bb8e1`、`641d6bf9` 落地；前台不弹系统横幅，应用内以现有待批准卡片/计数呈现；真实 APNs 凭据与真机横幅仍在待补。验收、registry 与 `docs/product/IA.md` 同步改指 RN。同日复审更正：RN 手机退出 Hub 登录不会删除按设备凭据登记的推送行；只有节点解除配对才同事务删除登记。
