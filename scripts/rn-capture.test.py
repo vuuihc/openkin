@@ -13,6 +13,14 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts/rn-capture.sh"
 DEVICES = (("iPhone 17e", "390"), ("iPad Air 11-inch (M4)", "820"))
+# Every simctl call after resolution names the device by UDID, so a capture
+# run can coexist with another lane's booted simulator instead of driving
+# whichever device happens to be `booted`. The fixture reports these two.
+PHONE = "iPhone 17e"
+TABLET = "iPad Air 11-inch (M4)"
+PHONE_UDID = "11111111-1111-1111-1111-111111111111"
+TABLET_UDID = "22222222-2222-2222-2222-222222222222"
+SIM_UDIDS = {PHONE: PHONE_UDID, TABLET: TABLET_UDID}
 
 
 def parse_flow(path):
@@ -280,7 +288,7 @@ class CaptureTests(unittest.TestCase):
         for name, args in calls:
             if name == "maestro":
                 events.append(Path(args[-1]).name)
-            elif name == "xcrun" and args[:3] == ["simctl", "io", "booted"]:
+            elif name == "xcrun" and args[:2] == ["simctl", "io"]:
                 events.append("screenshot")
         self.assertEqual(
             events,
@@ -937,7 +945,8 @@ class CaptureTests(unittest.TestCase):
 
     def runtime(self, *, fail=False, memory=5000, swap=1000, dry=False, missing=None,
                 boot_fail=False, foreign_slot=False, journey="list",
-                seed='print("seeded")\n', landscape=False):
+                seed='print("seeded")\n', landscape=False,
+                booted_udid="", omit_device=""):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -1009,8 +1018,26 @@ elif name == 'xcrun':
         if os.environ['BOOT_FAIL'] == '1':
             sys.exit(124)
     if args[:3] == ['simctl', 'list', 'devices']:
-        print('{"devices":{}}')
-    if args[:3] == ['simctl', 'io', 'booted']:
+        # The host's two allowed simulators, with stable UDIDs. A test boots
+        # exactly one of them through FIXTURE_BOOTED_UDID; the default is an
+        # empty booted list, so the other tests see the same quiet host they
+        # always did.
+        devices = [
+            {'name': 'iPhone 17e', 'udid': '11111111-1111-1111-1111-111111111111',
+             'state': 'Shutdown'},
+            {'name': 'iPad Air 11-inch (M4)', 'udid': '22222222-2222-2222-2222-222222222222',
+             'state': 'Shutdown'},
+        ]
+        booted = os.environ.get('FIXTURE_BOOTED_UDID', '')
+        omit = os.environ.get('FIXTURE_OMIT_DEVICE', '')
+        for device in devices:
+            if device['udid'] == booted:
+                device['state'] = 'Booted'
+        devices = [d for d in devices if d['name'] != omit]
+        if args[3] == 'booted':
+            devices = [d for d in devices if d['state'] == 'Booted']
+        print(json.dumps({'devices': {'com.apple.CoreSimulator.SimRuntime.iOS-27-2': devices}}))
+    if args[:2] == ['simctl', 'io']:
         # A rotated tablet screenshot is 2360x1640; the phone stays portrait.
         width, height = ((2360, 1640) if os.environ.get('FIXTURE_LANDSCAPE') == '1'
                          else (1170, 2532))
@@ -1055,7 +1082,8 @@ elif name == 'maestro':
                    PATH=str(root/'bin')+':'+os.environ['PATH'], JAVA_HOME=str(root),
                    FAIL_JOURNEY=str(int(fail)), MEMORY=str(memory), SWAP=str(swap),
                    BOOT_FAIL=str(int(boot_fail)), FOREIGN_SLOT=str(int(foreign_slot)),
-                   FIXTURE_LANDSCAPE=str(int(landscape)))
+                   FIXTURE_LANDSCAPE=str(int(landscape)),
+                   FIXTURE_BOOTED_UDID=booted_udid, FIXTURE_OMIT_DEVICE=omit_device)
         env.pop('RSI_LANE_PID', None)
         env.pop('RSI_SIM_SLOT', None)
         if foreign_slot:
@@ -1094,7 +1122,7 @@ elif name == 'maestro':
         self.assertEqual(sum(name == 'maestro' for name, _ in calls), 2)
         self.assertEqual(sum(name == 'curl' and args[-1].endswith('/api/pairing/sessions')
                              for name, args in calls), 2)
-        self.assertIn(['xcrun', ['simctl', 'shutdown', 'iPhone 17e']], calls)
+        self.assertIn(['xcrun', ['simctl', 'shutdown', PHONE_UDID]], calls)
         self.assertNotIn('example-' + 'code', result.stdout + result.stderr)
         self.assert_cleaned(root)
 
@@ -1225,7 +1253,8 @@ elif name == 'maestro':
         # square, so each appearance seeds the preference before its launch.
         dev_buttons = [index for index, (name, args) in enumerate(calls)
                        if name == 'xcrun'
-                       and args[:5] == ['simctl', 'spawn', 'booted', 'defaults', 'write']
+                       and args[:3] == ['simctl', 'spawn', PHONE_UDID]
+                       and args[3:5] == ['defaults', 'write']
                        and args[5:7] == ['host.exp.Exponent', 'EXDevMenuShowFloatingActionButton']
                        and args[-2:] == ['-bool', 'false']]
         launches = [index for index, (name, args) in enumerate(calls)
@@ -1288,7 +1317,7 @@ elif name == 'maestro':
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue((root/'sim-booted').exists())
         self.assertIn('no verdict:', result.stderr)
-        self.assertIn(['xcrun', ['simctl', 'shutdown', 'iPhone 17e']], calls)
+        self.assertIn(['xcrun', ['simctl', 'shutdown', PHONE_UDID]], calls)
         self.assert_cleaned(root)
 
     def test_foreign_simulator_slot_is_left_alone(self):
@@ -1296,6 +1325,90 @@ elif name == 'maestro':
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((root/'sim-booted').exists())
         self.assertFalse(any(name == 'xcrun' and args[:2] == ['simctl', 'shutdown'] for name, args in calls))
+        self.assert_cleaned(root)
+
+    def test_a_foreign_booted_device_is_left_alone_and_the_capture_still_runs(self):
+        # AGENTS §29: replay the path that used to fail — another lane's tablet
+        # is booted while this phone capture starts. The old "any device is
+        # booted" refusal exited 2 here, so this is red before the fix. The run
+        # must proceed and never touch the foreign UDID.
+        root, result, calls = self.runtime(booted_udid=TABLET_UDID)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(sorted(p.name for p in
+                                (root/'rsi/state/shots/fixture/rn').glob('*.png')),
+                         ['390-list-dark.png', '390-list-light.png'])
+        foreign = [args for name, args in calls
+                   if name == 'xcrun' and TABLET_UDID in args]
+        self.assertEqual(foreign, [], f'the foreign device was touched: {calls}')
+        # Every device-targeting call names this capture's own device.
+        targets = [args[2] for name, args in calls
+                   if name == 'xcrun' and args[:1] == ['simctl']
+                   and args[1] not in ('list',)]
+        self.assertTrue(targets, calls)
+        self.assertEqual(set(targets), {PHONE_UDID}, calls)
+
+    def test_every_simctl_call_after_boot_names_its_own_device_not_booted(self):
+        # The literal `booted` targets whichever simulator happens to be up,
+        # which may be another lane's. Every simctl call that acts on a device
+        # must carry the resolved UDID instead; only `list devices booted -j`
+        # may use the word, as a listing selector.
+        root, result, calls = self.runtime()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        acting = [args for name, args in calls
+                  if name == 'xcrun' and args[:1] == ['simctl'] and args[1] != 'list']
+        self.assertTrue(acting, calls)
+        for args in acting:
+            self.assertNotIn('booted', args,
+                             f'simctl {args[1]} still targets the literal booted device: {args}')
+            self.assertIn(PHONE_UDID, args, f'simctl {args[1]} does not name its device: {args}')
+
+    def test_the_capture_refuses_only_when_its_own_device_is_already_booted(self):
+        # A real conflict is still refused: erasing, installing over and
+        # shutting down a device another lane is using would trample it. The
+        # refusal must happen before this run claims ownership, so nothing is
+        # erased or shut down and the daemon/Metro teardown still runs.
+        root, result, calls = self.runtime(booted_udid=PHONE_UDID)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(f'PRECONDITION simulator: {PHONE} ({PHONE_UDID}) is already booted',
+                      result.stdout + result.stderr)
+        acting = [args for name, args in calls
+                  if name == 'xcrun' and args[:1] == ['simctl'] and args[1] != 'list']
+        self.assertEqual([args for args in acting if args[1] in ('erase', 'shutdown')], [],
+                         calls)
+        self.assertEqual([args for args in acting if args[1] in ('install', 'launch')], [],
+                         calls)
+        self.assert_cleaned(root)
+
+    def test_the_device_name_is_resolved_to_its_udid_before_the_foreign_check(self):
+        # The available list (both devices, distinct UDIDs) is read before the
+        # booted list, and the run that follows drives the named device's
+        # UDID — never the tablet that happens to be booted alongside it.
+        root, result, calls = self.runtime(booted_udid=TABLET_UDID)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        available = [index for index, (name, args) in enumerate(calls)
+                     if name == 'xcrun' and args[:4] == ['simctl', 'list', 'devices', 'available']]
+        booted = [index for index, (name, args) in enumerate(calls)
+                  if name == 'xcrun' and args[:4] == ['simctl', 'list', 'devices', 'booted']]
+        boots = [index for index, (name, args) in enumerate(calls)
+                 if name == 'xcrun' and args[:2] == ['simctl', 'boot']]
+        self.assertTrue(available, calls)
+        self.assertTrue(booted, calls)
+        self.assertTrue(boots, calls)
+        self.assertLess(available[0], booted[0], calls)
+        self.assertLess(booted[0], boots[0], calls)
+        # The name, not the booted tablet's UDID, chose the target.
+        boot_targets = [args[2] for name, args in calls
+                        if name == 'xcrun' and args[:2] == ['simctl', 'boot']]
+        self.assertTrue(boot_targets, calls)
+        self.assertEqual(set(boot_targets), {PHONE_UDID}, calls)
+        # A device missing from `list devices available` is a precondition,
+        # never a fallback to the name or to `booted`.
+        _, absent, absent_calls = self.runtime(omit_device=PHONE)
+        self.assertEqual(absent.returncode, 2, absent.stdout + absent.stderr)
+        self.assertIn('PRECONDITION simulator:', absent.stdout + absent.stderr)
+        self.assertFalse([args for name, args in absent_calls
+                          if name == 'xcrun' and args[:2] in (['simctl', 'boot'],
+                                                              ['simctl', 'erase'])], absent_calls)
         self.assert_cleaned(root)
 
     def test_capture_job_runs_suite_and_propagates_failure(self):
