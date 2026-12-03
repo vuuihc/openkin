@@ -243,7 +243,10 @@ describe("KIN-MOBILE-002 R5 approval card visual", () => {
       const command = StyleSheet.flatten(
         screen.getByText(COMMAND).props.style,
       ) as TextStyle;
-      expect(command.fontFamily).toContain("monospace");
+      // iOS silently ignores the generic `monospace` family and paints SF Pro:
+      // the 820 capture showed the command as body text even though the style
+      // said `monospace`. Pin the family the platform really resolves.
+      expect(command.fontFamily).toBe("Menlo");
     }
   });
 });
