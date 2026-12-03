@@ -1196,6 +1196,7 @@ Expo Go 的悬浮 dev 按钮会压住 composer 右下角，先把它拖到屏幕
   这证明组件配置，不证明真机键盘动画、遮挡或玻璃 blur 体感；这些仍需人验，不记作 done。
 - 推送注册尚未接入；`mobile-rn/package.json` 没有 `expo-notifications`，
   `mobile-rn/src/push/route.ts` 是点开通知后的路由逻辑，不是注册与投递的真机证据。
+  （2026-12-03 复核：已被 main 推翻，见下节 R-rn-evidence-truth。）
 - **玻璃层已接入 2026-11-26 基线之后。** `mobile-rn/package.json:15` 有 `"expo-blur": "58.0.6"`；
   `mobile-rn/src/native/GlassSurface.tsx:26` 从 `expo-blur` 引入 `BlurView`，`:77-90` 渲染该面
   （`glass.test.ts:16` 钉住普通手机走 blur，不是平白卡片）。两处调用点都用它：
@@ -1204,9 +1205,53 @@ Expo Go 的悬浮 dev 按钮会压住 composer 右下角，先把它拖到屏幕
   `ProviderUsageSheet.glass.test.tsx:159`、`Conversation.glass.test.tsx:162`。
   这证明代码与测试，不证明真机玻璃 blur 的手感——真机体感仍未验，不记作 done。
 - `2026-11-27 · 复核：玻璃层已落地（#768 用量 sheet、#785 对话头部）；真机体感仍未验。`
-- 扫码未实现；`mobile-rn/app/pair.tsx` 当前配对表单只有链接输入与提交，当时没有扫码验收。
+- 扫码未实现；`mobile-rn/app/pair.tsx` 当前配对表单只有链接输入与提交，当时没有扫码验收。（2026-12-03 复核：已被 main 推翻，见下节 R-rn-evidence-truth。）
 - 手机上还没有「新建对话」入口；`docs/product/stories/KIN-MOBILE-001.md` §2
   的空态行与 §「变更记录」将该入口留给另立的 start 故事，不把列表图当入口交付。
+  （2026-12-03 复核：已被 main 推翻，见下节 R-rn-evidence-truth。）
+
+### 2026-12-03 · R-rn-evidence-truth：三条已被 main 推翻的陈述
+
+**结论：上面 2026-11-26 的三句「已知」——推送注册尚未接入、扫码未实现、手机没有
+「新建对话」入口——在 `origin/main` `dbeb5952` 上都不再成立。本节只追加复核，不删改
+旧行：旧句按当时的事实保留，作为历史；当前状态以本节为准。三条都只证明代码路径与
+客户端测试已接入，不把「已接入」写成「真机已投递 / 已扫码」。**
+
+- **推送注册：旧句「推送注册尚未接入」→ 已接入。**
+  - 现状：`mobile-rn/package.json:22` 钉住 `"expo-notifications": "58.1.9"`；
+    `mobile-rn/src/api/transport.ts:188` 定义
+    `pushDevicesPath = "/api/push/devices"`；`mobile-rn/src/push/register.ts:641`
+    用该路径 `POST` 注册；`mobile-rn/src/push/askGate.tsx:131` 在列表页的询问门里
+    调用 `registration.register({ session })`，门由 `mobile-rn/app/list.tsx:21` 引入。
+    客户端测试是 `mobile-rn/src/push/register.test.ts`、`wire.test.ts`、`ask.test.tsx`。
+  - 落地：#933 `a13bb8e1`（配对后注册设备）、#937 `641d6bf9`（点通知落到对话与指定
+    卡片）；#981 `4971e398` 把 KIN-NOTIFY-001 的手机面从 Capacitor shell 改为 RN
+    客户端，本节的推送现状以 RN 客户端为准。
+  - 仍未证明：真实 APNs 投递仍没有凭据，也没有一台物理 iPhone 上的送达记录；这里
+    只到「注册路径已由客户端接线、有测试钉住」，不是「通知已送到」。
+- **扫码配对：旧句「扫码未实现」→ 已实现。**
+  - 现状：`mobile-rn/app/pair.tsx:618` 的次要按钮 `router.push("/scan")`；路由
+    `mobile-rn/app/scan.tsx:8` 引入并在 `:102` 渲染
+    `mobile-rn/src/screens/ScanSheet.tsx`（该 sheet `:3` 从 `expo-camera` 引入
+    `CameraView`，`:115` 渲染相机）；`mobile-rn/package.json:16` 钉住
+    `"expo-camera": "58.0.14"`；测试是
+    `mobile-rn/src/screens/ScanSheet.test.tsx`、`mobile-rn/src/auth/pairingScan.test.ts`，
+    `mobile-rn/app/scan.test.tsx` 钉住 `pair.tsx:618` 到 `/scan` 的路由。
+  - 落地：#935 `642473e5`（配对页接入节点打印的二维码；上方粘贴框仍是回退）。
+  - 仍未证明：还没有一次真实摄像头读数（真机对真实屏幕或纸张扫码）的记录；测试钉的
+    是权限、路由、解析与失败态，不是镜头。
+- **新建对话入口：旧句「手机上还没有『新建对话』入口」→ 已有。**
+  - 现状：`mobile-rn/src/screens/ConversationList.tsx:639` 是列表头新建按钮的
+    `styles.startEntry`（按钮从 `:629` 起，`:642` 的 `testID="list-start"`），入口
+    指向 `mobile-rn/src/screens/StartScreen.tsx`；故事 `KIN-START-002` 在
+    `docs/product/stories/registry.json:861` 为 `covered`；测试是
+    `mobile-rn/src/screens/Start.entry.test.tsx`、`Start.send.test.tsx`。
+  - 落地：#944 `5f8b9935`。
+  - 仍未证明：草稿面的软键盘没有读数。`docs/product/stories/KIN-START-002.md:74`
+    要求点输入区后输入区在键盘上方、发送后焦点留在输入区；`mobile-rn/src/screens/StartScreen.tsx:343`
+    的输入区没有 `KeyboardAvoidingView`，`Start.entry.test.tsx` / `Start.send.test.tsx` /
+    `Start.failure.test.tsx` 与 `rsi/state/shots/rn-start-entry/after/` 的草稿图都没有键盘。
+    入口已由代码与测试交付；键盘避让是否有缺陷未验，不写成「没有空白」。
 
 ## 运行经验（给下一个人）
 
