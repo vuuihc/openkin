@@ -61,5 +61,19 @@
     "test": "bash rsi/runtime/tests/test-pace.sh",
     "old": "    for ent in log.split(\"\\0\"):",
     "new": "    for ent in log.splitlines():"
+  },
+  {
+    "label": "phone client counted as shipped again: an RN-only merge restarts the node",
+    "file": "rsi/runtime/release-check.sh",
+    "test": "bash rsi/runtime/tests/test-release.sh",
+    "old": "    return p.startswith((\"docs/\", \"rsi/\", \".github/\", \"scripts/\", \"mobile-rn/\"))",
+    "new": "    return p.startswith((\"docs/\", \"rsi/\", \".github/\", \"scripts/\"))"
+  },
+  {
+    "label": "pace counts the phone client as shipped: an RN-only merge reads as unshipped",
+    "file": "rsi/runtime/pace.py",
+    "test": "bash rsi/runtime/tests/test-pace.sh",
+    "old": "NON_SHIPPED_PREFIXES = (\"docs/\", \"rsi/\", \".github/\", \"scripts/\", \"mobile-rn/\")",
+    "new": "NON_SHIPPED_PREFIXES = (\"docs/\", \"rsi/\", \".github/\", \"scripts/\")"
   }
 ]

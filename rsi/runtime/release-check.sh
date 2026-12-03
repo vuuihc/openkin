@@ -10,12 +10,14 @@
 #     sit on origin/main that no release has shipped yet.
 #
 # Only user-visible commits count. A commit is user-visible unless every path it changes is
-# non-shipped: docs/, rsi/, .github/, scripts/, any *.md / *.mdx, *_test.go, *.test.*,
-# *.spec.*, *.mutants.json, testdata/, __snapshots__/, *.snap. An unknown path counts as
-# visible, and so does a commit with no file list (a merge): a spurious release costs one
-# restart, a suppressed one leaves a fix unshipped. So a docs / RSI / test-only merge never
-# forces a release, while a console, daemon, API, desktop or phone merge ships on the next
-# patrol.
+# non-shipped: docs/, rsi/, .github/, scripts/, mobile-rn/, any *.md / *.mdx, *_test.go,
+# *.test.*, *.spec.*, *.mutants.json, testdata/, __snapshots__/, *.snap. An unknown path
+# counts as visible, and so does a commit with no file list (a merge): a spurious release
+# costs one restart, a suppressed one leaves a fix unshipped. So a docs / RSI / test-only
+# merge never forces a release, and neither does a phone-client-only merge: the RN client
+# ships through its own TestFlight cutover, which a node+Hub release cannot carry. A console,
+# daemon, API or desktop merge ships on the next patrol, and so does any commit that touches
+# one of those alongside the phone client.
 #
 # "Unshipped" is measured per target: state/last_release records the SHA each target
 # (node, hub) last ran, and the count starts from the older of the two, so a release
@@ -191,7 +193,7 @@ def non_shipped(p):
         return True
     if ".test." in base or ".spec." in base:
         return True
-    return p.startswith(("docs/", "rsi/", ".github/", "scripts/"))
+    return p.startswith(("docs/", "rsi/", ".github/", "scripts/", "mobile-rn/"))
 
 def commit_marker(ent):
     return (len(ent) == 42 and ent.startswith(b"@@")

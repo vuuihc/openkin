@@ -229,6 +229,43 @@ eq commits 1
 pass "$CASE"
 fi
 
+# 24c. The phone client is non-shipped for the node+Hub gate: an RN-only commit does not
+#      count, while one that also touches a console path does. Pace and the gate read the
+#      same range to the same number, so the patrol cannot disagree with the release.
+CASE="pace: phone-client-only commit is not unshipped"
+if run_case "$CASE"; then
+R="$T/r24c"; S="$T/s24c"; new_repo "$R"
+mkdir -p "$R/mobile-rn/src/screens"
+printf 'x\n' > "$R/mobile-rn/src/screens/ConversationView.tsx"
+git -C "$R" add mobile-rn/src/screens/ConversationView.tsx
+git -C "$R" commit -q -m "feat(rn): x (#805)"
+origin_main "$R" HEAD
+mkdir -p "$S"
+printf 'node=%s\nhub=%s\n' "$(git -C "$R" rev-parse HEAD~1)" "$(git -C "$R" rev-parse HEAD~1)" > "$S/last_release"
+run_json "$R" "$S"
+eq unshipped 0
+eq commits 1
+eq unshipped_source git
+GATE="$(env RSI_RELEASE_STATE="$S" RSI_REPO="$R" KIN_API=http://127.0.0.1:9 \
+  KIN_TOKEN_FILE="$T/no-token" RSI_FETCH_TIMEOUT=2 bash "$CHECK" 2>&1)" || true
+GATE_UNSHIPPED="$(printf '%s\n' "$GATE" | sed -n 's/^unshipped=\([0-9][0-9]*\) .*/\1/p')"
+[ "$GATE_UNSHIPPED" = "$(jget unshipped)" ] \
+  || { printf '%s\n' "$GATE" >&2; fail "$CASE: gate unshipped=$GATE_UNSHIPPED, pace=$(jget unshipped)"; }
+
+PHONE_TIP="$(git -C "$R" rev-parse HEAD)"
+mkdir -p "$R/ui/src/components"
+printf 'x\n' > "$R/mobile-rn/src/screens/Detail.tsx"
+printf 'x\n' > "$R/ui/src/components/Y.tsx"
+git -C "$R" add mobile-rn/src/screens/Detail.tsx ui/src/components/Y.tsx
+git -C "$R" commit -q -m "feat(ui): x (#806)"
+origin_main "$R" HEAD
+printf 'node=%s\nhub=%s\n' "$PHONE_TIP" "$PHONE_TIP" > "$S/last_release"
+run_json "$R" "$S"
+eq unshipped 1
+eq commits 1
+pass "$CASE"
+fi
+
 # 1. A PR merged in the same minute as the release is still unshipped: the gate counts
 #    commits, not clock minutes. Red before this change (pace said 0).
 CASE=t_same_minute_merge_is_unshipped
