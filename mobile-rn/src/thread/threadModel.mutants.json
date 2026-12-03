@@ -187,5 +187,12 @@
     "old": "        if (\n          failedAttempts > 0 &&\n          state.banner !== \"offline\" &&",
     "new": "        if (\n          failedAttempts >= 0 &&\n          state.banner !== \"offline\" &&",
     "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"ten simulated minutes of flaky network\""
+  },
+  {
+    "label": "the first retry of a starved stream paints the band on the first silent attempt, so a one-drop blip flashes 正在重连… again (R-rn-reconnect-band-starvation)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "          failedAttempts > 0 &&\n",
+    "new": "          failedAttempts >= 0 &&\n",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"a short blip still paints nothing\""
   }
 ]
