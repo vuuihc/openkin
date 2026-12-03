@@ -102,11 +102,11 @@ run() {
 }
 
 # 3b. Only user-visible commits count. A commit is user-visible unless EVERY path it changes
-#     is non-shipped (docs/, rsi/, .github/, scripts/, markdown, Go tests, *.test.* / *.spec.*,
-#     *.mutants.json, testdata/, __snapshots__/, *.snap); unknown paths count as visible, and
-#     the f1..f6 fixture files below are unknown, so they stay visible. The
-#     fixture grows one commit at a time so each case reads its own real range above its own
-#     baseline.
+#     is non-shipped (docs/, rsi/, .github/, scripts/, mobile-rn/, markdown, Go tests,
+#     *.test.* / *.spec.*, *.mutants.json, testdata/, __snapshots__/, *.snap); unknown paths
+#     count as visible, and the f1..f6 fixture files below are unknown, so they stay visible.
+#     The fixture grows one commit at a time so each case reads its own real range above its
+#     own baseline.
 VIS="$T/vis"; mkdir -p "$VIS"
 git -C "$VIS" init -q -b main
 ( cd "$VIS" && echo base > base.txt && git add base.txt && git commit -q -m "chore: init"
@@ -169,6 +169,32 @@ echo "node=$VIS_RENAME_TIP" > "$STATE/last_release"
 run 10 "visible-only: unicode-docs-path-does-not-count" RSI_REPO="$VIS"
 grep -q '^unshipped=0 ' <<<"$LAST" || fail "visible-only unicode docs: unshipped must be 0: $LAST"
 grep -q ' commits=1 ' <<<"$LAST" || fail "visible-only unicode docs: commits must be 1: $LAST"
+
+# The RN phone client ships through its own TestFlight cutover, not through the live
+# node or the Hub, so a phone-only merge must not restart :7777. The path is shaped
+# like a real screen so a future directory rename cannot quietly make this case vacuous.
+VIS_UNICODE_TIP="$(git -C "$VIS" rev-parse HEAD)"
+( cd "$VIS" && mkdir -p mobile-rn/src/screens && echo x > mobile-rn/src/screens/ConversationView.tsx
+  git add mobile-rn/src/screens/ConversationView.tsx
+  git commit -q -m "feat(rn): x (#209)" )
+git -C "$VIS" update-ref refs/remotes/origin/main HEAD
+echo "node=$VIS_UNICODE_TIP" > "$STATE/last_release"
+run 10 "visible-only: phone-client-change-does-not-restart-the-node" RSI_REPO="$VIS"
+grep -q '^unshipped=0 ' <<<"$LAST" || fail "visible-only phone: unshipped must be 0: $LAST"
+grep -q ' commits=1 ' <<<"$LAST" || fail "visible-only phone: commits must be 1: $LAST"
+
+# The exclusion only covers commits that touch nothing else: one commit carrying both a
+# phone path and a console path still ships, so the rule cannot hide a console change.
+VIS_PHONE_TIP="$(git -C "$VIS" rev-parse HEAD)"
+( cd "$VIS" && mkdir -p ui/src/components
+  echo x > mobile-rn/src/screens/Detail.tsx && echo x > ui/src/components/Y.tsx
+  git add mobile-rn/src/screens/Detail.tsx ui/src/components/Y.tsx
+  git commit -q -m "feat(ui): x (#210)" )
+git -C "$VIS" update-ref refs/remotes/origin/main HEAD
+echo "node=$VIS_PHONE_TIP" > "$STATE/last_release"
+run 0 "visible-only: phone-client-plus-console-change-still-counts" RSI_REPO="$VIS"
+grep -q '^unshipped=1 ' <<<"$LAST" || fail "visible-only phone+console: unshipped must be 1: $LAST"
+grep -q ' commits=1 ' <<<"$LAST" || fail "visible-only phone+console: commits must be 1: $LAST"
 
 # A docs commit does not pad the count: one visible + one docs commit is still 1 against 2.
 OV="$T/ov"; mkdir -p "$OV"
