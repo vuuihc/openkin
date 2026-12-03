@@ -863,10 +863,14 @@ elif name == "sysctl":
 
     @staticmethod
     def probes(calls):
+        # The pre-flight names this soak's device with Maestro's global
+        # `--device`; the sampler's own probe adds --no-reinstall-driver.
         return [
             args
             for name, args in calls
-            if name == "maestro" and args and args[0] == "hierarchy"
+            if name == "maestro"
+            and "hierarchy" in args
+            and "--no-reinstall-driver" not in args
         ]
 
     @staticmethod
@@ -921,7 +925,9 @@ elif name == "sysctl":
         probes = [
             index
             for index, (name, args) in enumerate(calls)
-            if name == "maestro" and args[:1] == ["hierarchy"]
+            if name == "maestro"
+            and "hierarchy" in args
+            and "--no-reinstall-driver" not in args
         ]
         self.assertEqual(len(probes), 2, calls)
         # The recovery runs between the two probes, in order: shutdown, boot,
@@ -944,7 +950,11 @@ elif name == "sysctl":
         probes = self.probes(calls)
         self.assertEqual(len(probes), 2, calls)
         for probe in probes:
-            self.assertEqual(probe, ["hierarchy", "--no-ansi"], calls)
+            self.assertEqual(
+                probe,
+                ["--device", "TEST-PHONE-UDID", "hierarchy", "--no-ansi"],
+                calls,
+            )
         # The retry was preceded by the one service-hub reset.
         self.assertEqual(len(self.simctl(calls, "boot")), 1, calls)
         self.assertTrue(all(args[2] == "TEST-PHONE-UDID" for args in self.simctl(calls, "boot")), calls)
@@ -1034,7 +1044,9 @@ elif name == "sysctl":
         probes = [
             index
             for index, (name, args) in enumerate(calls)
-            if name == "maestro" and args[:1] == ["hierarchy"]
+            if name == "maestro"
+            and "hierarchy" in args
+            and "--no-reinstall-driver" not in args
         ]
         self.assertEqual(len(probes), 2, calls)
         self.assertFalse(

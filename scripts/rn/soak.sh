@@ -207,7 +207,7 @@ driver_error_line() {
   printf '%s' "${line:-the probe produced no output}"
 }
 driver_probe() {
-  bounded_run "$DRIVER_PROBE_TIMEOUT_S" maestro hierarchy --no-ansi >"$1" 2>&1
+  bounded_run "$DRIVER_PROBE_TIMEOUT_S" maestro --device "$SOAK_UDID" hierarchy --no-ansi >"$1" 2>&1
 }
 # One bounded service-hub reset: shutdown, boot, bootstatus. Only a shutdown
 # that hangs earns the Simulator app kill; every step has its own bound.

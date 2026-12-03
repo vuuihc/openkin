@@ -245,10 +245,10 @@
     "new": "  if false; then"
   },
   {
-    "label": "8h the driver probe drops the ansi flag the check asserts",
+    "label": "8h the driver probe stops addressing this soak's device",
     "file": "scripts/rn/soak.sh",
     "test": "python3 -B scripts/rn/soak.test.py SoakDriverPreflightTests.test_a_driver_that_recovers_on_the_retry_proceeds",
-    "old": "  bounded_run \"$DRIVER_PROBE_TIMEOUT_S\" maestro hierarchy --no-ansi >\"$1\" 2>&1",
-    "new": "  bounded_run \"$DRIVER_PROBE_TIMEOUT_S\" maestro hierarchy >\"$1\" 2>&1"
+    "old": "  bounded_run \"$DRIVER_PROBE_TIMEOUT_S\" maestro --device \"$SOAK_UDID\" hierarchy --no-ansi >\"$1\" 2>&1",
+    "new": "  bounded_run \"$DRIVER_PROBE_TIMEOUT_S\" maestro hierarchy --no-ansi >\"$1\" 2>&1"
   }
 ]
