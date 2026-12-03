@@ -166,5 +166,19 @@
     "test": "python3 -B scripts/rn/soak.test.py SoakSamplerTests.test_run_records_mounted_and_visible_texts_separately",
     "old": "\"visible_texts\": visible_texts(elements, screen_rect),",
     "new": "\"visible_texts\": texts,"
+  },
+  {
+    "label": "the stall band observation falls back to mounted texts, so an offscreen band counts",
+    "file": "scripts/rn/soak.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakSamplerTests.test_an_offscreen_band_is_not_an_observation",
+    "old": "    texts = sample.get(\"visible_texts\")\n    if texts is None:\n        texts = sample.get(\"texts\") or []\n    return banner_in(texts)",
+    "new": "    texts = sample.get(\"texts\") or []\n    return banner_in(texts)"
+  },
+  {
+    "label": "the 12-04 replay counterfactual leaves the band visible, so the blind case disappears",
+    "file": "scripts/rn/soak.test.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_the_2026_12_04_soak_is_green_with_the_stall_band_on_screen",
+    "old": "        for sample in blind[\"samples\"]:\n            sample[\"visible_texts\"] = [\n                text\n                for text in (sample.get(\"visible_texts\") or [])\n                if \"正在重连…\" not in text\n            ]",
+    "new": "        for sample in blind[\"samples\"]:\n            pass"
   }
 ]
