@@ -3,7 +3,7 @@
 set -euo pipefail
 set +x
 umask 077
-SLUG= JOURNEY= SCHEME= DEVICE= OUT= DRY=0 LANDSCAPE=0
+SLUG= JOURNEY= SCHEME= DEVICE= OUT= DRY=0 LANDSCAPE=0 SIM_UDID=
 precondition() { EVIDENCE_REASON="$*"; printf 'PRECONDITION %s\n' "$*" >&2; exit 2; }
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -121,8 +121,12 @@ cleanup() {
     [[ -z "${RSI_LANE_PID:-}" || -z "${RSI_SIM_SLOT:-}" ]] ||
       [[ "$(cat "$RSI_SIM_SLOT/pid" 2>/dev/null || true)" == "$RSI_LANE_PID" ]]
   }; then
-    bounded_run 20 xcrun simctl shutdown "$DEVICE" >/dev/null 2>&1 || true
+    bounded_run 20 xcrun simctl shutdown "$SIM_UDID" >/dev/null 2>&1 || true
   fi
+  # The device is no longer this lane's to protect once its own trap has shut
+  # it down (or the trap never reached the boot); a claim left behind would
+  # keep lane cleanup from reaping a device this run abandoned.
+  [[ -z "${SIM_CLAIM:-}" ]] || rm -f "$SIM_CLAIM"
   if [[ "$status" != 0 && -n "${BUILD_DIR:-}" && -n "${OUT:-}" ]]; then
     preserve_evidence "$status" || true
   fi
@@ -322,34 +326,65 @@ if ! bounded_run 3 curl -fsS --max-time 2 "http://127.0.0.1:$METRO_PORT/" >/dev/
   PIDS+=("$!")
 fi
 wait_http "http://127.0.0.1:$METRO_PORT/" 90
-# Refuse another already-booted simulator rather than trampling another lane.
-DEVICES="$(bounded_run 10 xcrun simctl list devices booted -j)"
-python3 -c 'import json,sys; sys.exit(0 if not any(d["state"] == "Booted" for ds in json.load(sys.stdin)["devices"].values() for d in ds) else 1)' <<<"$DEVICES" || precondition 'simulator: a device is already booted; leave its owner alone'
+# Resolve this capture's device to its UDID before the conflict check: the
+# literal `booted` target would drive whichever simulator happens to be up —
+# possibly another lane's — and "any device is booted" would refuse a run beside
+# an unrelated booted device. Parallel capture is still bounded by the loop:
+# inside a lane, rsi/runtime/shim/xcrun grants the machine's simulator slot to
+# one lane at a time, so a second lane's boot waits there until this line's
+# 45 s bound reports "no verdict" (M1, R-rn-capture-parallel rework).
+AVAILABLE="$(bounded_run 10 xcrun simctl list devices available -j)" || precondition 'simulator: xcrun simctl list devices available failed'
+SIM_UDID="$(python3 -c 'import json,sys
+name = sys.argv[1]
+for devices in json.load(sys.stdin)["devices"].values():
+    for device in devices:
+        if device.get("name") == name and device.get("udid"):
+            print(device["udid"])
+            sys.exit(0)
+sys.exit(3)' "$DEVICE" <<<"$AVAILABLE")" || precondition "simulator: $DEVICE is not an available simulator on this host"
+BOOTED="$(bounded_run 10 xcrun simctl list devices booted -j)"
+# Only this run's own device is a conflict: erasing, installing over or
+# shutting down a device another lane booted would trample its capture.
+BOOTED_STATE="$(python3 -c 'import json,sys
+udid = sys.argv[1]
+print("booted" if any(d.get("udid") == udid for ds in json.load(sys.stdin)["devices"].values() for d in ds) else "free")' "$SIM_UDID" <<<"$BOOTED")" || precondition 'simulator: the booted device list could not be read'
+if [[ "$BOOTED_STATE" == booted ]]; then
+  precondition "simulator: $DEVICE ($SIM_UDID) is already booted; leave its owner alone"
+fi
 SIM_ATTEMPTED=1
+# Name the device in this lane's lock dir while this capture owns it. A lane
+# ending must shut down only simulators it booted; a UDID another live lane
+# still names here is that lane's capture and stays up (lane_release_host
+# appends live lanes' claims to its snapshot before rsi_sim_shutdown_new).
+SIM_CLAIM=""
+if [[ -n "${RSI_LANE_LOCK:-}" && -d "$RSI_LANE_LOCK" ]]; then
+  SIM_CLAIM="$RSI_LANE_LOCK/sim.$SIM_UDID"
+  : > "$SIM_CLAIM"
+fi
 # A simulator that still carries a previous run's install opens the app on its
 # stale stored session: the list route draws "对话列表读不出来" and the pairing
 # screen the flow waits for never appears (measured on a dirty iPad Air
 # 11-inch (M4), 2026-12-02). The first appearance needs the same clean device
 # every later one already gets, not the previous run's leftovers.
-bounded_run 60 xcrun simctl erase "$DEVICE"
-bounded_run 45 xcrun simctl boot "$DEVICE"
-bounded_run 60 xcrun simctl bootstatus "$DEVICE" -b
+bounded_run 60 xcrun simctl erase "$SIM_UDID"
+bounded_run 45 xcrun simctl boot "$SIM_UDID"
+bounded_run 60 xcrun simctl bootstatus "$SIM_UDID" -b
 # A freshly erased simulator settles system apps after bootstatus returns; install
 # blocks on that for ~45s on a cold first boot, so a 30s bound fails before Expo Go
 # ever lands. Still bounded, and the launch below stays on the same watchdog.
-bounded_run 120 xcrun simctl install booted "$EXPO_APP"
+bounded_run 120 xcrun simctl install "$SIM_UDID" "$EXPO_APP"
 # Evidence-only: hide Expo Go's floating dev button, which covers the header's
 # new-conversation square at the top right. The first `simctl spawn` after a
 # cold boot waits for launchd_sim inside the freshly erased device: measured on
 # an erased iPad Air 11-inch (M4) on 2026-12-03, a 10s bound killed the run
 # before Maestro ever started; a 60s bound died the same way at host load 405
 # later that day. Bound it like the launch below; still bounded.
-bounded_run 180 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false
+bounded_run 180 xcrun simctl spawn "$SIM_UDID" defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false
 # The first launch after a cold boot waits for SpringBoard and the app's own
 # first-run setup; a 10s bound fires before Expo Go ever draws, which is the
 # clean-install path this harness exists to photograph. The 2026-12-03 17:53
 # run at host load 405 also outlived 60s here. Still bounded.
-bounded_run 180 xcrun simctl launch booted host.exp.Exponent
+bounded_run 180 xcrun simctl launch "$SIM_UDID" host.exp.Exponent
 mkdir -p "$OUT"
 # The two landing journeys are the only ones that need a seed target; the other
 # flows must not see a half-set pair, so thread it only when it was required.
@@ -369,16 +404,16 @@ for appearance in $SCHEMES; do
     # 2026-12-02 09:21, still busy after 30s, so list-root never appeared).
     # Every appearance is a clean install instead of a re-pair: erase, boot
     # and reinstall Expo Go before its own one-time pairing.
-    bounded_run 30 xcrun simctl shutdown "$DEVICE"
-    bounded_run 60 xcrun simctl erase "$DEVICE"
-    bounded_run 45 xcrun simctl boot "$DEVICE"
-    bounded_run 60 xcrun simctl bootstatus "$DEVICE" -b
-    bounded_run 120 xcrun simctl install booted "$EXPO_APP"
-    bounded_run 180 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false
-    bounded_run 180 xcrun simctl launch booted host.exp.Exponent
+    bounded_run 30 xcrun simctl shutdown "$SIM_UDID"
+    bounded_run 60 xcrun simctl erase "$SIM_UDID"
+    bounded_run 45 xcrun simctl boot "$SIM_UDID"
+    bounded_run 60 xcrun simctl bootstatus "$SIM_UDID" -b
+    bounded_run 120 xcrun simctl install "$SIM_UDID" "$EXPO_APP"
+    bounded_run 180 xcrun simctl spawn "$SIM_UDID" defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false
+    bounded_run 180 xcrun simctl launch "$SIM_UDID" host.exp.Exponent
   fi
   FIRST_APPEARANCE=0
-  bounded_run 30 xcrun simctl ui booted appearance "$appearance"
+  bounded_run 30 xcrun simctl ui "$SIM_UDID" appearance "$appearance"
   PAIR_JSON="$(bounded_run 10 curl -fsS --max-time 8 -X POST -H "Authorization: Bearer $KIN_TOKEN" -H 'Content-Type: application/json' -d '{"label":"rn-capture"}' "$BASE/api/pairing/sessions")"
   SECRET="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["secret"])' <<<"$PAIR_JSON")"
   export PAIR_URL="$(pairing_link "$SECRET")" EXP_URL
@@ -386,7 +421,10 @@ for appearance in $SCHEMES; do
   # A cold first appearance rebuilds the JS bundle before the pairing screen
   # answers; measured at over a minute on an erased simulator, and 60s inside
   # the flow was not enough on its own. Every wait stays bounded.
-  bounded_run "$MAESTRO_LIMIT" maestro test -e PAIR_URL="$PAIR_URL" -e EXP_URL="$EXP_URL" ${TARGET_ENV[@]+"${TARGET_ENV[@]}"} --debug-output "$BUILD_DIR/maestro" "$ROOT/scripts/rn/flows/$JOURNEY.yaml" >"$BUILD_DIR/maestro.log" 2>&1 || fail 'Maestro journey'
+  # Maestro picks its own device when none is named (`booted`), which with a
+  # foreign simulator up is that device, not this run's. Pin every call to the
+  # UDID resolved above.
+  bounded_run "$MAESTRO_LIMIT" maestro test --device "$SIM_UDID" -e PAIR_URL="$PAIR_URL" -e EXP_URL="$EXP_URL" ${TARGET_ENV[@]+"${TARGET_ENV[@]}"} --debug-output "$BUILD_DIR/maestro" "$ROOT/scripts/rn/flows/$JOURNEY.yaml" >"$BUILD_DIR/maestro.log" 2>&1 || fail 'Maestro journey'
   # The tablet's 1180x820 reading is the same journey rotated after it reaches
   # its surface: the app must keep its state, so rotate here and let the
   # re-layout settle before the screenshot rather than re-running the flow.
@@ -399,10 +437,10 @@ appId: host.exp.Exponent
 - waitForAnimationToEnd:
     timeout: 10000
 YAML
-    bounded_run 120 maestro test --debug-output "$BUILD_DIR/maestro" "$ROTATE_FLOW" >"$BUILD_DIR/maestro-landscape.log" 2>&1 || fail 'Maestro landscape rotation'
+    bounded_run 120 maestro test --device "$SIM_UDID" --debug-output "$BUILD_DIR/maestro" "$ROTATE_FLOW" >"$BUILD_DIR/maestro-landscape.log" 2>&1 || fail 'Maestro landscape rotation'
   fi
   FILE="$OUT/$WIDTH-$JOURNEY-$appearance.png"
-  bounded_run 15 xcrun simctl io booted screenshot "$FILE" >"$BUILD_DIR/screenshot.log" 2>&1
+  bounded_run 15 xcrun simctl io "$SIM_UDID" screenshot "$FILE" >"$BUILD_DIR/screenshot.log" 2>&1
   SIZE="$(python3 - "$FILE" <<'PY'
 import struct, sys
 with open(sys.argv[1], 'rb') as f:
@@ -443,7 +481,7 @@ appId: host.exp.Exponent
 - waitForAnimationToEnd:
     timeout: 8000
 YAML
-  bounded_run "$MAESTRO_LIMIT" maestro test --debug-output "$BUILD_DIR/maestro" "$FOLLOW_FLOW" >"$BUILD_DIR/maestro-follow-up.log" 2>&1 || fail 'Maestro follow-up journey'
+  bounded_run "$MAESTRO_LIMIT" maestro test --device "$SIM_UDID" --debug-output "$BUILD_DIR/maestro" "$FOLLOW_FLOW" >"$BUILD_DIR/maestro-follow-up.log" 2>&1 || fail 'Maestro follow-up journey'
   READY=0
   for ((i=0; i<10; i++)); do
     TASK="$(bounded_run 5 curl -fsS --max-time 3 -H "Authorization: Bearer $KIN_TOKEN" "$BASE/api/tasks/$TASK_ID")"
@@ -471,10 +509,10 @@ appId: host.exp.Exponent
     id: "conversation:activity"
 YAML
   for appearance in $SCHEMES; do
-    bounded_run 30 xcrun simctl ui booted appearance "$appearance"
-    bounded_run "$MAESTRO_LIMIT" maestro test --debug-output "$BUILD_DIR/maestro" "$RUN_FLOW" >"$BUILD_DIR/maestro-running.log" 2>&1 || fail 'Maestro running journey'
+    bounded_run 30 xcrun simctl ui "$SIM_UDID" appearance "$appearance"
+    bounded_run "$MAESTRO_LIMIT" maestro test --device "$SIM_UDID" --debug-output "$BUILD_DIR/maestro" "$RUN_FLOW" >"$BUILD_DIR/maestro-running.log" 2>&1 || fail 'Maestro running journey'
     FILE="$OUT/$WIDTH-thread-running-$appearance.png"
-    bounded_run 15 xcrun simctl io booted screenshot "$FILE" >"$BUILD_DIR/screenshot.log" 2>&1
+    bounded_run 15 xcrun simctl io "$SIM_UDID" screenshot "$FILE" >"$BUILD_DIR/screenshot.log" 2>&1
     SIZE="$(python3 - "$FILE" <<'PY'
 import struct, sys
 with open(sys.argv[1], 'rb') as f:

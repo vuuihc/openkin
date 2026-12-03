@@ -59,8 +59,8 @@
     "label": "capture becomes a no-op",
     "file": "scripts/rn-capture.sh",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_runtime_pairs_captures_and_cleans_owned_processes",
-    "old": "  FILE=\"$OUT/$WIDTH-$JOURNEY-$appearance.png\"\n  bounded_run 15 xcrun simctl io booted screenshot \"$FILE\"",
-    "new": "  FILE=\"$OUT/$WIDTH-$JOURNEY-$appearance.png\"\n  : xcrun simctl io booted screenshot \"$FILE\""
+    "old": "  FILE=\"$OUT/$WIDTH-$JOURNEY-$appearance.png\"\n  bounded_run 15 xcrun simctl io \"$SIM_UDID\" screenshot \"$FILE\"",
+    "new": "  FILE=\"$OUT/$WIDTH-$JOURNEY-$appearance.png\"\n  : xcrun simctl io \"$SIM_UDID\" screenshot \"$FILE\""
   },
   {
     "label": "memory floor allows an undersized host",
@@ -241,8 +241,8 @@
     "label": "second appearance re-pairs the same install instead of a clean install",
     "file": "scripts/rn-capture.sh",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_appearance_is_a_clean_install",
-    "old": "    bounded_run 30 xcrun simctl shutdown \"$DEVICE\"\n    bounded_run 60 xcrun simctl erase \"$DEVICE\"",
-    "new": "    bounded_run 30 xcrun simctl shutdown \"$DEVICE\"\n    : xcrun simctl erase \"$DEVICE\""
+    "old": "    bounded_run 30 xcrun simctl shutdown \"$SIM_UDID\"\n    bounded_run 60 xcrun simctl erase \"$SIM_UDID\"",
+    "new": "    bounded_run 30 xcrun simctl shutdown \"$SIM_UDID\"\n    : xcrun simctl erase \"$SIM_UDID\""
   },
   {
     "label": "thread-focus journey bound shrinks below its flows' own waits, so a slow bundle dies as no verdict",
@@ -255,15 +255,15 @@
     "label": "the dev-button preference is written outside Expo Go, so the floating button still covers the entry",
     "file": "scripts/rn-capture.sh",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_appearance_is_a_clean_install",
-    "old": "bounded_run 180 xcrun simctl spawn booted defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false\n# The first launch",
-    "new": "bounded_run 180 xcrun simctl spawn booted defaults write com.example.other EXDevMenuShowFloatingActionButton -bool false\n# The first launch"
+    "old": "bounded_run 180 xcrun simctl spawn \"$SIM_UDID\" defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false\n# The first launch",
+    "new": "bounded_run 180 xcrun simctl spawn \"$SIM_UDID\" defaults write com.example.other EXDevMenuShowFloatingActionButton -bool false\n# The first launch"
   },
   {
     "label": "the first appearance reuses the previous run's install instead of a clean device",
     "file": "scripts/rn-capture.sh",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_each_appearance_is_a_clean_install",
-    "old": "bounded_run 60 xcrun simctl erase \"$DEVICE\"\nbounded_run 45 xcrun simctl boot",
-    "new": ": xcrun simctl erase \"$DEVICE\"\nbounded_run 45 xcrun simctl boot"
+    "old": "bounded_run 60 xcrun simctl erase \"$SIM_UDID\"\nbounded_run 45 xcrun simctl boot",
+    "new": ": xcrun simctl erase \"$SIM_UDID\"\nbounded_run 45 xcrun simctl boot"
   },
   {
     "label": "a failed run still deletes the evidence it was supposed to preserve",
@@ -409,8 +409,8 @@
     "label": "landscape skips the tablet rotation, so the 1180 capture never rotates (R-mobile-visual-overhaul round 5)",
     "file": "scripts/rn-capture.sh",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_landscape_rotates_before_the_tablet_screenshot",
-    "old": "    bounded_run 120 maestro test --debug-output \"$BUILD_DIR/maestro\" \"$ROTATE_FLOW\" >\"$BUILD_DIR/maestro-landscape.log\" 2>&1 || fail 'Maestro landscape rotation'",
-    "new": "    : maestro test --debug-output \"$BUILD_DIR/maestro\" \"$ROTATE_FLOW\" >\"$BUILD_DIR/maestro-landscape.log\" 2>&1"
+    "old": "    bounded_run 120 maestro test --device \"$SIM_UDID\" --debug-output \"$BUILD_DIR/maestro\" \"$ROTATE_FLOW\" >\"$BUILD_DIR/maestro-landscape.log\" 2>&1 || fail 'Maestro landscape rotation'",
+    "new": "    : maestro test --device \"$SIM_UDID\" --debug-output \"$BUILD_DIR/maestro\" \"$ROTATE_FLOW\" >\"$BUILD_DIR/maestro-landscape.log\" 2>&1"
   },
   {
     "label": "the generated landscape flow rotates to portrait, so the tablet keeps its portrait layout (R-mobile-visual-overhaul round 5)",
@@ -453,5 +453,61 @@
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_runtime_pairs_captures_and_cleans_owned_processes",
     "old": "text=True, timeout=120)",
     "new": "text=True, timeout=1)"
+  },
+  {
+    "label": "the capture refuses any booted simulator again, so a second lane's device blocks an independent capture (R-rn-capture-parallel)",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_a_foreign_booted_device_is_left_alone_and_the_capture_still_runs",
+    "old": "print(\"booted\" if any(d.get(\"udid\") == udid for ds in json.load(sys.stdin)[\"devices\"].values() for d in ds) else \"free\")",
+    "new": "print(\"booted\" if any(d[\"state\"] == \"Booted\" for ds in json.load(sys.stdin)[\"devices\"].values() for d in ds) else \"free\")"
+  },
+  {
+    "label": "install falls back to the literal booted device, so a capture can install into another lane's simulator (R-rn-capture-parallel)",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_every_simctl_call_after_boot_names_its_own_device_not_booted",
+    "old": "\nbounded_run 120 xcrun simctl install \"$SIM_UDID\" \"$EXPO_APP\"\n",
+    "new": "\nbounded_run 120 xcrun simctl install booted \"$EXPO_APP\"\n"
+  },
+  {
+    "label": "the own-device booted refusal is dropped, so the capture erases and installs over a device its owner is using (R-rn-capture-parallel)",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_the_capture_refuses_only_when_its_own_device_is_already_booted",
+    "old": "  precondition \"simulator: $DEVICE ($SIM_UDID) is already booted; leave its owner alone\"",
+    "new": "  : \"mutant: the own-device booted refusal is removed\""
+  },
+  {
+    "label": "the booted-device fixture reports shut-down devices as booted, so a quiet host looks occupied (R-rn-capture-parallel)",
+    "file": "scripts/rn-capture.test.py",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_every_simctl_call_after_boot_names_its_own_device_not_booted",
+    "old": "        if args[3] == 'booted':\n            devices = [d for d in devices if d['state'] == 'Booted']",
+    "new": "        if args[3] == 'booted':\n            pass"
+  },
+  {
+    "label": "lane cleanup no longer excludes a live lane's claimed simulator, so a lane ending shuts down a device another lane is still capturing through (R-rn-capture-parallel)",
+    "file": "rsi/runtime/lane.sh",
+    "test": "bash rsi/runtime/tests/test-sim-slot.sh",
+    "old": "    for lk in \"$STATE\"/lanes/*.lock; do\n      [ -d \"$lk\" ] && [ \"$lk\" != \"$LK\" ] || continue",
+    "new": "    for lk in \"$STATE\"/lanes/*.lock; do\n      continue"
+  },
+  {
+    "label": "the capture leaves Maestro unpinned, so it drives whichever simulator is booted, possibly another lane's (R-rn-capture-parallel)",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_every_maestro_call_runs_on_the_captures_own_device",
+    "old": "maestro test --device \"$SIM_UDID\" -e PAIR_URL=\"$PAIR_URL\"",
+    "new": "maestro test -e PAIR_URL=\"$PAIR_URL\""
+  },
+  {
+    "label": "the capture stops claiming its simulator in the lane lock, so a lane ending can shut down a device the capture is still driving (R-rn-capture-parallel)",
+    "file": "scripts/rn-capture.sh",
+    "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_the_capture_claims_its_device_in_the_lane_lock_only_while_it_runs",
+    "old": "  : > \"$SIM_CLAIM\"",
+    "new": "  : # mutant: the capture never writes its claim"
+  },
+  {
+    "label": "the soak stops claiming its simulator in the lane lock, so a lane ending can shut down a device the soak is still driving (R-rn-capture-parallel)",
+    "file": "scripts/rn/soak.sh",
+    "test": "python3 -B scripts/rn-capture.test.py SoakDeviceTests.test_the_soak_resolves_its_device_to_a_udid_and_claims_it",
+    "old": "    : > \"$SIM_CLAIM\"",
+    "new": "    : # mutant: the soak never writes its claim"
   }
 ]
