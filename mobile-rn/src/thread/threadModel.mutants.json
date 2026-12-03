@@ -194,5 +194,26 @@
     "old": "          failedAttempts > 0 &&\n",
     "new": "          failedAttempts >= 0 &&\n",
     "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"a short blip still paints nothing\""
+  },
+  {
+    "label": "a failed catch-up paints over the reconnect band, so a live retry series reads as a dead node (R-rn-resuming-precedence)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "      (state.banner !== \"resuming\" || outranksResuming(reason))",
+    "new": "      true",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"an unreachable catch-up leaves the reconnect band up\""
+  },
+  {
+    "label": "the band survives the stream's give-up, so a dead stream keeps saying 正在重连… (R-rn-resuming-precedence)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "          banner: state.banner === \"offline\" ? \"offline\" : \"unreachable\",",
+    "new": "          banner: state.banner === \"offline\" ? \"offline\" : \"resuming\",",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"a give-up after a failed catch-up ends the band on unreachable\""
+  },
+  {
+    "label": "a phone-offline catch-up is swallowed by the band, so a phone with no network keeps reading 正在重连… (R-rn-resuming-precedence)",
+    "file": "mobile-rn/src/thread/threadModel.ts",
+    "old": "  return reason === \"offline\";",
+    "new": "  return false;",
+    "test": "cd mobile-rn && npx jest src/thread/threadModel.test.ts -t \"a phone-offline catch-up still ends the band on\""
   }
 ]

@@ -63,8 +63,9 @@ const STREAM_POLL_INTERVAL_MS = 3_000;
 /**
  * The network sentence above the transcript: `offline` when the phone itself
  * has no network, `unreachable` when the node does not answer, `resuming`
- * while one resume's stream and catch-up are still in flight. It never
- * outlives the resume that published it (KIN-MOBILE-001 §8 慢).
+ * while one resume's stream and catch-up are still in flight. It outlives the
+ * resume call until the stream's own give-up or its first byte takes it down
+ * (KIN-MOBILE-001 §8 慢).
  */
 export type ThreadBanner = "offline" | "unreachable" | "resuming" | null;
 
@@ -83,21 +84,36 @@ function bannerForReason(reason: TransportReason | null): ThreadBanner {
 }
 
 /**
+ * Whether a catch-up failure may replace the pending 「正在重连…」 band. A
+ * failed read is the same outage the retry series is still naming, not a
+ * newer fact, so the band stays the one cue until the stream itself gives up
+ * (which does not pass through here). Only a precise 设备离线 — the phone
+ * saying it has no network — outranks the pending sentence
+ * (KIN-MOBILE-001 §8 慢).
+ */
+function outranksResuming(reason: TransportReason): boolean {
+  return reason === "offline";
+}
+
+/**
  * The banner a resume ends on, or `undefined` when it must leave the state
  * alone. A success with nothing to merge publishes no update of its own, so
  * the resume — not the catch-up — is what takes 「正在重连…」 down. A refusal
  * that is not a lost network ends the pending line without claiming to be
- * offline; an unreachable answer is the newer fact and wins even over a
- * connection that came back meanwhile. A stale answer belongs to a flow that
- * is no longer current (AGENTS.md §11).
+ * offline; an unreachable answer is the same outage the band already names
+ * and leaves it up, while 设备离线 is precise enough to win (see
+ * `outranksResuming`). A stale answer belongs to a flow that is no longer
+ * current (AGENTS.md §11).
  */
 function bannerAfterResume(
   outcome: GapFillOutcome,
   current: ThreadBanner,
 ): ThreadBanner | undefined {
   if (outcome === "stale") return undefined;
-  if (outcome === "offline") return "offline";
-  if (outcome === "unreachable") return "unreachable";
+  if (outcome === "offline" || outcome === "unreachable") {
+    if (current === "resuming" && !outranksResuming(outcome)) return undefined;
+    return outcome;
+  }
   return current === "resuming" ? null : undefined;
 }
 
@@ -512,9 +528,14 @@ export function createThread(options: ThreadOptions): Thread {
   // so a caller that only awaited this would leave 「正在重连…」 up forever.
   // One failure mapping for both reads of a catch-up: the first at the live
   // cursor, the second (after an epoch rewrite) from the tail's start. A lost
-  // network names the banner; a rejection does not.
+  // network names the banner — except that an unreachable answer must not
+  // paint over the pending band the retry series still owns (see
+  // `outranksResuming`); a rejection does not.
   const gapFailure = (reason: TransportReason): GapFillOutcome => {
-    if (isDisconnected(reason)) {
+    if (
+      isDisconnected(reason) &&
+      (state.banner !== "resuming" || outranksResuming(reason))
+    ) {
       publish({ banner: bannerForReason(reason) });
     }
     return reason === "offline"
