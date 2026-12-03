@@ -711,6 +711,11 @@ elif name == 'curl':
     url = args[-1]
     running = '{"id":"test-reading","status":"running","tokens_in":42,"tokens_out":7}'
     if url.endswith('/api/tasks') or '/api/tasks/' in url:
+        # The seeded task must stay inside the run's throwaway state; a task
+        # created with the caller's cwd would write outside it.
+        if '-d' in args:
+            body = json.loads(args[args.index('-d')+1])
+            assert body.get('cwd') == os.environ['KIN_STATE_DIR'], 'cwd is required inside temporary state'
         if (root/'follow-up').exists():
             print(running)
         else:
