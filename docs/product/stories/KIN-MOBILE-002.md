@@ -106,6 +106,8 @@ owner 2026-11-27 实测原话：「体验了下确实太初级了，建议用 op
 
 设计稿：`KIN-MOBILE-002.figma/frames/`（6 帧：01 连接、02 列表、03 对话、04 composer+审批、05 用量 sheet、06 状态三联）与 `KIN-MOBILE-002.review.html`。设计系统全文在 `mobile-rn/DESIGN.md`。
 
+2026-12-03 · Ethan 看过启动屏 / 列表 / 对话三张新原型后批准按那个方向一次实现：列表头改为「大标题 + 蓝色新建胶囊」第一行、全宽搜索第二行，分组行收进圆角分组面；对话页强化蓝色用户气泡、紧凑工具卡、圆形返回 + 标题/状态副标题 + token 胶囊头部、↑ 发送按钮、橙边审批卡与胶囊审批操作；启动屏用品牌第一帧替代裸 spinner。该修订不改变本条的行为边界、token 来源或触控目标。
+
 必须画到的状态：默认列表、空列表、加载骨架、断线横幅、运行中流式、等待批准、排队、用量默认。错误态沿用 KIN-MOBILE-001 帧，本条不重复画。
 
 ## Do not
@@ -193,3 +195,4 @@ mutants 见 `mobile-rn/src/screens/pair.visual.mutants.json`。行为半边仍�
 - 2026-11-27 创建（draft）。owner dogfood 后要求按 mobile-design/open-design 的方法做正经设计;设计流程按 `~/.agents/skills/mobile-design` 执行,token 端口 astryx neutral 已在桌面落地的同一套（`ui/src/design/theme.css`）。
 - 2026-11-27 · CEO 受托签字 `approved`：D1–D5 全部按推荐通过；按顾问指出的最大风险，把 D3 收紧为「明确凭据明文传输、按 origin 记住一次、地址变化重新确认、拒绝/确认/重连均有测试」，并把 D5 的「实现 PR 同步更新 ADR 0036 依赖表与签名测试」写进范围（决策见 `rsi/DECISIONS.md` 同日）。
 - 2026-11-27 · CEO 补记 R6 验收行（做 list 已含 R6，验收表漏列）。
+- 2026-12-03 · Ethan 批准启动屏 / 列表 / 对话三张新原型方向；视觉修订记录在上文「设计」，仍属本条已签范围。

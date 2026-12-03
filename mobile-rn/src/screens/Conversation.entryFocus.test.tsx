@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
-import { render } from "@testing-library/react-native";
-import { Children, type ReactElement } from "react";
+import { render, within } from "@testing-library/react-native";
 import type { Turn } from "../../../ui/src/components/chat/transcriptProjection";
 import { focusNode } from "../a11y/focus";
 import type { ThreadState } from "../thread/threadModel";
@@ -279,25 +278,13 @@ describe("KIN-MOBILE-001 §3 conversation entry focus", () => {
     );
 
     const header = screen.getByTestId("conversation:header");
-    const children = Children.toArray(
-      header.props.children,
-    ) as ReactElement<Record<string, unknown>>[];
-    const back = children.findIndex(
-      (child) => child.props.testID === "conversation:back",
-    );
-    const firstControl = children.findIndex(
-      (child) =>
-        typeof child.props.onPress === "function" ||
-        child.props.accessibilityRole === "button",
-    );
-    const title = children.findIndex(
-      (child) => child.props.testID === "conversation:title",
-    );
+    const cells = within(header)
+      .getAllByTestId(/^conversation:(?:back|title)$/)
+      .map((cell) => cell.props.testID);
 
     // The glass layer precedes the row and is decoration; the back control is
-    // still the header's first stop.
-    expect(firstControl).toBe(back);
-    expect(title).toBeGreaterThan(back);
+    // still the header's first stop, then the title inside its block.
+    expect(cells).toEqual(["conversation:back", "conversation:title"]);
   });
 
   it("KIN-MOBILE-001 §3: the composer carries no entry autoFocus", async () => {

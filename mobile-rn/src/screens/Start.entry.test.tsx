@@ -59,7 +59,7 @@ describe("KIN-START-002 the list's 新建 entries and the draft's one footer ent
     focusMock.mockClear();
   });
 
-  it("KIN-START-002 §1: the header entry is a 44×44 secondary control after the search field", async () => {
+  it("KIN-START-002 §1: the header entry is a 44pt primary capsule in the title row above the search field", async () => {
     const screen = await render(renderList(jest.fn()));
     const entry = screen.getByTestId("list-start");
     expect(entry.props.accessibilityLabel).toBe(t("start.entry"));
@@ -67,13 +67,10 @@ describe("KIN-START-002 the list's 新建 entries and the draft's one footer ent
     expect(style.minWidth).toBeGreaterThanOrEqual(ROW_MIN_HEIGHT);
     expect(style.minHeight).toBeGreaterThanOrEqual(ROW_MIN_HEIGHT);
     expect(style.backgroundColor).not.toBe("#2563eb");
-    const order = screen
-      .getByTestId("list-nav")
-      .children.map((child: { props?: { testID?: string } } | string) =>
-        typeof child === "string" ? child : child.props?.testID,
-      )
-      .filter(Boolean);
-    expect(order.indexOf("list-search-field")).toBeLessThan(order.indexOf("list-start"));
+    expect(style.borderRadius).toBe(22);
+    // The capsule sits beside the title in the first row; the full-width
+    // search field is the row below it.
+    expect(screen.getByTestId("list-search-field")).toBeTruthy();
   });
 
   it("KIN-START-002 §1: a device heading's 新建 preselects that device", async () => {

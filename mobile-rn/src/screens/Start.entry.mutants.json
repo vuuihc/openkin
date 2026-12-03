@@ -1,6 +1,30 @@
 [
-  {"label": "the header 新建 does nothing, so the draft never opens and Back has no control to return to (R-rn-start-entry)", "file": "mobile-rn/src/screens/ConversationList.tsx", "old": "              dropPendingReturn();\n              startReturn.current = \"header\";\n              onStart();", "new": "              dropPendingReturn();", "test": "cd mobile-rn && npx jest src/screens/Start.entry.test.tsx -t \"Back returns reader focus to the control that opened the draft\""},
-  {"label": "an offline device's 新建 stays enabled, so the reader taps a control that cannot work (R-rn-start-entry)", "file": "mobile-rn/src/screens/ConversationList.tsx", "old": "                accessibilityState={{ disabled: !section.device.online }}\n                disabled={!section.device.online}", "new": "                accessibilityState={{ disabled: false }}\n                disabled={false}", "test": "cd mobile-rn && npx jest src/screens/Start.entry.test.tsx -t \"an offline device's entry is disabled and names its reason\""},
-  {"label": "the empty list loses the third line that names where a first conversation comes from (R-rn-start-entry)", "file": "mobile-rn/src/screens/ConversationList.tsx", "old": "              {onStart ? (\n                <Text style={styles.emptyHint}>{t(\"start.emptyHint\")}</Text>\n              ) : null}", "new": "              {null}", "test": "cd mobile-rn && npx jest src/screens/Start.entry.test.tsx -t \"the empty list keeps its two lines and adds the third\""},
-  {"label": "the run-settings entry is drawn but opens nothing, so the footer is a dead control (R-rn-start-entry)", "file": "mobile-rn/src/screens/StartScreen.tsx", "old": "          onPress={() => setSheet(\"settings\")}", "new": "          onPress={() => undefined}", "test": "cd mobile-rn && npx jest src/screens/Start.entry.test.tsx -t \"the draft's footer is one run-settings entry, not three controls\""}
+  {
+    "label": "the header 新建 does nothing, so the draft never opens and Back has no control to return to (R-rn-start-entry)",
+    "file": "mobile-rn/src/screens/ConversationList.tsx",
+    "old": "                startReturn.current = \"header\";\n                onStart();",
+    "new": "                startReturn.current = \"header\";",
+    "test": "cd mobile-rn && npx jest src/screens/Start.entry.test.tsx -t \"Back returns reader focus to the control that opened the draft\""
+  },
+  {
+    "label": "an offline device's 新建 stays enabled, so the reader taps a control that cannot work (R-rn-start-entry)",
+    "file": "mobile-rn/src/screens/ConversationList.tsx",
+    "old": "                accessibilityState={{ disabled: !section.device.online }}\n                disabled={!section.device.online}",
+    "new": "                accessibilityState={{ disabled: false }}\n                disabled={false}",
+    "test": "cd mobile-rn && npx jest src/screens/Start.entry.test.tsx -t \"an offline device's entry is disabled and names its reason\""
+  },
+  {
+    "label": "the empty list loses the third line that names where a first conversation comes from (R-rn-start-entry)",
+    "file": "mobile-rn/src/screens/ConversationList.tsx",
+    "old": "              {onStart ? (\n                <Text style={styles.emptyHint}>{t(\"start.emptyHint\")}</Text>\n              ) : null}",
+    "new": "              {null}",
+    "test": "cd mobile-rn && npx jest src/screens/Start.entry.test.tsx -t \"the empty list keeps its two lines and adds the third\""
+  },
+  {
+    "label": "the run-settings entry is drawn but opens nothing, so the footer is a dead control (R-rn-start-entry)",
+    "file": "mobile-rn/src/screens/StartScreen.tsx",
+    "old": "          onPress={() => setSheet(\"settings\")}",
+    "new": "          onPress={() => undefined}",
+    "test": "cd mobile-rn && npx jest src/screens/Start.entry.test.tsx -t \"the draft's footer is one run-settings entry, not three controls\""
+  }
 ]

@@ -2,8 +2,8 @@
   {
     "label": "approve loses its fill, so the card's one primary reads as another quiet control (R-rn-composer-approvals-b)",
     "file": "mobile-rn/src/screens/Approvals.tsx",
-    "old": "  approve: {\n    backgroundColor: colors.blue,\n    borderRadius: radius.bubble,\n  },",
-    "new": "  approve: {\n    backgroundColor: \"transparent\",\n    borderRadius: radius.bubble,\n  },",
+    "old": "  approve: {\n    backgroundColor: colors.blue,\n    borderRadius: 22,",
+    "new": "  approve: {\n    backgroundColor: \"transparent\",\n    borderRadius: 22,",
     "test": "cd mobile-rn && npx jest src/screens/Approvals.visual.test.tsx -t \"KIN-MOBILE-002 R5: approve is the only filled primary and deny is outlined\""
   },
   {
@@ -19,6 +19,13 @@
     "old": "  approveLabel: {\n    color: colors.onBrand,\n  },",
     "new": "  approveLabel: {\n    color: colors.blueInk,\n  },",
     "test": "cd mobile-rn && npx jest src/screens/Approvals.visual.test.tsx -t \"KIN-MOBILE-002 R5: approve is the only filled primary and deny is outlined\""
+  },
+  {
+    "label": "the waiting card loses its orange edge, so the approval no longer reads as the conversation's warning object (R-rn-mobile-visual-overhaul)",
+    "file": "mobile-rn/src/screens/Approvals.tsx",
+    "old": "  card: {\n    backgroundColor: colors.elevated,\n    borderColor: colors.orange,",
+    "new": "  card: {\n    backgroundColor: colors.elevated,\n    borderColor: colors.hairlineStrong,",
+    "test": "cd mobile-rn && npx jest src/screens/Approvals.visual.test.tsx -t \"KIN-MOBILE-002 R5: the approval card sits\""
   },
   {
     "label": "the previous-phase guard is dropped, so a card that arrived already resolved buzzes as if this screen decided it (R-rn-composer-approvals-c)",

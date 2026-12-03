@@ -62,7 +62,7 @@ export const PRESSED_BG = palette.light.fillStrong;
 export const FOCUS_RING = palette.light.focusRing;
 
 /** The list header band, and the bottom tab bar the list sits above. */
-export const LIST_HEADER_HEIGHT = 56;
+export const LIST_HEADER_HEIGHT = 110;
 export const BOTTOM_TAB_INSET = 64;
 
 /** A provider that reports nothing is a device without a status-bar inset. */
@@ -587,9 +587,33 @@ export default function ConversationList({
         style={[styles.navBar, { paddingTop: headerTopInset(insets.top) }]}
         testID="list-nav"
       >
-        <Text accessibilityRole="header" style={styles.navTitle}>
-          {t("nav.sessions")}
-        </Text>
+        <View style={styles.navTopRow}>
+          <Text accessibilityRole="header" style={styles.navTitle}>
+            {t("nav.sessions")}
+          </Text>
+          {onStart ? (
+            <Pressable
+              accessibilityLabel={t("start.entry")}
+              accessibilityRole="button"
+              onPress={() => {
+                dropPendingReturn();
+                startReturn.current = "header";
+                onStart();
+              }}
+              ref={headerStartRef}
+              style={({ pressed }) => [
+                styles.startEntry,
+                pressed && styles.startPrimaryPressed,
+              ]}
+              testID="list-start"
+            >
+              <Text style={styles.startGlyph}>
+                {"＋ "}
+                {t("start.entryShort")}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
         <View style={styles.searchField} testID="list-search-field">
           <TextInput
             accessibilityLabel={t("sessions.searchPlaceholder")}
@@ -625,25 +649,6 @@ export default function ConversationList({
             </Pressable>
           )}
         </View>
-        {onStart ? (
-          <Pressable
-            accessibilityLabel={t("start.entry")}
-            accessibilityRole="button"
-            onPress={() => {
-              dropPendingReturn();
-              startReturn.current = "header";
-              onStart();
-            }}
-            ref={headerStartRef}
-            style={({ pressed }) => [
-              styles.startEntry,
-              pressed && styles.startPressed,
-            ]}
-            testID="list-start"
-          >
-            <Text style={styles.startGlyph}>{"＋"}</Text>
-          </Pressable>
-        ) : null}
       </View>
       {/*
         The network band sits in the column above the scroll view, so it
@@ -709,9 +714,24 @@ export default function ConversationList({
       }
       renderSectionHeader={({ section }) => (
         <View style={styles.deviceHeading} testID={`device:${section.device.id}`}>
-          <Text accessibilityRole="header" style={styles.deviceLabel}>
-            {section.device.label}
-          </Text>
+          <View style={styles.deviceIdentity}>
+            <View
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              style={[
+                styles.deviceStatusDot,
+                {
+                  backgroundColor: section.device.online
+                    ? colors.green
+                    : colors.muted,
+                },
+              ]}
+              testID={`device-status:${section.device.id}`}
+            />
+            <Text accessibilityRole="header" style={styles.deviceLabel}>
+              {section.device.label}
+            </Text>
+          </View>
           <View style={styles.deviceActions}>
             <Text style={styles.deviceCount}>{section.device.count}</Text>
             {section.device.online ? null : (
@@ -755,6 +775,8 @@ export default function ConversationList({
         </View>
       )}
       renderItem={({ item, index, section }) => {
+        const firstEntry = index === 0;
+        const lastEntry = index === section.data.length - 1;
         if (item.kind === "project") {
           return (
             <Pressable
@@ -772,6 +794,8 @@ export default function ConversationList({
               }}
               style={({ pressed }) => [
                 styles.project,
+                firstEntry && styles.groupFirst,
+                lastEntry && styles.groupLast,
                 pressed && styles.projectPressed,
               ]}
               testID={`project:${item.project.key}`}
@@ -834,6 +858,8 @@ export default function ConversationList({
             }}
             style={({ pressed }) => [
               styles.row,
+              firstEntry && styles.groupFirst,
+              lastEntry && styles.groupLast,
               pressed && styles.rowPressed,
               focused && styles.rowFocused,
             ]}
@@ -1076,6 +1102,16 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     fontSize: 15,
     fontWeight: "600",
   },
+  deviceIdentity: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 7,
+  },
+  deviceStatusDot: {
+    borderRadius: 4,
+    height: 8,
+    width: 8,
+  },
   deviceHeading: {
     alignItems: "center",
     // The group's heading sits on the page, not on the rows' surface.
@@ -1141,7 +1177,9 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     textAlign: "center",
   },
   project: {
+    backgroundColor: colors.bg,
     justifyContent: "center",
+    marginHorizontal: 16,
     minHeight: ROW_MIN_HEIGHT,
     paddingHorizontal: 16,
   },
@@ -1166,15 +1204,16 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     fontWeight: "600",
   },
   navBar: {
-    alignItems: "center",
     backgroundColor: colors.page,
-    borderBottomColor: colors.hairline,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    flexDirection: "row",
-    gap: 12,
-    minHeight: ROW_HEIGHT,
+    gap: 10,
     paddingHorizontal: 16,
     paddingVertical: 6,
+  },
+  navTopRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between",
+    minHeight: ROW_MIN_HEIGHT,
   },
   navTitle: {
     color: colors.text,
@@ -1216,17 +1255,9 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   searchField: {
     alignItems: "center",
-    // The signed START-002 header paints the field as the elevated surface,
-    // not a wash over the page.
     backgroundColor: colors.elevated,
-    borderRadius: 10,
-    // Bounded, not growing: 196pt is the frame's width at 390. It may shrink
-    // in the 304pt split column, but it never spends the title's room.
-    flexBasis: 0,
+    borderRadius: 12,
     flexDirection: "row",
-    flexGrow: 1,
-    flexShrink: 1,
-    maxWidth: 196,
     minHeight: ROW_MIN_HEIGHT,
     paddingLeft: 12,
   },
@@ -1244,25 +1275,24 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   startEntry: {
     alignItems: "center",
-    // The signed entry is an elevated square with a hairline stroke, not a
-    // bare glyph: it reads as a control beside the bounded search field.
-    backgroundColor: colors.elevated,
-    borderColor: colors.hairlineStrong,
-    borderRadius: 10,
-    borderWidth: StyleSheet.hairlineWidth,
+    backgroundColor: colors.blue,
+    borderRadius: 22,
     justifyContent: "center",
-    // The signed 44×44 square and the touch floor in one box.
     minHeight: ROW_MIN_HEIGHT,
     minWidth: ROW_MIN_HEIGHT,
+    paddingHorizontal: 14,
   },
   startGlyph: {
-    color: colors.blueInk,
-    // The frame's 26pt plus; the 44pt square keeps it off the edges.
-    fontSize: 26,
-    lineHeight: 28,
+    color: colors.onBrand,
+    fontSize: 17,
+    fontWeight: "700",
+    lineHeight: 22,
   },
   startPressed: {
     backgroundColor: colors.fillStrong,
+  },
+  startPrimaryPressed: {
+    opacity: 0.78,
   },
   searchInput: {
     color: colors.text,
@@ -1303,6 +1333,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   row: {
     // A row paints its own surface: it must not inherit the platform's white.
     backgroundColor: colors.bg,
+    marginHorizontal: 16,
     // The visible separator is the inset hairline drawn below (a border
     // cannot be inset); the row keeps the token on its own box, which is the
     // separator the theme suite reads.
@@ -1312,6 +1343,14 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     minHeight: ROW_HEIGHT,
     paddingHorizontal: 16,
     paddingVertical: 8,
+  },
+  groupFirst: {
+    borderTopLeftRadius: 14,
+    borderTopRightRadius: 14,
+  },
+  groupLast: {
+    borderBottomLeftRadius: 14,
+    borderBottomRightRadius: 14,
   },
   hairline: {
     backgroundColor: colors.hairlineStrong,

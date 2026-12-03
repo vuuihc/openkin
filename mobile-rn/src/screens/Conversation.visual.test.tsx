@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
-import { fireEvent, render } from "@testing-library/react-native";
+import { fireEvent, render, within } from "@testing-library/react-native";
 import {
   Platform,
   StyleSheet,
@@ -154,10 +154,10 @@ describe("KIN-MOBILE-002 R4b the reading surface", () => {
     expect(styleOf(light.getByTestId("conversation:turn:0"))).toMatchObject({
       alignSelf: "flex-end",
       backgroundColor: palette.light.bubbleUser,
-      borderRadius: 10,
+      borderRadius: 18,
       maxWidth: "82%",
-      paddingHorizontal: 14,
-      paddingVertical: 10,
+      paddingHorizontal: 16,
+      paddingVertical: 11,
     });
     const ink = styleOf(light.getByText("把结论写成三条。"));
     expect(ink.color).toBe(palette.light.onBrand);
@@ -447,7 +447,9 @@ describe("KIN-MOBILE-002 R4d the agent identity row", () => {
     ]);
 
     expect(view.getAllByTestId("conversation:turn:0:identity")).toHaveLength(1);
-    const name = view.getByText("Claude Code");
+    const name = within(
+      view.getByTestId("conversation:turn:0:identity"),
+    ).getByText("Claude Code");
     expect(styleOf(name)).toMatchObject({
       color: palette.dark.secondary,
       fontSize: 13,
@@ -485,7 +487,11 @@ describe("KIN-MOBILE-002 R4d the agent identity row", () => {
         }),
       ).backgroundColor,
     ).toBe(palette.light.agentCodex);
-    expect(view.getByText("mystery-agent")).toBeTruthy();
+    expect(
+      within(view.getByTestId("conversation:turn:1:identity")).getByText(
+        "mystery-agent",
+      ),
+    ).toBeTruthy();
     expect(
       styleOf(
         view.getByTestId("conversation:turn:1:identity-dot", {

@@ -870,6 +870,9 @@ function Composer({
           value={text}
         />
         <Pressable
+          accessibilityLabel={
+            sending ? t("composer.sending") : t("composer.send")
+          }
           accessibilityRole="button"
           // `busy` is the slow node speaking: the control is closed while a
           // post is in flight, and a person who tapped once must be able to
@@ -885,16 +888,15 @@ function Composer({
           testID="conversation:send"
         >
           {sending ? (
-            // The platform indicator, over the label's own box: a local cue,
+            // The platform indicator, over the glyph's own box: a local cue,
             // not a new surface, and the box above stays editable meanwhile.
-            // The word stays in the layout (and out of the reader) so the
-            // control keeps its width when the cue replaces it.
+            // The glyph keeps the control's width while the cue replaces it.
             <View style={styles.sendingCue}>
               <Text
                 aria-hidden
                 style={[styles.circleLabel, styles.circleLabelHidden]}
               >
-                {t("composer.send")}
+                ↑
               </Text>
               <ActivityIndicator
                 accessibilityLabel={t("composer.sending")}
@@ -909,7 +911,7 @@ function Composer({
             <Text
               style={[styles.circleLabel, filled && styles.circleLabelFilled]}
             >
-              {t("composer.send")}
+              ↑
             </Text>
           )}
         </Pressable>
@@ -1294,6 +1296,36 @@ export default function ConversationView({
     t("chat.stoppedNote"),
     awaitingApproval,
   );
+  // The signed header reads as one title block: the conversation's name, then
+  // the round's state and the agent already present in the transcript. Both
+  // facts are display-only uses of state this view already owns.
+  const headerAgentIndex = lastAgentTurnIndex(state.turns);
+  const headerAgent = headerAgentIndex >= 0 ? state.turns[headerAgentIndex] : undefined;
+  const headerSpeaker =
+    headerAgent?.kind === "agent"
+      ? agentAvatarMeta(headerAgent.speaker).label
+      : null;
+  const headerStatus = state.running
+    ? t("sessions.statusRunning")
+    : statusKey === null
+      ? null
+      : t(statusKey);
+  const headerSubtitle = [headerStatus, headerSpeaker]
+    .filter((part): part is string => part !== null)
+    .join(" · ");
+  const headerSubtitleColor = headerStatus
+    ? state.running
+      ? colors.green
+      : statusKey === "sessions.statusFailed"
+        ? colors.red
+        : colors.green
+    : headerAgent?.kind === "agent"
+      ? agentColor(colors, headerAgent.speaker)
+      : colors.muted;
+  const usageLabel =
+    state.tokensUsed != null
+      ? formatTokenCount(state.tokensUsed)
+      : t("usage.title");
   return (
     // The keyboard-avoiding box wraps the transcript and the composer: on iOS
     // its padding moves the composer above the keyboard and shrinks the
@@ -1324,26 +1356,52 @@ export default function ConversationView({
           style={styles.back}
           testID="conversation:back"
         >
-          <Text style={styles.backText}>{t("app.back")}</Text>
+          <Text style={styles.backChevron}>‹</Text>
         </Pressable>
         {/* The conversation's name, spoken as the screen's heading. It is
             text, not a control: the row already has its back and usage
             targets. One line, so a long name truncates rather than growing
-            the header. */}
-        <Text
-          accessibilityRole="header"
-          numberOfLines={1}
-          ref={titleRef}
-          style={styles.title}
-          testID="conversation:title"
-        >
-          {state.title.trim() === "" ? t("sessions.untitled") : state.title}
-        </Text>
-        {state.running ? (
-          <Text style={styles.running}>{t("sessions.statusRunning")}</Text>
-        ) : statusKey === null ? null : (
-          <Text style={styles.running}>{t(statusKey)}</Text>
-        )}
+            the header; the round's state and agent sit underneath it. */}
+        <View style={styles.titleBlock}>
+          <Text
+            accessibilityRole="header"
+            numberOfLines={1}
+            ref={titleRef}
+            style={styles.title}
+            testID="conversation:title"
+          >
+            {state.title.trim() === "" ? t("sessions.untitled") : state.title}
+          </Text>
+          {headerSubtitle === "" ? null : (
+            <View
+              style={styles.headerSubtitleRow}
+              testID="conversation:header-subtitle"
+            >
+              <View
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+                style={[
+                  styles.headerStatusDot,
+                  { backgroundColor: headerSubtitleColor },
+                ]}
+                testID="conversation:header-status-dot"
+              />
+              {headerStatus === null ? null : (
+                <Text numberOfLines={1} style={styles.headerSubtitle}>
+                  {headerStatus}
+                </Text>
+              )}
+              {headerStatus !== null && headerSpeaker !== null ? (
+                <Text style={styles.headerSubtitle}>·</Text>
+              ) : null}
+              {headerSpeaker === null ? null : (
+                <Text numberOfLines={1} style={styles.headerSubtitle}>
+                  {headerSpeaker}
+                </Text>
+              )}
+            </View>
+          )}
+        </View>
         {usage !== undefined ? (
           // The sheet's entry: no overflow menu exists yet, so the signed
           // "用量" control stands on its own at the header's trailing edge.
@@ -1358,7 +1416,7 @@ export default function ConversationView({
             style={styles.usageEntry}
             testID="conversation:usage"
           >
-            <Text style={styles.usageEntryText}>{t("usage.title")}</Text>
+            <Text style={styles.usageEntryText}>{usageLabel}</Text>
           </Pressable>
         ) : null}
       </View>
@@ -1537,19 +1595,22 @@ const makeStyles = (
   },
   back: {
     alignItems: "center",
-    borderRadius: 8,
+    backgroundColor: colors.fill,
+    borderRadius: 22,
+    height: BACK_SIZE,
     justifyContent: "center",
     minHeight: BACK_SIZE,
     minWidth: BACK_SIZE,
-    paddingHorizontal: 12,
+    width: BACK_SIZE,
   },
-  backText: {
-    color: colors.blueInk,
-    fontSize: 17,
-    fontWeight: "600",
+  backChevron: {
+    color: colors.text,
+    fontSize: 28,
+    lineHeight: 30,
+    marginTop: -2,
   },
   body: {
-    gap: 12,
+    gap: 14,
     padding: 16,
     paddingBottom: 48,
   },
@@ -1561,16 +1622,17 @@ const makeStyles = (
   bubble: {
     alignSelf: "flex-end",
     backgroundColor: colors.bubbleUser,
-    borderRadius: radius.bubble,
+    borderBottomRightRadius: 6,
+    borderRadius: 18,
     marginTop: 8,
     maxWidth: "82%",
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 11,
   },
   bubbleText: {
     color: colors.onBrand,
-    fontSize: 16,
-    fontWeight: "600",
+    fontSize: 17,
+    lineHeight: 24,
   },
   /**
    * The composer's one round control (DESIGN.md:39): a 44pt target whose
@@ -1599,13 +1661,14 @@ const makeStyles = (
   },
   circleLabel: {
     color: colors.blueInk,
-    fontSize: 13,
-    fontWeight: "600",
+    fontSize: 22,
+    fontWeight: "700",
+    lineHeight: 24,
   },
   circleLabelFilled: {
     color: colors.onBrand,
   },
-  // The sending control's word keeps the box it always had, so the cue
+  // The sending control's glyph keeps the box it always had, so the cue
   // replacing it cannot move the circle; the platform indicator covers it.
   circleLabelHidden: {
     opacity: 0,
@@ -1617,6 +1680,9 @@ const makeStyles = (
   },
   stopCircleLabel: {
     color: colors.redInk,
+    fontSize: 13,
+    fontWeight: "600",
+    lineHeight: 18,
   },
   composer: {
     borderColor: colors.hairlineStrong,
@@ -1689,15 +1755,12 @@ const makeStyles = (
     backgroundColor: glassColor,
   },
   input: {
-    borderColor: colors.hairlineStrong,
-    borderRadius: 8,
-    borderWidth: 1,
     color: colors.text,
     flex: 1,
-    fontSize: 16,
+    fontSize: 17,
     maxHeight: 120,
     minHeight: BACK_SIZE,
-    paddingHorizontal: 12,
+    paddingHorizontal: 2,
     paddingVertical: 10,
   },
   /**
@@ -1827,12 +1890,12 @@ const makeStyles = (
   toolSummary: {
     alignItems: "center",
     backgroundColor: colors.fill,
-    borderRadius: 8,
+    borderRadius: 12,
     flexDirection: "row",
     gap: 8,
     minHeight: BACK_SIZE,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 7,
   },
   toolSummaryLabel: {
     color: colors.secondary,
@@ -1845,14 +1908,13 @@ const makeStyles = (
     gap: 8,
   },
   toolRow: {
-    borderColor: colors.hairlineStrong,
-    borderRadius: 8,
-    borderWidth: StyleSheet.hairlineWidth,
+    backgroundColor: colors.fill,
+    borderRadius: 10,
     gap: 2,
     justifyContent: "center",
     minHeight: BACK_SIZE,
     paddingHorizontal: 10,
-    paddingVertical: 8,
+    paddingVertical: 7,
   },
   toolStatus: {
     color: colors.muted,
@@ -1866,19 +1928,43 @@ const makeStyles = (
     fontWeight: "600",
     marginLeft: "auto",
   },
+  headerStatusDot: {
+    borderRadius: 3,
+    height: 6,
+    width: 6,
+  },
+  headerSubtitle: {
+    color: colors.muted,
+    flexShrink: 1,
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  headerSubtitleRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 5,
+    marginTop: 1,
+  },
   // The header's one flexible cell: it takes the space between the back
-  // control and the trailing status/usage entries, and truncates on one line.
+  // control and the trailing usage entry, and truncates on one line.
+  titleBlock: {
+    flex: 1,
+    justifyContent: "center",
+    marginHorizontal: 2,
+  },
   title: {
     color: colors.text,
-    flex: 1,
     fontSize: 17,
     fontWeight: "600",
+    lineHeight: 22,
   },
   turn: {
     gap: 8,
   },
   usageEntry: {
     alignItems: "center",
+    backgroundColor: colors.fill,
+    borderRadius: 18,
     justifyContent: "center",
     // Trailing edge: the back control stays left and this is the only
     // right-hand control in the header.
@@ -1889,8 +1975,8 @@ const makeStyles = (
   },
   usageEntryText: {
     color: colors.blueInk,
-    fontSize: 17,
-    fontWeight: "600",
+    fontSize: 13,
+    fontWeight: "700",
   },
   withdraw: {
     alignItems: "center",

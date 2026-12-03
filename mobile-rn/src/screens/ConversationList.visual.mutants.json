@@ -7,38 +7,38 @@
     "test": "cd mobile-rn && npx jest src/screens/ConversationList.visual.test.tsx -t \"KIN-MOBILE-002 R2: a plaintext Hub session shows the 不安全 line in the list header\""
   },
   {
-    "label": "the search field grows back to fill the header (R-rn-visual-craft M1)",
+    "label": "the search field becomes bounded again instead of taking the approved full width (R-rn-mobile-visual-overhaul M1)",
     "file": "mobile-rn/src/screens/ConversationList.tsx",
-    "old": "    flexBasis: 0,\n    flexDirection: \"row\",\n    flexGrow: 1,\n    flexShrink: 1,\n    maxWidth: 196,",
-    "new": "    flex: 1,\n    flexDirection: \"row\",",
-    "test": "cd mobile-rn && npx jest src/screens/ConversationList.visual.test.tsx -t \"bounds the search field\""
+    "old": "    borderRadius: 12,\n    flexDirection: \"row\",",
+    "new": "    borderRadius: 12,\n    maxWidth: 196,\n    flexDirection: \"row\",",
+    "test": "cd mobile-rn && npx jest src/screens/ConversationList.visual.test.tsx -t \"full width below the title row\""
   },
   {
-    "label": "the new-conversation entry loses its elevated fill (R-rn-visual-craft M2)",
+    "label": "the new-conversation entry loses its approved blue fill (R-rn-mobile-visual-overhaul M2)",
     "file": "mobile-rn/src/screens/ConversationList.tsx",
-    "old": "    backgroundColor: colors.elevated,\n    borderColor: colors.hairlineStrong,",
-    "new": "    borderColor: colors.hairlineStrong,",
-    "test": "cd mobile-rn && npx jest src/screens/ConversationList.visual.test.tsx -t \"paints the signed elevated\""
+    "old": "    backgroundColor: colors.blue,\n    borderRadius: 22,",
+    "new": "    backgroundColor: \"transparent\",\n    borderRadius: 22,",
+    "test": "cd mobile-rn && npx jest src/screens/ConversationList.visual.test.tsx -t \"approved blue capsule\""
   },
   {
-    "label": "the new-conversation entry loses its hairline stroke (R-rn-visual-craft M3)",
+    "label": "the new-conversation entry loses its capsule radius (R-rn-mobile-visual-overhaul M3)",
     "file": "mobile-rn/src/screens/ConversationList.tsx",
-    "old": "    backgroundColor: colors.elevated,\n    borderColor: colors.hairlineStrong,\n    borderRadius: 10,\n    borderWidth: StyleSheet.hairlineWidth,",
-    "new": "    backgroundColor: colors.elevated,\n    borderRadius: 10,",
-    "test": "cd mobile-rn && npx jest src/screens/ConversationList.visual.test.tsx -t \"paints the signed elevated\""
+    "old": "    backgroundColor: colors.blue,\n    borderRadius: 22,",
+    "new": "    backgroundColor: colors.blue,\n    borderRadius: 10,",
+    "test": "cd mobile-rn && npx jest src/screens/ConversationList.visual.test.tsx -t \"approved blue capsule\""
   },
   {
-    "label": "the search field keeps a wide minimum below its signed cap (R-rn-visual-craft M4)",
+    "label": "the search field loses its elevated fill (R-rn-mobile-visual-overhaul M4)",
     "file": "mobile-rn/src/screens/ConversationList.tsx",
-    "old": "    maxWidth: 196,",
-    "new": "    maxWidth: 196,\n    minWidth: 320,",
-    "test": "cd mobile-rn && npx jest src/screens/ConversationList.visual.test.tsx -t \"bounds the search field\""
+    "old": "    backgroundColor: colors.elevated,\n    borderRadius: 12,",
+    "new": "    backgroundColor: colors.fill,\n    borderRadius: 12,",
+    "test": "cd mobile-rn && npx jest src/screens/ConversationList.visual.test.tsx -t \"full width below the title row\""
   },
   {
-    "label": "the search field loses its elevated fill (R-rn-visual-craft M5)",
+    "label": "the grouped rows lose their card inset and spread back across the page (R-rn-mobile-visual-overhaul M5)",
     "file": "mobile-rn/src/screens/ConversationList.tsx",
-    "old": "    backgroundColor: colors.elevated,\n    borderRadius: 10,\n    // Bounded, not growing",
-    "new": "    backgroundColor: colors.fill,\n    borderRadius: 10,\n    // Bounded, not growing",
-    "test": "cd mobile-rn && npx jest src/screens/ConversationList.visual.test.tsx -t \"bounds the search field\""
+    "old": "    backgroundColor: colors.bg,\n    marginHorizontal: 16,",
+    "new": "    backgroundColor: colors.bg,",
+    "test": "cd mobile-rn && npx jest src/screens/ConversationList.visual.test.tsx -t \"grouped rows are inset\""
   }
 ]

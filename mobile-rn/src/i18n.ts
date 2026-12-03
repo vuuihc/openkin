@@ -21,6 +21,10 @@ export type Locale = "zh" | "en";
 
 const zh = {
   ...sharedZh,
+  app: {
+    ...sharedZh.app,
+    splashTagline: "你的 agent 驾驶舱",
+  },
   time: {
     justNow: "刚刚",
     minuteAgo: "{count} 分钟前",
@@ -70,6 +74,10 @@ const zh = {
    * has no camera surface of its own. The secret is never interpolated into a
    * sentence; the origin is not shown here at all.
    */
+  start: {
+    ...sharedZh.start,
+    entryShort: "新建",
+  },
   scan: {
     title: "扫描二维码",
     hint: "对准节点上打印的配对二维码",
@@ -87,6 +95,10 @@ const zh = {
 };
 const en: typeof zh = {
   ...sharedEn,
+  app: {
+    ...sharedEn.app,
+    splashTagline: "Your agent cockpit",
+  },
   time: {
     justNow: "just now",
     minuteAgo: "{count} minute ago",
@@ -121,6 +133,10 @@ const en: typeof zh = {
     hidePassword: "Hide",
     deviceOffline: "The phone has no network; reconnect and try again",
     nodeUnreachable: "The node is not answering; check that it is online and try again",
+  },
+  start: {
+    ...sharedEn.start,
+    entryShort: "New",
   },
   scan: {
     title: "Scan the QR code",

@@ -369,6 +369,14 @@ class CaptureTests(unittest.TestCase):
                     for step in steps[tap:erase]),
                 f"{journey}.yaml: the keyboard mounts with the tap; wait for focus before typing",
             )
+            self.assertTrue(
+                any(isinstance(step.get("tapOn"), dict)
+                    and step["tapOn"].get("text") == "Continue|继续"
+                    and step["tapOn"].get("optional") == "true"
+                    for step in steps[tap:erase]),
+                f"{journey}.yaml: dismiss iOS's one-time keyboard tutorial "
+                "between selecting the pair field and typing the link",
+            )
 
     def test_list_and_thread_flows_dismiss_the_first_run_notification_ask(self):
         list_steps = list_flow_steps()
