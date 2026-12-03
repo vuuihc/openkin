@@ -123,6 +123,10 @@ cleanup() {
   }; then
     bounded_run 20 xcrun simctl shutdown "$SIM_UDID" >/dev/null 2>&1 || true
   fi
+  # The device is no longer this lane's to protect once its own trap has shut
+  # it down (or the trap never reached the boot); a claim left behind would
+  # keep lane cleanup from reaping a device this run abandoned.
+  [[ -z "${SIM_CLAIM:-}" ]] || rm -f "$SIM_CLAIM"
   if [[ "$status" != 0 && -n "${BUILD_DIR:-}" && -n "${OUT:-}" ]]; then
     preserve_evidence "$status" || true
   fi
@@ -322,10 +326,13 @@ if ! bounded_run 3 curl -fsS --max-time 2 "http://127.0.0.1:$METRO_PORT/" >/dev/
   PIDS+=("$!")
 fi
 wait_http "http://127.0.0.1:$METRO_PORT/" 90
-# Two evidence lanes must be able to capture at the same time. Resolve this
-# capture's device to its UDID before the conflict check: the literal `booted`
-# target would drive whichever simulator happens to be up — possibly another
-# lane's — and "any device is booted" would block a second, independent run.
+# Resolve this capture's device to its UDID before the conflict check: the
+# literal `booted` target would drive whichever simulator happens to be up —
+# possibly another lane's — and "any device is booted" would refuse a run beside
+# an unrelated booted device. Parallel capture is still bounded by the loop:
+# inside a lane, rsi/runtime/shim/xcrun grants the machine's simulator slot to
+# one lane at a time, so a second lane's boot waits there until this line's
+# 45 s bound reports "no verdict" (M1, R-rn-capture-parallel rework).
 AVAILABLE="$(bounded_run 10 xcrun simctl list devices available -j)" || precondition 'simulator: xcrun simctl list devices available failed'
 SIM_UDID="$(python3 -c 'import json,sys
 name = sys.argv[1]
@@ -345,6 +352,15 @@ if [[ "$BOOTED_STATE" == booted ]]; then
   precondition "simulator: $DEVICE ($SIM_UDID) is already booted; leave its owner alone"
 fi
 SIM_ATTEMPTED=1
+# Name the device in this lane's lock dir while this capture owns it. A lane
+# ending must shut down only simulators it booted; a UDID another live lane
+# still names here is that lane's capture and stays up (lane_release_host
+# appends live lanes' claims to its snapshot before rsi_sim_shutdown_new).
+SIM_CLAIM=""
+if [[ -n "${RSI_LANE_LOCK:-}" && -d "$RSI_LANE_LOCK" ]]; then
+  SIM_CLAIM="$RSI_LANE_LOCK/sim.$SIM_UDID"
+  : > "$SIM_CLAIM"
+fi
 # A simulator that still carries a previous run's install opens the app on its
 # stale stored session: the list route draws "对话列表读不出来" and the pairing
 # screen the flow waits for never appears (measured on a dirty iPad Air

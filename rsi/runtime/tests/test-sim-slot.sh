@@ -163,6 +163,49 @@ RSI_CTRL="$T/ctrl" bash -c '
 rm -rf "$SLOT"
 pass "lane_release_host releases only a slot it owns"
 
+# g2. A lane ending must shut down only its own simulator. Two devices are
+#     booted; the ending lane's snapshot predates both. Lane 2 is live and
+#     names UDID-B in its lock dir (sim.<udid>), so only UDID-A — the ending
+#     lane's own device — may go down. Without the claim exclusion the ending
+#     lane shuts down the live lane's simulator mid-capture (two captures, one
+#     lane ending).
+mkdir -p "$T/state-g2/lanes/1.lock" "$T/state-g2/lanes/2.lock" "$T/wt-g2"
+OWNER="$(live_pid)"; PIDS="$PIDS $OWNER"
+echo "$OWNER" > "$T/state-g2/lanes/2.lock/pid"
+: > "$T/state-g2/lanes/2.lock/sim.UDID-B"
+printf '#complete\n' > "$T/state-g2/lanes/1.sims-before"
+cat > "$T/bin/xcrun" <<'SH'
+#!/bin/bash
+if [ "$1 $2" = "simctl list" ]; then
+  printf '{"devices":{"r":[{"udid":"UDID-A","state":"Booted"},{"udid":"UDID-B","state":"Booted"}]}}\n'
+  exit 0
+fi
+echo "$@" >> "$XCRUN_LOG"
+exit 0
+SH
+chmod +x "$T/bin/xcrun"
+: > "$T/xcrun-g2.log"
+XCRUN_LOG="$T/xcrun-g2.log" RSI_CTRL="$T/ctrl" bash -c '
+  source "$1"; export PATH="$5:$PATH"; eval "$2"
+  STATE="$3"; N=1; WT="$4"; LK="$STATE/lanes/$N.lock"
+  echo $$ > "$LK/pid"
+  lane_release_host
+' _ "$COMMON" "$RELEASE_FN" "$T/state-g2" "$T/wt-g2" "$T/bin" 2>"$T/e-g2" \
+  || fail "case g2: lane_release_host failed"
+grep -qx 'simctl shutdown UDID-A' "$T/xcrun-g2.log" \
+  || fail "case g2: the ending lane's own simulator was not shut down: $(cat "$T/xcrun-g2.log" 2>/dev/null) $(cat "$T/e-g2")"
+! grep -q 'UDID-B' "$T/xcrun-g2.log" \
+  || fail "case g2: a live lane's claimed simulator was shut down: $(cat "$T/xcrun-g2.log")"
+# Restore the pass-through fake the later cases resolve through the shim: a
+# missing fake would fall through to the host's real xcrun.
+cat > "$T/bin/xcrun" <<'SH'
+#!/bin/bash
+echo "$@" >> "$XCRUN_LOG"
+exit 0
+SH
+chmod +x "$T/bin/xcrun"
+pass "lane_release_host leaves a live lane's claimed simulator up"
+
 # h. Wiring: lane.sh exports the lane pid, lane number and slot path before the
 #    dispatch.sh worker launch, so the shim inside the worker can see them.
 exp_line="$(grep -n 'export RSI_LANE_PID=\$\$ RSI_LANE_N=\$N RSI_SIM_SLOT="\$STATE/.sim-slot"' "$LANE" | head -1 | cut -d: -f1)"

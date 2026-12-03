@@ -481,5 +481,12 @@
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_every_simctl_call_after_boot_names_its_own_device_not_booted",
     "old": "        if args[3] == 'booted':\n            devices = [d for d in devices if d['state'] == 'Booted']",
     "new": "        if args[3] == 'booted':\n            pass"
+  },
+  {
+    "label": "lane cleanup no longer excludes a live lane's claimed simulator, so a lane ending shuts down a device another lane is still capturing through (R-rn-capture-parallel)",
+    "file": "rsi/runtime/lane.sh",
+    "test": "bash rsi/runtime/tests/test-sim-slot.sh",
+    "old": "    for lk in \"$STATE\"/lanes/*.lock; do\n      [ -d \"$lk\" ] && [ \"$lk\" != \"$LK\" ] || continue",
+    "new": "    for lk in \"$STATE\"/lanes/*.lock; do\n      continue"
   }
 ]

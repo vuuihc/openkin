@@ -944,7 +944,7 @@ class CaptureTests(unittest.TestCase):
 
 
     def runtime(self, *, fail=False, memory=5000, swap=1000, dry=False, missing=None,
-                boot_fail=False, foreign_slot=False, journey="list",
+                boot_fail=False, foreign_slot=False, held_slot=False, journey="list",
                 seed='print("seeded")\n', landscape=False,
                 booted_udid="", omit_device=""):
         temporary = tempfile.TemporaryDirectory()
@@ -1091,6 +1091,23 @@ elif name == 'maestro':
             slot.mkdir()
             (slot/'pid').write_text('other-lane')
             env.update(RSI_LANE_PID='this-lane', RSI_SIM_SLOT=str(slot))
+        if held_slot:
+            # The real xcrun shim on PATH, with the slot held by another live
+            # lane: the capture's boot must stop at the shim instead of booting
+            # another lane's machine slot (RSI_SIM_SLOT_WAIT=1 keeps the wait
+            # hermetic; the boot's own 45s bound is what reports "no verdict"
+            # on a real host).
+            holder = subprocess.Popen(['sleep', '30'])
+            self.addCleanup(holder.kill)
+            slot = root/'lane-slot'
+            slot.mkdir()
+            (slot/'pid').write_text(str(holder.pid))
+            (slot/'lane').write_text('2')
+            # The capture prepends $JAVA_HOME/bin to PATH after this; point it
+            # at a dir with no xcrun so the shim stays the first match.
+            env.update(RSI_LANE_PID=str(os.getpid()), RSI_SIM_SLOT=str(slot),
+                       RSI_SIM_SLOT_WAIT='1', JAVA_HOME=str(root/'home'),
+                       PATH=str(ROOT/'rsi/runtime/shim') + ':' + env['PATH'])
         args = ['/bin/bash', str(root/'scripts/rn-capture.sh'), '--slug', 'fixture',
                 '--journey', journey, '--scheme', 'both',
                 '--device', 'iPad Air 11-inch (M4)' if landscape else 'iPhone 17e']
@@ -1325,6 +1342,22 @@ elif name == 'maestro':
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((root/'sim-booted').exists())
         self.assertFalse(any(name == 'xcrun' and args[:2] == ['simctl', 'shutdown'] for name, args in calls))
+        self.assert_cleaned(root)
+
+    def test_a_held_lane_slot_stops_the_capture_at_the_real_shim(self):
+        # Parallel capture has a limit the fixture above does not model: a
+        # second lane's boot waits on the machine-wide slot in
+        # rsi/runtime/shim/xcrun, and the capture's 45s boot bound turns that
+        # wait into "no verdict". This runs the capture through the real shim
+        # with a live lane holding the slot: the fake xcrun never sees a boot,
+        # but the erase of this run's own UDID already went through the shim.
+        root, result, calls = self.runtime(held_slot=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('sim slot busy: lane 2 holds the simulator', result.stderr)
+        self.assertFalse([args for name, args in calls
+                          if name == 'xcrun' and args[:2] == ['simctl', 'boot']], calls)
+        self.assertIn(['xcrun', ['simctl', 'erase', PHONE_UDID]], calls)
+        self.assertFalse([args for name, args in calls if TABLET_UDID in args], calls)
         self.assert_cleaned(root)
 
     def test_a_foreign_booted_device_is_left_alone_and_the_capture_still_runs(self):

@@ -880,15 +880,25 @@ lane_release_host() {
   # A bounded host sweep with no verdict must not fail an otherwise finished lane.
   bash "${RSI_REAP_ORPHANS:-$RSI_DIR/runtime/reap-orphans.sh}" --apply >>"$STATE/reap-orphans.log" 2>&1 || true
   # Simulators a worker booted are launchd-owned, never our children either.
-  # Shut down only the ones that were not booted when this lane launched — and
-  # only when no other live lane could still be using them.
+  # Shut down only the ones that were not booted when this lane launched. A
+  # capture running in another live lane names its UDID in that lane's lock dir
+  # (sim.<udid>); treating those UDIDs as pre-existing keeps this lane's exit
+  # from shutting down a device another lane is still capturing through.
   if [ -f "$STATE/lanes/$N.sims-before" ]; then
     other_live="$(rsi_other_live_lane "$LK")"
     if [ -n "$other_live" ]; then
       echo "left new simulators booted: lane ${other_live%.lock} is live" >&2
-    else
-      rsi_sim_shutdown_new "$STATE/lanes/$N.sims-before" || true
     fi
+    for lk in "$STATE"/lanes/*.lock; do
+      [ -d "$lk" ] && [ "$lk" != "$LK" ] || continue
+      lp="$(cat "$lk/pid" 2>/dev/null || true)"
+      if [ -n "$lp" ] && kill -0 "$lp" 2>/dev/null; then
+        for f in "$lk"/sim.*; do
+          [ -f "$f" ] && printf '%s\n' "${f##*sim.}" >>"$STATE/lanes/$N.sims-before"
+        done
+      fi
+    done
+    rsi_sim_shutdown_new "$STATE/lanes/$N.sims-before" || true
     rm -f "$STATE/lanes/$N.sims-before"
   fi
   # Hand back the simulator slot only while its pid file still names this lane:
@@ -966,6 +976,9 @@ export BUDGET_GUARD="$LANE_BUDGET_USD" DISPATCH_MAX_SECS="$LANE_WORKER_SECS"
 # lane at a time: the slot dir names this lane so a second lane's `simctl boot`
 # waits instead of thrashing the host (2026-11-25: two RN lanes, load ~900).
 export RSI_LANE_PID=$$ RSI_LANE_N=$N RSI_SIM_SLOT="$STATE/.sim-slot"
+# The capture names the UDID it owns in this dir while it runs; lane_release_host
+# reads live lanes' claims to leave their simulators alone.
+export RSI_LANE_LOCK="$LK"
 # Snapshot booted simulators before the worker can boot its own: cleanup shuts
 # down only the difference, so a simulator that was already up stays up. The
 # marker records a query that succeeded; without it cleanup leaves every
