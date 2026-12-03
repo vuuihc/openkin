@@ -2162,7 +2162,7 @@ seen: 1
 ## 2026-12-03 · 证据截图要点名它拍的是哪个提交；把 base 钉在 PR head 会拍旧树
 seen: 1
 
-发生了什么：keyboard capture 的 lane 分支停在 #975、不含 #976；第一次 dark capture 拍的是旧树，直到 CEO 在 07:00 发现并备份证据、要求同步 `origin/main` 后才在新树上重拍（`rsi/state/needs-ceo.md` 2026-12-03 07:00 `[顾问/CEO/capture]` 行；归档的 06:18/07:10 keyboard 认领行见 `rsi/state/archive/2026-12-03-decisions-pending.md`；`rsi/runtime/runs/2026-12-03-070335-pulse.jsonl.result.txt`）。
+发生了什么：keyboard capture 的 lane 分支停在 #975、不含 #976；第一次 dark capture 拍的是旧树，CEO 在 07:00 发现并备份证据后要求 lane 同步 `origin/main`；两张 390 截图仍拍在 `7f3845df` 的树上，合并后的树没有重拍，证据段如实记下了拍摄提交（`mobile-rn/EVIDENCE.md:18-19`；`rsi/state/needs-ceo.md` 2026-12-03 07:00 `[顾问/CEO/capture]` 行与 07:02「未取消 lane」行；归档的 06:18/07:10 keyboard 认领行见 `rsi/state/archive/2026-12-03-decisions-pending.md`）。
 
 为什么没拦住：brief 把 base 写成一个具体 PR 的 head（#975），lane 照做；证据段只写「拍了什么」，没有写「拍的是哪个 commit」，所以旧树截图与合并树截图无法区分。
 
