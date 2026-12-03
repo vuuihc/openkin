@@ -53,6 +53,7 @@ case "$mode" in
     echo "AssertionError: expected 1 to be 2"
     echo "GATE_RESULT=FAIL: test"; exit 1 ;;
   no_verdict) echo "GATE_RESULT=NO_VERDICT: probe write failed"; exit 3 ;;
+  killed) exit 143 ;;
   mixed)
     echo "case_slow: test timed out after 30s"
     echo "FAIL src/x.test.ts > adds"
@@ -233,6 +234,14 @@ case_replay_no_verdict_is_not_green() {
   esac
   [ "$(runs)" = 2 ] || fail "expected 2 runs, got $(runs)"
   grep -q '^GATE_RESULT=NO_VERDICT' "$T/state/gate.log" || fail "the kept log is not NO_VERDICT"
+  # A replay killed before it could judge (with_timeout / signal) is no verdict too, never red.
+  rm -f "$T/fx/count"; printf 'timeout\nkilled\n' > "$T/fx/modes"
+  first_run; seam_run HEADK
+  [ "$RC" -eq 4 ] || fail "a killed replay exit $RC, want 4 ($OUT)"
+  case "$OUT" in
+    *"killed before a verdict"*) ;;
+    *) fail "no killed-replay no-verdict line ($OUT)" ;;
+  esac
   pass replay-no-verdict-is-not-green
 }
 

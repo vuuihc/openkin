@@ -213,9 +213,16 @@ gate_load_replay_step() { # <label> <slug> <head-key> <state> <worktree> <gate-l
       rm -rf "$state"/.gate.lock; return 2
     fi
   else
-    ( cd "$wt" && env "${LOAD_REPLAY_ENV[@]}" "$@" ) > "$gl" 2>&1; rc=$?
+    # No PR-head watcher on this path (the batch runner), so bound the replay explicitly and
+    # shorter than the merge lane's own watchdog: a hung replay is no verdict, never green.
+    ( cd "$wt" && with_timeout "$GATE_WATCH_MAX_SECS" env "${LOAD_REPLAY_ENV[@]}" "$@" ) > "$gl" 2>&1; rc=$?
     rm -rf "$state"/.gate.lock
   fi
+  case $rc in
+    124|137|143)
+      say "$label: load-timeout replay was killed before a verdict (rc=$rc); no verdict, retry next cycle"
+      return 4 ;;
+  esac
   if grep -q '^GATE_RESULT=NO_VERDICT' "$gl" 2>/dev/null; then
     # The replay could not judge either (exit 3: ENOSPC / failed probe). That is not green and
     # not a verdict on the branch: skip the cycle without spending an attempt, like the gate's
