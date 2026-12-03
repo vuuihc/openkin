@@ -65,6 +65,36 @@ composer」，亮暗两种外观都如此；截图是 Maestro 退出后由 `simc
 系统键盘）；没有拍 820，也没有覆盖硬件键盘连接时的行为；画面读数是像素目测，不是
 元素 bounds。真机键盘表现仍留在 parked device 清单上。
 
+## 2026-12-03 820 阅读态与配对腿（R-rn-capture-pair-proof）
+
+**结论：配对腿不再依赖被冷启动吞掉的单次段点击——四份 flow（list / thread / thread-focus /
+keyboard）都先等 `id: pair-node-link`，只在表单缺席时用 `when: notVisible` 守卫重点一次
+`pair-segment-node`，再按 testID 点输入框；`scripts/rn-capture.test.py` 对每个 journey 断言
+这个结构，3 个 flow mutant 与 1 个契约 mutant 钉住它。820 对话阅读态的浅色与深色各拍到一张
+1640×2360 的画面，两张都已读图：左侧列表 + 右侧阅读栏，代理身份行（Claude Code）在回答上方，
+长回答、5 行表格与末句完整可读。**
+
+| 项 | 值 |
+|---|---|
+| 代码树 | 截图树：`origin/main` `9cc59af4b7bc538ed4d38c4a6f014ee329b1265d`（#973）+ 本分支的 flow 改动；同步 #979 后 `origin/main` 为 `9f2002cf4010de4f6c607779f1ada4643c8e7be8`，820 画面未重拍（#979 只改 keyboard flow、harness、测试与 EVIDENCE）。本分支未改产品代码 |
+| 设备 | iPad Air 11-inch (M4)，iOS 27.2，820×1180 pt（输出 1640×2360 px） |
+| 外观 | light + dark，各自一次干净安装（erase → boot → install Expo Go → pair） |
+| 命令（深色） | `JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home bash scripts/rn-capture.sh --slug rn-capture-pair-proof --journey thread --scheme dark --device 'iPad Air 11-inch (M4)' --out rsi/state/shots/rn-capture-pair-proof`；浅色用同一命令把 `--scheme dark` 换成 `--scheme light`，来自本轮先跑的 `--scheme both` 第一次外观 |
+| 输出目录 | `rsi/state/shots/rn-capture-pair-proof/`（只有两张 PNG） |
+| 配对腿 | 合并跑的 Maestro 日志：`Assert that (Optional) id: pair-node-link is visible... COMPLETED`、`Run flow when id: pair-node-link is not visible... SKIPPED`、`Tap on id: pair-node-link... COMPLETED`；本轮第一次等到了表单，守卫重试没有触发 |
+| 合并跑的限制 | 按简报原命令跑 `--scheme both` 时，浅色外观在 08:23:44 写出 PNG，深色外观在 08:26:18 才开始 Maestro；整轮在 08:28:42 以深色对话读取报「节点没有响应」结束。列表当时已加载，daemon 日志以 `kin: got terminated, shutting down` 收尾，与 `scripts/rn-capture.sh:197` 的 600s daemon 生命期吻合。失败诊断保留在 `rsi/state/shots/rn-capture-both-run-diagnostics/`；daemon 生命期归 `scripts/rn-capture.sh` 的 owner，本行不改 |
+
+| cell | file | pixels | what it shows |
+|---|---|---|---|
+| 820 浅色 | `820-thread-light.png` | 1640×2360 | 左列表（`[seed] reading` 行、折叠的 Alpha/Beta/Gamma）+ 右阅读栏；标题 `[seed] reading`，蓝色用户回合，绿色竖线旁的身份行 `Claude Code`，长回答与 5 行表格，末句「must be fully readable at the bottom of the pane.」完整，composer 在底部 |
+| 820 深色 | `820-thread-dark.png` | 1640×2360 | 同一布局的深色外观：列表与阅读栏分栏、身份行 `Claude Code`、长回答、同一张 5 行表格与末句；表格表面、正文与 composer 都切到深色，无空白或占位态 |
+
+**证明什么。** 深色 cell 证明 820×1180 的阅读态在深色下仍渲染完整的分栏、身份行、长回答与表格末行。
+
+**不证明什么。** 不证明真机体感、横屏或动态字体；也不证明守卫重试真的会触发（本轮第一次就等到了表单，
+重试分支由测试与 mutant 证明）。表格第三列在静止位置只露出部分宽度，但 `TableBlock` 是横向滚动容器
+（`mobile-rn/src/screens/ConversationView.table.test.tsx:92` 钉住 `horizontal`），不是裁切缺陷，故不记缺陷。
+
 ## 2026-12-03 TestFlight upload — build 202612022225（KIN-MOBILE-003 做 1）
 
 **结论：RN 构建 `202612022225` 已从 `origin/main` `e4c1f280` 上传到 App Store Connect，
@@ -1263,3 +1293,11 @@ Expo Go 的悬浮 dev 按钮会压住 composer 右下角，先把它拖到屏幕
   行的 bounds，再打开、返回对比；只证明「行还在」不足以证明列表没有回到顶部。
 - 配对链接必须带 `pairing=1`；少了它，一次性 secret 会被当成设备令牌
   （`mobile-rn/src/auth/pairingLink.ts:82`），屏幕报「链接已过期」。
+- 2026-12-03 的配对测量：冷启动第一次 bundle 时，单次 `tapOn id: pair-segment-node` 会
+  `COMPLETED` 但被吞掉，屏幕仍停在 Hub 表单（07:52 的诊断 `maestro-step-011` 就是这一帧）。
+  四份 flow（含 #979 的 keyboard）现在等 `id: pair-node-link`（30s，optional），缺席时用
+  `when: notVisible` 守卫再点一次段，然后按 testID 点输入框并沿用 `waitForAnimationToEnd` +
+  `eraseText: 200`。
+- 同一轮测量：`--scheme both` 的双外观合并跑会撞上 `scripts/rn-capture.sh:197` 的 600s
+  daemon 生命期——第二次外观在列表加载后开始报节点不可达。要一次跑完双外观，需要 owner
+  放宽或按外观分段；本轮按 `--scheme light` / `--scheme dark` 各跑一次，各自 exit 0。

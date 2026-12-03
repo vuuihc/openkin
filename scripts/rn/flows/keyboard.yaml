@@ -25,12 +25,32 @@ appId: host.exp.Exponent
     timeout: 180000
 - tapOn:
     id: "pair-segment-node"
+# Cold first bundle (measured 2026-12-03, iPad Air 11-inch): the first tap can be
+# swallowed while Expo Go finishes its first load, leaving the Hub form on screen.
+# Wait for the node form by testID, and tap the segment again once only when the
+# form never mounted.
+# This journey's Maestro bound is 600s, so this optional wait is 20s: the
+# worst-case sum (180s for the segment, 20s here, 30s in the retry) stays
+# inside it while the retry still gets a full 30s for the form to mount.
 - extendedWaitUntil:
-    visible: "粘贴节点打印的链接|Paste the link the node printed"
-    timeout: 30000
+    visible:
+      id: "pair-node-link"
+    timeout: 20000
+    optional: true
+- runFlow:
+    when:
+      notVisible:
+        id: "pair-node-link"
+    commands:
+      - tapOn:
+          id: "pair-segment-node"
+      - extendedWaitUntil:
+          visible:
+            id: "pair-node-link"
+          timeout: 30000
+# The input has its own testID; the hint above it repeats the same paste text.
 - tapOn:
-    text: "粘贴节点打印的链接|Paste the link the node printed"
-    index: 1
+    id: "pair-node-link"
 - waitForAnimationToEnd:
     timeout: 2000
 - eraseText: 200
