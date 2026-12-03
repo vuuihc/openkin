@@ -250,5 +250,12 @@
     "test": "python3 -B scripts/rn/soak.test.py SoakDriverPreflightTests.test_a_driver_that_recovers_on_the_retry_proceeds",
     "old": "  bounded_run \"$DRIVER_PROBE_TIMEOUT_S\" maestro --device \"$SOAK_UDID\" hierarchy --no-ansi >\"$1\" 2>&1",
     "new": "  bounded_run \"$DRIVER_PROBE_TIMEOUT_S\" maestro hierarchy --no-ansi >\"$1\" 2>&1"
+  },
+  {
+    "label": "8i a shut-down device is misread as a driver failure",
+    "file": "scripts/rn/soak.sh",
+    "test": "python3 -B scripts/rn/soak.test.py SoakDriverPreflightTests.test_a_shut_down_device_boots_once_before_the_retry_probe",
+    "old": "  if driver_probe \"$first\"; then return 0; fi\n  if grep -q 'is not connected' \"$first\"; then",
+    "new": "  if driver_probe \"$first\"; then return 0; fi\n  if false; then"
   }
 ]

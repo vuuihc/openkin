@@ -230,8 +230,12 @@ driver_preflight() {
   local first="$BUILD_DIR/driver-probe.log"
   local retry="$BUILD_DIR/driver-probe-retry.log"
   if driver_probe "$first"; then return 0; fi
-  printf 'driver-preflight: %s; resetting the simulator once\n' \
-    "$(driver_error_line "$first")" >&2
+  if grep -q 'is not connected' "$first"; then
+    printf 'driver-preflight: device is shut down; booting it once\n' >&2
+  else
+    printf 'driver-preflight: %s; resetting the simulator once\n' \
+      "$(driver_error_line "$first")" >&2
+  fi
   driver_reset || precondition "maestro-driver: $(driver_error_line "$first"); the simulator reset failed"
   if driver_probe "$retry"; then return 0; fi
   precondition "maestro-driver: $(driver_error_line "$retry")"

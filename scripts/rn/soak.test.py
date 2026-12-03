@@ -714,6 +714,9 @@ elif name == "maestro":
         # Reached only when the normal runner skipped its pre-flight.
         sys.stderr.write("maestro test reached without a driver probe\\n")
         sys.exit(1)
+    if os.environ.get("NOT_CONNECTED_UNTIL_BOOTED") == "1" and args[:1] == ["--device"] and not (root / "booted").exists():
+        sys.stderr.write("Device with id " + args[1] + " is not connected\\n")
+        sys.exit(1)
     if count < int(os.environ["RECOVER_AFTER"]):
         sys.stderr.write(os.environ["DEAD_OUTPUT"])
         sys.exit(1)
@@ -814,7 +817,8 @@ elif name == "sysctl":
         return env
 
     def runtime(self, *, recover_after=1, dead_output=None, shutdown_rc=0,
-                foreign_owner=False, booted=False, fresh_lane=False):
+                foreign_owner=False, booted=False, fresh_lane=False,
+                not_connected_until_booted=False):
         """Run `--driver-check-only` against PATH shims; return (result, calls)."""
         root = self.fixture_root()
         env = self.base_env(
@@ -823,6 +827,7 @@ elif name == "sysctl":
             DEAD_OUTPUT=dead_output or self.DEAD_DRIVER,
             SHUTDOWN_RC=str(shutdown_rc),
             BOOTED="1" if booted else "0",
+            NOT_CONNECTED_UNTIL_BOOTED="1" if not_connected_until_booted else "0",
         )
         if foreign_owner:
             slot = root / "sim-slot"
@@ -958,6 +963,20 @@ elif name == "sysctl":
         # The retry was preceded by the one service-hub reset.
         self.assertEqual(len(self.simctl(calls, "boot")), 1, calls)
         self.assertTrue(all(args[2] == "TEST-PHONE-UDID" for args in self.simctl(calls, "boot")), calls)
+
+    def test_a_shut_down_device_boots_once_before_the_retry_probe(self):
+        # `--driver-check-only` resolves only a shut-down device: the first
+        # targeted probe's "is not connected" is the expected pre-boot state,
+        # not a dead driver. Name that state, boot once, and let the retry pass.
+        result, calls = self.runtime(recover_after=1, not_connected_until_booted=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("driver-check: ok", result.stdout)
+        self.assertIn(
+            "driver-preflight: device is shut down; booting it once",
+            result.stderr,
+        )
+        self.assertEqual(len(self.probes(calls)), 2, calls)
+        self.assertEqual(len(self.simctl(calls, "boot")), 1, calls)
 
     def test_a_foreign_slot_owner_is_never_probed_reset_or_killed(self):
         # Another lane's iPhone 17e and a failing driver: a check-only probe
