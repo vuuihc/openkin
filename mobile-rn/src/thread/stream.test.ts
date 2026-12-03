@@ -616,6 +616,39 @@ describe("R-rn-reconnect-band-starvation starved attempts", () => {
     stream.stop();
   });
 
+  it("R-rn-reconnect-band-starvation: a connected stream reports the retry after its first silent attempt", async () => {
+    // #986's stall shape: the stream was connected and applying bytes, then
+    // the network starved it. The first retry after the drop is the transient
+    // blip #971/#983 keep quiet; the retry after that first silent attempt is
+    // the second retry, and the stream reports the failure it proves.
+    const fake = fakeStream();
+    const reconnects: Array<[number, number]> = [];
+    const stream = startTaskStream({
+      origin: ORIGIN,
+      token: "token",
+      taskId: TASK_ID,
+      source: fake.source,
+      onEvent: () => undefined,
+      onReconnect: (afterSeq, failedAttempts) =>
+        reconnects.push([afterSeq, failedAttempts]),
+      schedule: immediate,
+      backoff: { baseMs: 1, maxMs: 1, maxAttempts: 5 },
+    });
+    await settle();
+    fake.connections[0].push(frame(event(2)));
+    await settle();
+    fake.connections[0].end();
+    await settle();
+    expect(reconnects[0]).toEqual([2, 0]);
+
+    // Accepted, then starved: this attempt is the evidence the model was
+    // missing, so the retry that follows it must not pass for a first retry.
+    fake.connections[1].end();
+    await settle();
+    expect(reconnects[1]).toEqual([2, 1]);
+    stream.stop();
+  });
+
   it("R-rn-reconnect-band-starvation: a starved attempt still stops at the stream's own bounds", async () => {
     // Every attempt is accepted and silent: the stream still hands over to
     // the caller's fallback after SSE_MAX_BARREN_ATTEMPTS, exactly as before.

@@ -1854,7 +1854,8 @@ describe("KIN-MOBILE-001 §8 慢 auto reconnect band", () => {
     expect(fake.connections).toHaveLength(1);
     expect(model.getState().banner).toBeNull();
     // A first connect is not a reconnect: the stream's first `connecting`
-    // (everConnected false) must never paint the retry sentence.
+    // (never connected, no accepted-but-silent attempt) must never paint the
+    // retry sentence.
     expect(painted).not.toContain("resuming");
     model.close();
   });
@@ -2081,6 +2082,34 @@ describe("R-rn-reconnect-band-starvation starved stream", () => {
     // The retry is open and silent: that is the state the reader must be able
     // to name instead of watching a transcript that never moves.
     expect(fake.connections).toHaveLength(2);
+    expect(model.getState().banner).toBe("resuming");
+    expect(painted).toContain("resuming");
+    model.close();
+  });
+
+  it("R-rn-reconnect-band-starvation: a stream that connected before the starvation paints on the retry after its silent attempt", async () => {
+    // #986: the reading stream was live before the network starved it, so the
+    // first retry after the drop is the quiet blip and the retry after that
+    // first silence is the second retry -- the one that must paint.
+    const fake = recordingStream();
+    const model = liveThread(reconnectFetch(), fake.source);
+    await model.start();
+    await settle();
+    const painted: Array<ThreadState["banner"]> = [];
+    model.subscribe((next) => painted.push(next.banner));
+
+    fake.connections[0].push(frame(event(3)));
+    await settle();
+    fake.connections[0].end();
+    await settle();
+    expect(fake.connections).toHaveLength(2);
+    expect(model.getState().banner).toBeNull();
+
+    // The first retry was accepted and delivered nothing. The retry that
+    // follows it carries the proof, so the band is up as it opens.
+    fake.connections[1].end();
+    await settle();
+    expect(fake.connections).toHaveLength(3);
     expect(model.getState().banner).toBe("resuming");
     expect(painted).toContain("resuming");
     model.close();
