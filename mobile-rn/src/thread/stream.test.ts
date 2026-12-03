@@ -4,6 +4,7 @@ import {
   createFetchStreamSource,
   eventFromFrame,
   eventsStreamUrl,
+  SSE_MAX_BARREN_ATTEMPTS,
   startTaskStream,
   type StreamConnection,
   type StreamRequest,
@@ -571,6 +572,140 @@ describe("R-rn-stream-stability stream health", () => {
     expect(reconnects[0]).toEqual([2, 0]);
     expect(reconnects[1]?.[1]).toBe(1);
     stream.stop();
+  });
+});
+
+describe("R-rn-reconnect-band-starvation starved attempts", () => {
+  it("R-rn-reconnect-band-starvation: a connection starved of bytes counts toward the reported failed attempts", async () => {
+    const fake = fakeStream();
+    const reconnects: Array<[number, number]> = [];
+    const stream = startTaskStream({
+      origin: ORIGIN,
+      token: "token",
+      taskId: TASK_ID,
+      source: fake.source,
+      onEvent: () => undefined,
+      onReconnect: (afterSeq, failedAttempts) =>
+        reconnects.push([afterSeq, failedAttempts]),
+      schedule: immediate,
+      backoff: { baseMs: 1, maxMs: 1, maxAttempts: 5 },
+    });
+    await settle();
+    fake.connections[0].push(frame(event(2)));
+    await settle();
+
+    // One drop, then two attempts that are accepted (2xx) and deliver no
+    // byte: a proxy buffering the response, not a stream that closed.
+    fake.connections[0].end();
+    await settle();
+    expect(reconnects[0]).toEqual([2, 0]);
+    fake.connections[1].end();
+    await settle();
+
+    // The attachment: the starved attempt before this retry is a failure the
+    // person already waited through, so the retry reports it instead of
+    // passing for another transient first retry.
+    expect(reconnects[1]?.[1]).toBeGreaterThanOrEqual(1);
+
+    // A real byte resets the streak: the next retry is transient again.
+    fake.connections[2].push(frame(event(3)));
+    await settle();
+    fake.connections[2].end();
+    await settle();
+    expect(reconnects[2]).toEqual([3, 0]);
+    stream.stop();
+  });
+
+  it("R-rn-reconnect-band-starvation: a connected stream reports the retry after its first silent attempt", async () => {
+    // #986's stall shape: the stream was connected and applying bytes, then
+    // the network starved it. The first retry after the drop is the transient
+    // blip #971/#983 keep quiet; the retry after that first silent attempt is
+    // the second retry, and the stream reports the failure it proves.
+    const fake = fakeStream();
+    const reconnects: Array<[number, number]> = [];
+    const stream = startTaskStream({
+      origin: ORIGIN,
+      token: "token",
+      taskId: TASK_ID,
+      source: fake.source,
+      onEvent: () => undefined,
+      onReconnect: (afterSeq, failedAttempts) =>
+        reconnects.push([afterSeq, failedAttempts]),
+      schedule: immediate,
+      backoff: { baseMs: 1, maxMs: 1, maxAttempts: 5 },
+    });
+    await settle();
+    fake.connections[0].push(frame(event(2)));
+    await settle();
+    fake.connections[0].end();
+    await settle();
+    expect(reconnects[0]).toEqual([2, 0]);
+
+    // Accepted, then starved: this attempt is the evidence the model was
+    // missing, so the retry that follows it must not pass for a first retry.
+    fake.connections[1].end();
+    await settle();
+    expect(reconnects[1]).toEqual([2, 1]);
+    stream.stop();
+  });
+
+  it("R-rn-reconnect-band-starvation: a starved attempt still stops at the stream's own bounds", async () => {
+    // Every attempt is accepted and silent: the stream still hands over to
+    // the caller's fallback after SSE_MAX_BARREN_ATTEMPTS, exactly as before.
+    const opens: StreamRequest[] = [];
+    const source: StreamSource = {
+      async open(request): Promise<StreamConnection> {
+        opens.push(request);
+        return { status: 200, chunks: (async function* empty() {})() };
+      },
+    };
+    const unavailable = jest.fn();
+    const reported: number[] = [];
+    const stream = startTaskStream({
+      origin: ORIGIN,
+      token: "token",
+      taskId: TASK_ID,
+      source,
+      onEvent: () => undefined,
+      onUnavailable: unavailable,
+      onReconnect: (_afterSeq, failedAttempts) => reported.push(failedAttempts),
+      schedule: immediate,
+      backoff: { baseMs: 1, maxMs: 1 },
+    });
+    await settle();
+    stream.stop();
+    expect(opens).toHaveLength(SSE_MAX_BARREN_ATTEMPTS);
+    expect(unavailable).toHaveBeenCalledTimes(1);
+    // A stream that never connected still reports the accepted-but-silent
+    // attempt before its one retry: that retry is a real failure, not a
+    // transient first one, so the model has a fact to paint.
+    expect(reported).toEqual([1]);
+
+    // An opens-never-answer stream keeps its reconnect cap and its give-up.
+    const rejecting: StreamSource = {
+      async open(): Promise<StreamConnection> {
+        throw new Error("unreachable");
+      },
+    };
+    const statuses: string[] = [];
+    const reconnects: number[] = [];
+    const capped = startTaskStream({
+      origin: ORIGIN,
+      token: "token",
+      taskId: TASK_ID,
+      source: rejecting,
+      onEvent: () => undefined,
+      onStatus: (status) => statuses.push(status),
+      onReconnect: (_afterSeq, failedAttempts) => reconnects.push(failedAttempts),
+      schedule: immediate,
+      backoff: { baseMs: 1, maxMs: 1, maxAttempts: 3 },
+    });
+    await settle();
+    capped.stop();
+    expect(statuses[statuses.length - 1]).toBe("offline");
+    // A stream that never got a response has nothing to resume, so it never
+    // reports a reconnect; only the accepted-but-silent shape counts.
+    expect(reconnects).toEqual([]);
   });
 });
 

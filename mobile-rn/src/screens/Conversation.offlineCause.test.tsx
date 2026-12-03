@@ -249,4 +249,22 @@ describe("R-rn-offline-cause conversation banner", () => {
     expect(model.getState().reason).toBe("unreachable");
     model.close();
   });
+
+  it("R-rn-reconnect-band-starvation: the reading surface shows the reconnect band while the stream is starved", async () => {
+    const screen = await render(
+      <ConversationView
+        onBack={() => undefined}
+        state={state("resuming")}
+        t={t}
+      />,
+    );
+
+    // One sentence and no control, over the transcript that stays exactly
+    // where it was (TASTE 15): the band's own surface, reached by the
+    // starved-stream trigger the model now publishes.
+    const band = screen.getByTestId("conversation:reconnect-band");
+    expect(band).toBeTruthy();
+    expect(screen.getByText(t("app.reconnecting"))).toBeTruthy();
+    expect(screen.queryByTestId("conversation:reconnect")).toBeNull();
+  });
 });
