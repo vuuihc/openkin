@@ -17,6 +17,11 @@ ROOT = Path(__file__).resolve().parents[2]
 RUNNER = ROOT / "scripts/rn/soak.sh"
 CLASSIFIER = ROOT / "scripts/rn/soak.py"
 MARKER = "Tablet reading fixture"
+# The seeded answer's final row (`scripts/journeys_fake_agent/claude`), which is
+# the live edge the reading pane follows. #991's 849.1s sample carried this
+# sentence while the marker at the top of the same answer had scrolled out of
+# the accessibility tree.
+EDGE = "Final row: the tablet reading answer ends here"
 # `None` means "omit after_seq entirely"; the sentinel keeps the default.
 DEFAULT = object()
 
@@ -51,6 +56,7 @@ def fixture(
     drop_stall_request=False,
     duplicate_marker_at=None,
     drop_marker_at=None,
+    live_edge_from=None,
     include_stall=True,
     include_restart=True,
     blips=2,
@@ -90,7 +96,13 @@ def fixture(
 
     samples = []
     for t_s in range(0, last + 1, 5):
-        texts = ["conversation:composer", f"{MARKER}: a long answer for the pane"]
+        # RN exposes the same Text as two accessibility nodes, which is why
+        # #991 measured a baseline marker count of 2 rather than 1.
+        texts = [
+            "conversation:composer",
+            f"{MARKER}: a long answer for the pane",
+            f"{MARKER}: a long answer for the pane",
+        ]
         banner = banner_at(t_s)
         if banner:
             texts.append(BANNER_TEXT[banner])
@@ -98,6 +110,8 @@ def fixture(
             texts.append(f"{MARKER}: a long answer for the pane")
         if drop_marker_at is not None and t_s >= drop_marker_at:
             texts = [text for text in texts if MARKER not in text]
+        if live_edge_from is not None and t_s >= live_edge_from:
+            texts.append(EDGE)
         samples.append({"t_s": t_s, "texts": texts})
 
     requests = [{"t_s": 0.5, "target": "/api/events?after_seq=41"}]
@@ -122,6 +136,7 @@ def fixture(
         "samples": samples,
         "stream_requests": requests,
         "transcript_markers": [MARKER],
+        "transcript_live_edge_markers": [EDGE],
     }
 
 
@@ -215,6 +230,23 @@ class SoakClassifierTests(unittest.TestCase):
         self.assert_red(fixture(duplicate_marker_at=500), "duplicated the answer")
         self.assert_red(fixture(drop_marker_at=500), "missing at")
 
+    def test_a_scrolled_away_marker_is_not_a_lost_turn(self):
+        # #991 measured this blind spot: the top marker counted 2 until the
+        # stall, then 0 at 849.1s, while that same sample showed the answer's
+        # final row and no sample ever counted above baseline. The pane had
+        # followed the live edge, so absence of the first line is the viewport,
+        # not a lost turn.
+        verdict = self.assert_ok(fixture(drop_marker_at=475, live_edge_from=475))
+        self.assertNotIn("lost it", " ".join(verdict["reasons"]))
+
+    def test_a_marker_missing_without_its_live_edge_is_a_lost_turn(self):
+        # The real loss the rule must keep red: the answer is gone, so the
+        # live-edge row is absent from the quiet recovery samples too.
+        self.assert_red(
+            fixture(drop_marker_at=475, live_edge_from=None),
+            "a reconnect lost it",
+        )
+
     def test_the_ten_minute_run_covers_the_planned_phases(self):
         self.assert_red(fixture(duration=590), "ten-minute floor")
         self.assert_red(fixture(blips=1), "short blip")
@@ -232,6 +264,12 @@ class SoakClassifierTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         plan = json.loads(result.stdout)
+        self.assertEqual(plan["transcript_markers"], ["Tablet reading fixture"])
+        self.assertEqual(
+            plan["transcript_live_edge_markers"],
+            ["Final row: the tablet reading answer ends here"],
+            "the plan must name the answer's live edge, not only its first line",
+        )
         phases = plan["phases"]
         kinds = [phase["kind"] for phase in phases]
         self.assertEqual(kinds.count("blip"), 2, plan)

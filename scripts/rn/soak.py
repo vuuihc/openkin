@@ -21,6 +21,16 @@ banner it publishes (`mobile-rn/src/thread/threadModel.ts`):
   `after_seq` yet (`stream.ts` line 141).
 * The transcript keeps its turns through a reconnect. A seeded answer that
   appears twice is a duplicate delivery; one that disappears is a lost turn.
+  Survival is judged where the reader is, not at the answer's first line: the
+  seeded answer is longer than the pane, so once the list follows its live edge
+  the top marker scrolls out of the accessibility tree while the answer is
+  still there. `soak.json` therefore also names the answer's final row
+  (`transcript_live_edge_markers`); a quiet post-recovery sample that lacks the
+  top marker is a lost turn only when it lacks the live-edge row too. #991
+  measured the blind spot: the marker went 2 → 0 at 849.1s while that same
+  sample carried `Final row: the tablet reading answer ends here…`, and no
+  sample ever counted above baseline. A real loss removes the tail as well and
+  stays red; this rule only stops reading a scroll as a loss.
 
 An unobserved banner during the long stall is not a pass: it means the sampler
 was blind, and the run is not evidence.
@@ -141,6 +151,7 @@ def classify(soak):
     samples = sorted(soak.get("samples") or [], key=lambda s: s["t_s"])
     requests = sorted(soak.get("stream_requests") or [], key=lambda r: r["t_s"])
     markers = list(soak.get("transcript_markers") or [])
+    live_edges = list(soak.get("transcript_live_edge_markers") or [])
 
     if not phases or not samples:
         return {"ok": False, "reasons": ["no phases or samples in soak.json"]}
@@ -355,8 +366,15 @@ def classify(soak):
                     )
                     break
                 owner = _phase_of(sample["t_s"], phases)
+                # The answer's first line can scroll out of the visible tree;
+                # if its final row is on screen, the turn survived and only the
+                # viewport moved. A real loss takes the live edge with it.
+                at_live_edge = any(
+                    _count_marker(sample, edge) > 0 for edge in live_edges
+                )
                 if (
                     count < baseline
+                    and not at_live_edge
                     and sample["banner"] is None
                     and owner is not None
                     and owner.get("kind") in ("recover", "restart")
