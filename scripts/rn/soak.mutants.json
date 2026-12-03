@@ -199,7 +199,7 @@
     "label": "8a check-only pre-flight probes and resets a device another owner holds",
     "file": "scripts/rn/soak.sh",
     "test": "python3 -B scripts/rn/soak.test.py SoakDriverPreflightTests.test_a_foreign_slot_owner_is_never_probed_reset_or_killed",
-    "old": "  simulator_owned || precondition 'simulator: the lane slot is held by another owner; leave its device alone'",
+    "old": "  simulator_free_or_owned || precondition 'simulator: the lane slot is held by another owner; leave its device alone'",
     "new": "  :"
   },
   {
@@ -229,5 +229,12 @@
     "test": "python3 -B scripts/rn/soak.test.py SoakDriverPreflightTests.test_a_foreign_slot_owner_is_never_probed_reset_or_killed",
     "old": "            env.update(RSI_LANE_PID=\"this-lane\", RSI_SIM_SLOT=str(slot))",
     "new": "            env.update(RSI_LANE_PID=\"this-lane\")"
+  },
+  {
+    "label": "8f a fresh lane's missing slot reads as another owner, so the check never runs",
+    "file": "scripts/rn/soak.sh",
+    "test": "python3 -B scripts/rn/soak.test.py SoakDriverPreflightTests.test_a_fresh_lane_with_no_slot_can_still_run_the_check",
+    "old": "  simulator_owned && return 0\n  [[ -n \"${RSI_LANE_PID:-}\" && -n \"${RSI_SIM_SLOT:-}\" && ! -e \"$RSI_SIM_SLOT\" ]]",
+    "new": "  simulator_owned"
   }
 ]

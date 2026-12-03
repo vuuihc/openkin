@@ -157,6 +157,13 @@ simulator_owned() {
   [[ -z "${RSI_LANE_PID:-}" || -z "${RSI_SIM_SLOT:-}" ]] && return 0
   [[ "$(cat "$RSI_SIM_SLOT/pid" 2>/dev/null || true)" == "$RSI_LANE_PID" ]]
 }
+# The standalone check may run when no other lane holds the simulator: a
+# missing slot is free (the boot shim will acquire it), a slot naming this lane
+# is ours, and a slot naming another owner is theirs.
+simulator_free_or_owned() {
+  simulator_owned && return 0
+  [[ -n "${RSI_LANE_PID:-}" && -n "${RSI_SIM_SLOT:-}" && ! -e "$RSI_SIM_SLOT" ]]
+}
 # The last line that looks like the driver's own failure, or the last output
 # line when it printed no recognisable exception. The precondition quotes it
 # verbatim; a summary would hide which service wedged.
@@ -271,7 +278,7 @@ if [[ "$DRIVER_CHECK_ONLY" == 1 ]]; then
   # The probe can reset the simulator (shutdown, killall, boot). A check is a
   # self-test, not permission to take a device a live lane owns: a foreign slot
   # owner stops the run before the first probe touches anything.
-  simulator_owned || precondition 'simulator: the lane slot is held by another owner; leave its device alone'
+  simulator_free_or_owned || precondition 'simulator: the lane slot is held by another owner; leave its device alone'
   driver_preflight
   printf 'driver-check: ok\n'
   exit 0

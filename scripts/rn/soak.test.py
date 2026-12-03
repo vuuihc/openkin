@@ -951,6 +951,26 @@ elif name == "sysctl":
         self.assertEqual(self.simctl(calls, "boot"), [], calls)
         self.assertFalse(any(name == "killall" for name, _ in calls), calls)
 
+    def test_a_fresh_lane_with_no_slot_can_still_run_the_check(self):
+        # A missing slot is free: no lane holds the simulator, and the boot
+        # shim will acquire the slot on this lane's first boot. Refusing here
+        # would make the check unusable before a lane's first run.
+        root = self.fixture_root()
+        env = self.base_env(root, RECOVER_AFTER="1")
+        env.update(RSI_LANE_PID="this-lane", RSI_SIM_SLOT=str(root / "sim-slot"))
+        result = subprocess.run(
+            ["/bin/bash", str(root / "scripts/rn/soak.sh"), "--driver-check-only"],
+            cwd=root,
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=60,
+        )
+        calls = self.calls(root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("driver-check: ok", result.stdout)
+        self.assertEqual(len(self.probes(calls)), 2, calls)
+
     def test_a_shutdown_error_does_not_kill_the_simulator_app(self):
         # An immediate "already shutdown" style error is not the wedge the
         # Simulator app kill recovers from: only a shutdown that hit its bound
