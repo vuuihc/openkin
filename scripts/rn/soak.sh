@@ -92,7 +92,10 @@ PROBE_TIMEOUT_S=$(( STALL_SECONDS / 6 ))
 # timeout reported at 146s, so 180s leaves 34s of headroom over the slowest
 # observed failure report, and the 04:04 wedge is still cut ~110s earlier.
 # One reset plus the retry fits the 600s Maestro bound the pairing step
-# already carries (2 x 180 + 20 + 45 + 60 = 485s < 600s).
+# already carries. Each bounded step may overrun by timeout's 3s kill-after
+# grace, and the hung-shutdown fallback adds the 10s Simulator kill plus a
+# second 20s shutdown: 2 x (180 + 3) + (20 + 3) + (10 + 3) + (20 + 3) +
+# (45 + 3) + (60 + 3) = 536s < 600s.
 DRIVER_PROBE_TIMEOUT_S=$(( STALL_SECONDS * 2 ))
 SCREENSHOT_TIMEOUT_S=15
 if (( 2 * PROBE_TIMEOUT_S + SAMPLE_INTERVAL_S >= STALL_SECONDS / 2 )); then
@@ -146,6 +149,14 @@ bounded_run() {
   fi
   return "$rc"
 }
+# The simulator belongs to the lane whose pid the slot names; outside a lane
+# (a human shell) there is no slot and the host is the human's. Cleanup and the
+# standalone driver check share this one rule: a lane that does not own the
+# slot never shuts down, boots or kills the device a live run is using.
+simulator_owned() {
+  [[ -z "${RSI_LANE_PID:-}" || -z "${RSI_SIM_SLOT:-}" ]] && return 0
+  [[ "$(cat "$RSI_SIM_SLOT/pid" 2>/dev/null || true)" == "$RSI_LANE_PID" ]]
+}
 # The last line that looks like the driver's own failure, or the last output
 # line when it printed no recognisable exception. The precondition quotes it
 # verbatim; a summary would hide which service wedged.
@@ -163,8 +174,11 @@ driver_probe() {
 # One bounded service-hub reset: shutdown, boot, bootstatus. Only a shutdown
 # that hangs earns the Simulator app kill; every step has its own bound.
 driver_reset() {
-  local log="$BUILD_DIR/driver-reset.log"
-  if ! bounded_run 20 xcrun simctl shutdown "$DEVICE" >>"$log" 2>&1; then
+  local log="$BUILD_DIR/driver-reset.log" rc=0
+  bounded_run 20 xcrun simctl shutdown "$DEVICE" >>"$log" 2>&1 || rc=$?
+  # Only a shutdown that hit its bound is the wedge the Simulator app kill
+  # recovers from; an immediate error (the device is already down) is not.
+  if [[ "$rc" == 124 || "$rc" == 137 ]]; then
     bounded_run 10 killall Simulator >>"$log" 2>&1 || true
     bounded_run 20 xcrun simctl shutdown "$DEVICE" >>"$log" 2>&1 || true
   fi
@@ -236,10 +250,7 @@ cleanup() {
     [[ -z "$pid" ]] && continue
     wait "$pid" 2>/dev/null || true
   done
-  if [[ "$SIM_ATTEMPTED" == 1 ]] && {
-    [[ -z "${RSI_LANE_PID:-}" || -z "${RSI_SIM_SLOT:-}" ]] ||
-      [[ "$(cat "$RSI_SIM_SLOT/pid" 2>/dev/null || true)" == "$RSI_LANE_PID" ]]
-  }; then
+  if [[ "$SIM_ATTEMPTED" == 1 ]] && simulator_owned; then
     bounded_run 20 xcrun simctl shutdown "$DEVICE" >/dev/null 2>&1 || true
   fi
   rm -rf "$BUILD_DIR"
@@ -257,6 +268,10 @@ if [[ "$DRIVER_CHECK_ONLY" == 1 ]]; then
   for tool in timeout maestro xcrun; do
     command -v "$tool" >/dev/null || precondition "tool: $tool is missing; never installed automatically"
   done
+  # The probe can reset the simulator (shutdown, killall, boot). A check is a
+  # self-test, not permission to take a device a live lane owns: a foreign slot
+  # owner stops the run before the first probe touches anything.
+  simulator_owned || precondition 'simulator: the lane slot is held by another owner; leave its device alone'
   driver_preflight
   printf 'driver-check: ok\n'
   exit 0

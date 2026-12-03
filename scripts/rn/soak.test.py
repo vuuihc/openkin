@@ -666,7 +666,8 @@ class SoakSamplerTests(unittest.TestCase):
 
 
 class SoakDriverPreflightTests(unittest.TestCase):
-    """The UI-driver pre-flight, with fake `maestro`, `xcrun` and `timeout`.
+    """The UI-driver pre-flight, with fake `maestro`, `xcrun`, `timeout` and
+    `killall`.
 
     A dead XCTest driver used to surface only after the 600s pairing step: on
     2026-12-04 04:04 a fresh erase spent 290s inside Maestro's driver startup
@@ -686,17 +687,11 @@ class SoakDriverPreflightTests(unittest.TestCase):
         "configuring MAESTRO_DRIVER_STARTUP_TIMEOUT env variable\n"
     )
 
-    def runtime(self, *, recover_after=1, dead_output=None):
-        """Run `--driver-check-only` against PATH shims; return (result, calls)."""
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name)
-        (root / "scripts/rn").mkdir(parents=True)
-        (root / "bin").mkdir()
-        shutil.copy(RUNNER, root / "scripts/rn/soak.sh")
-        dispatcher = root / "bin/tool"
-        dispatcher.write_text(
-            "#!" + sys.executable + "\n" + f'''
+    # Every external tool the runner and the pre-flight touch, behind one
+    # dispatcher: `timeout` runs what it wrapped, `maestro` fails until
+    # RECOVER_AFTER probes, `xcrun` answers the device list and records the
+    # reset actions, and `killall` records the fallback a hung shutdown earns.
+    DISPATCHER = '''
 import json, os, pathlib, sys
 
 root = pathlib.Path(os.environ["FIXTURE_ROOT"])
@@ -715,28 +710,119 @@ elif name == "maestro":
     count_file = root / "maestro-count"
     count = int(count_file.read_text()) if count_file.exists() else 0
     count_file.write_text(str(count + 1))
+    if args[:1] == ["test"]:
+        # Reached only when the normal runner skipped its pre-flight.
+        sys.stderr.write("maestro test reached without a driver probe\\n")
+        sys.exit(1)
     if count < int(os.environ["RECOVER_AFTER"]):
         sys.stderr.write(os.environ["DEAD_OUTPUT"])
         sys.exit(1)
-    print("{{}}")
+    print("{}")
+elif name == "killall":
+    sys.exit(0)
 elif name == "xcrun":
+    if args[:3] == ["simctl", "list", "devices"]:
+        if os.environ.get("BOOTED") == "1":
+            print('{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-26-0":'
+                  '[{"state":"Booted","name":"iPhone 17e"}]}}')
+        else:
+            print('{"devices":{}}')
+        sys.exit(0)
+    if args[:2] == ["simctl", "shutdown"]:
+        sys.exit(int(os.environ.get("SHUTDOWN_RC", "0")))
     if args[:2] == ["simctl", "boot"]:
         (root / "booted").touch()
     sys.exit(0)
+elif name == "go":
+    out = pathlib.Path(args[args.index("-o") + 1])
+    out.write_text("#!/bin/bash\\nexec sleep 300\\n")
+    out.chmod(0o755)
+    (pathlib.Path(os.environ["KIN_STATE_DIR"]) / "token").write_text("test-token")
+elif name == "curl":
+    url = args[-1]
+    if url.endswith("/api/health"):
+        print('{"ok":true}')
+    elif url.endswith("/api/tasks"):
+        print('{"id":"task-1"}')
+    elif "/api/tasks/task-1" in url:
+        print('{"status":"succeeded"}')
+    elif url.endswith("/api/pairing/sessions"):
+        print('{"secret":"pair-secret"}')
+    sys.exit(0)
+elif name == "java":
+    print('openjdk version "17.0.0"')
+elif name == "vm_stat":
+    print("Mach Virtual Memory Statistics: (page size of 16384 bytes)")
+    print("Pages free:                               1000000.")
+    print("Pages speculative:                         1000.")
+    print("Pages inactive:                           2000000.")
+elif name == "sysctl":
+    print("vm.swapusage: total = 8192.00M  used = 0.00M  free = 8192.00M")
 '''
-        )
+
+    def fixture_root(self):
+        """A throwaway repo root with every external tool behind a shim."""
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        (root / "scripts/rn").mkdir(parents=True)
+        (root / "scripts/journeys_fake_agent").mkdir()
+        (root / "scripts/journeys_fake_agent/claude").write_text("#!/bin/bash\nexit 0\n")
+        (root / "scripts/journeys_seed.py").write_text("raise SystemExit(0)\n")
+        (root / "mobile-rn/node_modules").mkdir(parents=True)
+        (root / "home/.expo/ios-simulator-app-cache/Expo-Go-58.0.7.tar.app").mkdir(parents=True)
+        (root / "bin").mkdir()
+        shutil.copy(RUNNER, root / "scripts/rn/soak.sh")
+        dispatcher = root / "bin/tool"
+        dispatcher.write_text("#!" + sys.executable + "\n" + self.DISPATCHER)
         dispatcher.chmod(0o755)
-        for tool in ("maestro", "xcrun", "timeout"):
+        for tool in ("maestro", "xcrun", "timeout", "killall", "go", "curl",
+                     "java", "vm_stat", "sysctl", "npx"):
             (root / "bin" / tool).symlink_to(dispatcher)
+        return root
+
+    @staticmethod
+    def calls(root):
+        calls_path = root / "calls"
+        return (
+            [json.loads(line) for line in calls_path.read_text().splitlines()]
+            if calls_path.exists()
+            else []
+        )
+
+    def base_env(self, root, **values):
         env = dict(
             os.environ,
             FIXTURE_ROOT=str(root),
+            HOME=str(root / "home"),
             PATH=str(root / "bin") + ":" + os.environ["PATH"],
-            RECOVER_AFTER=str(recover_after),
-            DEAD_OUTPUT=dead_output or self.DEAD_DRIVER,
+            RECOVER_AFTER="1",
+            DEAD_OUTPUT=self.DEAD_DRIVER,
+            SHUTDOWN_RC="0",
+            BOOTED="0",
         )
+        env.update(values)
         env.pop("RSI_LANE_PID", None)
         env.pop("RSI_SIM_SLOT", None)
+        env.pop("RSI_SIM_SLOT_WAIT", None)
+        return env
+
+    def runtime(self, *, recover_after=1, dead_output=None, shutdown_rc=0,
+                foreign_owner=False, booted=False):
+        """Run `--driver-check-only` against PATH shims; return (result, calls)."""
+        root = self.fixture_root()
+        env = self.base_env(
+            root,
+            RECOVER_AFTER=str(recover_after),
+            DEAD_OUTPUT=dead_output or self.DEAD_DRIVER,
+            SHUTDOWN_RC=str(shutdown_rc),
+            BOOTED="1" if booted else "0",
+        )
+        if foreign_owner:
+            slot = root / "sim-slot"
+            slot.mkdir()
+            (slot / "pid").write_text("other-lane")
+            env.update(RSI_LANE_PID="this-lane", RSI_SIM_SLOT=str(slot))
         result = subprocess.run(
             ["/bin/bash", str(root / "scripts/rn/soak.sh"), "--driver-check-only"],
             cwd=root,
@@ -745,13 +831,26 @@ elif name == "xcrun":
             capture_output=True,
             timeout=60,
         )
-        calls_path = root / "calls"
-        calls = (
-            [json.loads(line) for line in calls_path.read_text().splitlines()]
-            if calls_path.exists()
-            else []
+        return result, self.calls(root)
+
+    def normal_runtime(self):
+        """The normal phase-table path, hermetically, until the driver stops it.
+
+        Every external step is a shim (daemon, seed, Metro, pairing), so the
+        only way this run ends without phases is the driver precondition it
+        must hit before the pairing flow.
+        """
+        root = self.fixture_root()
+        env = self.base_env(root, RECOVER_AFTER="999")
+        result = subprocess.run(
+            ["/bin/bash", str(root / "scripts/rn/soak.sh")],
+            cwd=root,
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=120,
         )
-        return result, calls
+        return result, self.calls(root)
 
     @staticmethod
     def probes(calls):
@@ -810,12 +909,24 @@ elif name == "xcrun":
     def test_one_service_hub_reset_is_attempted_before_giving_up(self):
         result, calls = self.runtime(recover_after=999)
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-        self.assertEqual(len(self.probes(calls)), 2, calls)
-        # Exactly one recovery: one boot and one bootstatus. A second reset
-        # would boot again; the cleanup shutdown is not a recovery.
-        self.assertEqual(len(self.simctl(calls, "boot")), 1, calls)
-        self.assertEqual(len(self.simctl(calls, "bootstatus")), 1, calls)
-        self.assertGreaterEqual(len(self.simctl(calls, "shutdown")), 1, calls)
+        probes = [
+            index
+            for index, (name, args) in enumerate(calls)
+            if name == "maestro" and args[:1] == ["hierarchy"]
+        ]
+        self.assertEqual(len(probes), 2, calls)
+        # The recovery runs between the two probes, in order: shutdown, boot,
+        # bootstatus. A cleanup shutdown after the second probe cannot satisfy
+        # this, and removing the recovery shutdown leaves only boot/bootstatus.
+        recovery = [
+            args[1]
+            for index, (name, args) in enumerate(calls)
+            if name == "xcrun"
+            and args[:1] == ["simctl"]
+            and probes[0] < index < probes[1]
+            and args[1:2] in (["shutdown"], ["boot"], ["bootstatus"])
+        ]
+        self.assertEqual(recovery, ["shutdown", "boot", "bootstatus"], calls)
 
     def test_a_driver_that_recovers_on_the_retry_proceeds(self):
         result, calls = self.runtime(recover_after=1)
@@ -824,6 +935,76 @@ elif name == "xcrun":
         self.assertEqual(len(self.probes(calls)), 2, calls)
         # The retry was preceded by the one service-hub reset.
         self.assertEqual(len(self.simctl(calls, "boot")), 1, calls)
+
+    def test_a_foreign_slot_owner_is_never_probed_reset_or_killed(self):
+        # Another lane's booted iPhone 17e and a failing driver: a check-only
+        # probe would reset (shutdown, killall, boot) a device this lane does
+        # not own. The slot's pid file names its holder, so a foreign owner
+        # stops the run before the first probe touches anything.
+        result, calls = self.runtime(
+            recover_after=1, foreign_owner=True, booted=True
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("PRECONDITION simulator:", result.stderr)
+        self.assertEqual(self.probes(calls), [], calls)
+        self.assertEqual(self.simctl(calls, "shutdown"), [], calls)
+        self.assertEqual(self.simctl(calls, "boot"), [], calls)
+        self.assertFalse(any(name == "killall" for name, _ in calls), calls)
+
+    def test_a_shutdown_error_does_not_kill_the_simulator_app(self):
+        # An immediate "already shutdown" style error is not the wedge the
+        # Simulator app kill recovers from: only a shutdown that hit its bound
+        # may earn the killall fallback.
+        result, calls = self.runtime(recover_after=1, shutdown_rc=1)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("driver-check: ok", result.stdout)
+        self.assertFalse(any(name == "killall" for name, _ in calls), calls)
+        # The reset still booted the device and only the reset and cleanup
+        # shutdowns ran (no second shutdown after a killall).
+        self.assertEqual(len(self.simctl(calls, "boot")), 1, calls)
+        self.assertEqual(len(self.simctl(calls, "shutdown")), 2, calls)
+
+    def test_a_hung_shutdown_kills_the_simulator_app_and_retries(self):
+        # A shutdown that hit its 20s bound is the one failure the Simulator
+        # app kill recovers: kill it once, retry the shutdown, then boot.
+        result, calls = self.runtime(recover_after=1, shutdown_rc=124)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len([1 for name, _ in calls if name == "killall"]), 1, calls)
+        self.assertEqual(len(self.simctl(calls, "boot")), 1, calls)
+        self.assertEqual(len(self.simctl(calls, "shutdown")), 3, calls)
+
+    def test_the_normal_runner_preflights_the_driver_before_pairing(self):
+        # The check-only tests exercise a separate invocation site; only the
+        # normal path proves the phase table itself is guarded. Deleting its
+        # pre-flight call leaves the run reaching pair/maestro test and this
+        # case red.
+        result, calls = self.normal_runtime()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("PRECONDITION maestro-driver:", result.stderr)
+        probes = [
+            index
+            for index, (name, args) in enumerate(calls)
+            if name == "maestro" and args[:1] == ["hierarchy"]
+        ]
+        self.assertEqual(len(probes), 2, calls)
+        self.assertFalse(
+            any(name == "maestro" and args[:1] == ["test"] for name, args in calls),
+            f"the pairing flow ran without the driver pre-flight: {calls}",
+        )
+        self.assertFalse(
+            any(
+                name == "curl" and args[-1].endswith("/api/pairing/sessions")
+                for name, args in calls
+            ),
+            f"the run reached pairing instead of the driver precondition: {calls}",
+        )
+        installed = [
+            index
+            for index, (name, args) in enumerate(calls)
+            if name == "xcrun" and args[:2] == ["simctl", "install"]
+        ]
+        self.assertEqual(len(installed), 1, calls)
+        self.assertLess(installed[0], probes[0], calls)
 
 
 if __name__ == "__main__":

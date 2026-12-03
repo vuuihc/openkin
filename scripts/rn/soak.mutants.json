@@ -194,5 +194,40 @@
     "test": "python3 -B scripts/rn/soak.test.py SoakDriverPreflightTests.test_an_unrecognised_driver_error_still_names_the_precondition",
     "old": "  if [[ -z \"$line\" ]]; then",
     "new": "  if false; then"
+  },
+  {
+    "label": "8a check-only pre-flight probes and resets a device another owner holds",
+    "file": "scripts/rn/soak.sh",
+    "test": "python3 -B scripts/rn/soak.test.py SoakDriverPreflightTests.test_a_foreign_slot_owner_is_never_probed_reset_or_killed",
+    "old": "  simulator_owned || precondition 'simulator: the lane slot is held by another owner; leave its device alone'",
+    "new": "  :"
+  },
+  {
+    "label": "8b any shutdown error kills the Simulator app, not only one that hit its bound",
+    "file": "scripts/rn/soak.sh",
+    "test": "python3 -B scripts/rn/soak.test.py SoakDriverPreflightTests.test_a_shutdown_error_does_not_kill_the_simulator_app",
+    "old": "  # Only a shutdown that hit its bound is the wedge the Simulator app kill\n  # recovers from; an immediate error (the device is already down) is not.\n  if [[ \"$rc\" == 124 || \"$rc\" == 137 ]]; then",
+    "new": "  # Only a shutdown that hit its bound is the wedge the Simulator app kill\n  # recovers from; an immediate error (the device is already down) is not.\n  if true; then"
+  },
+  {
+    "label": "8c driver reset retries the probe without shutting the hung service hub down",
+    "file": "scripts/rn/soak.sh",
+    "test": "python3 -B scripts/rn/soak.test.py SoakDriverPreflightTests.test_one_service_hub_reset_is_attempted_before_giving_up",
+    "old": "  bounded_run 20 xcrun simctl shutdown \"$DEVICE\" >>\"$log\" 2>&1 || rc=$?",
+    "new": "  true"
+  },
+  {
+    "label": "8d the normal runner starts pairing without the driver pre-flight",
+    "file": "scripts/rn/soak.sh",
+    "test": "python3 -B scripts/rn/soak.test.py SoakDriverPreflightTests.test_the_normal_runner_preflights_the_driver_before_pairing",
+    "old": "driver_preflight\n# Expo Go's floating dev button covers the header; hide it before launch.",
+    "new": ":\n# Expo Go's floating dev button covers the header; hide it before launch."
+  },
+  {
+    "label": "8e foreign-owner fixture stops naming another owner, so the guard is never exercised",
+    "file": "scripts/rn/soak.test.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakDriverPreflightTests.test_a_foreign_slot_owner_is_never_probed_reset_or_killed",
+    "old": "            env.update(RSI_LANE_PID=\"this-lane\", RSI_SIM_SLOT=str(slot))",
+    "new": "            env.update(RSI_LANE_PID=\"this-lane\")"
   }
 ]
