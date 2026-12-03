@@ -9,6 +9,68 @@
 「2026-12-02 · 配对 / 连接页（帧 01）」一节（#953，`cb53c186`），本文件不再认领它的验收。
 下方 2026-11-26 与 `14918d30` 的表仍是历史，不证明当前画面或真机表现。**
 
+## 2026-12-03 R-rn-stall-band-soak：90s stall 的横幅仍未被观测到
+
+**结论：在 `origin/main` `866c8991`（含 #987 `9b586b9c` 与 #990 本身）上重跑同一条
+10 分钟模拟器 soak，分类器仍为红：90s stall 内没有任何可分类的横幅样本。这一轮不能
+读成「横幅没有画」：采样器在整个绘制窗口内失明——746.2s 与 797.8s 两次
+`maestro hierarchy` 各自用满 45s 上限，738.7s 之后第一次成功读到屏幕已是 849.1s
+（相隔 110.4s）。stall 内唯一一张截图（796.6s 抓取）显示阅读页已滚到长回答中段，
+而横幅挂在列表头（`mobile-rn/src/screens/ConversationView.tsx:1245` 的
+`conversation:reconnect-band`，经 `:1370` 的 `ListHeaderComponent={listHeader}`
+随正文滚动），已在视口之上。重连本身是健康的：stall 内 5 次重连
+764/775/787/801/819s 全部带 `after_seq=8`（最后应用的 seq），两次 20s blip 零横幅，
+SIGKILL 重启后 911.5s 也以 `after_seq=8` 重连，答案尾部仍在屏上。因此
+`R-rn-stream-stability` 的「90s stall 观测到『正在重连…』」在模拟器上仍红；本轮读数
+与 `rsi/state/followups.md` 2026-12-03 14:30/15:55 两条记录的机制一致（横幅插入
+自身使列表滚到底，把它顶出视口，归 `ConversationView` 车道修）。
+
+| 项 | 值 |
+|---|---|
+| 日期与时间 | 2026-12-03 16:58:30 +08 起跑（08:58:30 UTC）；相位段 343.99–1001.2s |
+| 代码树 | lane 工作树 HEAD `866c899140876eece4424984893124af7b505f0f`，与 `origin/main` 相同；`go build ./cmd/kin` 由本轮 soak 从该树构建 |
+| 设备 | iPhone 17e 模拟器（`xcrun simctl erase` 后冷启），Expo Go 58.0.7，Metro 由本轮 soak 独立端口启动 |
+| 命令 | `JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home bash scripts/rn/soak.sh --out /Users/vuuihc/.kin/worktrees/rsi-ceo/rsi/state/shots/rn-stall-band-soak` |
+| 运行结果 | runner 打印 `verdict: RED (exit 1)`；`soak.py` 退出 1 |
+| 时长 | `duration_s` 661.0（≥600s 下限）；样本 54 个，其中 2 个 hierarchy 错误 |
+| 相位 | baseline 150.2s → blip-1 20.1s → settle-1 90.1s → blip-2 20.2s → settle-2 90.2s → **stall 90.1s（723.77–813.90s）** → recover-1 90.2s → restart 2.2s（SIGKILL 同端口同 state）→ recover-2 90.1s |
+| 重连读数 | stall 窗口 764.2 / 775.22 / 787.23 / 801.21 / 819.34s，全部 `GET /api/events?after_seq=8`；重连同时触发 durable catch-up `GET /api/tasks/<seeded-id>/events?since_seq=8`，观测到于 764.2 / 787.23 / 819.34s（775.22 / 801.21s 没有新的 catch-up，上一次仍在飞）；restart 后 911.54s 也是 `after_seq=8`，并有一次 catch-up；两次 blip 窗口内没有 `/api/events` 请求 |
+| 横幅 | `banner_episodes: []`。按 shipped 规则（`threadModel.ts:806-830`：第一次重连安静，重试又失败后的下一次尝试才画）预测的绘制窗口是 775.2s 至 819.34s（该次重连拿到首字节），但该窗口内没有任何成功的 hierarchy 样本 |
+| 采样器盲区 | 738.7s 是 stall 内最后一个成功样本（离 stall 起点 15s，早于 45s idle 断流）；746.2s、797.8s 两次 `maestro hierarchy` 均在 45s 上限失败；下一次成功 849.1s，已在 recover-1 内 33s |
+| marker | 基线计数 2（RN 把同一 Text 暴露为两个节点），738.7s 仍为 2；849.1s 起为 0，但该样本同时含长回答最终行 `Final row: the tablet reading answer ends here…`，只是顶部 marker 滚出视口；全程没有高于基线的重复计数 |
+| 屏幕证据 | `0020-t729.png`（抓取 737.5s，stall 内 13.7s，答案顶部，无横幅属预期）；`0021-t746.png`（抓取 796.6s，stall 内 72.8s，阅读页已滚到中段，无可见横幅）；`phase-05-stall.png`（815.7s，stall 结束后 1.8s）；`0022-t798.png`（847.9s，recover-1 内）；`phase-07-restart.png`（911.1s，重启后 1.3s）。均在该轮 `rsi/state/shots/rn-stall-band-soak/`，未入库。注意截图文件名里的 `t` 是 hierarchy 调用开始时刻，文件在 45s 上限结束后才写入，故 `0021-t746` 实际抓取于 796.6s |
+
+分类器的决定性字段（`python3 -B scripts/rn/soak.py rsi/state/rn-stream-soak-sim.soak.json`）：
+
+```json
+{
+  "banner_episodes": [],
+  "duration_s": 661.0,
+  "ok": false,
+  "phases": {"blips": 2, "restarts": 1, "stalls": 1},
+  "reasons": [
+    "the long stall produced no banner sample: the harness is blind, so the run is not evidence",
+    "marker 'Tablet reading fixture' is missing at 849s after recovery (was 2): a reconnect lost it"
+  ]
+}
+```
+
+两条 reason 的处置：第一条正是本轮结论——盲区覆盖了绘制窗口，运行不是证据；第二条
+是视口伪红，849.1s 的样本里长回答最终行仍在屏上、重复计数没有增长，marker 只是滚出
+了可见树，不是丢事件。两条都保留在分类器里，不改 harness、不改产品代码。
+
+**证明什么。** 90s stall 被真实诱导（90.1s，`kill -STOP` 冻结点对点）；客户端在 stall
+内重试 5 次，每次都以最后应用的 `seq=8` 续传，没有从 0 重放；两次 20s blip 没有画任何
+横幅；SIGKILL 重启后以 `after_seq=8` 重连；种子答案的尾部在恢复后仍在屏上（无重复、
+无可见丢失）。它也证明模拟器采样链在 stall 的横幅窗口内不可用：746.2s/797.8s 两次
+45s 超时，唯一一张 stall 内截图已滚过横幅所在的列表头。
+
+**不证明什么。** 不证明「正在重连…」在 775–819s 没有画，也不证明它画了——模型规则与
+请求日志预测它会画，但没有一个可见样本落在窗口内；不证明滚动位置下横幅是否可见
+（机制与修复归属见 followups 2026-12-03 14:30/15:55）；不证明真机行为，物理 iPhone
+的 10 分钟 soak 仍 parked 在 `STATUS.md`。回归时运行过的 hermetic 契约
+`python3 -B scripts/rn/soak.test.py` 为 8 tests / OK（本次未改 `scripts/rn/`）。
+
 ## 2026-12-03 390 键盘场景（R-rn-keyboard-evidence）
 
 **结论：390×844 的「继续问」主路径第一次有键盘证据。`keyboard` journey 在 iPhone
