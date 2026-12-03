@@ -1213,7 +1213,7 @@ Expo Go 的悬浮 dev 按钮会压住 composer 右下角，先把它拖到屏幕
 ### 2026-12-03 · R-rn-evidence-truth：三条已被 main 推翻的陈述
 
 **结论：上面 2026-11-26 的三句「已知」——推送注册尚未接入、扫码未实现、手机没有
-「新建对话」入口——在 `origin/main` `760b25a0` 上都不再成立。本节只追加复核，不删改
+「新建对话」入口——在 `origin/main` `dbeb5952` 上都不再成立。本节只追加复核，不删改
 旧行：旧句按当时的事实保留，作为历史；当前状态以本节为准。三条都只证明代码路径与
 客户端测试已接入，不把「已接入」写成「真机已投递 / 已扫码」。**
 
@@ -1235,7 +1235,8 @@ Expo Go 的悬浮 dev 按钮会压住 composer 右下角，先把它拖到屏幕
     `mobile-rn/src/screens/ScanSheet.tsx`（该 sheet `:3` 从 `expo-camera` 引入
     `CameraView`，`:115` 渲染相机）；`mobile-rn/package.json:16` 钉住
     `"expo-camera": "58.0.14"`；测试是
-    `mobile-rn/src/screens/ScanSheet.test.tsx`、`mobile-rn/src/auth/pairingScan.test.ts`。
+    `mobile-rn/src/screens/ScanSheet.test.tsx`、`mobile-rn/src/auth/pairingScan.test.ts`，
+    `mobile-rn/app/scan.test.tsx` 钉住 `pair.tsx:618` 到 `/scan` 的路由。
   - 落地：#935 `642473e5`（配对页接入节点打印的二维码；上方粘贴框仍是回退）。
   - 仍未证明：还没有一次真实摄像头读数（真机对真实屏幕或纸张扫码）的记录；测试钉的
     是权限、路由、解析与失败态，不是镜头。
