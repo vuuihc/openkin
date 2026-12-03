@@ -88,11 +88,15 @@ describe("KIN-MOBILE-001 R4 follow policy", () => {
     // The re-issued move is clamped short of the end: a frame away from the
     // band is still the clamp, not the reader choosing a place. The opening
     // stays in flight and the next growth re-issues again.
-    const clamped = onScroll(short, {
-      offset: 0,
-      contentHeight: 2400,
-      viewportHeight: VIEWPORT,
-    });
+    const clamped = onScroll(
+      short,
+      {
+        offset: 0,
+        contentHeight: 2400,
+        viewportHeight: VIEWPORT,
+      },
+      { programmatic: true },
+    );
     expect(clamped).toEqual({ pinned: false, opening: true });
     expect(onContentGrew(clamped).scrollToEnd).toBe(true);
 
@@ -111,5 +115,31 @@ describe("KIN-MOBILE-001 R4 follow policy", () => {
     const reader = onScroll(taken, at(800));
     expect(reader).toEqual({ pinned: false, opening: false });
     expect(onContentGrew(reader).scrollToEnd).toBe(false);
+  });
+
+  it("KIN-MOBILE-001 R4: a scroll the reader produced ends the opening without a drag event", () => {
+    // A trackpad, the keyboard, an accessibility action and momentum can all
+    // move the list without a `scrollBeginDrag`; any frame the view did not
+    // ask for is the reader taking the page.
+    const opening = initialFollow();
+    expect(opening).toEqual({ pinned: true, opening: true });
+
+    const reader = onScroll(
+      opening,
+      { offset: 0, contentHeight: 2400, viewportHeight: VIEWPORT },
+      { programmatic: false },
+    );
+    expect(reader).toEqual({ pinned: false, opening: false });
+    expect(onContentGrew(reader)).toEqual({ pinned: false, scrollToEnd: false });
+
+    // The very same numbers as the answer to the view's own scroll-to-end are
+    // the clamped first layout: the opening keeps re-issuing.
+    const clamped = onScroll(
+      opening,
+      { offset: 0, contentHeight: 2400, viewportHeight: VIEWPORT },
+      { programmatic: true },
+    );
+    expect(clamped).toEqual({ pinned: false, opening: true });
+    expect(onContentGrew(clamped).scrollToEnd).toBe(true);
   });
 });

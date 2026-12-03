@@ -1014,6 +1014,10 @@ export default function ConversationView({
   // content height seen, so "grew" is a comparison rather than a guess.
   const openedFor = useRef<string | null>(null);
   const lastContentHeight = useRef(0);
+  // The next scroll frame answers a `scrollToEnd` this view issued: a frame
+  // the platform clamps short of the end is not the reader moving. Cleared as
+  // soon as that frame (or a drag) is seen.
+  const programmaticScroll = useRef(false);
 
   useEffect(() => {
     follow.current = initialFollow();
@@ -1075,6 +1079,10 @@ export default function ConversationView({
     event: NativeSyntheticEvent<NativeScrollEvent>,
   ): void => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    // One frame answers one issued scroll: whatever arrives next is either
+    // that answer or the reader's own move.
+    const programmatic = programmaticScroll.current;
+    programmaticScroll.current = false;
     const target = restoring.current;
     if (target !== null) {
       // A restore the content has not caught up with yet: this frame is the
@@ -1087,11 +1095,15 @@ export default function ConversationView({
       place.current = { offset: target, pinned: false };
       return;
     }
-    follow.current = followOnScroll(follow.current, {
-      offset: contentOffset.y,
-      contentHeight: contentSize.height,
-      viewportHeight: layoutMeasurement.height,
-    });
+    follow.current = followOnScroll(
+      follow.current,
+      {
+        offset: contentOffset.y,
+        contentHeight: contentSize.height,
+        viewportHeight: layoutMeasurement.height,
+      },
+      { programmatic },
+    );
     // The place the reader was last seen at: observed on the frame, stored
     // when the route leaves.
     place.current = { offset: contentOffset.y, pinned: follow.current.pinned };
@@ -1123,6 +1135,7 @@ export default function ConversationView({
         return;
       }
       follow.current = initialFollow();
+      programmaticScroll.current = true;
       listRef.current?.scrollToEnd({ animated: false });
       return;
     }
@@ -1137,6 +1150,7 @@ export default function ConversationView({
       return;
     }
     if (onContentGrew(follow.current).scrollToEnd) {
+      programmaticScroll.current = true;
       listRef.current?.scrollToEnd({ animated: false });
     }
   };
@@ -1414,16 +1428,22 @@ export default function ConversationView({
       {state.status !== "error" && state.banner === "resuming" ? (
         // KIN-MOBILE-001 §8 慢: the retry was taken and the stream/catch-up is
         // still running. One polite sentence and no control — a second retry
-        // would only start a second catch-up. A sibling of the scroller, under
-        // the glass header: transcript growth and scrolling can never carry it
-        // out of the viewport, and its appearance issues no scroll, so the
-        // transcript, the draft and the reader's place stay exactly as they
-        // were. The offline branch in the list header owns the failure, with
-        // its one alert and its one button.
+        // would only start a second catch-up. It floats over the transcript
+        // under the glass header, out of the scroller's flow: the list keeps
+        // its full viewport and its own place, transcript growth and scrolling
+        // can never carry the band out of view, and a reader at the live edge
+        // stays inside the band without moving. The offline branch in the list
+        // header owns the failure, with its one alert and its one button.
         <View
+          pointerEvents="none"
           style={[
             styles.reconnectBand,
-            { marginTop: headerTotalHeight(insets.top) },
+            {
+              left: 0,
+              position: "absolute",
+              right: 0,
+              top: headerTotalHeight(insets.top),
+            },
           ]}
           testID="conversation:reconnect-band"
         >
@@ -1488,6 +1508,7 @@ export default function ConversationView({
         // (`ui/src/components/mobile/MobileList.tsx:105-107`).
         onScrollBeginDrag={() => {
           restoring.current = null;
+          programmaticScroll.current = false;
           // A drag is the reader taking the page: whatever the opening move
           // was still chasing is over, and growth must not follow them again
           // until their own scrolling re-pins them (AGENTS.md §11).
@@ -1844,13 +1865,17 @@ const makeStyles = (
     gap: 2,
   },
   /**
-   * The reconnect band (KIN-MOBILE-001 §8 慢): one polite sentence in the
-   * column under the glass header, never inside the scrolling transcript, so
-   * no amount of growth or scrolling can carry it out of the viewport.
+   * The reconnect band (KIN-MOBILE-001 §8 慢): one polite sentence floating
+   * under the glass header, out of the scroller's flow, so the list keeps its
+   * full viewport and no amount of growth or scrolling can carry it out of
+   * view. `pointerEvents="none"` on the band keeps a scroll gesture that
+   * starts on it reaching the transcript.
    */
   reconnectBand: {
+    backgroundColor: colors.bg,
     paddingHorizontal: 16,
     paddingVertical: 10,
+    zIndex: 1,
   },
   retry: {
     alignItems: "center",

@@ -169,6 +169,33 @@ describe("KIN-MOBILE-001 R4 reading a long conversation", () => {
     }
   });
 
+  it("KIN-MOBILE-001 R4: the view's own clamped scroll frames keep the opening in flight", async () => {
+    const scrollToEnd = jest.spyOn(FlatList.prototype, "scrollToEnd");
+    try {
+      const view = await renderView([userTurn("one"), userTurn("two")]);
+
+      // The opening move is issued; the platform answers short of the end
+      // (the list was measured before the full height landed). That frame is
+      // the view's own, so the opening stays in flight.
+      await contentHeight(view, 2400);
+      expect(scrollToEnd).toHaveBeenCalledTimes(1);
+      await scrollTo(view, 0, 2400);
+
+      // The next growth re-issues the move, and its own clamped answer also
+      // leaves the opening in flight...
+      await contentHeight(view, 2500);
+      expect(scrollToEnd).toHaveBeenCalledTimes(2);
+      await scrollTo(view, 0, 2500);
+
+      // ...so the following growth re-issues again rather than leaving the
+      // reader at the top.
+      await contentHeight(view, 2600);
+      expect(scrollToEnd).toHaveBeenCalledTimes(3);
+    } finally {
+      scrollToEnd.mockRestore();
+    }
+  });
+
   it("KIN-MOBILE-001 R4: a streamed append while the user reads above the end does not scroll", async () => {
     const scrollToEnd = jest.spyOn(FlatList.prototype, "scrollToEnd");
     try {
@@ -176,10 +203,13 @@ describe("KIN-MOBILE-001 R4 reading a long conversation", () => {
       await contentHeight(view, 1600);
       expect(scrollToEnd).toHaveBeenCalledTimes(1);
 
-      // The reader drags to the top of the thread: far outside the 48pt band.
-      // The gesture begins with the platform's drag event; a bare scroll frame
-      // can also be the opening clamp, which is not the reader taking the page.
-      await fireEvent(list(view), "scrollBeginDrag");
+      // The platform answers the opening scroll: the list lands at the end.
+      await scrollTo(view, 1600, 1600);
+
+      // The reader moves to the top of the thread in a frame with no drag
+      // event — the keyboard, an accessibility action and momentum all arrive
+      // this way — far outside the 48pt band. A bare scroll the view did not
+      // ask for is the reader taking the page, not the opening clamp.
       await scrollTo(view, 0, 1600);
 
       await view.rerender(element([userTurn("one"), userTurn("two"), userTurn("three")]));

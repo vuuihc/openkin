@@ -26,5 +26,12 @@
     "old": "  if (!state.pinned && !state.opening) return state;\n  return { pinned: false, opening: false };",
     "new": "  return state;",
     "test": "cd mobile-rn && npx jest src/thread/follow.test.ts -t \"the opening scroll re-issues until the late content height reaches the end\""
+  },
+  {
+    "label": "the scroll origin is ignored, so a reader's non-drag scroll leaves the opening in flight and growth yanks them to the end (R-rn-band-placement)",
+    "file": "mobile-rn/src/thread/follow.ts",
+    "old": "  const opening = state.opening && !pinned && origin.programmatic === true;",
+    "new": "  const opening = state.opening && !pinned;",
+    "test": "cd mobile-rn && npx jest src/thread/follow.test.ts -t \"a scroll the reader produced ends the opening\""
   }
 ]

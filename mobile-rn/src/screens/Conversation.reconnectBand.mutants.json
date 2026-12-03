@@ -5,5 +5,12 @@
     "old": "        ListHeaderComponent={listHeader}",
     "new": "        ListHeaderComponent={<>{listHeader}{state.banner === \"resuming\" ? (<View testID=\"conversation:reconnect-band\" />) : null}</>}",
     "test": "cd mobile-rn && npx jest src/screens/Conversation.reconnectBand.test.tsx -t \"the band lives outside the scrolling transcript\""
+  },
+  {
+    "label": "the band returns to the scroller's flow with a header margin, so the list's viewport shrinks and turn one opens lower (R-rn-band-placement)",
+    "file": "mobile-rn/src/screens/ConversationView.tsx",
+    "old": "            {\n              left: 0,\n              position: \"absolute\",\n              right: 0,\n              top: headerTotalHeight(insets.top),\n            },",
+    "new": "            {\n              marginTop: headerTotalHeight(insets.top),\n            },",
+    "test": "cd mobile-rn && npx jest src/screens/Conversation.reconnectBand.test.tsx -t \"the band is out of flow\""
   }
 ]

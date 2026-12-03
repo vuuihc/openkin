@@ -6,10 +6,12 @@ import {
   waitFor,
   within,
 } from "@testing-library/react-native";
-import { FlatList } from "react-native";
+import { FlatList, StyleSheet } from "react-native";
+import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { Task, TaskEvent } from "../../../ui/src/api/contract";
 import type { Session } from "../auth/tokenStore";
 import { t } from "../i18n";
+import { headerTotalHeight } from "../native/insets";
 import type { AppStateLike, AppStateStatus } from "../native/reconnect";
 import {
   projectThread,
@@ -514,6 +516,49 @@ describe("KIN-MOBILE-001 §8 reconnect band", () => {
     } finally {
       scrollToEnd.mockRestore();
     }
+  });
+
+  it("KIN-MOBILE-001 R4: the band is out of flow, so the scroller keeps its full viewport", async () => {
+    const state: ThreadState = {
+      taskId: TASK_ID,
+      title: "A conversation",
+      status: "ready",
+      turns: projectThread(HISTORY, task()),
+      running: false,
+      sendQueue: [],
+      banner: null,
+      reason: null,
+    };
+    const frame = { x: 0, y: 0, width: 390, height: 844 };
+    const insets = { top: 59, left: 0, right: 0, bottom: 34 };
+    const screen = await render(
+      <SafeAreaProvider initialMetrics={{ frame, insets }}>
+        <ConversationView onBack={jest.fn()} state={state} t={t} />
+      </SafeAreaProvider>,
+    );
+
+    await act(async () => {
+      screen.rerender(
+        <SafeAreaProvider initialMetrics={{ frame, insets }}>
+          <ConversationView
+            onBack={jest.fn()}
+            state={{ ...state, banner: "resuming" }}
+            t={t}
+          />
+        </SafeAreaProvider>,
+      );
+    });
+
+    const band = screen.getByTestId("conversation:reconnect-band");
+    const style = StyleSheet.flatten(band.props.style);
+    // Absolutely positioned under the glass header: it takes no flow space,
+    // so the scroller's viewport is the same height with the band up or not,
+    // and a reader at the live edge stays inside the 48pt band without moving.
+    expect(style.position).toBe("absolute");
+    expect(style.top).toBe(headerTotalHeight(59));
+    expect(style.marginTop ?? 0).toBe(0);
+    // A scroll gesture that starts on the band reaches the transcript.
+    expect(band.props.pointerEvents).toBe("none");
   });
 
   it("KIN-MOBILE-001 R4: a drag ends the opening re-issue before the late height lands", async () => {

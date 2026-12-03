@@ -9,23 +9,26 @@
 「2026-12-02 · 配对 / 连接页（帧 01）」一节（#953，`cb53c186`），本文件不再认领它的验收。
 下方 2026-11-26 与 `14918d30` 的表仍是历史，不证明当前画面或真机表现。**
 
-## 2026-12-03 R-rn-band-placement：横幅移出滚动正文，打开滚动重发到真实末尾（soak 未完成）
+## 2026-12-03 R-rn-band-placement：横幅浮在正文之上，打开滚动按来源结算（soak 未完成）
 
 **结论：代码、测试与 mutant 已落地；10 分钟 soak 本轮没有跑成，这一行不认领。**
-「正在重连…」不再挂在列表头：`mobile-rn/src/screens/ConversationView.tsx:1414`
-把它渲染成玻璃头与 `FlatList` 之间的兄弟节点，正文增长与滚动都无法把它带出
-视口；它出现时不发任何滚动（测试断言 `scrollToEnd` 零调用）。打开对话的 `follow`
-策略新增 `opening` 状态（`mobile-rn/src/thread/follow.ts:38`）：首屏高度被截断后，
-内容高度到达时继续重发 `scrollToEnd`（`:96`），直到真实测量落进
-`FOLLOW_BAND_PT`；读者一旦拖动，`onDragStart`（`:79`）结束重发，视图在
-`ConversationView.tsx:1494` 接线，之后增长不再跟随。
+「正在重连…」不再挂在列表头，也不占用滚动容器的流式高度：
+`mobile-rn/src/screens/ConversationView.tsx:1428` 把它渲染成绝对定位的兄弟节点
+（`position: "absolute"` 与 `top: headerTotalHeight(insets.top)`，`:1443`），
+所以它出现时列表视口与行的流式位置都不变，正文增长与滚动也无法把它带出视口；
+它出现时不发任何滚动（测试断言 `scrollToEnd` 零调用）。打开对话的 `follow` 策略新增
+`opening` 状态（`mobile-rn/src/thread/follow.ts:50`）：视图在每次重发 `scrollToEnd` 前
+把该帧标记为自己发出的（`ConversationView.tsx:1138`、`:1153`），`onScroll` 只在该标记
+存在时才把远离末尾的帧当作截断（`follow.ts:80`）；任何读者产生的帧——拖动、键盘、
+辅助功能、惯性——没有拖动事件也结束重发，之后增长不再跟随。拖动入口仍在
+`ConversationView.tsx:1511` 同步结束重发。
 
 | 项 | 值 |
 |---|---|
 | 代码树 | lane 工作树，父提交 `c4ecd456`（#989 已并入 `origin/main`）；本轮提交见 PR |
-| 测试 | `cd mobile-rn && npx jest src/screens/Conversation.reconnectBand.test.tsx src/thread/follow.test.ts src/screens/ConversationView.readingReturn.test.tsx --runInBand` → 19/19 绿（band 7、follow 5、reading-return 7）；`npx tsc --noEmit` 0 错 |
-| 红先 | 两个新视图测试在 `origin/main` 的 `ConversationView.tsx` 上 2/2 红；`follow.test.ts` 的新用例在 `origin/main` 的 `follow.ts` 上红（`opening` 缺失） |
-| mutant | `follow.mutants.json` 4/4 红（重发、拖动、原有两条）；`Conversation.reconnectBand.mutants.json` 1/1 红（横幅放回列表头）；`ConversationView.readingReturn.mutants.json` 9/9 红（含按新块更新的拖动锚点）；每次恢复逐字节一致 |
+| 测试 | `cd mobile-rn && npx jest src/screens/Conversation.reconnectBand.test.tsx src/thread/follow.test.ts src/screens/ConversationView.reading.test.tsx src/screens/ConversationView.readingReturn.test.tsx --runInBand` → 29/29 绿（band 8、follow 6、reading 8、reading-return 7）；`npx tsc --noEmit` 0 错 |
+| 红先 | 新视图测试在 `origin/main` 的 `ConversationView.tsx` 上红（横幅回到列表头、没有 programmatic 标记）；`follow.test.ts` 的新用例在 `origin/main` 的 `follow.ts` 上红（`opening` 缺失） |
+| mutant | `follow.mutants.json` 5/5 红（重发、拖动、忽略来路、原有两条）；`Conversation.reconnectBand.mutants.json` 2/2 红（横幅放回列表头；横幅回到流式布局并带 `marginTop`）；`ConversationView.readingReturn.mutants.json` 9/9 红（两个锚点按新块更新）；每次恢复逐字节一致 |
 | soak | **未完成**。第 1 次在相位开始前失败：`host.exp.Exponent: 47774` 后 `no verdict: command exceeded 10s`，`FAIL: pairing session`；第 2 次被内存前置条件拦下（`memory_available_mib=3273`，需 4096；`swap_free_mib=953.81`，需 512），未跑任何相位，也没有 `soak.json` 或截图 |
 | 未验证 | 「90s stall 内恰好一次 banner episode + 至少一张含『正在重连…』的截图」仍未证明；分类器 JSON 不存在，本节不写 verdict |
 | 剩余 | 在空闲机器上重跑 `JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home bash scripts/rn/soak.sh --out rsi/state/shots/rn-band-placement`，要求 `ok:true`、stall 内恰好一次 banner episode，并把分类器 JSON 追加到本节 |
