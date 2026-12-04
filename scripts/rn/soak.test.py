@@ -712,17 +712,13 @@ class SoakSamplerTests(unittest.TestCase):
                 )
 
 
-class SoakDriverPreflightTests(unittest.TestCase):
-    """The UI-driver pre-flight, with fake `maestro`, `xcrun`, `timeout` and
-    `killall`.
+class _DriverShimFixture:
+    """Fake `maestro`, `xcrun`, `timeout`, `killall` and `sleep` for the
+    runner's driver steps, shared by the pre-flight and warm-up suites.
 
-    A dead XCTest driver used to surface only after the 600s pairing step: on
-    2026-12-04 04:04 a fresh erase spent 290s inside Maestro's driver startup
-    and then exited `IOSDriverTimeoutException`, and the 04:32 rerun failed the
-    same way at 146s, both before one sample. The runner must probe the driver
-    under a bound derived from the phase table, reset the simulator's service
-    hub exactly once, retry exactly once, and exit with a PRECONDITION instead
-    of recording a phase.
+    Every external tool the runner touches sits behind one dispatcher, so a
+    case can make pairing succeed, make the sampler-shaped probe fail, and
+    read the exact order the runner called things in.
     """
 
     # The real failure shape, as Maestro 2.12.1 printed it on 2026-12-04.
@@ -758,8 +754,15 @@ elif name == "maestro":
     count = int(count_file.read_text()) if count_file.exists() else 0
     count_file.write_text(str(count + 1))
     if args[:1] == ["test"]:
+        if os.environ.get("PAIRING_OK") == "1":
+            print("pairing ok")
+            sys.exit(0)
         # Reached only when the normal runner skipped its pre-flight.
         sys.stderr.write("maestro test reached without a driver probe\\n")
+        sys.exit(1)
+    if os.environ.get("WARM_FAILS") == "1" and "--no-reinstall-driver" in args:
+        # The sampler-shaped probe (#1009's cold driver), failed on demand.
+        sys.stderr.write(os.environ["DEAD_OUTPUT"])
         sys.exit(1)
     if os.environ.get("NOT_CONNECTED_UNTIL_BOOTED") == "1" and args[:1] == ["--device"] and not (root / "booted").exists():
         sys.stderr.write("Device with id " + args[1] + " is not connected\\n")
@@ -769,6 +772,10 @@ elif name == "maestro":
         sys.exit(1)
     print("{}")
 elif name == "killall":
+    sys.exit(0)
+elif name == "sleep":
+    # The phase table is the run's contract, not the suite's cost: a soak case
+    # that boots nothing still executes the real runner through every phase.
     sys.exit(0)
 elif name == "xcrun":
     if args[:3] == ["simctl", "list", "devices"]:
@@ -828,11 +835,16 @@ elif name == "sysctl":
         (root / "home/.expo/ios-simulator-app-cache/Expo-Go-58.0.7.tar.app").mkdir(parents=True)
         (root / "bin").mkdir()
         shutil.copy(RUNNER, root / "scripts/rn/soak.sh")
+        # The sampler and classifier run for real once pairing succeeds: the
+        # sampler is what proves the warm probe came first, and the classifier
+        # is what turns the shimmed phases into a verdict.
+        shutil.copy(ROOT / "scripts/rn/soak_sample.py", root / "scripts/rn/soak_sample.py")
+        shutil.copy(CLASSIFIER, root / "scripts/rn/soak.py")
         dispatcher = root / "bin/tool"
         dispatcher.write_text("#!" + sys.executable + "\n" + self.DISPATCHER)
         dispatcher.chmod(0o755)
-        for tool in ("maestro", "xcrun", "timeout", "killall", "go", "curl",
-                     "java", "vm_stat", "sysctl", "npx"):
+        for tool in ("maestro", "xcrun", "timeout", "killall", "sleep", "go",
+                     "curl", "java", "vm_stat", "sysctl", "npx"):
             (root / "bin" / tool).symlink_to(dispatcher)
         return root
 
@@ -855,6 +867,8 @@ elif name == "sysctl":
             DEAD_OUTPUT=self.DEAD_DRIVER,
             SHUTDOWN_RC="0",
             BOOTED="0",
+            PAIRING_OK="0",
+            WARM_FAILS="0",
         )
         env.update(values)
         env.pop("RSI_LANE_PID", None)
@@ -943,6 +957,20 @@ elif name == "sysctl":
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
+
+
+class SoakDriverPreflightTests(_DriverShimFixture, unittest.TestCase):
+    """The UI-driver pre-flight, with fake `maestro`, `xcrun`, `timeout` and
+    `killall`.
+
+    A dead XCTest driver used to surface only after the 600s pairing step: on
+    2026-12-04 04:04 a fresh erase spent 290s inside Maestro's driver startup
+    and then exited `IOSDriverTimeoutException`, and the 04:32 rerun failed the
+    same way at 146s, both before one sample. The runner must probe the driver
+    under a bound derived from the phase table, reset the simulator's service
+    hub exactly once, retry exactly once, and exit with a PRECONDITION instead
+    of recording a phase.
+    """
 
     def test_a_dead_driver_names_the_precondition_within_the_bound(self):
         result, calls = self.runtime(recover_after=999)
@@ -1134,6 +1162,130 @@ elif name == "sysctl":
         self.assertEqual(len(installed), 1, calls)
         self.assertEqual(calls[installed[0]][1][2], "TEST-PHONE-UDID", calls)
         self.assertLess(installed[0], probes[0], calls)
+
+
+class SoakDriverWarmTests(_DriverShimFixture, unittest.TestCase):
+    """The post-pairing driver warm-up, with the pre-flight's tool shims.
+
+    #1009's real run reached the stall band, but its baseline was blind: the
+    pre-flight's driver was cold again after `simctl erase`/install/launch and
+    pairing, so the sampler's first 16 hierarchy probes were killed at the 15s
+    sample bound and all 9 baseline samples carried no transcript. The runner
+    must warm the sampler's exact command once after pairing and before the
+    sampler starts, under the same phase-derived bound, and a warm probe that
+    never answers must be a PRECONDITION, never a blind run.
+
+    `sleep` is shimmed so the ten-minute phase table costs no wall time. The
+    sampler still runs one real iteration (its 5s cadence is Python's own),
+    which is what proves the warm probe came before it; the run itself ends
+    red because the shimmed hierarchy is empty, and that verdict is not what
+    these cases judge.
+    """
+
+    def warm_runtime(self, *, warm_fails=False):
+        """The normal runner through pairing, the warm step and one sample."""
+        root = self.fixture_root()
+        env = self.base_env(
+            root,
+            RECOVER_AFTER="1",
+            PAIRING_OK="1",
+            WARM_FAILS="1" if warm_fails else "0",
+        )
+        result = subprocess.run(
+            ["/bin/bash", str(root / "scripts/rn/soak.sh")],
+            cwd=root,
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=180,
+        )
+        return result, self.calls(root)
+
+    @staticmethod
+    def sampler_shaped(calls):
+        """Every `maestro hierarchy` call shaped like the sampler's probe."""
+        return [
+            (index, args)
+            for index, (name, args) in enumerate(calls)
+            if name == "maestro"
+            and "hierarchy" in args
+            and "--no-reinstall-driver" in args
+        ]
+
+    def test_the_driver_is_warmed_after_pairing_and_before_the_first_sample(self):
+        result, calls = self.warm_runtime()
+        plan = self.plan()
+        warm_bound = plan["warm_timeout_s"]
+        self.assertEqual(warm_bound, plan["driver_probe_timeout_s"], plan)
+        self.assertEqual(warm_bound, 180, plan)
+
+        pairing = [
+            index
+            for index, (name, args) in enumerate(calls)
+            if name == "maestro" and args[:1] == ["test"]
+        ]
+        self.assertEqual(len(pairing), 1, calls)
+
+        # The warm probe is the one sampler-shaped command the runner wraps in
+        # its derived bound; the sampler calls Maestro directly, unwrapped.
+        wrapped = [
+            index
+            for index, (name, args) in enumerate(calls)
+            if name == "timeout"
+            and args[1:2] == [str(warm_bound)]
+            and "hierarchy" in args
+            and "--no-reinstall-driver" in args
+        ]
+        self.assertEqual(len(wrapped), 1, calls)
+        warm = wrapped[0]
+        self.assertEqual(
+            calls[warm + 1],
+            [
+                "maestro",
+                [
+                    "--device",
+                    "TEST-PHONE-UDID",
+                    "hierarchy",
+                    "--no-ansi",
+                    "--no-reinstall-driver",
+                ],
+            ],
+            calls,
+        )
+        self.assertLess(pairing[0], warm, f"the warm probe ran before pairing: {calls}")
+
+        # The sampler then probes on its own, and every one of its probes comes
+        # after the warm probe. Without the warm step its first probe is cold.
+        sampler = self.sampler_shaped(calls)
+        self.assertEqual(sampler[0][0], warm + 1, calls)
+        self.assertGreaterEqual(
+            len(sampler),
+            2,
+            f"the sampler never probed, so the warm probe's position is unproven: {calls}",
+        )
+        self.assertTrue(
+            all(index > warm for index, _ in sampler[1:]),
+            f"a sampler probe ran before the warm probe: {calls}",
+        )
+        self.assertRegex(result.stdout, r"driver-warm: seconds=\d+(\.\d+)?")
+        self.assertNotIn("PRECONDITION", result.stderr)
+
+    def test_a_warm_probe_that_never_answers_stops_before_any_phase(self):
+        result, calls = self.warm_runtime(warm_fails=True)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("PRECONDITION maestro-warm:", result.stderr)
+        # The precondition quotes the driver's own failure, not a summary.
+        self.assertIn("IOSDriverTimeoutException", result.stderr)
+        combined = result.stdout + result.stderr
+        self.assertNotIn("phase baseline", combined)
+        self.assertNotIn("phase ", combined)
+        # Pairing ran (the warm step follows it) and the sampler never started:
+        # the only sampler-shaped call is the one the warm step made.
+        self.assertTrue(
+            any(name == "maestro" and args[:1] == ["test"] for name, args in calls),
+            calls,
+        )
+        self.assertEqual(len(self.sampler_shaped(calls)), 1, calls)
 
 
 if __name__ == "__main__":
