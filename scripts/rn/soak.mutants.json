@@ -257,5 +257,26 @@
     "test": "python3 -B scripts/rn/soak.test.py SoakDriverPreflightTests.test_a_shut_down_device_boots_once_before_the_retry_probe",
     "old": "  if driver_probe \"$first\"; then return 0; fi\n  if grep -q 'is not connected' \"$first\"; then",
     "new": "  if driver_probe \"$first\"; then return 0; fi\n  if false; then"
+  },
+  {
+    "label": "9a a blind baseline reverts to claiming the transcript was never open",
+    "file": "scripts/rn/soak.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_a_blind_baseline_is_not_reported_as_a_closed_transcript",
+    "old": "            if not seen:\n                reasons.append(\n                    f\"the baseline was blind: none of {len(baseline_samples)} \"\n                    \"samples before the first disruption saw the transcript\"\n                )\n                continue",
+    "new": "            if False:\n                reasons.append(\n                    f\"the baseline was blind: none of {len(baseline_samples)} \"\n                    \"samples before the first disruption saw the transcript\"\n                )\n                continue"
+  },
+  {
+    "label": "9b the blind-baseline test stops requiring the misleading reason to be absent",
+    "file": "scripts/rn/soak.test.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_a_blind_baseline_is_not_reported_as_a_closed_transcript",
+    "old": "        self.assertNotIn(\"transcript was not open\", \" \".join(verdict[\"reasons\"]))",
+    "new": "        self.assertIn(\"transcript was not open\", \" \".join(verdict[\"reasons\"]))"
+  },
+  {
+    "label": "9c a screenshot-only failure is read as a blind hierarchy poll",
+    "file": "scripts/rn/soak.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_a_blind_baseline_is_not_reported_as_a_closed_transcript",
+    "old": "            seen = [\n                sample\n                for sample in baseline_samples\n                if not sample.get(\"error\") or sample.get(\"texts\")\n            ]",
+    "new": "            seen = [sample for sample in baseline_samples if not sample.get(\"error\")]"
   }
 ]

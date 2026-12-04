@@ -10,9 +10,12 @@ import { wash } from "../src/theme/tokens";
 /**
  * KIN-MOBILE-001 R2b — the boot decision.
  *
- * One resume decides the first frame: a stored, accepted session lands on the
- * list; anything else (no token, an expired token) opens the pairing entry.
- * The mounted flag keeps a late resume from navigating a screen that moved on
+ * The first frame is decided from the Keychain alone (`bootRoute`): a stored
+ * session lands on the list shell immediately, no session opens the pairing
+ * entry. The node is never awaited here — the list route runs the
+ * authoritative resume after the first frame, and that resume is what
+ * discovers an expired token and lands on `/pair?reason=expired`. The mounted
+ * flag keeps a late answer from navigating a screen that moved on
  * (AGENTS.md §11).
  */
 export default function IndexScreen() {
@@ -23,7 +26,7 @@ export default function IndexScreen() {
   useEffect(() => {
     let mounted = true;
     void pairing
-      .startRoute()
+      .bootRoute()
       .then((next) => {
         if (!mounted) return;
         setState(next);
