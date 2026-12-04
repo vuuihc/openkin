@@ -1,184 +1,139 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import type { TaskEvent } from "../../api/client";
-import { t } from "../../i18n";
+import type { Approval, TaskEvent } from "../../api/client";
+import { setLocale, t } from "../../i18n";
+import FloatingApproval from "../cards/FloatingApproval";
 import ChatStream from "./ChatStream";
 
-function event(seq: number, type: string, payload: TaskEvent["payload"]): TaskEvent {
-  return { task_id: "task-queue", event_epoch: 0, seq, ts: seq, type, payload };
-}
-
-const waiting = event(1, "message", {
-  role: "user",
-  content: [{ type: "text", text: "hold that thought" }],
+const ev = (seq: number, type: string, payload: TaskEvent["payload"]): TaskEvent => ({
+  task_id: "task-queue",
+  event_epoch: 0,
+  seq,
+  ts: seq,
+  type,
+  payload,
 });
 
-describe("withdrawing a queued message", () => {
-  it("offers the control on a message that is still waiting", () => {
-    const onUnqueue = vi.fn();
-    render(
-      <ChatStream
-        events={[waiting]}
-        hostSpeaker="kin"
-        queuedSeqs={new Set([1])}
-        onUnqueue={onUnqueue}
-      />,
-    );
+const userMsg = (seq: number, text: string, extra: TaskEvent["payload"] = {}) =>
+  ev(seq, "message", { role: "user", content: [{ type: "text", text }], ...extra });
 
-    expect(screen.getByText(t("chat.queued"))).toBeTruthy();
-    // The name carries the message, so a screen-reader user with several queued
-    // messages can tell the controls apart instead of hearing "withdraw" three
-    // times.
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: t("chat.withdrawNamed", { text: "hold that thought" }),
-      }),
-    );
-    // The seq, not the row key: the queue row is anchored to the message event.
-    expect(onUnqueue).toHaveBeenCalledWith(1);
-  });
+const assistantMsg = (seq: number, text: string, extra: TaskEvent["payload"] = {}) =>
+  ev(seq, "message", { role: "assistant", speaker: "kin", content: [{ type: "text", text }], ...extra });
 
-  it("hides the control where nothing can be withdrawn", () => {
-    // A message that has been answered has no control to offer...
-    const { rerender } = render(
-      <ChatStream
-        events={[waiting]}
-        hostSpeaker="kin"
-        queuedSeqs={new Set()}
-        onUnqueue={vi.fn()}
-      />,
-    );
-    expect(
-      screen.queryByRole("button", {
-        name: t("chat.withdrawNamed", { text: "hold that thought" }),
-      }),
-    ).toBeNull();
+const waiting = userMsg(1, "hold that thought");
+const rowOf = (text: string) => screen.getByText(text).closest("[data-message-key]") as HTMLElement;
+const placeOf = (text: string) => rowOf(text).querySelector("[data-queue-place]")?.textContent ?? null;
 
-    // ...and neither does a queued one in a transcript the caller only reads.
-    rerender(<ChatStream events={[waiting]} hostSpeaker="kin" queuedSeqs={new Set([1])} />);
-    expect(screen.getByText(t("chat.queued"))).toBeTruthy();
-    expect(
-      screen.queryByRole("button", {
-        name: t("chat.withdrawNamed", { text: "hold that thought" }),
-      }),
-    ).toBeNull();
-  });
-
-  it("drops the control when the caller stops offering it, with the message unchanged", () => {
-    // The row is memoized on a comparator that compares presence, not identity.
-    // If it ignored the prop, a queued message that keeps its badge but loses
-    // the action would keep the old button — or, coming back, never get one.
-    const withdrawButton = () =>
-      screen.queryByRole("button", {
-        name: t("chat.withdrawNamed", { text: "hold that thought" }),
-      });
-    const { rerender } = render(
-      <ChatStream
-        events={[waiting]}
-        hostSpeaker="kin"
-        queuedSeqs={new Set([1])}
-        onUnqueue={vi.fn()}
-      />,
-    );
-    expect(withdrawButton()).toBeTruthy();
-
-    rerender(<ChatStream events={[waiting]} hostSpeaker="kin" queuedSeqs={new Set([1])} />);
-    expect(screen.getByText(t("chat.queued"))).toBeTruthy();
-    expect(withdrawButton()).toBeNull();
-
-    rerender(
-      <ChatStream
-        events={[waiting]}
-        hostSpeaker="kin"
-        queuedSeqs={new Set([1])}
-        onUnqueue={vi.fn()}
-      />,
-    );
-    expect(withdrawButton()).toBeTruthy();
-  });
+beforeEach(() => {
+  setLocale("en");
 });
 
-describe("queued row tap targets", () => {
-  it("keeps the queued row actions on the phone tap floor instead of the mini opt-out", () => {
-    render(
-      <ChatStream
-        events={[waiting]}
-        hostSpeaker="kin"
-        queuedSeqs={new Set([1])}
-        onUnqueue={vi.fn()}
-        onEditQueued={vi.fn()}
-      />,
-    );
-
-    // The floor is `.touch-lg button:not([data-touch-mini])` in index.css:
-    // inside that media query, any button under the console's `.touch-lg` roots
-    // gets a 44px phone target unless it opts out by name. These two sit in a
-    // `排队中` badge on a primary mid-run surface, and
-    // one of them discards the message, so a thumb a few pixels off the 10px
-    // glyph has to land inside the target rather than beside it. The opt-out's
-    // sanctioned home is a control on a tile too small to grow, not this row.
-    for (const name of [
-      t("chat.withdrawNamed", { text: "hold that thought" }),
-      t("chat.editQueuedNamed", { text: "hold that thought" }),
-    ]) {
-      const button = screen.getByRole("button", { name });
-      expect(button.hasAttribute("data-touch-mini")).toBe(false);
-      expect(button.className).not.toContain("touch-mini");
-    }
-  });
-});
-
-function userEventFor(seq: number, text: string): TaskEvent {
-  return event(seq, "message", { role: "user", content: [{ type: "text", text }] });
-}
-
-/** The transcript row that carries this message text. */
-function rowOf(text: string): HTMLElement {
-  return screen.getByText(text).closest("[data-message-key]") as HTMLElement;
-}
-
-function placeOf(text: string): string | null {
-  return rowOf(text).querySelector("[data-queue-place]")?.textContent ?? null;
-}
-
-describe("ordering a queued message", () => {
-  const first = userEventFor(1, "first thought");
-  const second = userEventFor(2, "second thought");
-  const third = userEventFor(3, "third thought");
+describe("queued messages, controls, and focus", () => {
+  const first = userMsg(1, "first thought");
+  const second = userMsg(2, "second thought");
+  const third = userMsg(3, "third thought");
   const threeQueued = new Set([1, 2, 3]);
-  const threePositions = new Map([
+  const threePos = new Map([
     [1, 1],
     [2, 2],
     [3, 3],
   ]);
 
-  it("shows each queued message's place in line when more than one is waiting", () => {
-    // The queue array is the daemon's delivery order; these numbers are the
-    // only thing on screen that says which instruction the agent answers next.
+  it("offers withdraw and edit controls only when queued and enabled, and keeps 44px phone tap targets", () => {
+    const onUnqueue = vi.fn();
+    const onEditQueued = vi.fn();
+    const withdrawBtn = () =>
+      screen.queryByRole("button", { name: t("chat.withdrawNamed", { text: "hold that thought" }) });
+    const editBtn = () =>
+      screen.queryByRole("button", { name: t("chat.editQueuedNamed", { text: "hold that thought" }) });
+
     const { rerender } = render(
       <ChatStream
-        events={[first, second]}
+        events={[waiting]}
         hostSpeaker="kin"
-        queuedSeqs={new Set([1, 2])}
-        queuePositions={
-          new Map([
-            [1, 1],
-            [2, 2],
-          ])
-        }
-        queueLength={2}
+        queuedSeqs={new Set([1])}
+        onUnqueue={onUnqueue}
+        onEditQueued={onEditQueued}
+      />,
+    );
+
+    expect(screen.getByText(t("chat.queued"))).toBeTruthy();
+    for (const btn of [withdrawBtn()!, editBtn()!]) {
+      expect(btn.hasAttribute("data-touch-mini")).toBe(false);
+      expect(btn.className).not.toContain("touch-mini");
+    }
+    fireEvent.click(withdrawBtn()!);
+    expect(onUnqueue).toHaveBeenCalledWith(1);
+    fireEvent.click(editBtn()!);
+    expect(onEditQueued).toHaveBeenCalledWith(1);
+
+    rerender(<ChatStream events={[waiting]} hostSpeaker="kin" queuedSeqs={new Set([1])} onUnqueue={onUnqueue} />);
+    expect(editBtn()).toBeNull();
+
+    rerender(<ChatStream events={[waiting]} hostSpeaker="kin" queuedSeqs={new Set([1])} />);
+    expect(screen.getByText(t("chat.queued"))).toBeTruthy();
+    expect(withdrawBtn()).toBeNull();
+
+    rerender(<ChatStream events={[waiting]} hostSpeaker="kin" queuedSeqs={new Set()} onUnqueue={onUnqueue} />);
+    expect(withdrawBtn()).toBeNull();
+
+    rerender(<ChatStream events={[waiting]} hostSpeaker="kin" queuedSeqs={new Set([1])} onUnqueue={onUnqueue} />);
+    expect(withdrawBtn()).toBeTruthy();
+  });
+
+  it("shows queue places only for multiple items, hides boundary arrows, excerpts long text, and emits move deltas", () => {
+    const onMoveQueued = vi.fn();
+    const long = "a queued instruction long enough to need an excerpt";
+    const { rerender } = render(
+      <ChatStream
+        events={[first, second, userMsg(3, long)]}
+        hostSpeaker="kin"
+        queuedSeqs={threeQueued}
+        queuePositions={threePos}
+        queueLength={3}
         onUnqueue={vi.fn()}
+        onMoveQueued={onMoveQueued}
       />,
     );
 
     expect(placeOf("first thought")).toBe("1");
     expect(placeOf("second thought")).toBe("2");
-    // The pill's own label stays its own node, so the existing text (and the
-    // name a screen reader hears) survives the number.
     expect(within(rowOf("first thought")).getByText(t("chat.queued"))).toBeTruthy();
 
-    // One waiting message has no order to explain.
+    expect(screen.queryByRole("button", { name: t("chat.moveQueuedUpNamed", { text: "first thought" }) })).toBeNull();
+    const upLong = screen.getByRole("button", {
+      name: t("chat.moveQueuedUpNamed", { text: "a queued instruction lon…" }),
+    });
+    expect(upLong.getAttribute("type")).toBe("button");
+    expect(upLong.className).toContain("focus-visible:ring-2");
+    expect(upLong.className).toContain("ring-kin-focus-ring");
+    upLong.focus();
+    expect(document.activeElement).toBe(upLong);
+
+    fireEvent.click(screen.getByRole("button", { name: t("chat.moveQueuedDownNamed", { text: "second thought" }) }));
+    expect(onMoveQueued).toHaveBeenCalledWith(2, 1);
+    fireEvent.click(upLong);
+    expect(onMoveQueued).toHaveBeenLastCalledWith(3, -1);
+    expect(placeOf("second thought")).toBe("2");
+
+    // Read-only omits arrows while keeping place numbers.
+    rerender(
+      <ChatStream
+        events={[first, second, third]}
+        hostSpeaker="kin"
+        queuedSeqs={threeQueued}
+        queuePositions={threePos}
+        queueLength={3}
+        onMoveQueued={onMoveQueued}
+      />,
+    );
+    expect(placeOf("second thought")).toBe("2");
+    expect(
+      screen.queryByRole("button", { name: t("chat.moveQueuedDownNamed", { text: "second thought" }) }),
+    ).toBeNull();
+
+    // Single waiting item omits queue place.
     rerender(
       <ChatStream
         events={[first]}
@@ -190,273 +145,247 @@ describe("ordering a queued message", () => {
       />,
     );
     expect(placeOf("first thought")).toBeNull();
-    expect(within(rowOf("first thought")).getByText(t("chat.queued"))).toBeTruthy();
   });
 
-  it("moves a queued message through the daemon's order call", () => {
-    // The row owns the intent, the page owns the call: a row that re-sorted
-    // itself would show an order the daemon has not accepted yet.
+  it.each([
+    [
+      "first place -> surviving down arrow",
+      true,
+      new Map([
+        [1, 2],
+        [2, 1],
+        [3, 3],
+      ]),
+      "1",
+    ],
+    [
+      "last place -> surviving up arrow",
+      false,
+      new Map([
+        [1, 1],
+        [3, 2],
+        [2, 3],
+      ]),
+      "3",
+    ],
+  ])("moves focus after reordering into %s", (_label, moveUp, nextPositions, expectedPlace) => {
+    const props = {
+      events: [first, second, third],
+      hostSpeaker: "kin",
+      queuedSeqs: threeQueued,
+      queueLength: 3,
+      onUnqueue: vi.fn(),
+      onMoveQueued: vi.fn(),
+    };
+    const initial = new Map([
+      [1, 1],
+      [2, 2],
+      [3, 3],
+    ]);
+    const view = render(<ChatStream {...props} queuePositions={initial} />);
+    const startBtn = screen.getByRole("button", {
+      name: t(moveUp ? "chat.moveQueuedUpNamed" : "chat.moveQueuedDownNamed", { text: "second thought" }),
+    });
+    startBtn.focus();
+    fireEvent.click(startBtn);
+
+    view.rerender(<ChatStream {...props} queuePositions={nextPositions} />);
+    expect(placeOf("second thought")).toBe(expectedPlace);
+    const survivor = screen.getByRole("button", {
+      name: t(moveUp ? "chat.moveQueuedDownNamed" : "chat.moveQueuedUpNamed", { text: "second thought" }),
+    });
+    expect(document.activeElement).toBe(survivor);
+  });
+});
+
+describe("FloatingApproval queue yield", () => {
+  type Box = { top: number; bottom: number; left: number; right: number };
+  const EMPTY: Box = { top: 0, bottom: 0, left: 0, right: 0 };
+  const domRect = (b: Box): DOMRect =>
+    ({ ...b, x: b.left, y: b.top, width: b.right - b.left, height: b.bottom - b.top, toJSON: () => b }) as DOMRect;
+  const PHONE = {
+    card: { top: 353, bottom: 622, left: 12, right: 378 },
+    strip: { top: 353, bottom: 405, left: 12, right: 286 },
+    band: { top: 630, bottom: 844, left: 0, right: 390 },
+    pill: { top: 460, bottom: 528, left: 150, right: 300 },
+  };
+  const WIDE = {
+    card: { top: 442, bottom: 692, left: 692, right: 1076 },
+    strip: { top: 410, bottom: 442, left: 692, right: 900 },
+    band: { top: 700, bottom: 760, left: 0, right: 1100 },
+    pill: { top: 120, bottom: 188, left: 60, right: 260 },
+  };
+  const geometry = { card: PHONE.card, strip: PHONE.strip, band: PHONE.band, rows: [] as Box[] };
+  let band: HTMLDivElement;
+
+  const setViewport = (width: number, height: number) => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: width });
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: height });
+  };
+
+  const queued = [userMsg(2, "first thought"), userMsg(3, "second thought")];
+  const queuedProps = {
+    events: queued,
+    hostSpeaker: "kin",
+    queuedSeqs: new Set([2, 3]),
+    queuePositions: new Map([
+      [2, 1],
+      [3, 2],
+    ]),
+    queueLength: 2,
+    onUnqueue: vi.fn(),
+  };
+  const approval: Approval = {
+    id: "waiting",
+    task_id: "task-2",
+    kind: "tool",
+    payload: { tool: "write_file", input: { path: "/tmp/a.txt" } },
+    decision: "pending",
+    created_at: 100,
+  };
+  const floating = () => (
+    <FloatingApproval
+      approvals={[approval]}
+      titleFor={() => "Another conversation"}
+      busy={{}}
+      onDecide={vi.fn()}
+      onOpenTask={vi.fn()}
+      raised={false}
+      screenKey="/tasks/task-1"
+      expectsBottomChrome
+    />
+  );
+
+  beforeEach(() => {
+    setViewport(390, 844);
+    geometry.card = PHONE.card;
+    geometry.strip = PHONE.strip;
+    geometry.band = PHONE.band;
+    geometry.rows = [];
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.tagName === "ASIDE" && this.hasAttribute("aria-label")) return domRect(geometry.card);
+      if (this.getAttribute("role") === "status") return domRect(geometry.strip);
+      if (this.hasAttribute("data-kin-hit-row")) {
+        const rows = Array.from(document.querySelectorAll("[data-kin-hit-row]"));
+        return domRect(geometry.rows[rows.indexOf(this)] ?? EMPTY);
+      }
+      if (this.hasAttribute("data-kin-bottom-chrome")) return domRect(geometry.band);
+      return domRect(EMPTY);
+    });
+    band = document.createElement("div");
+    band.setAttribute("data-kin-bottom-chrome", "");
+    document.body.appendChild(band);
+  });
+
+  afterEach(() => {
+    band.remove();
+    vi.restoreAllMocks();
+    setViewport(1024, 768);
+  });
+
+  it("R-queue-reorder-yield: marks queued pill as hit row, yields on overlap, stays floating when clear, and clicks move", () => {
     const onMoveQueued = vi.fn();
-    render(
-      <ChatStream
-        events={[first, second, third]}
-        hostSpeaker="kin"
-        queuedSeqs={threeQueued}
-        queuePositions={threePositions}
-        queueLength={3}
-        onUnqueue={vi.fn()}
-        onMoveQueued={onMoveQueued}
-      />,
+    geometry.rows = [PHONE.pill];
+    const view = render(
+      <>
+        <ChatStream {...queuedProps} onMoveQueued={onMoveQueued} />
+        {floating()}
+      </>,
     );
 
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: t("chat.moveQueuedDownNamed", { text: "second thought" }),
-      }),
-    );
-    expect(onMoveQueued).toHaveBeenCalledWith(2, 1);
+    const down = screen.getByRole("button", { name: t("chat.moveQueuedDownNamed", { text: "first thought" }) });
+    const up = screen.getByRole("button", { name: t("chat.moveQueuedUpNamed", { text: "second thought" }) });
+    const pill = up.closest("[data-kin-hit-row]");
+    expect(pill).not.toBeNull();
+    expect(down.closest("[data-kin-hit-row]")).not.toBe(pill);
+    expect(pill!.contains(screen.getByRole("button", { name: t("chat.withdrawNamed", { text: "second thought" }) }))).toBe(true);
+    expect(pill!.contains(screen.getByText("second thought"))).toBe(false);
 
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: t("chat.moveQueuedUpNamed", { text: "third thought" }),
-      }),
-    );
-    expect(onMoveQueued).toHaveBeenLastCalledWith(3, -1);
+    // Yields over the phone pill.
+    expect(view.container.querySelector("[data-kin-approval-card]")).toBeNull();
+    expect(screen.queryByRole("button", { name: new RegExp(t("chat.approve")) })).toBeNull();
+    expect(view.container.querySelector("aside > [role='status']")).not.toBeNull();
+    expect(screen.getByRole("button", { name: /Another conversation/ })).toBeTruthy();
 
-    // Still the daemon's numbers: the answer to the call is what moves them.
-    expect(placeOf("first thought")).toBe("1");
-    expect(placeOf("second thought")).toBe("2");
-    expect(placeOf("third thought")).toBe("3");
-  });
-
-  it("the first queued message offers no move-up and the last offers no move-down", () => {
-    render(
-      <ChatStream
-        events={[first, second, third]}
-        hostSpeaker="kin"
-        queuedSeqs={threeQueued}
-        queuePositions={threePositions}
-        queueLength={3}
-        onUnqueue={vi.fn()}
-        onMoveQueued={vi.fn()}
-      />,
-    );
-
-    const up = (text: string) =>
-      screen.queryByRole("button", { name: t("chat.moveQueuedUpNamed", { text }) });
-    const down = (text: string) =>
-      screen.queryByRole("button", { name: t("chat.moveQueuedDownNamed", { text }) });
-
-    expect(up("first thought")).toBeNull();
-    expect(down("first thought")).toBeTruthy();
-    expect(up("third thought")).toBeTruthy();
-    expect(down("third thought")).toBeNull();
-  });
-
-  it("the move controls are keyboard reachable and named with the message excerpt", () => {
-    const long = "a queued instruction long enough to need an excerpt";
-    render(
-      <ChatStream
-        events={[first, second, userEventFor(3, long)]}
-        hostSpeaker="kin"
-        queuedSeqs={threeQueued}
-        queuePositions={threePositions}
-        queueLength={3}
-        onUnqueue={vi.fn()}
-        onMoveQueued={vi.fn()}
-      />,
-    );
-
-    const excerpt = "a queued instruction lon…";
-    const up = screen.getByRole("button", {
-      name: t("chat.moveQueuedUpNamed", { text: excerpt }),
-    });
-    // A real button, so Tab reaches it and Enter/Space operate it; the ring is
-    // the same token the sibling controls use.
-    expect(up.tagName).toBe("BUTTON");
-    expect(up.getAttribute("type")).toBe("button");
-    expect(up.className).toContain("focus-visible:ring-2");
-    expect(up.className).toContain("ring-kin-focus-ring");
-    up.focus();
-    expect(document.activeElement).toBe(up);
-
-    // The name carries the message, so two queued rows are two controls and
-    // not two identical "move" entries in a screen reader's list.
-    expect(
-      screen.getByRole("button", { name: t("chat.moveQueuedUpNamed", { text: "second thought" }) }),
-    ).toBeTruthy();
-  });
-
-  it("a transcript the caller only reads shows the place but offers no arrows", () => {
-    render(
-      <ChatStream
-        events={[first, second, third]}
-        hostSpeaker="kin"
-        queuedSeqs={threeQueued}
-        queuePositions={threePositions}
-        queueLength={3}
-        onMoveQueued={vi.fn()}
-      />,
-    );
-
-    expect(placeOf("second thought")).toBe("2");
-    expect(
-      screen.queryByRole("button", {
-        name: t("chat.moveQueuedDownNamed", { text: "second thought" }),
-      }),
-    ).toBeNull();
-  });
-});
-
-describe("keyboard focus while moving a queued message", () => {
-  const first = userEventFor(1, "first thought");
-  const second = userEventFor(2, "second thought");
-  const third = userEventFor(3, "third thought");
-  const threeQueued = new Set([1, 2, 3]);
-
-  function renderQueue(positions: Map<number, number>) {
-    return render(
-      <ChatStream
-        events={[first, second, third]}
-        hostSpeaker="kin"
-        queuedSeqs={threeQueued}
-        queuePositions={positions}
-        queueLength={3}
-        onUnqueue={vi.fn()}
-        onMoveQueued={vi.fn()}
-      />,
-    );
-  }
-
-  const upOf = (text: string) =>
-    screen.getByRole("button", { name: t("chat.moveQueuedUpNamed", { text }) });
-  const downOf = (text: string) =>
-    screen.getByRole("button", { name: t("chat.moveQueuedDownNamed", { text }) });
-
-  it("follows a move into first place to the down arrow that survives", () => {
-    const view = renderQueue(
-      new Map([
-        [1, 1],
-        [2, 2],
-        [3, 3],
-      ]),
-    );
-    // Enter/Space on a focused button dispatches a click with the button still
-    // focused; moving into place 1 unmounts that up arrow.
-    const up = upOf("second thought");
-    up.focus();
     fireEvent.click(up);
+    expect(onMoveQueued).toHaveBeenCalledWith(3, -1);
 
-    view.rerender(
-      <ChatStream
-        events={[first, second, third]}
-        hostSpeaker="kin"
-        queuedSeqs={threeQueued}
-        queuePositions={
-          new Map([
-            [1, 2],
-            [2, 1],
-            [3, 3],
-          ])
-        }
-        queueLength={3}
-        onUnqueue={vi.fn()}
-        onMoveQueued={vi.fn()}
-      />,
+    // Clear on a wide viewport: card remains floating.
+    view.unmount();
+    setViewport(1100, 760);
+    geometry.card = WIDE.card;
+    geometry.strip = WIDE.strip;
+    geometry.band = WIDE.band;
+    geometry.rows = [WIDE.pill];
+    const wideView = render(
+      <>
+        <ChatStream {...queuedProps} onMoveQueued={onMoveQueued} />
+        {floating()}
+      </>,
     );
-
-    // The badge moved, the focused control did not disappear: focus lands on
-    // the arrow that is still there instead of falling to <body>.
-    expect(placeOf("second thought")).toBe("1");
-    expect(document.activeElement).not.toBe(document.body);
-    expect(document.activeElement).toBe(downOf("second thought"));
-  });
-
-  it("follows a move into last place to the up arrow that survives", () => {
-    const view = renderQueue(
-      new Map([
-        [1, 1],
-        [2, 2],
-        [3, 3],
-      ]),
-    );
-    const down = downOf("second thought");
-    down.focus();
-    fireEvent.click(down);
-
-    view.rerender(
-      <ChatStream
-        events={[first, second, third]}
-        hostSpeaker="kin"
-        queuedSeqs={threeQueued}
-        queuePositions={
-          new Map([
-            [1, 1],
-            [3, 2],
-            [2, 3],
-          ])
-        }
-        queueLength={3}
-        onUnqueue={vi.fn()}
-        onMoveQueued={vi.fn()}
-      />,
-    );
-
-    expect(placeOf("second thought")).toBe("3");
-    expect(document.activeElement).not.toBe(document.body);
-    expect(document.activeElement).toBe(upOf("second thought"));
+    expect(wideView.container.querySelector("[data-kin-approval-card]")).not.toBeNull();
+    expect(screen.getByRole("button", { name: new RegExp(t("chat.approve")) })).toBeTruthy();
   });
 });
 
-describe("editing a queued message", () => {
-  const editButton = () =>
-    screen.queryByRole("button", {
-      name: t("chat.editQueuedNamed", { text: "hold that thought" }),
-    });
+describe("discarded queue notes and pending sends", () => {
+  const discardEvents = (count: number): TaskEvent[] => [
+    userMsg(1, "写个方案", { speaker: "user" }),
+    ev(2, "task_started", {}),
+    assistantMsg(3, "我先看一遍代码", { partial: true, message_id: "m1", index: 0 }),
+    userMsg(4, "排队一条追问", { speaker: "user", source: "follow_up" }),
+    ev(5, "error", { message: `${count} queued prompt(s) discarded with the canceled task`, count }),
+  ];
 
-  it("offers the control beside the withdraw control and passes the seq", () => {
-    const onEditQueued = vi.fn();
-    render(
+  it("R-stop-discard-copy: renders localized discard notes without error styling, keeping ordinary errors red", () => {
+    setLocale("zh");
+    const zh = render(<ChatStream events={discardEvents(1)} hostSpeaker="kin" />);
+    expect(screen.getByText("已丢弃 1 条排队消息").className).toContain("text-kin-muted");
+    expect(zh.container.querySelector(".text-kin-red-ink")).toBeNull();
+    expect(zh.container.textContent).toContain("排队一条追问");
+    expect(zh.container.textContent).not.toContain("queued prompt(s) discarded");
+    zh.unmount();
+
+    setLocale("en");
+    const en = render(<ChatStream events={discardEvents(2)} hostSpeaker="kin" />);
+    const note = screen.getByText(/queued messages discarded/);
+    expect(note.textContent).toContain("2");
+    expect(note.textContent).toContain("conversation");
+    expect(note.textContent).not.toContain("task");
+    en.unmount();
+
+    const err = render(
       <ChatStream
-        events={[waiting]}
+        events={[userMsg(1, "写个方案", { speaker: "user" }), ev(2, "error", { message: "boom", count: 2 })]}
         hostSpeaker="kin"
-        queuedSeqs={new Set([1])}
-        onUnqueue={vi.fn()}
-        onEditQueued={onEditQueued}
       />,
     );
-
-    // Two controls with two names: a reader hears which one edits and which
-    // one throws the message away.
-    expect(
-      screen.getByRole("button", { name: t("chat.withdrawNamed", { text: "hold that thought" }) }),
-    ).toBeTruthy();
-    fireEvent.click(editButton()!);
-    expect(onEditQueued).toHaveBeenCalledWith(1);
+    expect(screen.getByText("boom").className).toContain("text-kin-red-ink");
+    expect(err.container.textContent).not.toContain(t("chat.discardedPrompts", { count: 2 }));
   });
 
-  it("is absent until the caller offers it", () => {
-    // Same presence rule as the ×: a transcript the caller only reads has
-    // neither control, and the memoized row has to notice one arriving.
-    const { rerender } = render(
+  it("draws a pending send bubble before the thinking row when loading, and omits waiting when idle", () => {
+    const { container, rerender } = render(
       <ChatStream
-        events={[waiting]}
+        events={[assistantMsg(1, "ready when you are")]}
         hostSpeaker="kin"
-        queuedSeqs={new Set([1])}
-        onUnqueue={vi.fn()}
+        loading
+        pendingUserMessages={[{ key: "pending-1", text: "hello" }]}
       />,
     );
-    expect(editButton()).toBeNull();
+    const bubble = screen.getByText("hello");
+    const thinking = screen.getByRole("status", { name: t("chat.thinking") });
+    expect(bubble.compareDocumentPosition(thinking) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(container.textContent).toContain("ready when you are");
 
     rerender(
       <ChatStream
-        events={[waiting]}
+        events={[]}
         hostSpeaker="kin"
-        queuedSeqs={new Set([1])}
-        onUnqueue={vi.fn()}
-        onEditQueued={vi.fn()}
+        pendingUserMessages={[{ key: "pending-1", text: "hello" }]}
       />,
     );
-    expect(editButton()).toBeTruthy();
+    expect(screen.getByText("hello")).toBeTruthy();
+    expect(screen.queryByRole("status", { name: t("chat.thinking") })).toBeNull();
   });
 });

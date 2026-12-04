@@ -3,78 +3,35 @@ import { describe, expect, it, vi } from "vitest";
 import { cleanupLegacyWebPush } from "./legacyWebPush";
 
 describe("cleanupLegacyWebPush", () => {
-  it("unsubscribes and unregisters what an older console installed", async () => {
+  it("unsubscribes then unregisters only legacy /sw.js registrations", async () => {
     const order: string[] = [];
-    const unsubscribe = vi.fn(async () => {
-      order.push("unsubscribe");
-      return true;
-    });
-    const unregister = vi.fn(async () => {
-      order.push("unregister");
-      return true;
-    });
+    const unsubscribe = vi.fn(async () => { order.push("unsubscribe"); return true; });
+    const unregister = vi.fn(async () => { order.push("unregister"); return true; });
+    const otherUnreg = vi.fn(async () => true);
 
     await cleanupLegacyWebPush({
       getRegistrations: async () => [
-        {
-          active: { scriptURL: "http://127.0.0.1:7777/sw.js" },
-          pushManager: { getSubscription: async () => ({ unsubscribe }) },
-          unregister,
-        },
+        { active: { scriptURL: "http://127.0.0.1:7777/sw.js" }, pushManager: { getSubscription: async () => ({ unsubscribe }) }, unregister },
+        { active: { scriptURL: "http://127.0.0.1:7777/another-app/sw.js" }, pushManager: { getSubscription: async () => ({ unsubscribe }) }, unregister: otherUnreg },
+        { waiting: { scriptURL: "https://kin.example.com/sw.js?v=2" }, unregister: otherUnreg },
       ],
     });
 
     expect(order).toEqual(["unsubscribe", "unregister"]);
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(otherUnreg).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves a service worker that is not the old Kin push worker", async () => {
-    const unsubscribe = vi.fn(async () => true);
-    const unregister = vi.fn(async () => true);
-
-    await cleanupLegacyWebPush({
-      getRegistrations: async () => [
-        {
-          active: { scriptURL: "http://127.0.0.1:7777/another-app/sw.js" },
-          pushManager: { getSubscription: async () => ({ unsubscribe }) },
-          unregister,
-        },
-        // A registration whose worker may still be installing or waiting is
-        // still Kin's, and still has to go.
-        {
-          waiting: { scriptURL: "https://kin.example.com/sw.js?v=2" },
-          unregister,
-        },
-      ],
-    });
-
-    expect(unsubscribe).not.toHaveBeenCalled();
-    expect(unregister).toHaveBeenCalledTimes(1);
-  });
-
-  it("is silent in a browser with no service worker, or when a call fails", async () => {
+  it("ignores missing serviceWorker APIs or rejected cleanup calls", async () => {
     await expect(cleanupLegacyWebPush(null)).resolves.toBeUndefined();
-
-    await expect(
-      cleanupLegacyWebPush({
-        getRegistrations: async () => {
-          throw new Error("denied");
-        },
-      }),
-    ).resolves.toBeUndefined();
-
+    await expect(cleanupLegacyWebPush({ getRegistrations: async () => { throw new Error("denied"); } })).resolves.toBeUndefined();
     await expect(
       cleanupLegacyWebPush({
         getRegistrations: async () => [
           {
             active: { scriptURL: "http://127.0.0.1:7777/sw.js" },
-            pushManager: {
-              getSubscription: async () => {
-                throw new Error("gone");
-              },
-            },
-            unregister: async () => {
-              throw new Error("gone");
-            },
+            pushManager: { getSubscription: async () => { throw new Error("gone"); } },
+            unregister: async () => { throw new Error("gone"); },
           },
         ],
       }),

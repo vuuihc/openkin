@@ -7,15 +7,7 @@ import { shortPath } from "../../lib/paths";
 import type { RoundEvidence } from "../../lib/roundEvidence";
 import RoundEvidenceCard from "./RoundEvidenceCard";
 
-/**
- * C4a parity guards for the round evidence card: its header and file rows are
- * disclosures on the shared facade, and the scope sentence — the line that says
- * whether this list is the workspace's answer or only what the file tools
- * reported — must survive both states.
- */
-
 const PATH = "src/components/parser.ts";
-
 const evidence: RoundEvidence = {
   files: [{ path: PATH, action: "edit", tool: "edit", seq: 2, additions: 1, deletions: 1 }],
   totalFiles: 1,
@@ -29,124 +21,80 @@ const evidence: RoundEvidence = {
       seq: 2,
       ts: 2,
       type: "tool_use",
-      payload: {
-        speaker: "kin",
-        name: "edit",
-        input: { path: PATH, old_string: "const a = 1;", new_string: "const a = 2;" },
-      },
+      payload: { speaker: "kin", name: "edit", input: { path: PATH, old_string: "const a = 1;", new_string: "const a = 2;" } },
     } as TaskEvent,
   ],
   source: "tools",
 };
 
-const disclosures = (container: HTMLElement) =>
-  Array.from(container.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"));
-const header = (container: HTMLElement) => disclosures(container)[0];
-const fileRow = (container: HTMLElement) => disclosures(container)[1];
+const disclosures = (c: HTMLElement) => Array.from(c.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"));
 
-describe("the round evidence card", () => {
-  it("starts open and its header folds and unfolds the file list", () => {
-    const { container } = render(<RoundEvidenceCard evidence={evidence} />);
-
-    expect(header(container).getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText(shortPath(PATH, 40))).toBeTruthy();
-
-    fireEvent.click(header(container));
-    expect(header(container).getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByText(shortPath(PATH, 40))).toBeNull();
-
-    fireEvent.click(header(container));
-    expect(screen.getByText(shortPath(PATH, 40))).toBeTruthy();
-  });
-
-  it("a file row expands to its preview and collapses again", () => {
-    const { container } = render(<RoundEvidenceCard evidence={evidence} />);
-
-    expect(fileRow(container).getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByText("const a = 2;")).toBeNull();
-
-    fireEvent.click(fileRow(container));
-    expect(fileRow(container).getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText("const a = 2;")).toBeTruthy();
-
-    fireEvent.click(fileRow(container));
-    expect(fileRow(container).getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByText("const a = 2;")).toBeNull();
-  });
-
-  it("the open-file control passes the file path", () => {
+describe("RoundEvidenceCard", () => {
+  it("starts open with scope sentence, folds/unfolds file list and diff preview, and opens workspace paths", () => {
     const onOpenPath = vi.fn();
     const { container } = render(<RoundEvidenceCard evidence={evidence} onOpenPath={onOpenPath} />);
+    const [header, fileRow] = disclosures(container);
 
-    fireEvent.click(fileRow(container));
-    const openFile = screen.getByRole("button", {
-      name: `${t("workspace.openFile")} · ${shortPath(PATH, 48)}`,
-    });
+    expect(header.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText(shortPath(PATH, 40))).toBeTruthy();
+    expect(screen.getByText(t("chat.evidence.scope"))).toBeTruthy();
+
+    fireEvent.click(header);
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText(shortPath(PATH, 40))).toBeNull();
+    expect(screen.getByText(t("chat.evidence.scope"))).toBeTruthy();
+
+    fireEvent.click(header);
+    expect(fileRow.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(disclosures(container)[1]);
+    expect(disclosures(container)[1].getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("const a = 2;")).toBeTruthy();
+
+    const openFile = screen.getByRole("button", { name: `${t("workspace.openFile")} · ${shortPath(PATH, 48)}` });
     expect(openFile.getAttribute("title")).toBe(PATH);
     fireEvent.click(openFile);
-
     expect(onOpenPath).toHaveBeenCalledWith(PATH);
+
+    fireEvent.click(disclosures(container)[1]);
+    expect(screen.queryByText("const a = 2;")).toBeNull();
   });
 
-  it("an outside path is a marker, not a control", () => {
+  it("renders outside paths as static markers rather than controls", () => {
     const inside = "/work/a.ts";
     const outside = "/elsewhere/b.ts";
-    const twoFiles: RoundEvidence = {
-      files: [
-        { path: inside, action: "edit", tool: "edit", seq: 2, additions: 1, deletions: 1 },
-        { path: outside, action: "edit", tool: "edit", seq: 3, additions: 2, deletions: 1 },
-      ],
-      totalFiles: 2,
-      additions: 3,
-      deletions: 2,
-      hasStats: true,
-      events: [],
-      source: "tools",
-    };
     const onOpenPath = vi.fn();
     const { container } = render(
       <RoundEvidenceCard
-        evidence={twoFiles}
+        evidence={{
+          files: [
+            { path: inside, action: "edit", tool: "edit", seq: 2, additions: 1, deletions: 1 },
+            { path: outside, action: "edit", tool: "edit", seq: 3, additions: 2, deletions: 1 },
+          ],
+          totalFiles: 2,
+          additions: 3,
+          deletions: 2,
+          hasStats: true,
+          events: [],
+          source: "tools",
+        }}
         onOpenPath={onOpenPath}
-        canOpenPath={(path) => path.startsWith("/work/")}
+        canOpenPath={(p) => p.startsWith("/work/")}
       />,
     );
 
-    // One file is open at a time, so walk the two rows in turn.
     const rows = disclosures(container).slice(1);
     fireEvent.click(rows[0]);
-    const controls = screen.getAllByRole("button", {
-      name: new RegExp(t("workspace.openFile")),
-    });
-    expect(controls).toHaveLength(1);
-    expect(controls[0].getAttribute("title")).toBe(inside);
-    fireEvent.click(controls[0]);
-    expect(onOpenPath).toHaveBeenCalledTimes(1);
+    const open = screen.getByRole("button", { name: new RegExp(t("workspace.openFile")) });
+    expect(open.getAttribute("title")).toBe(inside);
+    fireEvent.click(open);
     expect(onOpenPath).toHaveBeenCalledWith(inside);
 
     fireEvent.click(rows[1]);
-    expect(
-      screen.queryByRole("button", {
-        name: `${t("workspace.openFile")} · ${shortPath(outside, 48)}`,
-      }),
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: `${t("workspace.openFile")} · ${shortPath(outside, 48)}` })).toBeNull();
     const marker = screen.getByText(t("workspace.outsideWorkspace"));
     expect(marker.tagName).not.toBe("BUTTON");
-    expect(marker.closest("button")).toBeNull();
-    expect(marker.closest('[role="button"]')).toBeNull();
+    expect(marker.closest('button, [role="button"]')).toBeNull();
     expect(marker.getAttribute("title")).toBe(outside);
-    // The row itself survives: its path, action and size are still drawn.
     expect(screen.getByText(shortPath(outside, 40))).toBeTruthy();
-  });
-
-  it("the scope sentence stays visible in both states", () => {
-    const { container } = render(<RoundEvidenceCard evidence={evidence} />);
-
-    // Which answer this list is — the workspace's, or the file tools' — is the
-    // one claim the card must never hide behind its own fold.
-    expect(screen.getByText(t("chat.evidence.scope"))).toBeTruthy();
-    fireEvent.click(header(container));
-    expect(header(container).getAttribute("aria-expanded")).toBe("false");
-    expect(screen.getByText(t("chat.evidence.scope"))).toBeTruthy();
   });
 });

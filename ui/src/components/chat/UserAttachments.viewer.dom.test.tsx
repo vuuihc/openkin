@@ -5,12 +5,6 @@ import userEvent from "@testing-library/user-event";
 import { setLocale } from "../../i18n";
 import UserAttachments from "./UserAttachments";
 
-/**
- * Sent pictures open the same viewer as composer thumbnails. The modal and its
- * Escape/focus contract are `Sheet`'s; these tests pin that the picture is a
- * named control and that a broken picture does not become one.
- */
-
 beforeEach(() => {
   setLocale("en");
   window.history.replaceState({ idx: 0 }, "", "/tasks/t1");

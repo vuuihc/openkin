@@ -7,16 +7,6 @@ import { setLocale } from "../../i18n";
 import type { Machine } from "../../lib/devices";
 import MachinePicker from "./MachinePicker";
 
-/**
- * Which machine runs the work, through the console's own picker.
- *
- * The route row used to hold a native `<select>`, which on iOS opens a system
- * wheel and ignores the console's tokens. What matters here is the contract
- * with the page: "this machine" is the empty id, a missing machine is named but
- * is not offered as a choice, and an offline machine still appears — reading as
- * offline rather than silently vanishing.
- */
-
 const MACHINES: Machine[] = [
   { id: "", label: "This Mac", isSelf: true, online: true, roots: [], agents: [] },
   { id: "macbook", label: "MacBook", isSelf: false, online: true, roots: [], agents: [] },

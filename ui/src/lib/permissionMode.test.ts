@@ -9,52 +9,43 @@ import {
   setDraftPermissionMode,
 } from "./permissionMode";
 
-/**
- * KIN-START-001 regression: one name per mode, one ladder per run.
- *
- * The card's bottom row shows the mode and the run settings pick it, so the
- * label table and the clamp both have to agree with what the machine will
- * actually accept.
- */
-describe("the permission ladder (KIN-START-001)", () => {
-  beforeEach(() => {
-    localStorage.clear();
-  });
+describe("permissionMode", () => {
+  beforeEach(() => localStorage.clear());
 
-  it("names each of the three modes once", () => {
+  it("defines three modes with unique permission.* label keys and persists draft mode", () => {
     expect(PERMISSION_MODES).toEqual(["default", "accept_edits", "yolo"]);
-    const keys = PERMISSION_MODES.map((mode) => PERMISSION_MODE_LABEL_KEY[mode]);
+    const keys = PERMISSION_MODES.map((m) => PERMISSION_MODE_LABEL_KEY[m]);
     expect(new Set(keys).size).toBe(3);
     for (const key of keys) expect(key.startsWith("permission.")).toBe(true);
-  });
 
-  it("reads the provider spellings as the three modes", () => {
-    expect(normalizePermissionMode("acceptEdits")).toBe("accept_edits");
-    expect(normalizePermissionMode("accept-edits")).toBe("accept_edits");
-    expect(normalizePermissionMode("bypassPermissions")).toBe("yolo");
-    expect(normalizePermissionMode("bypass")).toBe("yolo");
-    expect(normalizePermissionMode(undefined)).toBe("default");
-    expect(normalizePermissionMode("nonsense")).toBe("default");
-  });
-
-  it("offers only what the run advertises", () => {
-    expect(permissionModesForAgent({ permission_modes: ["default", "accept_edits"] }, true)).toEqual(
-      ["default", "accept_edits"],
-    );
-    expect(permissionModesForAgent({ permission_modes: ["default", "accept_edits"] }, false)).toEqual(
-      ["default", "accept_edits"],
-    );
-    expect(permissionModesForAgent({ permission_modes: [] }, true)).toEqual(["default"]);
-  });
-
-  it("withholds yolo from a machine that did not advertise a ladder", () => {
-    expect(permissionModesForAgent(undefined, true)).toEqual(PERMISSION_MODES);
-    expect(permissionModesForAgent(undefined, false)).toEqual(["default", "accept_edits"]);
-  });
-
-  it("keeps the last chosen mode for the next draft", () => {
     expect(getDraftPermissionMode()).toBe("default");
     setDraftPermissionMode("accept_edits");
     expect(getDraftPermissionMode()).toBe("accept_edits");
+  });
+
+  it.each([
+    ["acceptEdits", "accept_edits"],
+    ["accept-edits", "accept_edits"],
+    ["bypassPermissions", "yolo"],
+    ["bypass", "yolo"],
+    [undefined, "default"],
+    ["nonsense", "default"],
+  ])("normalizePermissionMode(%s) -> %s", (raw, want) => {
+    expect(normalizePermissionMode(raw)).toBe(want);
+  });
+
+  it.each([
+    [undefined, true, PERMISSION_MODES],
+    [{}, true, PERMISSION_MODES],
+    [undefined, false, ["default", "accept_edits"]],
+    [{}, false, ["default", "accept_edits"]],
+    [{ permission_modes: ["default", "yolo"] }, true, ["default", "yolo"]],
+    [{ permissionModes: ["default", "accept_edits"] }, true, ["default", "accept_edits"]],
+    [{ permissionModes: ["default", "accept_edits", "yolo"] }, false, PERMISSION_MODES],
+    [{ permission_modes: ["default"] }, false, ["default"]],
+    [{ permission_modes: ["plan"] }, true, ["default"]],
+    [{ permission_modes: [] }, false, ["default"]],
+  ])("permissionModesForAgent(%o, self=%s) -> %j", (agent, isSelf, want) => {
+    expect(permissionModesForAgent(agent, isSelf)).toEqual(want);
   });
 });

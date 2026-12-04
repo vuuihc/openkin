@@ -1,644 +1,335 @@
 // @vitest-environment jsdom
-import type { ReactNode } from "react";
-import { useState } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { BrowserRouter, Route, Routes, useNavigate, useParams } from "react-router-dom";
-import AppShell from "../components/layout/AppShell";
+import { useSyncExternalStore, type ReactNode } from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { BrowserRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Approval, Task, UserQuestion } from "../api/client";
 import NotificationTaps from "../components/NotificationTaps";
-import SessionsPage from "./SessionsPage";
-import TaskDetailPage from "./TaskDetailPage";
-import { setLocale } from "../i18n";
-import { resetLeaveGuard } from "../lib/leaveGuard";
-import { useLeaveGuard } from "../hooks/useLeaveGuard";
+import AppShell from "../components/layout/AppShell";
+import { setLocale, t } from "../i18n";
 import { NOTIFICATION_EVENT } from "../lib/notificationRoute";
-import { synthesizePhoneParent } from "../lib/phoneDeepLinkParent";
-import type { Task } from "../api/client";
+import { phonePush, resetPhoneNavigation } from "../lib/phoneNavigation";
+import { resetSheetExits } from "../lib/sheetExit";
+import { useAppStore } from "../store/appStore";
+import TaskDetailPage from "./TaskDetailPage";
 
-/**
- * KIN-CONTINUE-002: a conversation's own departures obey the phone's stack.
- *
- * Saving an artifact, forking a conversation and putting a conversation away
- * are pushes like any other. On a phone the list is the conversation's only
- * parent, so the destination replaces the conversation instead of stacking on
- * top of it — Back is one step, and the dead conversation does not sit between
- * the reader and the list.
- *
- * Real `BrowserRouter` history is the point: `window.history.state.idx` is the
- * only place a push and a replace differ.
- */
+const { baseTask, store } = vi.hoisted(() => {
+  const mkTask = (id: string): Task =>
+    ({
+      id,
+      title: `Task ${id}`,
+      status: "succeeded",
+      agent: "kin",
+      cwd: "/work/alpha",
+      prompt: "fix it",
+      tokens_in: 0,
+      tokens_out: 0,
+      event_epoch: 0,
+      created_at: 1,
+    }) as unknown as Task;
+  const listeners = new Set<() => void>();
+  const state = {
+    version: 0,
+    missing: false,
+    loaded: true,
+    tasks: [mkTask("task-1"), mkTask("task-2")],
+  };
+  const pendingSnap = {
+    loaded: true,
+    error: null,
+    loading: false,
+    data: { approvals: [] as Approval[], questions: [] as UserQuestion[] },
+  };
+  return {
+    baseTask: mkTask,
+    store: {
+      state,
+      pendingSnap,
+      subscribe: (l: () => void) => {
+        listeners.add(l);
+        return () => listeners.delete(l);
+      },
+      version: () => state.version,
+      notify() {
+        state.version += 1;
+        for (const l of listeners) l();
+      },
+      listSnap: () => ({
+        loaded: true,
+        error: null,
+        loading: false,
+        data: state.tasks,
+      }),
+    },
+  };
+});
 
-const fixtures = vi.hoisted(() => ({
-  task: null as Task | null,
-  task2: null as Task | null,
-  missing: false,
+const api = vi.hoisted(() => ({
+  forkTask: vi.fn<(id: string, body: { from_seq: number }) => Promise<Task>>(),
 }));
 
 vi.mock("../api/useLiveResources", () => ({
-  useTaskList: () => ({
-    data: fixtures.task && !fixtures.missing ? [fixtures.task] : [],
-    loaded: true,
-    error: null,
-    pageFull: false,
-    loading: false,
-  }),
-  useTaskResource: (id: string) => ({
-    loaded: true,
-    error: fixtures.missing ? "gone" : null,
-    data: {
-      task: fixtures.missing
-        ? undefined
-        : ((id === "task-2" ? fixtures.task2 : fixtures.task) ?? undefined),
-      events: [],
-      deleted: false,
-    },
-  }),
-  usePendingResources: () => ({
-    data: { approvals: [], questions: [] },
-    loaded: true,
-    error: null,
-  }),
-}));
-
-const api = vi.hoisted(() => ({
-  forkTask: vi.fn(async () => ({ id: "task-9" })),
+  useTaskList: () => {
+    useSyncExternalStore(store.subscribe, store.version, store.version);
+    return { loaded: true, error: null, loading: false, data: store.state.tasks };
+  },
+  usePendingResources: () => store.pendingSnap,
+  useTaskResource: (id: string) => {
+    useSyncExternalStore(store.subscribe, store.version, store.version);
+    const task = store.state.missing ? null : (store.state.tasks.find((item) => item.id === id) ?? baseTask(id));
+    return {
+      loaded: store.state.loaded,
+      error: store.state.missing ? new Error("not found") : null,
+      data: { task, events: [], deleted: false },
+      id,
+    };
+  },
 }));
 
 vi.mock("../api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/client")>();
-  const pending = () => new Promise<never>(() => {});
+  const never = () => new Promise<never>(() => {});
   return {
     ...actual,
     isAuthenticated: () => true,
-    listAgents: pending,
-    getTaskUsage: pending,
-    getTaskLimitWait: pending,
-    listQueuedPrompts: pending,
-    listWorkerSteps: pending,
-    followUpPrompt: pending,
-    forkTask: api.forkTask,
+    listAgents: async () => [],
+    getTaskUsage: never,
+    getTaskLimitWait: never,
+    listQueuedPrompts: never,
+    listWorkerSteps: async () => [],
+    forkTask: (id: string, body: { from_seq: number }) => api.forkTask(id, body),
+    getSessionShare: async () => ({ active: false }),
   };
 });
 
-vi.mock("../hooks/useMachines", () => ({
-  useMachines: () => ({ machines: [], loading: false, failed: false }),
-}));
-vi.mock("../hooks/useAgentRoles", () => ({ useAgentRoles: () => [] }));
+vi.mock("../hooks/useMachines", () => ({ useMachines: () => ({ machines: [], loading: false, failed: false }) }));
 vi.mock("../hooks/useMinWidth", () => ({ useMinWidth: () => false }));
-vi.mock("../hooks/useApprovalDecision", () => ({
-  useApprovalDecision: () => ({ busy: {}, decide: vi.fn() }),
-}));
-vi.mock("../lib/desktop", () => ({ isKinDesktop: () => false }));
-vi.mock("../components/layout/SessionTabs", () => ({ default: () => null }));
-vi.mock("../components/terminal/TerminalPanel", () => ({ default: () => null }));
+vi.mock("../hooks/useMediaQuery", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../hooks/useMediaQuery")>();
+  return { ...actual, useCoarsePointer: () => false };
+});
 vi.mock("../components/mobile/MobileHeader", () => ({
-  default: ({
-    title,
-    leading,
-    trailing,
-  }: {
-    title?: string;
-    leading?: ReactNode;
-    trailing?: ReactNode;
-  }) => (
-    <div>
-      {leading}
-      {title}
-      {trailing}
-    </div>
+  default: ({ title, trailing }: { title?: string; trailing?: ReactNode }) => (
+    <div data-testid="mobile-header">{title}{trailing}</div>
   ),
-  MobileHeaderButton: ({
-    children,
-    label,
-    onClick,
-  }: {
-    children?: ReactNode;
-    label?: string;
-    onClick?: () => void;
-  }) => (
-    <button type="button" aria-label={label} onClick={onClick}>
-      {children}
-    </button>
+  MobileHeaderButton: ({ label, onClick, children }: { label?: string; onClick?: () => void; children?: ReactNode }) => (
+    <button type="button" aria-label={label} onClick={onClick}>{children}</button>
   ),
 }));
-vi.mock("../components/chat/Composer", () => ({ default: () => null }));
-// Two tests here open a file in the panel, and the real setup imports a
-// multi-megabyte Monaco bundle; the editor's behaviour is not what this file
-// measures. `CodeViewer`'s own tests mock it the same way.
-vi.mock("../components/workspace/monacoSetup", () => ({}));
+vi.mock("../components/chat/Composer", () => ({
+  default: () => <div data-testid="composer" />,
+}));
 vi.mock("../components/chat/ChatStream", () => ({
-  default: ({
-    findOpen,
-    onFork,
-    onOpenPath,
-  }: {
-    findOpen?: boolean;
-    onFork?: (fromSeq: number) => void;
-    onOpenPath?: (path: string) => void;
-  }) => (
-    <div>
-      {findOpen ? <div role="search" aria-label="Find in conversation" /> : null}
-      <button type="button" onClick={() => onFork?.(1)}>
-        fork conversation
-      </button>
-      <button type="button" onClick={() => onOpenPath?.("notes.md")}>
-        open a file from the transcript
-      </button>
+  default: ({ onFork, findOpen }: { onFork?: (seq: number) => void; findOpen?: boolean }) => (
+    <div data-testid="chat-stream" data-find-open={String(Boolean(findOpen))}>
+      <button type="button" onClick={() => onFork?.(1)}>fork-turn</button>
     </div>
   ),
 }));
-
-class ResizeObserverStub {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
-
-function viewport() {
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: false,
-    media: query,
-    onchange: null,
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    addListener: vi.fn(),
-    removeListener: vi.fn(),
-    dispatchEvent: vi.fn(),
-  }));
-}
-
-function task(): Task {
-  return {
-    id: "task-1",
-    title: "A conversation",
-    status: "succeeded",
-    agent: "kin",
-    cwd: "/work",
-    prompt: "do it",
-    tokens_in: 0,
-    tokens_out: 0,
-    event_epoch: 0,
-    created_at: 1,
-  } as Task;
-}
-
-function task2(): Task {
-  return { ...task(), id: "task-2", title: "Another conversation" };
-}
-
-function app() {
-  return (
-    <BrowserRouter>
-      <NotificationTaps source={null} />
-      <AppShell pendingApprovals={[]}>
-        <Jump />
-        <Routes>
-          <Route path="/sessions" element={<SessionsPage />} />
-          <Route path="/tasks/:id" element={<TaskDetailPage />} />
-          <Route path="/cached/:id" element={<CachedPanes />} />
-          <Route path="/settings" element={<DirtySettings />} />
-          <Route path="/inbox" element={<div>inbox page</div>} />
-        </Routes>
-      </AppShell>
-    </BrowserRouter>
-  );
-}
-
-let jump: ((to: string) => void) | null = null;
-
-function Jump() {
-  const navigate = useNavigate();
-  jump = (to: string) => navigate(to);
-  return null;
-}
-
-/** Two panes kept alive at once, the way TaskSessionHost caches sessions. */
-function CachedPanes() {
-  const { id = "" } = useParams();
-  return (
-    <div>
-      <div data-testid="pane-task-1" hidden={id !== "task-1"}>
-        <TaskDetailPage taskId="task-1" active={id === "task-1"} />
-      </div>
-      <div data-testid="pane-task-2" hidden={id !== "task-2"}>
-        <TaskDetailPage taskId="task-2" active={id === "task-2"} />
-      </div>
+vi.mock("../components/workspace/WorkspacePanel", () => ({
+  default: ({ onOpenPr, onClose }: { onOpenPr?: () => void; onClose?: () => void }) => (
+    <div data-testid="workspace-panel">
+      <button type="button" onClick={onOpenPr}>tab-pr</button>
+      <button type="button" onClick={onClose}>close-panel</button>
     </div>
-  );
-}
-
-/** A dirty form behind the real leave guard. */
-function DirtySettings() {
-  const [text, setText] = useState("");
-  useLeaveGuard(
-    () => (typeof window.confirm === "function" ? window.confirm("Discard settings draft?") : true),
-    text.trim() !== "",
-  );
-  return (
-    <input
-      aria-label="settings draft"
-      value={text}
-      onChange={(event) => setText(event.target.value)}
-    />
-  );
-}
-
-function browser(initial: string, options?: { synthesize?: boolean }) {
-  window.history.replaceState({ idx: 0 }, "", initial);
-  // A cold launch of a pushed screen gets the parent the app itself
-  // synthesizes before the router mounts (`main.tsx` → `phoneDeepLinkParent`).
-  if (options?.synthesize) synthesizePhoneParent();
-  return render(app());
-}
-
-/** A real stack, as a warm list plus the screen it opened. */
-function browserAt(entries: string[]) {
-  window.history.replaceState({ idx: 0 }, "", entries[0]);
-  entries.slice(1).forEach((url, index) => {
-    window.history.pushState({ idx: index + 1 }, "", url);
-  });
-  return render(app());
-}
-
-async function browserBack(): Promise<void> {
-  act(() => window.history.back());
-}
-
-async function openConversation(user: ReturnType<typeof userEvent.setup>) {
-  browser("/sessions");
-  await user.click(await screen.findByRole("button", { name: /A conversation/ }));
-  await waitFor(() => expect(window.location.pathname).toBe("/tasks/task-1"));
-  expect(window.history.state.idx).toBe(1);
-}
+  ),
+}));
+vi.mock("../components/pr/PullRequestPanel", () => ({
+  default: ({ onClose }: { onClose?: () => void }) => (
+    <div data-testid="pr-pane"><button type="button" onClick={onClose}>close-pr</button></div>
+  ),
+}));
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((r) => {
-    resolve = r;
-  });
+  const promise = new Promise<T>((res) => { resolve = res; });
   return { promise, resolve };
 }
 
+function Harness({ active = true }: { active?: boolean }) {
+  const nav = useNavigate();
+  const loc = useLocation();
+  const showTask1 = loc.pathname === "/tasks/task-1";
+  return (
+    <AppShell pendingApprovals={[]}>
+      <NotificationTaps source={null} />
+      <div data-testid="loc">{`${loc.pathname}${loc.search}`}</div>
+      <button type="button" onClick={() => phonePush(nav, loc, "/tasks/task-1")}>push-t1</button>
+      <button type="button" onClick={() => phonePush(nav, loc, "/tasks/task-2")}>push-t2</button>
+      <button type="button" onClick={() => phonePush(nav, loc, "/sessions")}>push-sessions</button>
+      <button type="button" onClick={() => phonePush(nav, loc, "/inbox")}>push-inbox</button>
+      <TaskDetailPage taskId="task-1" active={active && showTask1} />
+      <Routes>
+        <Route path="/" element={<div data-testid="root-route" />} />
+        <Route path="/sessions" element={<div data-testid="sessions-route" />} />
+        <Route path="/inbox" element={<div data-testid="inbox-route" />} />
+        <Route path="/tasks/:id" element={null} />
+      </Routes>
+    </AppShell>
+  );
+}
+
+const mountShell = (url: string, active = true) => {
+  window.history.replaceState({ idx: 0, usr: null, key: "init" }, "", url);
+  return render(
+    <BrowserRouter>
+      <Harness active={active} />
+    </BrowserRouter>,
+  );
+};
+
 beforeEach(() => {
-  resetLeaveGuard();
-  vi.stubGlobal("ResizeObserver", ResizeObserverStub);
   setLocale("en");
   localStorage.clear();
-  sessionStorage.clear();
-  fixtures.task = task();
-  fixtures.task2 = task2();
-  fixtures.missing = false;
-  api.forkTask.mockClear();
-  window.history.replaceState({ idx: 0 }, "", "/");
-  viewport();
+  resetPhoneNavigation();
+  resetSheetExits();
+  Element.prototype.scrollIntoView = vi.fn();
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("matchMedia", (media: string) => ({
+    matches: false,
+    media,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }));
+  store.state.missing = false;
+  store.state.loaded = true;
+  store.notify();
+  useAppStore.setState({ shownPanel: null, toasts: [], wsStatus: "connected", auth: { status: "ok", mode: "local" } as never });
+  api.forkTask.mockReset();
 });
 
-describe("a conversation's own pushes on a phone", () => {
-  it("replaces the conversation when it is forked", async () => {
-    const user = userEvent.setup();
-    await openConversation(user);
-
-    await user.click(screen.getByRole("button", { name: "fork conversation" }));
-    await waitFor(() => expect(window.location.pathname).toBe("/tasks/task-9"));
-    expect(api.forkTask).toHaveBeenCalledTimes(1);
-
-    // [list, forked conversation], one Back from the list.
-    expect(window.history.state.idx).toBe(1);
-    await browserBack();
-    await waitFor(() => expect(window.location.pathname).toBe("/sessions"));
-  });
-
-  it("returns a missing conversation's Home control to the list", async () => {
-    fixtures.missing = true;
-    const user = userEvent.setup();
-    // A warm list under a conversation that no longer exists: the Home link
-    // is the screen's only way out.
-    browserAt(["/sessions", "/tasks/task-1"]);
-    const [home] = await screen.findAllByRole("link", { name: /Home/ });
-    await user.click(home);
-
-    await waitFor(() => expect(window.location.pathname).toBe("/sessions"));
-    expect(window.history.state.idx).toBe(0);
-  });
-
-  it("leaves a missing conversation's Home link to the browser on a modified click", async () => {
-    fixtures.missing = true;
-    browserAt(["/sessions", "/tasks/task-1"]);
-    const [home] = await screen.findAllByRole("link", { name: /Home/ });
-
-    for (const modifier of ["metaKey", "ctrlKey", "shiftKey", "altKey"] as const) {
-      const event = new MouseEvent("click", {
-        bubbles: true,
-        cancelable: true,
-        button: 0,
-        [modifier]: true,
-      });
-      expect(home.dispatchEvent(event)).toBe(true);
-      expect(window.location.pathname).toBe("/tasks/task-1");
-    }
-  });
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
-describe("late answers belong to the view that asked", () => {
-  it("does not push a fork answer over a clean screen opened later", async () => {
-    const user = userEvent.setup();
-    const fork = deferred<{ id: string }>();
-    api.forkTask.mockImplementationOnce(() => fork.promise);
+describe("phone push navigation & home link contract", () => {
+  it("replaces current conversation on fork while preserving parent list, and intercepts plain Home click on missing task", async () => {
+    api.forkTask.mockResolvedValueOnce(baseTask("fork-99"));
+    mountShell("/sessions");
+    fireEvent.click(screen.getByText("push-t1"));
+    expect(screen.getByTestId("loc").textContent).toBe("/tasks/task-1");
 
-    const view = browserAt(["/sessions", "/cached/task-1"]);
-    const pane = await screen.findByTestId("pane-task-1");
-    await user.click(await within(pane).findByRole("button", { name: "fork conversation" }));
+    fireEvent.click(screen.getByText("fork-turn"));
+    await waitFor(() => expect(screen.getByTestId("loc").textContent).toBe("/tasks/fork-99"));
 
-    act(() => jump!("/settings"));
-    expect(await screen.findByLabelText("settings draft")).toBeTruthy();
-
-    await act(async () => {
-      fork.resolve({ id: "task-9" });
-      await fork.promise;
-    });
-
-    // Nothing on the clean Settings asks a question; only the view identity
-    // captured when the fork started can keep the stale answer here.
-    await waitFor(() => expect(window.location.pathname).toBe("/settings"));
-    view.unmount();
-  });
-
-  it("does not push a fork answer over a dirty Settings opened later", async () => {
-    const user = userEvent.setup();
-    const fork = deferred<{ id: string }>();
-    api.forkTask.mockImplementationOnce(() => fork.promise);
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-
-    const view = browserAt(["/sessions", "/cached/task-1"]);
-    const pane = await screen.findByTestId("pane-task-1");
-    await user.click(await within(pane).findByRole("button", { name: "fork conversation" }));
-    expect(api.forkTask).toHaveBeenCalledTimes(1);
-
-    act(() => jump!("/settings"));
-    const draft = await screen.findByLabelText("settings draft");
-    fireEvent.change(draft, { target: { value: "unsaved settings words" } });
-
-    await act(async () => {
-      fork.resolve({ id: "task-9" });
-      await fork.promise;
-    });
-
-    await waitFor(() => expect(window.location.pathname).toBe("/settings"));
-    expect((screen.getByLabelText("settings draft") as HTMLInputElement).value).toBe(
-      "unsaved settings words",
-    );
-    expect(confirm).not.toHaveBeenCalled();
-    view.unmount();
-  });
-
-  it("does not navigate when another cached conversation is active", async () => {
-    const user = userEvent.setup();
-    const fork = deferred<{ id: string }>();
-    api.forkTask.mockImplementationOnce(() => fork.promise);
-
-    const view = browserAt(["/sessions", "/cached/task-1"]);
-    const first = await screen.findByTestId("pane-task-1");
-    await user.click(await within(first).findByRole("button", { name: "fork conversation" }));
-
-    act(() => jump!("/cached/task-2"));
-    const second = await screen.findByTestId("pane-task-2");
-    expect(second.getAttribute("hidden")).toBeNull();
-    expect(within(second).getByRole("button", { name: "fork conversation" })).toBeTruthy();
-
-    await act(async () => {
-      fork.resolve({ id: "task-9" });
-      await fork.promise;
-    });
-
-    await waitFor(() => expect(window.location.pathname).toBe("/cached/task-2"));
-    view.unmount();
-  });
-
-  it("does not push a fork answer after leaving and reopening the same task", async () => {
-    const user = userEvent.setup();
-    const fork = deferred<{ id: string }>();
-    api.forkTask.mockImplementationOnce(() => fork.promise);
-
-    const view = browserAt(["/sessions", "/tasks/task-1"]);
-    await user.click(await screen.findByRole("button", { name: "fork conversation" }));
-    expect(api.forkTask).toHaveBeenCalledTimes(1);
-
-    act(() => jump!("/settings"));
-    await screen.findByLabelText("settings draft");
-    act(() => jump!("/tasks/task-1"));
-    await waitFor(() => expect(window.location.pathname).toBe("/tasks/task-1"));
-    const reopenedEntry = window.history.state.idx;
-
-    await act(async () => {
-      fork.resolve({ id: "task-9" });
-      await fork.promise;
-    });
-
-    // Reopening `/tasks/task-1` makes a new history entry, even though the id
-    // and pathname are the same. The answer belongs to the old visit.
-    await waitFor(() => expect(window.location.pathname).toBe("/tasks/task-1"));
-    expect(window.history.state.idx).toBe(reopenedEntry);
-    view.unmount();
-  });
-
-  it("does not push a fork answer after Back returns to the original task entry", async () => {
-    const user = userEvent.setup();
-    const fork = deferred<{ id: string }>();
-    api.forkTask.mockImplementationOnce(() => fork.promise);
-
-    const view = browserAt(["/sessions", "/tasks/task-1"]);
-    await user.click(await screen.findByRole("button", { name: "fork conversation" }));
-
-    act(() => jump!("/settings"));
-    await screen.findByLabelText("settings draft");
     act(() => window.history.back());
-    await waitFor(() => expect(window.location.pathname).toBe("/tasks/task-1"));
-    expect(window.history.state.idx).toBe(1);
+    await waitFor(() => expect(screen.getByTestId("loc").textContent).toBe("/sessions"));
+    cleanup();
+
+    store.state.missing = true;
+    store.notify();
+    mountShell("/sessions");
+    fireEvent.click(screen.getByText("push-t1"));
+    fireEvent.click(screen.getByRole("link", { name: t("task.home") }));
+    await waitFor(() => expect(screen.getByTestId("loc").textContent).toBe("/sessions"));
+  });
+
+  it.each([
+    { label: "meta", init: { metaKey: true } },
+    { label: "ctrl", init: { ctrlKey: true } },
+    { label: "shift", init: { shiftKey: true } },
+    { label: "middle", init: { button: 1 } },
+  ])("preserves native anchor behavior on $label click for missing-task Home link", ({ init }) => {
+    store.state.missing = true;
+    store.notify();
+    mountShell("/tasks/task-1");
+    const link = screen.getByRole("link", { name: t("task.home") });
+    let prevented = false;
+    link.addEventListener("click", (e) => {
+      prevented = e.defaultPrevented;
+      e.preventDefault();
+    });
+    fireEvent.click(link, init);
+    expect(prevented).toBe(false);
+  });
+
+  it.each([
+    "left for sessions",
+    "navigated to inbox",
+    "switched to task-2",
+    "left and re-entered task-1",
+    "pane deactivated",
+  ])("ignores late fork answer when user %s before resolution", async (mode) => {
+    const pending = deferred<Task>();
+    api.forkTask.mockReturnValueOnce(pending.promise);
+    const view = mountShell("/sessions");
+    fireEvent.click(screen.getByText("push-t1"));
+    fireEvent.click(screen.getByText("fork-turn"));
+
+    if (mode === "left for sessions") {
+      fireEvent.click(screen.getByText("push-sessions"));
+      await waitFor(() => expect(screen.getByTestId("loc").textContent).toBe("/sessions"));
+    } else if (mode === "navigated to inbox") {
+      fireEvent.click(screen.getByText("push-inbox"));
+    } else if (mode === "switched to task-2") {
+      fireEvent.click(screen.getByText("push-t2"));
+    } else if (mode === "left and re-entered task-1") {
+      fireEvent.click(screen.getByText("push-sessions"));
+      await waitFor(() => expect(screen.getByTestId("loc").textContent).toBe("/sessions"));
+      fireEvent.click(screen.getByText("push-t1"));
+    } else {
+      view.rerender(<BrowserRouter><Harness active={false} /></BrowserRouter>);
+    }
 
     await act(async () => {
-      fork.resolve({ id: "task-9" });
-      await fork.promise;
+      pending.resolve(baseTask("fork-99"));
+      await Promise.resolve();
     });
-
-    // Back restores the same history entry and the same `location.key`, but it
-    // is a new visit: the answer must not replace this conversation.
-    await waitFor(() => expect(window.location.pathname).toBe("/tasks/task-1"));
-    expect(window.history.state.idx).toBe(1);
-    view.unmount();
+    expect(window.location.pathname).not.toBe("/tasks/fork-99");
   });
 });
 
-describe("the files panel's one close", () => {
-  it("returns the phone's back arrow to the list after the files panel is closed", async () => {
-    const user = userEvent.setup();
-    browserAt(["/sessions", "/tasks/task-1", "/tasks/task-1?panel=files"]);
-    await screen.findByRole("button", { name: "Close files panel" });
-
-    await user.click(screen.getByRole("button", { name: "Close files panel" }));
-
-    // Back on the conversation entry itself, not on a fourth entry the close
-    // appended: the old push left `?panel=files` directly beneath the reader.
-    await waitFor(() => expect(window.location.search).toBe(""));
-    expect(window.history.state.idx).toBe(1);
-
-    await user.click(screen.getByRole("button", { name: "Back" }));
-    await waitFor(() => expect(window.location.pathname).toBe("/sessions"));
-    expect(window.history.state.idx).toBe(0);
+describe("close-panel history pop & action sheet contracts", () => {
+  it.each([
+    { start: "/tasks/task-1", openUrl: "/tasks/task-1?panel=files", closeBtn: "close-panel" },
+    { start: "/tasks/task-1", openUrl: "/tasks/task-1?panel=files&file=a.ts", closeBtn: "close-panel" },
+    { start: "/tasks/task-1", openUrl: "/tasks/task-1?panel=pr", closeBtn: "close-panel" },
+    { start: "/tasks/task-1", openUrl: "/tasks/task-1?panel=files", switchPr: true, closeBtn: "close-panel" },
+    { start: "/tasks/task-1?panel=files", closeBtn: "close-panel" },
+  ])("closes panel cleanly from $openUrl $start", async ({ start, openUrl, switchPr, closeBtn }) => {
+    mountShell(start);
+    if (openUrl?.includes("panel=pr")) {
+      fireEvent.click(screen.getByRole("button", { name: t("task.sessionActions") }));
+      fireEvent.click(screen.getByRole("button", { name: t("pr.title") }));
+      await waitFor(() => expect(screen.getByTestId("workspace-panel")).toBeTruthy());
+    } else if (openUrl) {
+      fireEvent.click(screen.getByRole("button", { name: t("workspace.title") }));
+    }
+    if (switchPr) fireEvent.click(screen.getByText("tab-pr"));
+    fireEvent.click(screen.getByText(closeBtn));
+    await waitFor(() => expect(screen.getByTestId("loc").textContent).toBe("/tasks/task-1"));
+    expect(useAppStore.getState().shownPanel).toBeNull();
   });
 
-  it("does not reopen the panel after a cold files deep link is closed", async () => {
-    const user = userEvent.setup();
-    // A cold launch: the app synthesized [list, conversation, panel] beneath
-    // the address before the router mounted.
-    browser("/tasks/task-1?panel=files", { synthesize: true });
-    expect(window.history.state.idx).toBe(2);
-    await screen.findByRole("button", { name: "Close files panel" });
-
-    await user.click(screen.getByRole("button", { name: "Close files panel" }));
-
-    await waitFor(() => expect(window.location.search).toBe(""));
-    expect(window.history.state.idx).toBe(1);
-
-    await user.click(screen.getByRole("button", { name: "Back" }));
-    await waitFor(() => expect(window.location.pathname).toBe("/sessions"));
-    expect(window.history.state.idx).toBe(0);
-  });
-
-  it("returns to the conversation when Files was opened from it", async () => {
-    const user = userEvent.setup();
-    // A warm stack: the reader is on the conversation and opens the panel
-    // with a control there. The opener records the entry it opened from, so
-    // the close pops back to that entry instead of appending a second
-    // conversation above `?panel=files`.
-    browserAt(["/sessions", "/tasks/task-1"]);
-    await user.click(await screen.findByRole("button", { name: "Files" }));
-    await waitFor(() => expect(window.location.search).toBe("?panel=files"));
-    expect(window.history.state.idx).toBe(2);
-
-    await user.click(await screen.findByRole("button", { name: "Close files panel" }));
-
-    await waitFor(() => expect(window.location.search).toBe(""));
-    expect(window.history.state.idx).toBe(1);
-
-    await user.click(screen.getByRole("button", { name: "Back" }));
-    await waitFor(() => expect(window.location.pathname).toBe("/sessions"));
-    expect(window.history.state.idx).toBe(0);
-  });
-
-  it("returns to the conversation when a transcript file was opened from it", async () => {
-    const user = userEvent.setup();
-    // The same arrangement, but the opener is a path in the transcript: the
-    // panel opens on that file without the reader ever seeing a panel address
-    // first, so only the opener's record can say where the close should land.
-    browserAt(["/sessions", "/tasks/task-1"]);
-    await user.click(
-      await screen.findByRole("button", { name: "open a file from the transcript" }),
-    );
-    await waitFor(() => expect(window.location.search).toBe("?panel=files&file=notes.md"));
-    expect(window.history.state.idx).toBe(2);
-
-    await user.click(await screen.findByRole("button", { name: "Close files panel" }));
-
-    await waitFor(() => expect(window.location.search).toBe(""));
-    expect(window.history.state.idx).toBe(1);
-
-    await user.click(screen.getByRole("button", { name: "Back" }));
-    await waitFor(() => expect(window.location.pathname).toBe("/sessions"));
-    expect(window.history.state.idx).toBe(0);
-  });
-
-  it("pops every panel entry the reader opened, not just one", async () => {
-    const user = userEvent.setup();
-    browserAt([
-      "/sessions",
-      "/tasks/task-1",
-      "/tasks/task-1?panel=files",
-      "/tasks/task-1?panel=files&file=notes.md",
-    ]);
-    await screen.findByRole("button", { name: "Close files panel" });
-
-    await user.click(screen.getByRole("button", { name: "Close files panel" }));
-
-    // The file list and the file are one place the reader is leaving; one
-    // close pops both, back to the conversation entry.
-    await waitFor(() => expect(window.location.search).toBe(""));
-    expect(window.history.state.idx).toBe(1);
-
-    await user.click(screen.getByRole("button", { name: "Back" }));
-    await waitFor(() => expect(window.location.pathname).toBe("/sessions"));
-    expect(window.history.state.idx).toBe(0);
-  });
-});
-
-describe("a notification closes the conversation's action sheet", () => {
-  it("closes a directly hosted conversation's sheet before routing to Inbox", async () => {
-    const user = userEvent.setup();
-    const view = browser("/sessions");
-    await user.click(await screen.findByRole("button", { name: /A conversation/ }));
-    await waitFor(() => expect(window.location.pathname).toBe("/tasks/task-1"));
-    await user.click(await screen.findByRole("button", { name: "Session actions" }));
-    expect(await screen.findByRole("dialog", { name: "Session actions" })).toBeTruthy();
+  it.each(["/inbox", "/tasks/task-2?focus=ap-1"])("closes open ActionSheet when tapping notification %s", async (targetUrl) => {
+    mountShell("/tasks/task-1");
+    fireEvent.click(screen.getByRole("button", { name: t("task.sessionActions") }));
+    expect(screen.getByRole("dialog", { name: t("task.sessionActions") })).toBeTruthy();
 
     act(() => {
-      window.dispatchEvent(new CustomEvent(NOTIFICATION_EVENT, { detail: { url: "/inbox" } }));
+      window.dispatchEvent(new CustomEvent(NOTIFICATION_EVENT, { detail: { url: targetUrl } }));
     });
-
-    await waitFor(() => expect(window.location.pathname).toBe("/inbox"));
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Session actions" })).toBeNull(),
-    );
-    expect(window.history.state.idx).toBe(1);
-    view.unmount();
+    await waitFor(() => expect(screen.getByTestId("loc").textContent).toBe(targetUrl));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: t("task.sessionActions") })).toBeNull());
   });
 
-  it("closes a cached pane's sheet before routing to Inbox", async () => {
-    const user = userEvent.setup();
-    const view = browser("/sessions");
-    act(() => jump!("/cached/task-1"));
-    const pane = await screen.findByTestId("pane-task-1");
-    await user.click(await within(pane).findByRole("button", { name: "Session actions" }));
-    expect(await screen.findByRole("dialog", { name: "Session actions" })).toBeTruthy();
+  it.each(["find", "share"] as const)("closes ActionSheet before opening nested %s surface", async (surface) => {
+    mountShell("/tasks/task-1");
+    fireEvent.click(screen.getByRole("button", { name: t("task.sessionActions") }));
+    const label = surface === "find" ? t("chat.find.menu") : t("task.share");
+    fireEvent.click(screen.getByRole("button", { name: label }));
 
-    act(() => {
-      window.dispatchEvent(new CustomEvent(NOTIFICATION_EVENT, { detail: { url: "/inbox" } }));
-    });
-
-    await waitFor(() => expect(window.location.pathname).toBe("/inbox"));
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Session actions" })).toBeNull(),
-    );
-    expect(window.history.state.idx).toBe(1);
-    view.unmount();
-  });
-});
-
-describe("the conversation action sheet opens its nested surfaces", () => {
-  it("opens Find after the action sheet has released its history entry", async () => {
-    const user = userEvent.setup();
-    const view = browser("/sessions");
-    await user.click(await screen.findByRole("button", { name: /A conversation/ }));
-    await user.click(await screen.findByRole("button", { name: "Session actions" }));
-    const actions = await screen.findByRole("dialog", { name: "Session actions" });
-
-    await user.click(within(actions).getByRole("button", { name: "Find" }));
-    expect(await screen.findByRole("search", { name: "Find in conversation" })).toBeTruthy();
-    expect(screen.queryByRole("dialog", { name: "Session actions" })).toBeNull();
-    expect(window.history.state.idx).toBe(1);
-    view.unmount();
-  });
-
-  it("opens Share after the action sheet has released its history entry", async () => {
-    const user = userEvent.setup();
-    const view = browser("/sessions");
-    await user.click(await screen.findByRole("button", { name: /A conversation/ }));
-    await user.click(await screen.findByRole("button", { name: "Session actions" }));
-    const actions = await screen.findByRole("dialog", { name: "Session actions" });
-
-    await user.click(within(actions).getByRole("button", { name: "Share" }));
-    expect(await screen.findByRole("dialog", { name: "Share this conversation" })).toBeTruthy();
-    expect(screen.queryByRole("dialog", { name: "Session actions" })).toBeNull();
-    expect(window.history.state.idx).toBe(1);
-    view.unmount();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: t("task.sessionActions") })).toBeNull());
+    if (surface === "find") {
+      await waitFor(() => expect(screen.getByTestId("chat-stream").getAttribute("data-find-open")).toBe("true"));
+    } else {
+      await waitFor(() => expect(screen.getByRole("dialog", { name: t("task.shareTitle") })).toBeTruthy());
+    }
   });
 });

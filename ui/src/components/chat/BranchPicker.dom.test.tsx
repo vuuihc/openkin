@@ -5,15 +5,6 @@ import userEvent from "@testing-library/user-event";
 import { setLocale } from "../../i18n";
 import { useAppStore } from "../../store/appStore";
 
-/**
- * C1b: the branch chip in the composer footer.
- *
- * The list used to own its own body portal, viewport measurement, outside /
- * Escape listeners and a 20 ms focus timer, which made it behave subtly
- * differently from every other panel in the console. It now opens on the
- * shared `Popover` layer; these tests pin the layer contract (one portal, one
- * Escape, focus in and back) and the branch behaviour that must not drift.
- */
 vi.mock("../../api/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/client")>()),
   listGitBranches: vi.fn(),
@@ -48,9 +39,6 @@ function status(overrides: Partial<GitBranchStatus> = {}): GitBranchStatus {
 async function openList() {
   const user = userEvent.setup();
   render(<BranchPicker cwd="/work/alpha" />);
-  // The facade's accessible name carries the control's label as well as the
-  // branch, because the chip's children are elements and Astryx needs a string
-  // name of its own.
   const chip = await screen.findByRole("button", { name: "Branch: main" });
   await user.click(chip);
   const list = await screen.findByRole("listbox", { name: "Git branches" });
@@ -74,8 +62,6 @@ describe("the branch list on the shared popover layer (C1b)", () => {
     expect(panel).toBeTruthy();
     expect(panel?.parentElement).toBe(document.body);
     expect(panel?.className).toContain("fixed");
-    // The list draws its own sheared header and rows; the panel's base padding
-    // would inset the hairline divider by 6px on each side.
     expect(panel?.className).not.toContain("p-1.5");
   });
 
@@ -102,8 +88,6 @@ describe("the branch list on the shared popover layer (C1b)", () => {
 
   it("closes on Escape and returns focus to the chip", async () => {
     const { user, chip, list } = await openList();
-    // The layer focuses the filter once it has measured the panel; a real
-    // reader presses Escape from inside it.
     const filter = within(list).getByRole("textbox");
     await waitFor(() => expect(document.activeElement).toBe(filter));
 

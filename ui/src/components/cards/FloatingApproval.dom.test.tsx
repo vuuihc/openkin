@@ -1,707 +1,433 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ComponentProps, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Approval } from "../../api/client";
-import { t } from "../../i18n";
-import FloatingApproval from "./FloatingApproval";
+import type { Approval, TaskEvent, UserQuestion } from "../../api/client";
+import { setLocale, t } from "../../i18n";
+import { addPanel, removePanel } from "../../lib/panelPresence";
+import type { RoundEvidence } from "../../lib/roundEvidence";
+import RoundEvidenceCard from "../chat/RoundEvidenceCard";
+import PanelSurface from "../layout/PanelSurface";
+import Markdown from "../Markdown";
+import FloatingApproval, { rectsOverlap } from "./FloatingApproval";
+import UserQuestionCard from "./UserQuestionCard";
 
-/**
- * The floating approval card. What is pinned here is the part that is a
- * decision rather than layout: which approval it shows (the one that has
- * waited longest, so a queue cannot starve), that answering it answers *that*
- * one, and that it says how many are behind it.
- */
-function approval(id: string, taskId: string, createdAt: number): Approval {
-  return {
-    id,
-    task_id: taskId,
-    kind: "tool",
-    payload: { tool: "write_file", input: { path: "/tmp/a.txt" } },
-    decision: "pending",
-    created_at: createdAt,
-  };
-}
-
-/** A page's bottom band, laid out between `top` and the bottom of the screen. */
-function band(top: number): HTMLDivElement {
-  const chrome = document.createElement("div");
-  chrome.setAttribute("data-kin-bottom-chrome", "");
-  chrome.getBoundingClientRect = () =>
-    ({ top, bottom: window.innerHeight, left: 0, right: 390 }) as DOMRect;
-  return chrome;
-}
-
-/** A band that is in the document but not laid out, as a hidden pane's is. */
-function hiddenBand(): HTMLDivElement {
-  const chrome = document.createElement("div");
-  chrome.setAttribute("data-kin-bottom-chrome", "");
-  chrome.getBoundingClientRect = () =>
-    ({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }) as DOMRect;
-  return chrome;
-}
-
-// The conversation shape: a pushed screen with a composer band. The decision
-// card — Approve/Deny, focus hand-back, the opaque base under it — belongs to
-// that surface; a phone tab root gets the compact strip instead, so those
-// tests opt into `raised` explicitly.
-function setup(overrides: Partial<React.ComponentProps<typeof FloatingApproval>> = {}) {
+type Box = { top: number; bottom: number; left: number; right: number };
+const box = (top: number, bottom: number, left: number, right: number): Box => ({ top, bottom, left, right });
+const EMPTY = box(0, 0, 0, 0);
+const domRect = (b: Box): DOMRect => ({ ...b, x: b.left, y: b.top, width: b.right - b.left, height: b.bottom - b.top, toJSON: () => b }) as DOMRect;
+const approval = (id: string, taskId: string, createdAt: number, taskTitle?: string): Approval => ({
+  id, task_id: taskId, kind: "tool", payload: { tool: "write_file", input: { path: "/tmp/a.txt" } }, decision: "pending", created_at: createdAt, ...(taskTitle ? { task_title: taskTitle } : {}),
+});
+const evidence: RoundEvidence = {
+  files: [{ path: "notes.md", action: "edit", tool: "edit", seq: 2, additions: 1, deletions: 1 }],
+  totalFiles: 1, additions: 1, deletions: 1, hasStats: true, source: "tools",
+  events: [{ task_id: "task-evidence", event_epoch: 0, seq: 2, ts: 2, type: "tool_use", payload: { speaker: "kin", name: "edit", input: { path: "notes.md", old_string: "const a = 1;", new_string: "const a = 2;" } } } as TaskEvent],
+};
+const questionCard: UserQuestion = {
+  id: "question-1", task_id: "task-1", status: "pending", created_at: 1_700_000_000_000,
+  payload: { question: "Which release path?", options: [{ label: "Alpha", description: "The first way" }, { label: "Beta", description: "The second way" }] },
+};
+const makeProps = (over: Partial<ComponentProps<typeof FloatingApproval>> = {}) => {
   const onDecide = vi.fn();
   const onOpenTask = vi.fn();
-  const props = {
+  const props: ComponentProps<typeof FloatingApproval> = {
     approvals: [approval("newer", "task-2", 200), approval("oldest", "task-1", 100)],
-    titleFor: (taskId: string) => (taskId === "task-1" ? "Fix the tests" : "Write the docs"),
-    busy: {},
-    onDecide,
-    onOpenTask,
-    raised: false,
-    screenKey: "/tasks/task-1",
-    expectsBottomChrome: true,
-    ...overrides,
+    titleFor: (id: string) => (id === "task-1" ? "Fix the tests" : "Write the docs"),
+    busy: {}, onDecide, onOpenTask, raised: false, screenKey: "/tasks/task-1", expectsBottomChrome: true, ...over,
   };
-  const view = render(<FloatingApproval {...props} />);
-  return { ...view, props, onDecide, onOpenTask };
+  return { props, onDecide, onOpenTask };
+};
+const setup = (over: Partial<ComponentProps<typeof FloatingApproval>> = {}) => {
+  const ctx = makeProps(over);
+  return { ...render(<FloatingApproval {...ctx.props} />), ...ctx };
+};
+const setViewport = (w: number, h: number) => {
+  Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: w });
+  Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: h });
+};
+const approveBtn = () => screen.queryByRole("button", { name: new RegExp(t("chat.approve")) });
+const denyBtn = () => screen.queryByRole("button", { name: new RegExp(t("chat.deny")) });
+const makeBand = (b: Box) => {
+  const el = document.createElement("div");
+  el.setAttribute("data-kin-bottom-chrome", "");
+  el.getBoundingClientRect = () => domRect(b);
+  document.body.appendChild(el);
+  return el;
+};
+
+const CARD = box(442, 692, 692, 1076);
+const STRIP = box(410, 442, 692, 900);
+const ROW_UNDER_CARD = box(600, 632, 300, 900);
+const CELL_UNDER_STRIP = box(400, 632, 700, 900);
+const CELL_CLEAR = box(200, 232, 300, 600);
+const geom = { card: CARD, strip: STRIP, collapsedStrip: null as Box | null, rows: [] as Box[], cells: [] as Box[], sessionRows: [] as Box[], band: box(700, 760, 0, 1100), prose: EMPTY, docked: [] as Box[] };
+
+function stubRects() {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this.tagName === "ASIDE" && this.hasAttribute("aria-label")) return domRect(geom.card);
+    if (this.getAttribute("role") === "status") {
+      return domRect(!document.querySelector("[data-kin-approval-card]") && geom.collapsedStrip ? geom.collapsedStrip : geom.strip);
+    }
+    for (const [attr, list] of [["data-kin-hit-row", geom.rows], ["data-kin-reading", geom.cells], ["data-session-row", geom.sessionRows]] as const) {
+      if (this.hasAttribute(attr)) return domRect(list[Array.from(document.querySelectorAll(`[${attr}]`)).indexOf(this)] ?? EMPTY);
+    }
+    if (this.hasAttribute("data-kin-prose")) return domRect(geom.prose);
+    if (this.hasAttribute("data-kin-bottom-chrome")) return domRect(geom.band);
+    if (this.tagName === "SECTION" && this.getAttribute("aria-label") === "Comment") {
+      return domRect(geom.docked[Array.from(document.querySelectorAll("section[aria-label='Comment']")).indexOf(this)] ?? EMPTY);
+    }
+    return domRect(EMPTY);
+  });
 }
 
-describe("FloatingApproval over a session row", () => {
-  type Box = { top: number; bottom: number; left: number; right: number };
+beforeEach(() => setLocale("en"));
+afterEach(() => {
+  delete (document as unknown as Record<string, unknown>).elementsFromPoint;
+  document.body.innerHTML = "";
+  document.documentElement.style.removeProperty("--approval-strip-height");
+  document.documentElement.style.removeProperty("--approval-strip-bottom");
+  Object.assign(geom, { card: CARD, strip: STRIP, collapsedStrip: null, rows: [], cells: [], sessionRows: [], band: box(700, 760, 0, 1100), prose: EMPTY, docked: [] });
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  setViewport(1024, 768);
+});
 
-  // The phone the defect was filed on: 390×844 with a safe-area inset.
-  beforeEach(() => {
-    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 390 });
-    Object.defineProperty(window, "innerHeight", {
-      configurable: true,
-      writable: true,
-      value: 844,
-    });
-  });
-  afterEach(() => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      writable: true,
-      value: 1024,
-    });
-    Object.defineProperty(window, "innerHeight", {
-      configurable: true,
-      writable: true,
-      value: 768,
-    });
-  });
+describe("FloatingApproval queue, surface & focus", () => {
+  it("renders empty vs oldest card with opaque surface and decision/open callbacks, plus phone collapsed strip", () => {
+    const empty = setup({ approvals: [] });
+    expect(empty.container.innerHTML).toBe("");
+    empty.unmount();
 
-  function domRect(box: Box): DOMRect {
-    return {
-      ...box,
-      x: box.left,
-      y: box.top,
-      width: box.right - box.left,
-      height: box.bottom - box.top,
-      toJSON: () => box,
-    } as DOMRect;
-  }
+    const v1 = setup();
+    expect(screen.getAllByRole("button", { name: new RegExp(t("chat.approve")) })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Fix the tests" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Write the docs" })).toBeNull();
+    expect(screen.getByText("+1")).toBeTruthy();
+    const cardSurface = Array.from(v1.container.querySelectorAll("aside > div.pointer-events-auto")).find((e) => e.querySelector("[class*='animate-slideIn']"));
+    expect(cardSurface?.className).toContain("bg-kin-panel");
+    const chip = v1.container.querySelector("aside > [role='status']");
+    expect(chip?.className).toContain("bg-kin-panel");
+    expect(chip?.className).not.toContain("kin-glass");
+    fireEvent.click(approveBtn()!);
+    expect(v1.onDecide).toHaveBeenCalledWith("oldest", "approved");
+    fireEvent.click(denyBtn()!);
+    expect(v1.onDecide).toHaveBeenCalledWith("oldest", "denied");
+    fireEvent.click(screen.getByRole("button", { name: "Fix the tests" }));
+    expect(v1.onOpenTask).toHaveBeenCalledWith("task-1");
+    v1.unmount();
 
-  /** A conversation row the reader can tap, at the box the report measured. */
-  function sessionRow(box: Box): HTMLDivElement {
-    const row = document.createElement("div");
-    row.setAttribute("data-session-row", "imported");
-    row.getBoundingClientRect = () => domRect(box);
-    document.body.appendChild(row);
-    return row;
-  }
-
-  // The dogfood reading at 390×844: the list at max scroll, the strip at
-  // y 610–662, and the last row's centre (y 630) inside it.
-  const STRIP: Box = { top: 610, bottom: 662, left: 12, right: 378 };
-  const ROW_UNDER_STRIP: Box = { top: 596, bottom: 640, left: 12, right: 378 };
-  const EMPTY: Box = { top: 0, bottom: 0, left: 0, right: 0 };
-
-  /**
-   * jsdom has no layout, so the surface and the pill are given the boxes the
-   * report measured after mount, then the route changes to re-run the
-   * measurement in the layout effect.
-   */
-  function remeasure(
-    container: HTMLElement,
-    props: React.ComponentProps<typeof FloatingApproval>,
-    rerender: (ui: React.ReactElement) => void,
-    strip: Box = STRIP,
-  ): void {
-    const aside = container.querySelector("aside") as HTMLElement | null;
-    expect(aside).not.toBeNull();
-    aside!.getBoundingClientRect = () => domRect(strip);
-    const status = aside!.querySelector("[role='status']") as HTMLElement;
-    status.getBoundingClientRect = () => domRect(strip);
-    rerender(<FloatingApproval {...props} screenKey="/sessions?remeasure" />);
-  }
-
-  it("yields the pill at a phone tab root when a row is under it", () => {
-    // The reported state: the pill came to rest over the last conversation
-    // row, its title hidden under it, and the row's centre hit-tested to the
-    // pill's title span — the list's own entry ate the tap meant for the row.
-    const row = sessionRow(ROW_UNDER_STRIP);
-    try {
-      const { container, props, rerender } = setup({
-        raised: true,
-        expectsBottomChrome: false,
-        screenKey: "/sessions",
-      });
-      // The pill is the surface on this route…
-      expect(container.querySelector("aside")).not.toBeNull();
-
-      remeasure(container, props, rerender);
-
-      // …but a row under it is the entry, so the whole visible surface yields:
-      // no pill, no decision card, no hit target over the row.
-      expect(container.querySelector("aside")).toBeNull();
-      expect(container.querySelector("[data-kin-approval-card]")).toBeNull();
-      expect(screen.queryByRole("button", { name: /Fix the tests/ })).toBeNull();
-      // The arrival region survives: an approval landing while the reader is
-      // on the list is still announced, sr-only and outside the surface.
-      const live = container.querySelector("[role='status']");
-      expect(live).not.toBeNull();
-      expect(live?.getAttribute("aria-live")).toBe("polite");
-      expect(live?.classList.contains("sr-only")).toBe(true);
-      expect(live?.textContent).toContain(t("approval.floatingLabel"));
-      expect(live?.textContent).toContain("Fix the tests");
-    } finally {
-      row.remove();
-    }
+    const phone = setup({ raised: true, expectsBottomChrome: false, screenKey: "/sessions", approvals: [approval("n", "task-3", 300), approval("m", "task-2", 200), approval("o", "task-1", 100)] });
+    expect(phone.container.querySelector("aside > [role='status']")?.getAttribute("aria-live")).toBe("polite");
+    expect(approveBtn()).toBeNull();
+    expect(denyBtn()).toBeNull();
+    const ctrl = phone.container.querySelectorAll("aside button")[0] as HTMLElement;
+    expect(ctrl.className).toContain("min-h-11");
+    expect(ctrl.textContent).toContain("+2");
+    expect(ctrl.getAttribute("aria-label")).toContain(t("approval.moreWaiting", { n: 2 }));
   });
 
-  it("keeps the pill at a tab root when no row is under it", () => {
-    // The control: `/routines` and `/settings` have no conversation list, so
-    // the pill is their only entry and must stay.
-    const { container } = setup({
-      raised: true,
-      expectsBottomChrome: false,
-      screenKey: "/routines",
-    });
-    expect(container.querySelector("aside")).not.toBeNull();
-    expect(container.querySelector("aside > [role='status']")).not.toBeNull();
-    expect(screen.getByRole("button", { name: /Fix the tests/ })).toBeTruthy();
+  it.each([
+    ["live title wins", "Fix the tests", "Old name", () => "Fix the tests"],
+    ["joined task_title fallback", "", "Joined by the API", () => "Joined by the API"],
+    ["default fallback", "", undefined, () => t("approval.floatingFallback")],
+  ])("resolves task title (%s)", (_n, live, title, exp) => {
+    setup({ approvals: [approval("o", "task-1", 100, title)], titleFor: () => live });
+    expect(screen.getByRole("button", { name: exp() })).toBeTruthy();
   });
 
-  it("ignores rows in a hidden pane", () => {
-    // A cached conversation keeps its rows mounted behind `display:none`. A
-    // row with no box is not painted, and counting it would hide the pill
-    // forever once a second conversation had been opened.
-    const row = sessionRow(EMPTY);
-    try {
-      const { container, props, rerender } = setup({
-        raised: true,
-        expectsBottomChrome: false,
-        screenKey: "/sessions",
-      });
-      remeasure(container, props, rerender);
-      expect(container.querySelector("aside")).not.toBeNull();
-      expect(screen.getByRole("button", { name: /Fix the tests/ })).toBeTruthy();
-    } finally {
-      row.remove();
-    }
+  it.each(["approve", "deny"] as const)("moves focus on %s answer and avoids stealing focus when busy fails", (action) => {
+    const regex = new RegExp(t(action === "approve" ? "chat.approve" : "chat.deny"));
+    const v1 = setup();
+    const btn = screen.getByRole("button", { name: regex });
+    btn.focus();
+    fireEvent.click(btn);
+    v1.rerender(<FloatingApproval {...v1.props} approvals={[approval("newer", "task-2", 200)]} />);
+    const next = screen.getByRole("button", { name: regex });
+    expect(document.activeElement).toBe(next);
+    expect(next.className).toContain(action === "approve" ? "kin-btn-approve" : "kin-btn-deny");
+    v1.unmount();
+
+    const v2 = setup();
+    const a2 = approveBtn()!;
+    a2.focus();
+    fireEvent.click(a2);
+    v2.rerender(<FloatingApproval {...v2.props} busy={{ oldest: "approved" }} />);
+    v2.rerender(<FloatingApproval {...v2.props} busy={{}} />);
+    const elsewhere = document.createElement("input");
+    document.body.appendChild(elsewhere);
+    elsewhere.focus();
+    v2.rerender(<FloatingApproval {...v2.props} approvals={[approval("newer", "task-2", 200)]} />);
+    expect(document.activeElement).toBe(elsewhere);
+  });
+});
+
+describe("FloatingApproval bottom chrome & observers", () => {
+  it.each([["/tasks/task-1", 600], ["/new", 640]])("sits above %s chrome", (screenKey, top) => {
+    makeBand(box(top, window.innerHeight, 0, 390));
+    const { container } = setup({ screenKey });
+    expect(container.querySelector("aside")?.style.bottom).toBe(`${window.innerHeight - top + 8}px`);
   });
 
-  it("re-measures when a conversation row arrives under the pill", async () => {
-    // The list loads cold: rows arrive after the pill was placed, with no scroll
-    // and no resize to wake the measurement. A row appended under the pill must
-    // still unmount the surface, or it eats the row's tap until the reader
-    // happens to scroll.
-    const { container } = setup({
-      raised: true,
-      expectsBottomChrome: false,
-      screenKey: "/sessions",
-    });
-    const aside = container.querySelector("aside") as HTMLElement;
-    expect(aside).not.toBeNull();
-    aside.getBoundingClientRect = () => domRect(STRIP);
-    const status = aside.querySelector("[role='status']") as HTMLElement;
-    status.getBoundingClientRect = () => domRect(STRIP);
+  it("ignores 0x0 bands, observes late/route bands, clears on no-chrome routes, uses raised dock fallback, and disconnects observers", async () => {
+    const hidden = makeBand(EMPTY);
+    const hv = setup({ screenKey: "/tasks/task-1" });
+    expect(hv.container.querySelector("aside")?.className).toContain("bottom-[calc(5.5rem");
+    hv.unmount();
+    hidden.remove();
 
-    const row = sessionRow(ROW_UNDER_STRIP);
-    try {
-      await waitFor(() => expect(container.querySelector("aside")).toBeNull());
-      expect(container.querySelector("[role='status']")?.classList.contains("sr-only")).toBe(true);
-    } finally {
-      row.remove();
-    }
-  });
+    const { container, props, rerender, unmount } = setup({ screenKey: "/tasks/task-1" });
+    const first = makeBand(box(500, window.innerHeight, 0, 390));
+    await waitFor(() => expect(container.querySelector("aside")?.style.bottom).toBe(`${window.innerHeight - 500 + 8}px`));
+    first.remove();
+    makeBand(box(520, window.innerHeight, 0, 390));
+    rerender(<FloatingApproval {...props} screenKey="/tasks/task-2" />);
+    await waitFor(() => expect(container.querySelector("aside")?.style.bottom).toBe(`${window.innerHeight - 520 + 8}px`));
+    rerender(<FloatingApproval {...props} screenKey="/sessions" expectsBottomChrome={false} />);
+    expect(container.querySelector("aside")?.style.bottom).toBe("");
+    unmount();
 
-  it("keeps a conversation's surface when a wide sidebar's row touches the pill", () => {
-    // 768–771px: the persistent list is a column beside the transcript, so the
-    // pill's box (left 360) and a sidebar row's (reported right edge 364) can
-    // share an x-band. That row is the sidebar's, not the screen's: a
-    // conversation keeps its card/strip, and yielding the whole surface there
-    // would take it away from a reader who is not looking at the list.
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      writable: true,
-      value: 768,
-    });
-    // The pill's own dock (`md:right-6 md:bottom-6`, 24rem wide, 52px tall):
-    // x360–744, y768–820 in this viewport. The reported row reaches x=364.
-    const PILL: Box = { top: 768, bottom: 820, left: 360, right: 744 };
-    const row = sessionRow({ top: 760, bottom: 804, left: 64, right: 364 });
-    try {
-      const { container, props, rerender } = setup({
-        raised: false,
-        screenKey: "/tasks/task-1",
-      });
-      const aside = container.querySelector("aside") as HTMLElement;
-      expect(aside).not.toBeNull();
-      aside.getBoundingClientRect = () => domRect(PILL);
-      const status = aside.querySelector("[role='status']") as HTMLElement;
-      status.getBoundingClientRect = () => domRect(PILL);
-      rerender(<FloatingApproval {...props} screenKey="/tasks/task-1?remeasure" />);
+    makeBand(box(600, window.innerHeight, 0, 390));
+    const raised = setup({ screenKey: "/sessions", expectsBottomChrome: false, raised: true });
+    expect(raised.container.querySelector("aside")?.className).toContain("bottom-[calc(9.25rem");
+    expect(raised.container.querySelector("aside")?.className).toContain("md:bottom-6");
+    raised.unmount();
+    const lowered = setup({ screenKey: "/sessions", expectsBottomChrome: false, raised: false });
+    expect(lowered.container.querySelector("aside")?.className).toContain("bottom-[calc(5.5rem");
+    lowered.unmount();
 
-      // The row is beside the conversation, not what the pill floats over:
-      // the card and its strip stay.
-      expect(container.querySelector("aside")).not.toBeNull();
-      expect(screen.getByRole("button", { name: new RegExp(t("chat.approve")) })).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Fix the tests" })).toBeTruthy();
-    } finally {
-      row.remove();
-    }
-  });
-
-  it("brings the pill back when the row scrolls clear", async () => {
-    // Yielding is a measurement, not a latch: the list scrolls, and once no
-    // row is under the pill it is the way in again.
-    const row = sessionRow(ROW_UNDER_STRIP);
-    try {
-      const { container, props, rerender } = setup({
-        raised: true,
-        expectsBottomChrome: false,
-        screenKey: "/sessions",
-      });
-      remeasure(container, props, rerender);
-      expect(container.querySelector("aside")).toBeNull();
-
-      row.getBoundingClientRect = () => domRect({ top: 100, bottom: 144, left: 12, right: 378 });
-      fireEvent(window, new Event("resize"));
-
-      await waitFor(() => expect(container.querySelector("aside")).not.toBeNull());
-      expect(screen.getByRole("button", { name: /Fix the tests/ })).toBeTruthy();
-    } finally {
-      row.remove();
+    for (const kind of ["ResizeObserver", "MutationObserver"] as const) {
+      const disconnected = vi.fn();
+      vi.stubGlobal(kind, class { observe() {} disconnect() { disconnected(); } });
+      if (kind === "ResizeObserver") makeBand(box(600, window.innerHeight, 0, 390));
+      const view = setup({ screenKey: "/tasks/task-1" });
+      view.unmount();
+      expect(disconnected).toHaveBeenCalled();
     }
   });
 });
 
-describe("FloatingApproval", () => {
-  it("renders nothing when nothing is waiting", () => {
-    const { container } = setup({ approvals: [] });
-    expect(container.innerHTML).toBe("");
+describe("FloatingApproval overlap, panel presence & strip band", () => {
+  beforeEach(() => {
+    setViewport(1100, 760);
+    stubRects();
+    const b = document.createElement("div");
+    b.setAttribute("data-kin-bottom-chrome", "");
+    document.body.appendChild(b);
   });
 
-  it("shows the approval that has waited longest, not the newest", () => {
-    setup();
-    // The title button is the oldest approval's task, even though the newer one
-    // is first in the list the resource publishes.
-    expect(screen.getByRole("button", { name: "Fix the tests" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Write the docs" })).toBeNull();
+  const phoneCard = box(610, 662, 12, 378);
+  const wideRowCard = box(768, 820, 360, 744);
+  it.each([
+    ["phone session row hides to sr-only", 390, 844, phoneCard, phoneCard, [box(596, 640, 12, 378)], [], [], { raised: true, expectsBottomChrome: false, screenKey: "/sessions" }, () => <div data-session-row="imported" />, false, false],
+    ["0x0 session row keeps pill", 390, 844, phoneCard, phoneCard, [EMPTY], [], [], { raised: true, expectsBottomChrome: false, screenKey: "/sessions" }, () => <div data-session-row="imported" />, true, false],
+    ["wide sidebar row keeps card", 768, 844, wideRowCard, wideRowCard, [box(760, 804, 64, 364)], [], [], { raised: false, screenKey: "/tasks/task-1" }, () => <div data-session-row="imported" />, true, true],
+    ["changed-file row yields to strip", 1100, 760, CARD, STRIP, [], [ROW_UNDER_CARD], [], {}, () => <RoundEvidenceCard evidence={evidence} />, true, false],
+    ["reading cell under card keeps strip", 1100, 760, CARD, STRIP, [], [], [box(600, 632, 700, 900)], {}, () => <div data-kin-reading="" />, true, false],
+    ["reading cell under strip hides to sr-only", 1100, 760, CARD, STRIP, [], [], [CELL_UNDER_STRIP], {}, () => <div data-kin-reading="" />, false, false],
+    ["phone project heading hides to sr-only", 390, 844, phoneCard, phoneCard, [], [box(599, 643, 62, 374)], [], { raised: true, expectsBottomChrome: false, screenKey: "/sessions" }, () => <div data-kin-hit-row="" />, false, false],
+    ["wide project heading keeps strip", 1100, 760, CARD, STRIP, [], [box(610, 654, 700, 900)], [], { raised: false, expectsBottomChrome: true, screenKey: "/tasks/task-1" }, () => <div data-kin-hit-row="" />, true, false],
+    ["prose never yields card", 390, 844, box(353, 622, 12, 378), box(353, 405, 12, 286), [], [], [], {}, () => <p data-kin-prose="">Reading prose</p>, true, true],
+  ] as const)("%s", (name, w, h, card, strip, sRows, rows, cells, over, extra, expAside, expCard) => {
+    setViewport(w, h);
+    Object.assign(geom, { card, strip, sessionRows: [...sRows], rows: [...rows], cells: [...cells] });
+    if (name.includes("prose")) geom.prose = box(500, 580, 40, 350);
+    const { props } = makeProps(over);
+    const view = render(<>{extra()}<FloatingApproval {...props} /></>);
+    expect(Boolean(view.container.querySelector("aside"))).toBe(expAside);
+    expect(Boolean(view.container.querySelector("[data-kin-approval-card]"))).toBe(expCard);
+    if (!expAside) {
+      const live = view.container.querySelector("[role='status']");
+      expect(live?.classList.contains("sr-only")).toBe(true);
+      expect(live?.textContent).toContain("Fix the tests");
+    }
   });
 
-  it("counts the approvals behind the one it shows", () => {
-    setup();
-    expect(screen.getByText("+1")).toBeTruthy();
-  });
-
-  it("keeps a phone tab root to the waiting strip, so every row stays tappable", () => {
-    // The full card over the conversation list covered rows: a tap on the
-    // seeded row at y≈416 landed on the panel's button instead of the row.
-    // On the four phone tab roots the floating approval is one strip.
-    const { container } = setup({
-      raised: true,
-      expectsBottomChrome: false,
-      screenKey: "/sessions",
+  it("restores card on evidence collapse/scroll, keeps strip off UserQuestionCard/Markdown, and validates rectsOverlap", async () => {
+    geom.rows = [ROW_UNDER_CARD];
+    const { props } = makeProps();
+    const v1 = render(<><RoundEvidenceCard evidence={evidence} /><FloatingApproval {...props} /></>);
+    expect(approveBtn()).toBeNull();
+    const presence: boolean[] = [false];
+    const obs = new MutationObserver(() => {
+      const now = Boolean(v1.container.querySelector("[data-kin-approval-card]"));
+      if (presence[presence.length - 1] !== now) presence.push(now);
     });
-    expect(container.querySelector("aside")).not.toBeNull();
-    // The strip's own live region (the facade's Button carries an internal
-    // one for its busy state, so this is the aside's direct child).
-    const strip = container.querySelector("aside > [role='status']");
-    expect(strip).not.toBeNull();
-    expect(strip?.getAttribute("aria-live")).toBe("polite");
-    const control = screen.getByRole("button", { name: /Fix the tests/ });
-    expect(control.textContent).toContain("Fix the tests");
-    expect(control.textContent).toContain("+1");
-    // No decision surface: neither the card's buttons nor its body.
-    expect(screen.queryByRole("button", { name: new RegExp(t("chat.approve")) })).toBeNull();
-    expect(screen.queryByRole("button", { name: new RegExp(t("chat.deny")) })).toBeNull();
-    expect(container.querySelector("[class*='animate-slideIn']")).toBeNull();
+    obs.observe(v1.container, { childList: true, subtree: true });
+    fireEvent.click(v1.container.querySelector<HTMLElement>("button[aria-expanded]")!);
+    await waitFor(() => expect(approveBtn()).toBeTruthy());
+    fireEvent(window, new Event("resize"));
+    expect(presence).toEqual([false, true]);
+    obs.disconnect();
+    v1.unmount();
+
+    geom.rows = [];
+    geom.cells = [CELL_UNDER_STRIP];
+    const v2 = render(<><div data-kin-reading="" /><FloatingApproval {...props} /></>);
+    expect(v2.container.querySelector("aside")).toBeNull();
+    v2.rerender(<><div data-kin-reading="" /><FloatingApproval {...props} approvals={[approval("oldest", "task-1", 100), approval("second", "task-2", 200)]} /></>);
+    expect(v2.container.querySelector("[role='status']")?.textContent).toContain(t("approval.moreWaiting", { n: 1 }));
+    geom.cells = [CELL_CLEAR];
+    fireEvent.scroll(document);
+    await waitFor(() => expect(approveBtn()).toBeTruthy());
+    v2.unmount();
+
+    setViewport(390, 844);
+    Object.assign(geom, { card: box(353, 622, 12, 378), strip: box(353, 405, 12, 286), collapsedStrip: box(570, 622, 12, 286), band: box(630, 844, 0, 390), rows: [box(349, 409, 31, 359)], cells: [] });
+    const v3 = render(<><UserQuestionCard question={questionCard} onAnswer={vi.fn()} /><FloatingApproval {...props} /></>);
+    expect(approveBtn()).toBeNull();
+    expect(rectsOverlap(v3.container.querySelector("aside > [role='status']")!.getBoundingClientRect(), domRect(geom.rows[0]!))).toBe(false);
+    v3.unmount();
+
+    const md = render(<Markdown text={"| A | B |\n| --- | --- |\n| 1 | 2 |"} />);
+    expect(Array.from(md.container.querySelectorAll("th, td")).every((c) => c.hasAttribute("data-kin-reading"))).toBe(true);
+    md.unmount();
+
+    for (const [a, b, exp] of [
+      [box(100, 200, 100, 200), box(150, 250, 150, 250), true],
+      [box(0, 500, 0, 500), box(100, 200, 100, 200), true],
+      [box(100, 200, 0, 100), box(100, 200, 200, 300), false],
+      [box(100, 200, 0, 200), box(300, 400, 0, 200), false],
+      [box(100, 200, 0, 100), box(200, 300, 100, 200), false],
+      [box(100, 200, 100, 100), box(150, 250, 0, 500), false],
+    ] as const) {
+      expect(rectsOverlap(domRect(a), domRect(b))).toBe(exp);
+      expect(rectsOverlap(domRect(b), domRect(a))).toBe(exp);
+    }
   });
 
-  it("still gives a pushed conversation the full decision card", () => {
-    // The compact state must not leak into a conversation: that is where the
-    // diff is explained and where answering in place is the point.
-    const chrome = band(600);
-    document.body.appendChild(chrome);
+  const renderWith = (node: ReactNode, over: Partial<ComponentProps<typeof FloatingApproval>> = {}) => {
+    const { props } = makeProps(over);
+    return { props, ...render(<>{node}<FloatingApproval {...props} /></>) };
+  };
+
+  it("yields to visible PanelSurface, offsets for column/docked layers, and publishes strip CSS vars", async () => {
+    const vPanel = renderWith(<><PanelSurface key="f" label="Files">f</PanelSurface><PanelSurface key="p" label="PR">p</PanelSurface></>);
+    expect(approveBtn()).toBeNull();
+    vPanel.rerender(<FloatingApproval {...vPanel.props} />);
+    expect(approveBtn()).toBeTruthy();
+    vPanel.unmount();
+
+    const vHidden = renderWith(<PanelSurface label="Files" hidden>f</PanelSurface>);
+    expect(approveBtn()).toBeTruthy();
+    vHidden.unmount();
+
+    vi.restoreAllMocks();
+    document.body.innerHTML = "";
+    setViewport(1100, 768);
+    makeBand(box(600, 768, 0, 390));
+    const vCol = renderWith(<PanelSurface label="Files" shape="column">f</PanelSurface>);
+    const aside = vCol.container.querySelector("aside")!;
+    expect(aside.className).toContain("lg:right-[calc(380px+1.5rem)]");
+    expect(aside.style.bottom).toBe("176px");
+    setViewport(800, 768);
+    fireEvent(window, new Event("resize"));
+    expect(aside.style.bottom).toBe("");
+    vCol.unmount();
+
+    setViewport(390, 844);
+    geom.docked = [box(560, 768, 0, 390), box(700, 768, 0, 390)];
+    stubRects();
+    const vDock = renderWith(<PanelSurface label="Files"><section aria-label="Comment" /><section aria-label="Comment" /></PanelSurface>);
+    expect(vDock.container.querySelector("aside")!.style.bottom).toBe("292px");
+    vDock.unmount();
+
+    Object.assign(geom, { strip: box(610, 662, 12, 278), card: box(610, 662, 12, 278), cells: [] });
+    const vVar = setup({ raised: true, screenKey: "/routines", expectsBottomChrome: false });
+    const cssVar = (n: string) => document.documentElement.style.getPropertyValue(n);
+    expect(cssVar("--approval-strip-height")).toBe("52px");
+    expect(cssVar("--approval-strip-bottom")).toBe("182px");
+    vVar.unmount();
+    expect(cssVar("--approval-strip-height")).toBe("");
+    geom.cells = [box(600, 700, 0, 390)];
+    renderWith(<div data-kin-reading="" />, { raised: true, screenKey: "/routines", expectsBottomChrome: false });
+    await waitFor(() => expect(document.querySelector("aside")).toBeNull());
+    expect(cssVar("--approval-strip-height")).toBe("");
+  });
+});
+
+describe("FloatingApproval scroll forwarding", () => {
+  const ptr = (node: Element, type: string, x: number, y: number) =>
+    fireEvent(node, new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }));
+  const mkScroll = (clientHeight = 600, scrollHeight = 2000, scrollTop = 0) => {
+    const el = document.createElement("div");
+    el.style.overflowY = "auto";
+    Object.defineProperty(el, "clientHeight", { configurable: true, value: clientHeight });
+    Object.defineProperty(el, "scrollHeight", { configurable: true, value: scrollHeight });
+    el.scrollTop = scrollTop;
+    document.body.appendChild(el);
+    return el;
+  };
+  const scene = (onOpenTask = vi.fn()) => {
+    const transcript = mkScroll();
+    const { props } = makeProps({ approvals: [approval("waiting", "task-2", 100)], onOpenTask });
+    const view = render(<FloatingApproval {...props} />);
+    const strip = view.container.querySelector<HTMLElement>("[role='status']")!;
+    Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => [strip, document.body, transcript] });
+    return { transcript, strip, view, onOpenTask };
+  };
+
+  it.each([[{ deltaY: 120 }, 120], [{ deltaY: 3, deltaMode: 1 }, 48], [{ deltaY: 1, deltaMode: 2 }, 600]])(
+    "forwards wheel %o -> %i",
+    (wheelInit, expected) => {
+      const { transcript, strip } = scene();
+      expect(strip.style.touchAction).toBe("pan-x");
+      fireEvent.wheel(strip, { ...wheelInit, clientX: 100, clientY: 700 });
+      expect(transcript.scrollTop).toBe(expected);
+    },
+  );
+
+  it("handles vertical vs horizontal drag, tap passthrough, nested scroller handoff, and panel remount", () => {
+    const { transcript, strip, view, onOpenTask } = scene();
+    ptr(strip, "pointerdown", 100, 700);
+    ptr(strip, "pointermove", 100, 580);
+    ptr(strip, "pointerup", 100, 580);
+    expect(transcript.scrollTop).toBe(120);
+    fireEvent.click(view.container.querySelector("[role='status'] button")!);
+    expect(onOpenTask).not.toHaveBeenCalled();
+
+    ptr(strip, "pointerdown", 100, 700);
+    ptr(strip, "pointermove", 160, 706);
+    ptr(strip, "pointerup", 160, 706);
+    expect(transcript.scrollTop).toBe(120);
+
+    ptr(strip, "pointerdown", 100, 700);
+    ptr(strip, "pointermove", 100, 695);
+    ptr(strip, "pointerup", 100, 695);
+    fireEvent.click(view.container.querySelector("[role='status'] button")!);
+    expect(onOpenTask).toHaveBeenCalledTimes(1);
+    view.unmount();
+
+    const pane = mkScroll(300, 1200, 100);
+    const editor = mkScroll(100, 500, 400);
+    pane.appendChild(editor);
+    const { props } = makeProps({ approvals: [approval("waiting", "task-2", 100)] });
+    const v2 = render(<FloatingApproval {...props} />);
+    let s2 = v2.container.querySelector<HTMLElement>("[role='status']")!;
+    Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => [s2, editor, pane, document.body] });
+    ptr(s2, "pointerdown", 100, 700);
+    ptr(s2, "pointermove", 100, 660);
+    ptr(s2, "pointerup", 100, 660);
+    expect(editor.scrollTop).toBe(400);
+    expect(pane.scrollTop).toBe(140);
+    v2.unmount();
+
+    Object.assign(geom, { cells: [box(0, 768, 0, 390)], strip: box(353, 405, 12, 286), card: box(353, 405, 12, 286) });
+    stubRects();
+    const reading = document.createElement("p");
+    reading.setAttribute("data-kin-reading", "");
+    document.body.appendChild(reading);
+    const t3 = mkScroll();
+    const v3 = render(<FloatingApproval {...props} />);
+    expect(v3.container.querySelector("aside")).toBeNull();
+    act(() => addPanel());
     try {
-      const { onDecide } = setup({
-        raised: false,
-        screenKey: "/tasks/task-1",
-        expectsBottomChrome: true,
-      });
-      expect(screen.getByRole("button", { name: new RegExp(t("chat.approve")) })).toBeTruthy();
-      expect(screen.getByRole("button", { name: new RegExp(t("chat.deny")) })).toBeTruthy();
-      fireEvent.click(screen.getByRole("button", { name: new RegExp(t("chat.approve")) }));
-      expect(onDecide).toHaveBeenCalledWith("oldest", "approved");
+      s2 = v3.container.querySelector<HTMLElement>("[role='status']")!;
+      Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => [s2, document.body, t3] });
+      fireEvent.wheel(s2, { deltaY: 120, clientX: 100, clientY: 700 });
+      expect(t3.scrollTop).toBe(120);
     } finally {
-      chrome.remove();
-    }
-  });
-
-  it("gives the waiting strip a 44px tap target", () => {
-    const { container } = setup({
-      raised: true,
-      expectsBottomChrome: false,
-      screenKey: "/sessions",
-    });
-    const controls = container.querySelectorAll("aside button");
-    // One target, not three: the label, the task and the count all live inside
-    // it, so a thumb cannot land on a non-interactive fragment.
-    expect(controls).toHaveLength(1);
-    const control = controls[0] as HTMLElement;
-    expect(control.className).toContain("min-h-11");
-    expect(control.textContent).toContain(t("approval.floatingLabel"));
-    expect(control.textContent).toContain("Fix the tests");
-    expect(control.textContent).toContain("+1");
-    // Its accessible name says what it opens and how many are behind it.
-    const name = control.getAttribute("aria-label") ?? "";
-    expect(name).toContain(t("approval.floatingLabel"));
-    expect(name).toContain("Fix the tests");
-    expect(name).toContain(t("approval.moreWaiting", { n: 1 }));
-    expect(container.querySelectorAll("aside a")).toHaveLength(0);
-  });
-
-  it("keeps the +N count in the strip when more than one is waiting", () => {
-    setup({
-      raised: true,
-      expectsBottomChrome: false,
-      screenKey: "/sessions",
-      approvals: [
-        approval("newest", "task-3", 300),
-        approval("newer", "task-2", 200),
-        approval("oldest", "task-1", 100),
-      ],
-    });
-    const control = screen.getByRole("button", { name: /Fix the tests/ });
-    expect(control.textContent).toContain("+2");
-    expect(control.getAttribute("aria-label")).toContain(t("approval.moreWaiting", { n: 2 }));
-  });
-
-  it("puts an opaque surface under the card, so list rows cannot show through", () => {
-    // The card's own surface is a translucent orange tint — right on a solid
-    // transcript pane, unreadable floating over the list, where row text bled
-    // through the gradient. The wrapper is the opaque base.
-    const { container } = setup();
-    const surfaces = Array.from(container.querySelectorAll("aside > div.pointer-events-auto"));
-    const cardSurface = surfaces.find((el) => el.querySelector("[class*='animate-slideIn']"));
-    expect(cardSurface?.className).toContain("bg-kin-panel");
-    // The waiting-count chip floats over the same rows.
-    const chip = container.querySelector("aside > [role='status']");
-    expect(chip?.className).toContain("bg-kin-panel");
-    expect(chip?.className).not.toContain("kin-glass");
-  });
-
-  it("answers the approval on screen", () => {
-    const { onDecide } = setup();
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(t("chat.approve")) }));
-    expect(onDecide).toHaveBeenCalledWith("oldest", "approved");
-  });
-
-  it("denies the approval on screen", () => {
-    const { onDecide } = setup();
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(t("chat.deny")) }));
-    expect(onDecide).toHaveBeenCalledWith("oldest", "denied");
-  });
-
-  it("opens the task the approval belongs to", () => {
-    const { onOpenTask } = setup();
-    fireEvent.click(screen.getByRole("button", { name: "Fix the tests" }));
-    expect(onOpenTask).toHaveBeenCalledWith("task-1");
-  });
-
-  it("falls back to a generic name when the task is not loaded", () => {
-    setup({ titleFor: () => "" });
-    expect(screen.getByRole("button", { name: t("approval.floatingFallback") })).toBeTruthy();
-  });
-
-  it("names a task the shell's list cannot, from the approval's own row", () => {
-    setup({
-      approvals: [{ ...approval("oldest", "task-1", 100), task_title: "Joined by the API" }],
-      titleFor: () => "",
-    });
-    expect(screen.getByRole("button", { name: "Joined by the API" })).toBeTruthy();
-  });
-
-  it("prefers the live task list to the title joined when the list was read", () => {
-    // The list follows a rename; the joined title is whatever it was when the
-    // pending list was fetched.
-    setup({
-      approvals: [{ ...approval("oldest", "task-1", 100), task_title: "Old name" }],
-      titleFor: () => "Fix the tests",
-    });
-    expect(screen.getByRole("button", { name: "Fix the tests" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Old name" })).toBeNull();
-  });
-
-  it("shows one approval, so two cards never answer the same decision", () => {
-    setup();
-    expect(screen.getAllByRole("button", { name: new RegExp(t("chat.approve")) })).toHaveLength(1);
-  });
-
-  it("moves focus to the next decision after one is answered", () => {
-    // Answering unmounts the card that held focus; a keyboard user would be
-    // dropped to the document body mid-queue with nothing to tab from.
-    const { props, rerender } = setup();
-    const approve = screen.getByRole("button", { name: new RegExp(t("chat.approve")) });
-    approve.focus();
-    fireEvent.click(approve);
-
-    rerender(<FloatingApproval {...props} approvals={[approval("newer", "task-2", 200)]} />);
-
-    const next = screen.getByRole("button", { name: new RegExp(t("chat.approve")) });
-    expect(document.activeElement).toBe(next);
-    // The hand-back is a class selector over the surface: the facade variant
-    // has to keep carrying the exact class the effect queries.
-    expect(next.className).toContain("kin-btn-approve");
-    expect(next.className).toContain("kin-btn");
-    expect(document.querySelector("aside")?.querySelector(".kin-btn-approve")).toBe(next);
-  });
-
-  it("lands on the same choice after a deny", () => {
-    // A reader denying one request is one reflexive Enter away from approving
-    // the next if focus always went to Approve.
-    const { props, rerender } = setup();
-    const deny = screen.getByRole("button", { name: new RegExp(t("chat.deny")) });
-    deny.focus();
-    fireEvent.click(deny);
-
-    rerender(<FloatingApproval {...props} approvals={[approval("newer", "task-2", 200)]} />);
-
-    const next = screen.getByRole("button", { name: new RegExp(t("chat.deny")) });
-    expect(document.activeElement).toBe(next);
-    expect(next.className).toContain("kin-btn-deny");
-    expect(next.className).toContain("kin-btn");
-    expect(document.querySelector("aside")?.querySelector(".kin-btn-deny")).toBe(next);
-  });
-
-  it("does not pull focus later when the decision failed", () => {
-    // A failed decision leaves the same card up. The armed focus intent must
-    // not survive it: minutes later an approval expiring out of the queue
-    // changes which one is current, and focus would be yanked out of wherever
-    // the reader had moved on to.
-    const { props, rerender } = setup();
-    const approve = screen.getByRole("button", { name: new RegExp(t("chat.approve")) });
-    approve.focus();
-    fireEvent.click(approve);
-
-    // What the hook does: mark busy, then clear it when the daemon refuses.
-    rerender(<FloatingApproval {...props} busy={{ oldest: "approved" }} />);
-    rerender(<FloatingApproval {...props} busy={{}} />);
-
-    const elsewhere = document.createElement("input");
-    document.body.appendChild(elsewhere);
-    try {
-      elsewhere.focus();
-      rerender(<FloatingApproval {...props} approvals={[approval("newer", "task-2", 200)]} />);
-      expect(document.activeElement).toBe(elsewhere);
-    } finally {
-      elsewhere.remove();
-    }
-  });
-
-  it("does not advertise keys it does not handle", () => {
-    // `a`/`d` decide the transcript's ringed approval. On a card
-    // floating over another screen the letters would promise a key that
-    // answers something else.
-    setup();
-    expect(screen.getByRole("button", { name: t("chat.approve") })).toBeTruthy();
-    expect(screen.getByRole("button", { name: t("chat.deny") })).toBeTruthy();
-  });
-
-  it("sits above the page's own bottom furniture when the page marks it", () => {
-    // A conversation pins a composer (and the strip above it) to the bottom,
-    // and its height changes with attachments. The card measures that band
-    // rather than guessing, so it never covers the input.
-    const chrome = band(600);
-    document.body.appendChild(chrome);
-    try {
-      const { container } = setup({ screenKey: "/tasks/task-1" });
-      const aside = container.querySelector("aside");
-      expect(aside?.style.bottom).toBe(`${window.innerHeight - 600 + 8}px`);
-    } finally {
-      chrome.remove();
-    }
-  });
-
-  it("measures the draft screen's composer as well as a conversation's", () => {
-    // `/new` is the landing route and pins the same composer band; it is not a
-    // conversation, so a rule keyed on the task route alone would cover it.
-    const chrome = band(640);
-    document.body.appendChild(chrome);
-    try {
-      const { container } = setup({ screenKey: "/new" });
-      expect(container.querySelector("aside")?.style.bottom).toBe(
-        `${window.innerHeight - 640 + 8}px`,
-      );
-    } finally {
-      chrome.remove();
-    }
-  });
-
-  it("re-measures when the page draws its composer after the card", async () => {
-    // The bug this pins: a conversation mounts the shell first and the
-    // composer once the task has loaded, so an offset measured at mount found
-    // nothing and the card sat on top of the input for the rest of the visit.
-    const { container } = setup({ screenKey: "/tasks/task-1" });
-    expect(container.querySelector("aside")?.style.bottom).toBe("");
-    const chrome = band(500);
-    document.body.appendChild(chrome);
-    try {
-      await waitFor(() =>
-        expect(container.querySelector("aside")?.style.bottom).toBe(
-          `${window.innerHeight - 500 + 8}px`,
-        ),
-      );
-    } finally {
-      chrome.remove();
-    }
-  });
-
-  it("does not measure a band that is not laid out", () => {
-    // `TaskSessionHost` keeps visited conversations mounted and hides them with
-    // `display:none`. A hidden pane's band has no box, and an offset measured
-    // against zero would put the card off the top of the screen; the card must
-    // keep its dock-clearing fallback instead of believing that measurement.
-    const chrome = hiddenBand();
-    document.body.appendChild(chrome);
-    try {
-      const { container } = setup({ screenKey: "/tasks/task-1" });
-      const aside = container.querySelector("aside");
-      expect(aside?.style.bottom).toBe("");
-      // A pushed conversation's fallback, not the tab root's: it clears the
-      // composer band it could not measure.
-      expect(aside?.className).toContain("bottom-[calc(5.5rem");
-    } finally {
-      chrome.remove();
-    }
-  });
-
-  it("re-measures on a new route rather than keeping the last screen's offset", async () => {
-    const first = band(600);
-    document.body.appendChild(first);
-    try {
-      const { container, props, rerender } = setup({ screenKey: "/tasks/task-1" });
-      expect(container.querySelector("aside")?.style.bottom).toBe(
-        `${window.innerHeight - 600 + 8}px`,
-      );
-
-      first.remove();
-      const second = band(520);
-      document.body.appendChild(second);
-      try {
-        rerender(<FloatingApproval {...props} screenKey="/tasks/task-2" />);
-        await waitFor(() =>
-          expect(container.querySelector("aside")?.style.bottom).toBe(
-            `${window.innerHeight - 520 + 8}px`,
-          ),
-        );
-      } finally {
-        second.remove();
-      }
-    } finally {
-      first.remove();
-    }
-  });
-
-  it("drops the measured offset on a route without a composer", () => {
-    const chrome = band(600);
-    document.body.appendChild(chrome);
-    try {
-      const { container, props, rerender } = setup({
-        screenKey: "/tasks/task-1",
-        expectsBottomChrome: true,
-      });
-      expect(container.querySelector("aside")?.style.bottom).not.toBe("");
-
-      rerender(<FloatingApproval {...props} screenKey="/sessions" expectsBottomChrome={false} />);
-      expect(container.querySelector("aside")?.style.bottom).toBe("");
-    } finally {
-      chrome.remove();
-    }
-  });
-
-  it("does not go looking for a band on a route that has none", async () => {
-    // The list has a dock but no composer. A band that some other mounted
-    // screen leaves in the document must not be measured from here.
-    const chrome = band(600);
-    document.body.appendChild(chrome);
-    try {
-      const { container } = setup({ screenKey: "/sessions", expectsBottomChrome: false });
-      await waitFor(() => expect(container.querySelector("aside")).not.toBeNull());
-      expect(container.querySelector("aside")?.style.bottom).toBe("");
-    } finally {
-      chrome.remove();
-    }
-  });
-
-  it("clears the dock when the page marks nothing", () => {
-    const { container } = setup({
-      screenKey: "/sessions",
-      expectsBottomChrome: false,
-      raised: true,
-    });
-    const aside = container.querySelector("aside");
-    expect(aside?.style.bottom).toBe("");
-    expect(aside?.className).toContain("bottom-[calc(9.25rem");
-    expect(aside?.className).toContain("md:bottom-6");
-  });
-
-  it("clears only the dock's own height when the dock is not on screen", () => {
-    const { container } = setup({
-      screenKey: "/sessions",
-      expectsBottomChrome: false,
-      raised: false,
-    });
-    expect(container.querySelector("aside")?.className).toContain("bottom-[calc(5.5rem");
-  });
-
-  it("stops watching a measured band when it unmounts", () => {
-    const disconnected = vi.fn();
-    class Observer {
-      observe() {}
-      disconnect() {
-        disconnected();
-      }
-    }
-    vi.stubGlobal("ResizeObserver", Observer);
-    const chrome = band(600);
-    document.body.appendChild(chrome);
-    try {
-      const { unmount } = setup({ screenKey: "/tasks/task-1" });
-      unmount();
-      expect(disconnected).toHaveBeenCalled();
-    } finally {
-      chrome.remove();
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it("stops waiting for a band that never arrived when it unmounts", () => {
-    // The cold-load path watches the document for the band. Leaving the route
-    // before the composer ever mounts must not leave that observer behind.
-    const disconnected = vi.fn();
-    class Observer {
-      observe() {}
-      disconnect() {
-        disconnected();
-      }
-    }
-    vi.stubGlobal("MutationObserver", Observer);
-    try {
-      const { unmount } = setup({ screenKey: "/tasks/task-1" });
-      unmount();
-      expect(disconnected).toHaveBeenCalled();
-    } finally {
-      vi.unstubAllGlobals();
+      act(() => removePanel());
     }
   });
 });

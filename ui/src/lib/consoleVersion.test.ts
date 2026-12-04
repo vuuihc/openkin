@@ -1,66 +1,111 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { parseEntryChunk } from "./consoleVersion";
+import { describe, expect, it, vi } from "vitest";
+import { checkConsoleVersion, parseEntryChunk, type ConsoleVersionDeps } from "./consoleVersion";
 
-/**
- * The document the console ships in names the entry chunk it runs in one module
- * script. Finding that path is what lets a resumed page compare itself with the
- * server: the stylesheet, a classic script, and the dev server's uncompiled
- * entry are not the bundle the document is executing.
- */
+type TestStorage = ConsoleVersionDeps["storage"];
 
-const PRODUCTION_INDEX = `<!doctype html>
-<html lang="zh-Hans" class="dark">
-  <head>
-    <meta charset="UTF-8" />
-    <link rel="stylesheet" crossorigin href="/assets/index-CmDM6QBr.css" />
-    <script type="module" crossorigin src="/assets/index-hlv2Xdq0.js?v=3"></script>
-  </head>
-  <body><div id="root"></div></body>
-</html>`;
+function memoryStorage(backing = new Map<string, string>()): TestStorage {
+  return {
+    getItem: (key) => backing.get(key) ?? null,
+    setItem: (key, value) => {
+      backing.set(key, value);
+    },
+  };
+}
+
+const brokenStorage: TestStorage = {
+  getItem: () => {
+    throw new Error("storage unavailable");
+  },
+  setItem: () => {
+    throw new Error("storage unavailable");
+  },
+};
+
+const index = (entry: string) => `<script type="module" src="${entry}"></script>`;
+
+function setup(
+  over: { current?: string | null; html?: string; ok?: boolean; reject?: boolean; storage?: TestStorage } = {},
+) {
+  const fetchImpl = vi.fn(async () => {
+    if (over.reject) throw new TypeError("network error");
+    return { ok: over.ok ?? true, text: async () => over.html ?? index("/assets/index-new.js") };
+  });
+  const reload = vi.fn<() => void>();
+  const deps: ConsoleVersionDeps = {
+    fetchImpl,
+    currentEntry: over.current === undefined ? "/assets/index-old.js" : over.current,
+    reload,
+    storage: over.storage ?? memoryStorage(),
+  };
+  return { deps, fetchImpl, reload };
+}
 
 describe("parseEntryChunk", () => {
-  it("parses the module entry chunk from a production index", () => {
-    expect(parseEntryChunk(PRODUCTION_INDEX)).toBe("/assets/index-hlv2Xdq0.js");
-  });
-
-  it("returns null for a dev entry or markup without a module script", () => {
-    expect(parseEntryChunk('<script type="module" src="/src/main.tsx"></script>')).toBeNull();
-    expect(parseEntryChunk("<!doctype html><html><body></body></html>")).toBeNull();
-    expect(parseEntryChunk('<script src="/src/main.tsx"></script>')).toBeNull();
-  });
-
-  it("ignores non-module scripts", () => {
-    expect(parseEntryChunk('<script src="/assets/other.js"></script>')).toBeNull();
-    // Even an entry-shaped path is not the entry unless it is a module script.
-    expect(parseEntryChunk('<script src="/assets/index-hlv2Xdq0.js"></script>')).toBeNull();
+  it.each([
+    [
+      '<link href="/assets/index-CmDM6QBr.css" /><script type="module" crossorigin src="/assets/index-hlv2Xdq0.js?v=3"></script>',
+      "/assets/index-hlv2Xdq0.js",
+    ],
+    ['<script type="module" src="/src/main.tsx"></script>', null],
+    ["<!doctype html><html></html>", null],
+    ['<script src="/assets/other.js"></script>', null],
+    ['<script src="/assets/index-hlv2Xdq0.js"></script>', null],
+  ])("extracts %s -> %s", (html, expected) => {
+    expect(parseEntryChunk(html)).toBe(expected);
   });
 });
 
-describe("the console's version watch", () => {
-  it("is installed after the first paint, on both ways a page resumes", () => {
-    // Without the call, a phone left open across a deploy never catches up and
-    // every unit test above still passes: the check is correct, it is simply
-    // never asked. The gates are the feature too — checking on every
-    // visibility change would run it on the way *out* of the app, and an
-    // ungated pageshow fires on the first load before the console has painted.
-    const ui = existsSync(join(process.cwd(), "src/main.tsx"))
-      ? process.cwd()
-      : join(process.cwd(), "ui");
+describe("checkConsoleVersion", () => {
+  it("reloads once with cache no-store when served entry differs", async () => {
+    const { deps, fetchImpl, reload } = setup();
+    await expect(checkConsoleVersion(deps)).resolves.toBe("stale");
+    expect(fetchImpl).toHaveBeenCalledWith("/", expect.objectContaining({ cache: "no-store" }));
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["matching entry", { current: "/assets/index-same.js", html: index("/assets/index-same.js") }, "current"],
+    ["rejected fetch", { reject: true }, "skipped"],
+    ["non-ok response", { ok: false }, "skipped"],
+    ["missing entry chunk", { html: "<!doctype html><p>portal</p>" }, "skipped"],
+    ["dev server entry", { current: "/src/main.tsx" }, "skipped"],
+  ] as const)("returns %s without reloading (%s)", async (_label, over, expected) => {
+    const { deps, reload, fetchImpl } = setup(over);
+    await expect(checkConsoleVersion(deps)).resolves.toBe(expected);
+    expect(reload).not.toHaveBeenCalled();
+    if ("current" in over && over.current === "/src/main.tsx") expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("reloads at most once per stale entry across broken or shared storage", async () => {
+    const broken = setup({ storage: brokenStorage });
+    await checkConsoleVersion(broken.deps);
+    await checkConsoleVersion(broken.deps);
+    expect(broken.reload).toHaveBeenCalledTimes(1);
+
+    const backing = new Map<string, string>();
+    const first = setup({ storage: memoryStorage(backing) });
+    const second = setup({ storage: memoryStorage(backing) });
+    await checkConsoleVersion(first.deps);
+    await checkConsoleVersion(second.deps);
+    expect(first.reload.mock.calls.length + second.reload.mock.calls.length).toBe(1);
+  });
+
+  it("wires watchConsoleVersion after first paint in main.tsx", () => {
+    const ui = existsSync(join(process.cwd(), "src/main.tsx")) ? process.cwd() : join(process.cwd(), "ui");
     const main = readFileSync(join(ui, "src/main.tsx"), "utf8");
     const call = main.indexOf("watchConsoleVersion();");
-    expect(call).toBeGreaterThan(-1);
     expect(call).toBeGreaterThan(main.indexOf("createRoot(root).render"));
-    // The boot guard injects its own module script into <head>, so the first
-    // module script in the document is not the entry chunk. Selecting it would
-    // feed `/assets/boot-guard.js` to `checkConsoleVersion`, which then answers
-    // "skipped" forever and the stale-console check silently does nothing.
-    expect(main).toContain('script[type="module"][src*="/assets/index-"]');
+    for (const token of [
+      'script[type="module"][src*="/assets/index-"]',
+      'document.addEventListener("visibilitychange"',
+      'document.visibilityState === "visible"',
+      'window.addEventListener("pageshow"',
+      "if (event.persisted)",
+    ]) {
+      expect(main).toContain(token);
+    }
     expect(main).not.toContain("querySelector<HTMLScriptElement>('script[type=\"module\"][src]')");
-    expect(main).toContain('document.addEventListener("visibilitychange"');
-    expect(main).toContain('document.visibilityState === "visible"');
-    expect(main).toContain('window.addEventListener("pageshow"');
-    expect(main).toContain("if (event.persisted)");
   });
 });

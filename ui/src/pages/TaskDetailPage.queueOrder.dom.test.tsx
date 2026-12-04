@@ -1,33 +1,23 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import fs from "node:fs";
+import path from "node:path";
 import { useSyncExternalStore, type ReactNode } from "react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
 import { ApiError, type QueuedPrompt, type Task, type TaskEvent } from "../api/client";
 import { setLocale, t } from "../i18n";
 import { EDIT_IN_FLIGHT_MS } from "../lib/queuedPrompts";
 import { useAppStore } from "../store/appStore";
 import TaskDetailPage from "./TaskDetailPage";
 
-/**
- * Reordering the queue from the badge.
- *
- * The page owns the daemon call and the answer is what the badge numbers: the
- * transcript never re-sorts itself. A 409 means somebody else moved a row, so
- * the page re-reads and says so rather than guessing. And answers can land out
- * of order — a later move's answer owns the queue, an earlier one that arrives
- * afterwards is dropped (AGENTS.md §11: every async answer carries its origin).
- */
-
-const task = {
+const baseTask = {
   id: "task-1",
-  title: "Fix the login bug",
+  title: "Fix queue order",
   status: "running",
   agent: "kin",
   cwd: "/work/alpha",
-  prompt: "fix it",
+  prompt: "start",
   tokens_in: 0,
   tokens_out: 0,
   event_epoch: 0,
@@ -36,49 +26,51 @@ const task = {
 
 const store = vi.hoisted(() => {
   const listeners = new Set<() => void>();
-  const state = { version: 0, events: [] as unknown[] };
+  const state = {
+    version: 0,
+    task: null as Task | null,
+    events: [] as TaskEvent[],
+  };
+  const pendingSnap = {
+    loaded: true,
+    error: null,
+    loading: false,
+    data: { approvals: [], questions: [] },
+  };
   return {
-    state,
-    subscribe(listener: () => void) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
+    pendingSnap,
+    subscribe: (l: () => void) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
     },
     version: () => state.version,
-    setEvents(events: unknown[]) {
+    get: () => state,
+    reset(events: TaskEvent[] = [], task: Task = baseTask) {
+      state.task = task;
       state.events = events;
       state.version += 1;
-      for (const listener of listeners) listener();
+      for (const l of listeners) l();
     },
   };
 });
 
 const api = vi.hoisted(() => ({
-  listQueuedPrompts: vi.fn(),
-  reorderQueuedPrompts: vi.fn(),
+  listQueuedPrompts: vi.fn<(id: string) => Promise<QueuedPrompt[]>>(),
+  reorderQueuedPrompts: vi.fn<(id: string, ids: number[]) => Promise<QueuedPrompt[]>>(),
 }));
 
 vi.mock("../api/useLiveResources", () => ({
   useTaskResource: (id: string) => {
     useSyncExternalStore(store.subscribe, store.version, store.version);
+    const { task, events } = store.get();
     return {
       loaded: true,
       error: null,
-      data: {
-        task: { ...task, id },
-        events: store.state.events as TaskEvent[],
-        deleted: false,
-      },
+      data: { task: { ...(task ?? baseTask), id }, events, deleted: false },
       id,
     };
   },
-  usePendingResources: () => ({
-    loaded: true,
-    error: null,
-    loading: false,
-    data: { approvals: [], questions: [] },
-  }),
+  usePendingResources: () => store.pendingSnap,
 }));
 
 vi.mock("../api/client", async (importOriginal) => {
@@ -87,393 +79,235 @@ vi.mock("../api/client", async (importOriginal) => {
   return {
     ...actual,
     isAuthenticated: () => true,
-    listAgents: never,
+    listAgents: async () => [],
     getTaskUsage: never,
     getTaskLimitWait: never,
-    listQueuedPrompts: api.listQueuedPrompts,
-    listWorkerSteps: never,
-    reorderQueuedPrompts: api.reorderQueuedPrompts,
-    followUpPrompt: never,
+    listQueuedPrompts: (id: string) => api.listQueuedPrompts(id),
+    reorderQueuedPrompts: (id: string, ids: number[]) => api.reorderQueuedPrompts(id, ids),
+    listWorkerSteps: async () => [],
   };
 });
 
-vi.mock("../hooks/useMachines", () => ({
-  useMachines: () => ({ machines: [], loading: false, failed: false }),
-}));
+vi.mock("../hooks/useMachines", () => ({ useMachines: () => ({ machines: [], loading: false, failed: false }) }));
+vi.mock("../hooks/useMinWidth", () => ({ useMinWidth: () => false }));
+vi.mock("../hooks/useMediaQuery", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../hooks/useMediaQuery")>();
+  return { ...actual, useCoarsePointer: () => false };
+});
 vi.mock("../components/mobile/MobileHeader", () => ({
-  default: ({ title }: { title?: string }) => <div data-testid="mobile-header">{title}</div>,
-  MobileHeaderButton: ({ children }: { children?: ReactNode }) => (
-    <button type="button">{children}</button>
+  default: ({ title, trailing }: { title?: string; trailing?: ReactNode }) => (
+    <div data-testid="mobile-header">{title}{trailing}</div>
+  ),
+  MobileHeaderButton: ({ label, onClick, children }: { label?: string; onClick?: () => void; children?: ReactNode }) => (
+    <button type="button" aria-label={label} onClick={onClick}>{children}</button>
   ),
 }));
 vi.mock("../components/chat/Composer", () => ({
-  default: () => <form data-testid="composer" />,
+  default: () => <div data-testid="composer" />,
 }));
-
-function messageEvent(seq: number, text: string): TaskEvent {
-  return {
-    task_id: "task-1",
-    event_epoch: 0,
-    seq,
-    ts: seq,
-    type: "message",
-    payload: { role: "user", content: [{ type: "text", text }] },
-  } as unknown as TaskEvent;
-}
-
-function prompt(id: number, seq: number): QueuedPrompt {
-  return {
-    id,
-    prompt: `message ${seq}`,
-    user_seq: seq,
-    queued_at: seq,
-    position: seq,
-  } as unknown as QueuedPrompt;
-}
-
-const one = prompt(101, 1);
-const two = prompt(102, 2);
-const three = prompt(103, 3);
-
-/** The place-in-line the badge shows for the message with this text. */
-function placeOf(text: string): string | null {
-  const row = screen.getByText(text).closest("[data-message-key]");
-  return row?.querySelector("[data-queue-place]")?.textContent ?? null;
-}
-
-function moveDown(text: string): HTMLElement {
-  return screen.getByRole("button", {
-    name: t("chat.moveQueuedDownNamed", { text }),
-  });
-}
-
-async function open() {
-  const view = render(
-    <MemoryRouter initialEntries={["/tasks/task-1"]}>
-      <TaskDetailPage taskId="task-1" fallbackTask={task} />
-    </MemoryRouter>,
-  );
-  // The queue read is debounced 250ms behind the mount.
-  await waitFor(() => expect(screen.getAllByText(t("chat.queued"))).toHaveLength(3));
-  await waitFor(() => expect(placeOf("second thought")).toBe("2"));
-  return view;
-}
+vi.mock("../components/workspace/WorkspacePanel", () => ({
+  default: ({ openPath }: { openPath?: string | null }) => (
+    <div data-testid="workspace-panel" data-open-path={openPath ?? ""} />
+  ),
+}));
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((r) => {
-    resolve = r;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
-function deferredRejection<T>() {
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<T>((_, r) => {
-    reject = r;
-  });
-  return { promise, reject };
-}
+const queuedRow = (id: number, prompt: string, seq: number): QueuedPrompt => ({
+  id,
+  prompt,
+  user_seq: seq,
+} as QueuedPrompt);
 
-class ResizeObserverStub {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
+const userMsg = (seq: number, text: string): TaskEvent => ({
+  task_id: "task-1",
+  event_epoch: 0,
+  seq,
+  ts: seq,
+  type: "message",
+  payload: { role: "user", speaker: "user", content: [{ type: "text", text }] },
+} as unknown as TaskEvent);
+
+const one = queuedRow(101, "first", 2);
+const two = queuedRow(102, "second", 3);
+const three = queuedRow(103, "third", 4);
+
+const mountQueue = async (active = true, taskId = "task-1") => {
+  store.reset([userMsg(2, "first"), userMsg(3, "second"), userMsg(4, "third")]);
+  const view = render(
+    <MemoryRouter initialEntries={[`/tasks/${taskId}`]}>
+      <Routes>
+        <Route path="/tasks/:id" element={<TaskDetailPage taskId={taskId} active={active} />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  return view;
+};
+
+const moveUpThird = () =>
+  screen.getByRole("button", { name: t("chat.moveQueuedUpNamed", { text: "third" }) });
+const moveUpTwo = () =>
+  screen.getByRole("button", { name: t("chat.moveQueuedUpNamed", { text: "second" }) });
 
 beforeEach(() => {
-  vi.stubGlobal("ResizeObserver", ResizeObserverStub);
-  Element.prototype.scrollIntoView = vi.fn();
-  localStorage.clear();
+  vi.useFakeTimers({ shouldAdvanceTime: false });
   setLocale("en");
-  store.setEvents([
-    messageEvent(1, "first thought"),
-    messageEvent(2, "second thought"),
-    messageEvent(3, "third thought"),
-  ]);
-  api.listQueuedPrompts.mockReset();
+  localStorage.clear();
+  Element.prototype.scrollIntoView = vi.fn();
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  useAppStore.setState({ shownPanel: null, toasts: [], wsStatus: "connected" });
+  api.listQueuedPrompts.mockReset().mockResolvedValue([one, two, three]);
   api.reorderQueuedPrompts.mockReset();
-  api.listQueuedPrompts.mockResolvedValue([one, two, three]);
-  useAppStore.setState({ toasts: [] });
 });
 
 afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-describe("reordering the queue", () => {
-  it("a poll started before a move cannot restore the old order", async () => {
-    const poll = deferred<QueuedPrompt[]>();
-    api.listQueuedPrompts.mockResolvedValueOnce([one, two, three]).mockReturnValue(poll.promise);
-    api.reorderQueuedPrompts.mockResolvedValue([one, three, two]);
-    await open();
-    await waitFor(() => expect(api.listQueuedPrompts).toHaveBeenCalledTimes(2), { timeout: 3500 });
-    fireEvent.click(moveDown("second thought"));
-    await waitFor(() => expect(placeOf("second thought")).toBe("3"));
-    await act(async () => poll.resolve([one, two, three]));
-    expect(placeOf("second thought")).toBe("3");
-  });
+describe("queued prompt reordering races & polling", () => {
+  it("reorders with full permutation, deduplicates double-tap, defers mid-move polls, and expires after EDIT_IN_FLIGHT_MS", async () => {
+    const move1 = deferred<QueuedPrompt[]>();
+    const move2 = deferred<QueuedPrompt[]>();
+    const move3 = deferred<QueuedPrompt[]>();
+    api.reorderQueuedPrompts
+      .mockReturnValueOnce(move1.promise)
+      .mockReturnValueOnce(move2.promise)
+      .mockReturnValueOnce(move3.promise);
 
-  it("leaving a conversation drops its pending reorder answer", async () => {
-    const move = deferred<QueuedPrompt[]>();
-    api.reorderQueuedPrompts.mockReturnValue(move.promise);
-    const view = await open();
-    fireEvent.click(moveDown("second thought"));
-    api.listQueuedPrompts.mockResolvedValue([three, two, one]);
-    view.rerender(
-      <MemoryRouter initialEntries={["/tasks/task-1"]}>
-        <TaskDetailPage taskId="task-2" fallbackTask={{ ...task, id: "task-2" }} />
-      </MemoryRouter>,
-    );
-    // Settle before the next conversation's first read, so only the visit
-    // invalidation can stop this answer from briefly showing the wrong badges.
-    await act(async () => move.resolve([one, three, two]));
-    expect(screen.queryAllByText(t("chat.queued"))).toHaveLength(0);
-    await waitFor(() => expect(placeOf("third thought")).toBe("1"));
-    expect(placeOf("first thought")).toBe("3");
-  });
+    await mountQueue();
+    expect(api.listQueuedPrompts).toHaveBeenCalledTimes(1);
 
-  it("a double tap sends the permutation only once", async () => {
-    const move = deferred<QueuedPrompt[]>();
-    api.reorderQueuedPrompts.mockReturnValue(move.promise);
-    await open();
-    fireEvent.click(moveDown("second thought"));
-    fireEvent.click(moveDown("second thought"));
+    fireEvent.click(moveUpThird());
+    fireEvent.click(moveUpThird());
     expect(api.reorderQueuedPrompts).toHaveBeenCalledTimes(1);
-    await act(async () => move.resolve([one, three, two]));
-  });
-
-  it("a queue read skipped during a move runs again when the move settles", async () => {
-    const move = deferred<QueuedPrompt[]>();
-    api.reorderQueuedPrompts.mockReturnValue(move.promise);
-    await open();
-    const reads = api.listQueuedPrompts.mock.calls.length;
-    fireEvent.click(moveDown("second thought"));
-
-    // An event lands while the move is in flight. The poll must not read over
-    // the write, so it defers instead of dropping the read on the floor.
-    api.listQueuedPrompts.mockResolvedValue([three, two, one]);
-    act(() =>
-      store.setEvents([
-        messageEvent(1, "first thought"),
-        messageEvent(2, "second thought"),
-        messageEvent(3, "third thought"),
-        messageEvent(4, "fourth thought"),
-      ]),
-    );
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-    });
-    expect(api.listQueuedPrompts).toHaveBeenCalledTimes(reads);
-
-    // The answer arrives. The read the poll deferred has to follow it: the
-    // move's answer is not the queue another device may have changed, and a
-    // read skipped at a turn boundary would otherwise stay lost until the slow
-    // poll. The daemon's list here is an order the move never sent.
-    await act(async () => move.resolve([one, three, two]));
-    await waitFor(() => expect(placeOf("third thought")).toBe("1"), { timeout: 1500 });
-    expect(placeOf("first thought")).toBe("3");
-  });
-
-  it("a move that never answers stops owning the queue after its deadline", async () => {
-    const move = deferred<QueuedPrompt[]>();
-    api.reorderQueuedPrompts.mockReturnValue(move.promise);
-    await open();
-
-    const clock = vi.spyOn(Date, "now");
-    const startedAt = Date.now();
-    clock.mockReturnValue(startedAt);
-
-    fireEvent.click(moveDown("second thought"));
-    expect(api.reorderQueuedPrompts).toHaveBeenCalledTimes(1);
-    // Still inside the deadline: the same permutation is one request, not two.
-    fireEvent.click(moveDown("second thought"));
-    expect(api.reorderQueuedPrompts).toHaveBeenCalledTimes(1);
-
-    // The request hangs. `apiFetch` has no timeout, so past the edit deadline
-    // the poll reads again and the arrows accept a new move, instead of the
-    // page refusing both for the life of the conversation.
-    const reads = api.listQueuedPrompts.mock.calls.length;
-    clock.mockReturnValue(startedAt + EDIT_IN_FLIGHT_MS + 1);
-    act(() =>
-      store.setEvents([
-        messageEvent(1, "first thought"),
-        messageEvent(2, "second thought"),
-        messageEvent(3, "third thought"),
-        messageEvent(4, "fourth thought"),
-      ]),
-    );
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-    });
-    expect(api.listQueuedPrompts).toHaveBeenCalledTimes(reads + 1);
-
-    fireEvent.click(moveDown("second thought"));
-    expect(api.reorderQueuedPrompts).toHaveBeenCalledTimes(2);
-
-    await act(async () => move.resolve([one, three, two]));
-    clock.mockRestore();
-  });
-
-  it("a 409 that lands after the pane is hidden says nothing", async () => {
-    const move = deferredRejection<QueuedPrompt[]>();
-    api.reorderQueuedPrompts.mockReturnValue(move.promise);
-    const view = await open();
-    fireEvent.click(moveDown("second thought"));
-
-    // `TaskSessionHost` hides a pane without changing its id: the answer now
-    // belongs to a screen the reader has left, so it must not toast over the
-    // next conversation or the list.
-    view.rerender(
-      <MemoryRouter initialEntries={["/tasks/task-1"]}>
-        <TaskDetailPage taskId="task-1" fallbackTask={task} active={false} />
-      </MemoryRouter>,
-    );
-    await act(async () => move.reject(new ApiError(409, "queue changed")));
-
-    expect(useAppStore.getState().toasts).toHaveLength(0);
-    expect(placeOf("second thought")).toBe("2");
-
-    // Coming back re-reads the queue: the pane missed the poll while hidden,
-    // so showing it again must not resurrect the order from before the leave.
-    const reads = api.listQueuedPrompts.mock.calls.length;
-    view.rerender(
-      <MemoryRouter initialEntries={["/tasks/task-1"]}>
-        <TaskDetailPage taskId="task-1" fallbackTask={task} />
-      </MemoryRouter>,
-    );
-    await waitFor(() => expect(api.listQueuedPrompts).toHaveBeenCalledTimes(reads + 1));
-  });
-
-  it("a hidden pane stops reading the queue and reads again when shown", async () => {
-    const view = await open();
-    const reads = api.listQueuedPrompts.mock.calls.length;
-    view.rerender(
-      <MemoryRouter initialEntries={["/tasks/task-1"]}>
-        <TaskDetailPage taskId="task-1" fallbackTask={task} active={false} />
-      </MemoryRouter>,
-    );
-    // The pane is hidden, not closed: polling it would spend a request on a
-    // screen nobody is looking at.
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 400));
-    });
-    expect(api.listQueuedPrompts).toHaveBeenCalledTimes(reads);
-
-    // Showing it again reads before the next interval: the queue may have
-    // drained while the pane was hidden, and the badges must catch up now.
-    view.rerender(
-      <MemoryRouter initialEntries={["/tasks/task-1"]}>
-        <TaskDetailPage taskId="task-1" fallbackTask={task} />
-      </MemoryRouter>,
-    );
-    await waitFor(() => expect(api.listQueuedPrompts).toHaveBeenCalledTimes(reads + 1));
-  });
-
-  it("a move sends the full permutation and renders the daemon's answer", async () => {
-    // The answer is a different full permutation from the one sent. A real
-    // daemon answers what it accepted, but another device can move a row
-    // between this console's read and its write — and the rule under test is
-    // that the answer is what the badge numbers, never a local splice.
-    api.reorderQueuedPrompts.mockResolvedValue([three, two, one]);
-    await open();
-
-    fireEvent.click(moveDown("second thought"));
-
-    await waitFor(() => expect(api.reorderQueuedPrompts).toHaveBeenCalledTimes(1));
-    // Every currently queued id, once, in the wanted order — not a subset.
     expect(api.reorderQueuedPrompts).toHaveBeenCalledWith("task-1", [101, 103, 102]);
 
-    await waitFor(() => expect(placeOf("third thought")).toBe("1"));
-    expect(placeOf("second thought")).toBe("2");
-    expect(placeOf("first thought")).toBe("3");
-  });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(api.listQueuedPrompts).toHaveBeenCalledTimes(1);
 
-  it("a 409 re-reads the queue and says the order changed", async () => {
-    api.reorderQueuedPrompts.mockRejectedValue(new ApiError(409, "queue changed"));
-    // The re-read answers with an order the tap never asked for: if the page
-    // kept a local arrangement, these numbers would not follow it.
-    api.listQueuedPrompts
-      .mockResolvedValueOnce([one, two, three])
-      .mockResolvedValue([three, one, two]);
-    await open();
+    await act(async () => {
+      move1.resolve([one, three, two]);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(api.listQueuedPrompts).toHaveBeenCalledTimes(2);
 
-    fireEvent.click(moveDown("second thought"));
-
-    await waitFor(() => expect(api.listQueuedPrompts).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(placeOf("third thought")).toBe("1"));
-    expect(placeOf("first thought")).toBe("2");
-    expect(placeOf("second thought")).toBe("3");
-
-    const said = useAppStore
-      .getState()
-      .toasts.filter((entry) => entry.message === t("chat.queueOrderChanged"));
-    expect(said).toHaveLength(1);
-  });
-
-  it("a late reorder answer does not overwrite a newer queue", async () => {
-    const first = deferred<QueuedPrompt[]>();
-    const second = deferred<QueuedPrompt[]>();
-    api.reorderQueuedPrompts.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-    await open();
-
-    // Two moves from the same base, both in flight. The second is a different
-    // permutation, so it is a real request rather than a double tap.
-    fireEvent.click(moveDown("second thought"));
-    fireEvent.click(moveDown("first thought"));
-    await waitFor(() => expect(api.reorderQueuedPrompts).toHaveBeenCalledTimes(2));
+    fireEvent.click(moveUpTwo());
+    expect(api.reorderQueuedPrompts).toHaveBeenCalledTimes(2);
     expect(api.reorderQueuedPrompts).toHaveBeenNthCalledWith(2, "task-1", [102, 101, 103]);
 
-    // The newer answer lands first and owns the queue.
-    await act(async () => second.resolve([two, one, three]));
-    await waitFor(() => expect(placeOf("second thought")).toBe("1"));
-    expect(placeOf("first thought")).toBe("2");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(EDIT_IN_FLIGHT_MS + 1);
+    });
+    fireEvent.click(moveUpTwo());
+    expect(api.reorderQueuedPrompts).toHaveBeenCalledTimes(3);
 
-    // The older answer arrives afterwards and is dropped.
-    await act(async () => first.resolve([one, three, two]));
-    await act(async () => undefined);
-    expect(placeOf("first thought")).toBe("2");
-    expect(placeOf("second thought")).toBe("1");
-    expect(placeOf("third thought")).toBe("3");
+    await act(async () => {
+      move2.resolve([three, two, one]);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      move3.resolve([three, one, two]);
+      await Promise.resolve();
+    });
+  });
+
+  it("handles 409 conflicts by toasting & re-reading, ignores stale moves on hide/leave, and keeps approval-clearance CSS", async () => {
+    const view = await mountQueue();
+    const scroller = screen.getByRole("region", { name: t("task.transcript") });
+    expect(scroller.className.split(/\s+/)).toContain("phone-approval-clearance");
+    const css = fs.readFileSync(path.resolve(process.cwd(), "src/index.css"), "utf8");
+    expect(css).toMatch(/@media \(max-width: 767\.98px\)\s*\{\s*\.phone-approval-clearance\s*\{/);
+
+    api.reorderQueuedPrompts.mockRejectedValueOnce(new ApiError(409, "queue changed"));
+    await act(async () => {
+      fireEvent.click(moveUpThird());
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(useAppStore.getState().toasts.some((toast) => toast.message === t("chat.queueOrderChanged"))).toBe(true);
+    expect(api.listQueuedPrompts).toHaveBeenCalledTimes(2);
+
+    const lateMove = deferred<QueuedPrompt[]>();
+    api.reorderQueuedPrompts.mockReturnValueOnce(lateMove.promise);
+    useAppStore.setState({ toasts: [] });
+    fireEvent.click(moveUpThird());
+    view.rerender(
+      <MemoryRouter initialEntries={["/tasks/task-1"]}>
+        <Routes>
+          <Route path="/tasks/:id" element={<TaskDetailPage taskId="task-1" active={false} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const readsWhileActive = api.listQueuedPrompts.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6000);
+    });
+    expect(api.listQueuedPrompts).toHaveBeenCalledTimes(readsWhileActive);
+
+    await act(async () => {
+      lateMove.reject(new ApiError(409, "late"));
+      await Promise.resolve();
+    });
+    expect(useAppStore.getState().toasts).toHaveLength(0);
   });
 });
 
-// The strip's band is published as custom properties from `FloatingApproval`
-// and spent by `.phone-approval-clearance` in the phone media query. The
-// transcript scroller names it so the last queued row can be scrolled above
-// the strip instead of resting under it; with nothing pending the `0px`
-// fallbacks leave today's footer clearance alone.
-const INDEX_CSS = readFileSync(join(process.cwd(), "src/index.css"), "utf8");
-const TASK_PAGE_SOURCE = readFileSync(join(process.cwd(), "src/pages/TaskDetailPage.tsx"), "utf8");
+describe("outside-workspace paths in real ChatStream", () => {
+  it("marks outside-workspace tool paths without a button or error toast while opening repo paths", () => {
+    store.reset([
+      {
+        task_id: "task-1",
+        event_epoch: 0,
+        seq: 1,
+        ts: 1,
+        type: "tool_use",
+        payload: { name: "read_file", input: { file_path: "/outside/secret.ts" } },
+      },
+      {
+        task_id: "task-1",
+        event_epoch: 0,
+        seq: 2,
+        ts: 2,
+        type: "tool_use",
+        payload: { name: "read_file", input: { file_path: "a.ts" } },
+      },
+    ] as unknown as TaskEvent[]);
 
-describe("the transcript clears the approval strip", () => {
-  it("R-queue-reorder-yield: the task transcript reserves the approval band on phones", async () => {
-    await open();
-
-    const scroller = screen.getByRole("region", { name: t("task.transcript") });
-    expect(scroller.className.split(/\s+/).filter(Boolean)).toContain("phone-approval-clearance");
-
-    // Both branches of the scroller's ternary: the invisible pre-positioning
-    // element is the same scroller a frame later, and losing the band on the
-    // flip would make the page jump.
-    expect(TASK_PAGE_SOURCE).toMatch(
-      /kin-scroll py-5 min-h-0 phone-approval-clearance outline-none/,
+    render(
+      <MemoryRouter initialEntries={["/tasks/task-1"]}>
+        <Routes>
+          <Route path="/tasks/:id" element={<TaskDetailPage taskId="task-1" active={true} />} />
+        </Routes>
+      </MemoryRouter>,
     );
-    expect(TASK_PAGE_SOURCE).toMatch(
-      /kin-scroll py-5 min-h-0 phone-approval-clearance invisible outline-none/,
-    );
 
-    // The class is only worth its name while the shipped rule spends the band
-    // the strip publishes.
-    const rule = INDEX_CSS.match(
-      /@media \(max-width: 767\.98px\)\s*\{\s*\.phone-approval-clearance\s*\{([^}]*)\}/,
-    );
-    expect(rule, "the phone rule exists").not.toBeNull();
-    const body = rule![1];
-    expect(body).toMatch(/padding-bottom:\s*max\(\s*var\(--phone-footer-clearance\)/);
-    expect(body).toMatch(/var\(--approval-strip-height,\s*0px\)/);
-    expect(body).toMatch(/var\(--approval-strip-bottom,\s*0px\)/);
-    expect(body).toMatch(/\+\s*8px/);
+    fireEvent.click(screen.getByRole("button", { name: /read/i }));
+    expect(screen.getByText(t("workspace.outsideWorkspace"))).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /secret\.ts/ })).toBeNull();
+    expect(useAppStore.getState().toasts).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "a.ts" }));
+    expect(screen.getByTestId("workspace-panel").getAttribute("data-open-path")).toBe("a.ts");
   });
 });

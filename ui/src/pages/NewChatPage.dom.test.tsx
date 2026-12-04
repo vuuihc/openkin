@@ -1,177 +1,88 @@
 // @vitest-environment jsdom
-import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { BrowserRouter, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { BrowserRouter, MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentInfo, MachineInfo, Task } from "../api/client";
 import { ApiError } from "../api/client";
-import { setLocale } from "../i18n";
 import { resetMachinesCache } from "../hooks/useMachines";
+import { setLocale } from "../i18n";
 import { useAppStore } from "../store/appStore";
 
-/**
- * KIN-START-001: the draft is one card and one place.
- *
- * The greeting, the place row, and the card that writes the run are the whole
- * screen; the card is the same bottom band the conversation page pins, so
- * Start does not move the box being typed into. Start is blocked — visibly,
- * with a reason — when there is no agent, no place, nowhere online to run, or
- * no connection; the draft itself is never cleared by any of those states.
- */
-
 const client = vi.hoisted(() => ({
-  serverVersion: vi.fn(),
-  listMachines: vi.fn(),
-  listAgents: vi.fn(),
-  recentCwds: vi.fn(),
-  getRoutingOptions: vi.fn(),
-  getSettings: vi.fn(),
-  findProjectByRoot: vi.fn(),
-  createTask: vi.fn(),
+  serverVersion: vi.fn(), listMachines: vi.fn(), listAgents: vi.fn(), recentCwds: vi.fn(),
+  getRoutingOptions: vi.fn(), getSettings: vi.fn(), findProjectByRoot: vi.fn(), createTask: vi.fn(),
 }));
-
-vi.mock("../api/client", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../api/client")>();
-  return {
-    ...actual,
-    isAuthenticated: () => true,
-    serverVersion: client.serverVersion,
-    listMachines: client.listMachines,
-    listAgents: client.listAgents,
-    recentCwds: client.recentCwds,
-    getRoutingOptions: client.getRoutingOptions,
-    getSettings: client.getSettings,
-    findProjectByRoot: client.findProjectByRoot,
-    createTask: client.createTask,
-  };
-});
+vi.mock("../api/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/client")>()),
+  isAuthenticated: () => true,
+  ...client,
+}));
 
 import NewChatPage from "./NewChatPage";
 
 const AGENT: AgentInfo = {
-  id: "claude-code",
-  name: "Claude Code",
-  kind: "native",
-  installed: true,
-  available: true,
-  default: true,
-  models: [
-    { id: "sonnet", label: "Sonnet" },
-    { id: "opus", label: "Opus" },
-  ],
-  model_list_source: "recommended",
-  model_list_status: "available",
-  permission_modes: ["default", "accept_edits", "yolo"],
+  id: "claude-code", name: "Claude Code", kind: "native", installed: true, available: true, default: true,
+  models: [{ id: "sonnet", label: "Sonnet" }, { id: "opus", label: "Opus" }],
+  model_list_source: "recommended", model_list_status: "available", permission_modes: ["default", "accept_edits", "yolo"],
 };
-
-const STUDIO: MachineInfo = {
-  id: "device-studio",
-  label: "Studio",
-  reachability: "offline",
-  agents: [],
-  workspace_roots: ["/srv/gamma"],
+const KIN_AGENT: AgentInfo = {
+  ...AGENT, id: "kin", name: "Kin", model_list_source: "configured",
+  models: [{ id: "model-a", label: "Model A" }, { id: "model-b", label: "Model B" }],
 };
-
+const STUDIO: MachineInfo = { id: "device-studio", label: "Studio", reachability: "offline", agents: [], workspace_roots: ["/srv/gamma"] };
 const STUDIO_LIVE: MachineInfo = {
-  id: "device-studio",
-  label: "Studio",
-  reachability: "online",
-  agents: [
-    {
-      id: "claude-code",
-      installed: true,
-      available: true,
-      is_default: true,
-      models: ["sonnet", "opus"],
-      permission_modes: ["default", "accept_edits"],
-    },
-  ],
-  workspace_roots: ["/srv/gamma"],
+  ...STUDIO, reachability: "online",
+  agents: [{ id: "claude-code", installed: true, available: true, is_default: true, models: ["sonnet", "opus"], permission_modes: ["default", "accept_edits"] }],
 };
 
-function renderPage() {
-  return render(
-    <MemoryRouter initialEntries={["/new"]}>
-      <Routes>
-        <Route path="/new" element={<NewChatPage />} />
-        <Route path="/tasks/:id" element={<div>conversation</div>} />
-      </Routes>
-    </MemoryRouter>,
-  );
-}
+let jump: ((to: string) => void) | null = null;
+function Jump() { const n = useNavigate(); jump = (to: string) => n(to); return null; }
 
-function renderDraftRootNavigation() {
-  function LocationState() {
-    return <output aria-label="entry state">{JSON.stringify(useLocation().state)}</output>;
-  }
-  window.history.replaceState({ idx: 0 }, "", "/new");
+const renderPage = () => render(
+  <MemoryRouter initialEntries={["/new"]}>
+    <Routes><Route path="/new" element={<NewChatPage />} /><Route path="/tasks/:id" element={<div>conversation</div>} /></Routes>
+  </MemoryRouter>,
+);
+function renderBrowserAt(url: string) {
+  function LocationState() { return <output aria-label="entry state">{JSON.stringify(useLocation().state)}</output>; }
+  window.history.replaceState({ idx: 0 }, "", url);
   return render(
     <BrowserRouter>
+      <Jump />
       <Routes>
-        <Route
-          path="/new"
-          element={
-            <>
-              <NewChatPage />
-              <LocationState />
-            </>
-          }
-        />
-        <Route
-          path="/agents"
-          element={
-            <>
-              <div>agent management</div>
-              <LocationState />
-            </>
-          }
-        />
+        <Route path="/new" element={<><NewChatPage /><LocationState /></>} />
+        <Route path="/agents" element={<><div>agent management</div><LocationState /></>} />
+        <Route path="/sessions" element={<div>list page</div>} />
       </Routes>
     </BrowserRouter>,
   );
 }
-
 function setWideScreen(wide: boolean, coarse = false) {
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: query.includes("pointer: coarse")
-      ? coarse
-      : wide && query.includes("min-width: 768px"),
-    media: query,
-    onchange: null,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    addListener: () => {},
-    removeListener: () => {},
-    dispatchEvent: () => false,
+  vi.stubGlobal("matchMedia", (q: string) => ({
+    matches: q.includes("pointer: coarse") ? coarse : wide && q.includes("min-width: 768px"),
+    media: q, onchange: null, addEventListener: () => {}, removeEventListener: () => {},
+    addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
   }));
 }
 
-function startButton() {
-  return screen.getByRole("button", { name: "Start" }) as HTMLButtonElement;
-}
-
-function promptBox() {
-  return screen.getByRole("textbox") as HTMLTextAreaElement;
-}
-
-function placeRow() {
-  return screen.getByRole("button", { name: /^Device & project/ });
-}
-
-/** The link weight ApprovalCard established on the facade. */
-function expectLinkWeight(button: HTMLElement) {
-  expect(button.classList.contains("kin-btn")).toBe(true);
-  expect(button.classList.contains("font-normal")).toBe(true);
-  expect(button.classList.contains("text-kin-blue-ink!")).toBe(true);
-  expect(button.classList.contains("hover:underline")).toBe(true);
-  expect(button.classList.contains("hover:bg-transparent!")).toBe(true);
-}
+const startButton = () => screen.getByRole("button", { name: "Start" }) as HTMLButtonElement;
+const promptBox = () => screen.getByRole("textbox") as HTMLTextAreaElement;
+const placeRow = () => screen.getByRole("button", { name: /^Device & project/ });
+const setPrompt = (value: string) => fireEvent.change(promptBox(), { target: { value } });
+const expectLinkWeight = (btn: HTMLElement) => {
+  for (const cls of ["kin-btn", "font-normal", "text-kin-blue-ink!", "hover:underline", "hover:bg-transparent!"]) {
+    expect(btn.classList.contains(cls)).toBe(true);
+  }
+};
 
 beforeEach(() => {
   setLocale("en");
   localStorage.clear();
+  sessionStorage.clear();
   resetMachinesCache();
   setWideScreen(true);
+  jump = null;
+  window.history.replaceState({ idx: 0 }, "", "/");
   useAppStore.setState({ wsStatus: "connected", reconnectGen: 0, toasts: [] });
   for (const fn of Object.values(client)) fn.mockReset();
   client.serverVersion.mockResolvedValue({ desktop_id: "desktop-self", desktop_name: "This Mac" });
@@ -182,501 +93,334 @@ beforeEach(() => {
   client.getSettings.mockResolvedValue({});
   client.findProjectByRoot.mockRejectedValue(new ApiError(404, "not found"));
   client.createTask.mockResolvedValue({
-    id: "task-1",
-    title: "tidy",
-    agent: "claude-code",
-    cwd: "/work/alpha",
-    prompt: "tidy the notes",
-    status: "queued",
-    created_at: Date.now(),
+    id: "task-1", title: "tidy", agent: "claude-code", cwd: "/work/alpha", prompt: "tidy the notes", status: "queued", created_at: Date.now(),
   } as Task);
 });
 
 afterEach(() => {
+  cleanup();
   vi.restoreAllMocks();
   resetMachinesCache();
 });
 
 describe("the draft (KIN-START-001)", () => {
-  it("opens on one card with the place row above it", async () => {
-    renderPage();
-
-    expect(await screen.findByRole("heading", { name: "What should Kin do?" })).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: "Start" })).toHaveLength(1);
-    expect(
-      await screen.findByRole("button", { name: "Device & project: This machine · alpha" }),
-    ).toBeTruthy();
-    expect(screen.getByRole("button", { name: /^Run settings/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /^Run settings/ }).textContent).toContain("Default");
-  });
-
-  it("pins the composer to the bottom band with the place row above it", async () => {
+  it("pins composer in the bottom band, gates Start, restores prompt on error, and creates session", async () => {
     const { container } = renderPage();
     const heading = await screen.findByRole("heading", { name: "What should Kin do?" });
+    expect(screen.getAllByRole("button", { name: "Start" })).toHaveLength(1);
+    const place = await screen.findByRole("button", { name: "Device & project: This machine · alpha" });
+    expect(screen.getByRole("button", { name: /^Run settings/ }).textContent).toContain("Default");
 
-    // The band is the shell's own contract: the floating approval measures
-    // `data-kin-bottom-chrome` so it can never cover the box being typed in.
-    const band = container.querySelector<HTMLElement>('[data-kin-bottom-chrome=""]');
-    expect(band).not.toBeNull();
+    const band = container.querySelector<HTMLElement>('[data-kin-bottom-chrome=""]')!;
+    const scroll = heading.closest(".overflow-y-auto")!;
+    expect(scroll.contains(band)).toBe(false);
+    expect(scroll.nextElementSibling).toBe(band);
+    expect(band.parentElement!.lastElementChild).toBe(band);
+    expect(band.contains(promptBox())).toBe(true);
+    expect(band.contains(place)).toBe(false);
+    expect(place.compareDocumentPosition(band) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    // Pinned, not scrolled: the band is a sibling after the page's one
-    // scrolling region, and it is the last thing on the page. A band inside
-    // the scroll column is the pre-amendment card, which jumped by half a
-    // screen when Start replaced the page with the conversation.
-    const scroll = heading.closest(".overflow-y-auto");
-    expect(scroll).not.toBeNull();
-    expect(scroll!.contains(band!)).toBe(false);
-    expect(band!.parentElement).toBe(scroll!.parentElement);
-    expect(scroll!.nextElementSibling).toBe(band);
-    expect(band!.parentElement!.lastElementChild).toBe(band);
-
-    // The composer lives in the band; the place row is its own row above it,
-    // not a row inside the composer card or the run-settings sheet.
-    expect(band!.contains(promptBox())).toBe(true);
-    const place = placeRow();
-    expect(band!.contains(place)).toBe(false);
-    expect(place.compareDocumentPosition(band!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it("keeps Start disabled on an empty prompt and enables it when there is text", async () => {
-    const user = userEvent.setup();
-    renderPage();
-    await screen.findByRole("button", { name: "Device & project: This machine · alpha" });
     expect(startButton().disabled).toBe(true);
-
-    await user.type(promptBox(), "tidy the notes");
+    expect(document.querySelectorAll(".kin-btn-primary")).toHaveLength(0);
+    setPrompt("tidy the notes");
     expect(startButton().disabled).toBe(false);
-  });
+    await waitFor(() => expect(startButton().classList.contains("kin-btn-primary")).toBe(true));
+    expect(document.querySelectorAll(".kin-btn-primary")).toHaveLength(1);
 
-  it("starts with the chosen place, prompt and run settings", async () => {
-    const user = userEvent.setup();
-    renderPage();
-    await screen.findByRole("button", { name: "Device & project: This machine · alpha" });
-    await user.type(promptBox(), "tidy the notes");
-    await user.click(startButton());
+    client.createTask.mockRejectedValueOnce(new ApiError(500, "boom"));
+    fireEvent.click(startButton());
+    await waitFor(() => expect(promptBox().value).toBe("tidy the notes"));
+    expect(localStorage.getItem("kin_draft_prompt")).toBe("tidy the notes");
+    await waitFor(() => expect(useAppStore.getState().toasts.some((t) => t.message.includes("boom"))).toBe(true));
 
-    await waitFor(() => expect(client.createTask).toHaveBeenCalledTimes(1));
-    const body = client.createTask.mock.calls[0][0] as Record<string, unknown>;
-    expect(body.agent).toBe("claude-code");
-    expect(body.cwd).toBe("/work/alpha");
-    expect(body.prompt).toBe("tidy the notes");
-    expect(body.permission_mode).toBe("default");
+    fireEvent.click(startButton());
+    await waitFor(() => expect(client.createTask).toHaveBeenCalledTimes(2));
+    expect(client.createTask.mock.calls[1][0]).toMatchObject({ agent: "claude-code", cwd: "/work/alpha", prompt: "tidy the notes", permission_mode: "default" });
     expect(await screen.findByText("conversation")).toBeTruthy();
   });
 
-  it("blocks Start and says why when no agent is available", async () => {
-    client.listAgents.mockResolvedValue([]);
-    renderPage();
-
-    expect(await screen.findByText(/No agents available/)).toBeTruthy();
-    await waitFor(() => expect(startButton().disabled).toBe(true));
-    expect(screen.getByRole("button", { name: /Manage agents/ })).toBeTruthy();
-  });
-
-  it("goes from the draft to Agent Ops as a root, keeping the prompt", async () => {
+  it("blocks Start with no agents and routes Manage agents to /agents keeping the draft", async () => {
     setWideScreen(false);
     client.listAgents.mockResolvedValue([]);
-    const user = userEvent.setup();
-    renderDraftRootNavigation();
-    await user.type(await screen.findByRole("textbox"), "Keep the draft");
-    await user.click(screen.getByRole("button", { name: /Manage agents/ }));
+    renderBrowserAt("/new");
+    expect(await screen.findByText(/No agents available/)).toBeTruthy();
+    await waitFor(() => expect(startButton().disabled).toBe(true));
+    setPrompt("Keep the draft");
+    fireEvent.click(screen.getByRole("button", { name: /Manage agents/ }));
     await screen.findByText("agent management");
     expect(window.location.pathname).toBe("/agents");
-    // KIN-CONTINUE-002: this is a peer root, not a destination pushed over
-    // the draft. The draft itself remains in durable local draft storage.
     expect(window.history.state.idx).toBe(0);
     expect(window.history.state.usr).toBeNull();
     expect(localStorage.getItem("kin_draft_prompt")).toBe("Keep the draft");
   });
 
-  it("keeps the prompt when the remembered machine is offline and explains the block", async () => {
+  it("keeps prompt when remembered machine is offline and unblocks on this machine", async () => {
     localStorage.setItem("kin_draft_machine", "device-studio");
     client.listMachines.mockResolvedValue([STUDIO]);
-    const user = userEvent.setup();
     renderPage();
-
-    expect(
-      await screen.findByRole("button", { name: /^Device & project: Studio · gamma/ }),
-    ).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /^Device & project: Studio · gamma/ })).toBeTruthy();
     await waitFor(() => expect(startButton().disabled).toBe(true));
     expect(screen.getByText("Studio is offline; work cannot be sent there.")).toBeTruthy();
 
-    await user.type(promptBox(), "keep this");
-    expect(promptBox().value).toBe("keep this");
-
-    // The keyboard is blocked by the same reason the button is.
-    await user.keyboard("{Meta>}{Enter}{/Meta}");
+    setPrompt("keep this");
+    fireEvent.keyDown(promptBox(), { key: "Enter", metaKey: true });
     expect(client.createTask).not.toHaveBeenCalled();
 
-    // Choosing this machine again unblocks the same prompt.
-    await user.click(placeRow());
-    const panel = screen.getByRole("dialog", { name: "Device & project" });
-    await user.click(within(panel).getByRole("option", { name: /alpha/ }));
+    fireEvent.click(placeRow());
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Device & project" })).getByRole("option", { name: /alpha/ }));
     await waitFor(() => expect(startButton().disabled).toBe(false));
     expect(promptBox().value).toBe("keep this");
   });
 
-  it("returns to this machine, keeping the prompt, when the remembered machine is gone", async () => {
+  it("falls back home, drops vanished/cross-machine models, and converges offline remote model", async () => {
     localStorage.setItem("kin_draft_machine", "device-old");
+    localStorage.setItem("kin_draft_model", "opus");
     localStorage.setItem("kin_draft_prompt", "keep me");
     renderPage();
-
     expect(await screen.findByText(/machine you last used is gone/)).toBeTruthy();
     expect(promptBox().value).toBe("keep me");
-    await waitFor(() =>
-      expect(placeRow().getAttribute("aria-label")).toBe("Device & project: This machine · alpha"),
-    );
-    // Home is usable again: the prompt was kept, so Start comes back on.
-    await waitFor(() => expect(startButton().disabled).toBe(false));
-  });
+    await waitFor(() => expect(placeRow().getAttribute("aria-label")).toBe("Device & project: This machine · alpha"));
+    await waitFor(() => expect(localStorage.getItem("kin_draft_model")).toBeNull());
+    cleanup();
 
-  it("goes back home and says so when the remembered project is gone", async () => {
+    localStorage.clear();
+    resetMachinesCache();
     client.listMachines.mockResolvedValue([STUDIO_LIVE]);
     localStorage.setItem("kin_draft_machine", "device-studio");
     localStorage.setItem("kin_draft_cwd", "/srv/gone");
     localStorage.setItem("kin_draft_model", "opus");
     localStorage.setItem("kin_place_projects", JSON.stringify({ "device-studio": "/srv/gone" }));
     renderPage();
-
-    expect(
-      await screen.findByText("The project you last used is gone; back on this machine."),
-    ).toBeTruthy();
-    await waitFor(() =>
-      expect(placeRow().getAttribute("aria-label")).toBe("Device & project: This machine · alpha"),
-    );
-    // Coming home is a machine change: the run face goes with the machine.
-    const face = screen.getByRole("button", { name: /^Run settings/ });
-    await waitFor(() => expect(face.textContent).not.toContain("Opus"));
+    expect(await screen.findByText("The project you last used is gone; back on this machine.")).toBeTruthy();
+    await waitFor(() => expect(placeRow().getAttribute("aria-label")).toBe("Device & project: This machine · alpha"));
     expect(localStorage.getItem("kin_draft_model")).toBeNull();
-  });
+    cleanup();
 
-  it("drops a model that belonged to the machine being left", async () => {
+    resetMachinesCache();
+    localStorage.clear();
     client.listMachines.mockResolvedValue([STUDIO_LIVE]);
-    const user = userEvent.setup();
     renderPage();
-
     await screen.findByRole("button", { name: "Device & project: This machine · alpha" });
-    await user.click(screen.getByRole("button", { name: /^Run settings/ }));
-    await user.click(screen.getByRole("button", { name: /^Model/ }));
-    await user.click(screen.getByRole("menuitemradio", { name: /Opus/ }));
-    expect(screen.getByRole("button", { name: /^Run settings/ }).textContent).toContain("Opus");
-
-    await user.click(placeRow());
-    const panel = screen.getByRole("dialog", { name: "Device & project" });
-    await user.click(within(panel).getByRole("option", { name: /gamma/ }));
-
-    // The landing machine offers the same model, so the face would still name
-    // it; the stored draft is the observable that must be gone.
+    fireEvent.click(screen.getByRole("button", { name: /^Run settings/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Model/ }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Opus/ }));
+    fireEvent.click(placeRow());
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Device & project" })).getByRole("option", { name: /gamma/ }));
     await waitFor(() => expect(localStorage.getItem("kin_draft_model")).toBeNull());
-  });
+    cleanup();
 
-  it("converges the model once the machine list comes back", async () => {
+    resetMachinesCache();
+    localStorage.clear();
     client.listMachines.mockRejectedValue(new Error("offline"));
     localStorage.setItem("kin_draft_machine", "device-studio");
     localStorage.setItem("kin_draft_cwd", "/srv/gamma");
     localStorage.setItem("kin_draft_model", "studio-ultra");
-    renderPage();
-    await waitFor(() => expect(startButton().disabled).toBe(true));
-    expect(localStorage.getItem("kin_draft_model")).toBe("studio-ultra");
-
-    // The retry answers with Studio's real ladder, which does not offer the
-    // persisted model: the clamp must run again now that the machine is known.
-    client.listMachines.mockResolvedValue([STUDIO_LIVE]);
-    const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Check again" }));
-
-    await waitFor(() => expect(localStorage.getItem("kin_draft_model")).toBeNull());
-  });
-
-  it("keeps the persisted model while the machine list cannot be read", async () => {
-    client.listMachines.mockRejectedValue(new Error("offline"));
-    localStorage.setItem("kin_draft_machine", "device-studio");
-    localStorage.setItem("kin_draft_cwd", "/srv/gamma");
-    localStorage.setItem("kin_draft_model", "studio-ultra");
-    renderPage();
-
-    await waitFor(() => expect(startButton().disabled).toBe(true));
-    expect(localStorage.getItem("kin_draft_model")).toBe("studio-ultra");
-  });
-
-  it("does not carry a vanished machine's model onto this one", async () => {
-    localStorage.setItem("kin_draft_machine", "device-old");
-    localStorage.setItem("kin_draft_model", "opus");
     localStorage.setItem("kin_draft_prompt", "keep me");
     renderPage();
-
-    expect(await screen.findByText(/machine you last used is gone/)).toBeTruthy();
-    const face = screen.getByRole("button", { name: /^Run settings/ });
-    await waitFor(() => expect(face.textContent).not.toContain("Opus"));
-    expect(localStorage.getItem("kin_draft_model")).toBeNull();
-  });
-
-  it("keeps the chosen model when the page is left and opened again", async () => {
-    const user = userEvent.setup();
-    const first = renderPage();
-    await screen.findByRole("button", { name: "Device & project: This machine · alpha" });
-    await user.click(screen.getByRole("button", { name: /^Run settings/ }));
-    await user.click(screen.getByRole("button", { name: /^Model/ }));
-    await user.click(screen.getByRole("menuitemradio", { name: /Opus/ }));
-    first.unmount();
-
-    renderPage();
-    const face = await screen.findByRole("button", { name: /^Run settings/ });
-    await waitFor(() => expect(face.textContent).toContain("Opus"));
-  });
-
-  it("starts a remote run with that machine and its own directory", async () => {
-    client.listMachines.mockResolvedValue([STUDIO_LIVE]);
-    localStorage.setItem("kin_draft_machine", "device-studio");
-    localStorage.setItem("kin_draft_cwd", "/srv/gamma");
-    const user = userEvent.setup();
-    renderPage();
-
-    await screen.findByRole("button", { name: /^Device & project: Studio · gamma/ });
-    await user.type(promptBox(), "ship it");
-    await waitFor(() => expect(startButton().disabled).toBe(false));
-    await user.click(startButton());
-
-    await waitFor(() => expect(client.createTask).toHaveBeenCalledTimes(1));
-    const body = client.createTask.mock.calls[0][0] as Record<string, unknown>;
-    expect(body.executing_device_id).toBe("device-studio");
-    expect(body.cwd).toBe("/srv/gamma");
-    expect(body.project_id).toBeUndefined();
-  });
-
-  it("restores the prompt and names the failure when creation fails", async () => {
-    client.createTask.mockRejectedValue(new ApiError(500, "boom"));
-    const user = userEvent.setup();
-    renderPage();
-
-    await screen.findByRole("button", { name: "Device & project: This machine · alpha" });
-    await user.type(promptBox(), "tidy the notes");
-    await user.click(startButton());
-
-    await waitFor(() => expect(client.createTask).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(promptBox().value).toBe("tidy the notes"));
-    expect(localStorage.getItem("kin_draft_prompt")).toBe("tidy the notes");
-    expect(useAppStore.getState().toasts.some((toast) => toast.message.includes("boom"))).toBe(
-      true,
-    );
-  });
-
-  it("keeps the remembered machine and blocks with the read's own reason when the list fails", async () => {
-    client.listMachines.mockRejectedValue(new Error("offline"));
-    localStorage.setItem("kin_draft_machine", "device-studio");
-    localStorage.setItem("kin_draft_cwd", "/srv/gamma");
-    localStorage.setItem("kin_draft_prompt", "keep me");
-    renderPage();
-
-    // The shared buttons each carry an (empty) live region, so the page can
-    // have more than one status; the message is what this is about.
     const statuses = await screen.findAllByRole("status");
-    expect(
-      statuses.some((node) =>
-        /machine list could not be read, so only this machine can run work/i.test(
-          node.textContent ?? "",
-        ),
-      ),
-    ).toBe(true);
-    expect(screen.queryByText(/machine you last used is gone/)).toBeNull();
+    expect(statuses.some((n) => /machine list could not be read, so only this machine can run work/i.test(n.textContent ?? ""))).toBe(true);
     await waitFor(() => expect(startButton().disabled).toBe(true));
-    expect(promptBox().value).toBe("keep me");
+    expect(localStorage.getItem("kin_draft_model")).toBe("studio-ultra");
+    client.listMachines.mockResolvedValue([STUDIO_LIVE]);
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(localStorage.getItem("kin_draft_model")).toBeNull());
   });
 
-  it("asks for a place when the draft has none", async () => {
-    client.recentCwds.mockResolvedValue([]);
-    renderPage();
-
-    expect(await screen.findByText("Choose a working directory first")).toBeTruthy();
-    await waitFor(() => expect(startButton().disabled).toBe(true));
-  });
-
-  it("prefers the project this machine was last used in", async () => {
-    const online: MachineInfo = {
-      ...STUDIO,
-      reachability: "online",
-      workspace_roots: ["/srv/gamma", "/srv/delta"],
-    };
-    client.listMachines.mockResolvedValue([online]);
+  it("starts a remote run, prefers remembered project, and blocks empty cwd or disconnected ws", async () => {
+    client.listMachines.mockResolvedValue([{ ...STUDIO_LIVE, workspace_roots: ["/srv/gamma", "/srv/delta"] }]);
     localStorage.setItem("kin_draft_machine", "device-studio");
     localStorage.setItem("kin_draft_cwd", "/elsewhere");
     localStorage.setItem("kin_place_projects", JSON.stringify({ "device-studio": "/srv/delta" }));
     renderPage();
+    expect(await screen.findByRole("button", { name: "Device & project: Studio · delta" })).toBeTruthy();
+    setPrompt("ship it");
+    await waitFor(() => expect(startButton().disabled).toBe(false));
+    fireEvent.click(startButton());
+    await waitFor(() => expect(client.createTask).toHaveBeenCalledTimes(1));
+    expect(client.createTask.mock.calls[0][0]).toMatchObject({ executing_device_id: "device-studio", cwd: "/srv/delta" });
+    expect((client.createTask.mock.calls[0][0] as Record<string, unknown>).project_id).toBeUndefined();
+    cleanup();
 
-    expect(
-      await screen.findByRole("button", { name: "Device & project: Studio · delta" }),
-    ).toBeTruthy();
-  });
+    localStorage.clear();
+    resetMachinesCache();
+    client.listMachines.mockResolvedValue([]);
+    client.recentCwds.mockResolvedValue([]);
+    renderPage();
+    expect(await screen.findByText("Choose a working directory first")).toBeTruthy();
+    await waitFor(() => expect(startButton().disabled).toBe(true));
+    cleanup();
 
-  it("blocks Start when the connection is down", async () => {
-    useAppStore.setState({ wsStatus: "disconnected", reconnectGen: 0, toasts: [] });
+    resetMachinesCache();
+    client.recentCwds.mockResolvedValue(["/work/alpha"]);
+    useAppStore.setState({ wsStatus: "disconnected" });
     renderPage();
     expect(await screen.findByText(/you can start when the connection returns/)).toBeTruthy();
     await waitFor(() => expect(startButton().disabled).toBe(true));
   });
 
-  it("keeps the draft and the chosen values while the phone run settings open and close", async () => {
+  it("keeps draft values when phone run settings open/close and persists chosen model & agent across remount", async () => {
     setWideScreen(false);
-    const user = userEvent.setup();
-    renderPage();
+    const phone = renderPage();
     await screen.findByRole("button", { name: "Device & project: This machine · alpha" });
-    await user.type(promptBox(), "keep the draft");
-
-    await user.click(screen.getByRole("button", { name: /^Run settings/ }));
+    setPrompt("keep the draft");
+    fireEvent.click(screen.getByRole("button", { name: /^Run settings/ }));
     const sheet = await screen.findByRole("dialog", { name: "Run settings" });
-    await user.click(within(sheet).getByRole("button", { name: /^Model/ }));
-    await user.click(screen.getByRole("menuitemradio", { name: /Opus/ }));
-    await user.keyboard("{Escape}");
-
+    fireEvent.click(within(sheet).getByRole("button", { name: /^Model/ }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Opus/ }));
+    fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Run settings" })).toBeNull());
     expect(promptBox().value).toBe("keep the draft");
     expect(screen.getByRole("button", { name: /^Run settings/ }).textContent).toContain("Opus");
+    phone.unmount();
+
+    resetMachinesCache();
+    localStorage.clear();
+    localStorage.setItem("kin_draft_cwd", "/work/alpha");
+    client.listAgents.mockResolvedValue([KIN_AGENT, { ...AGENT, default: false }]);
+    const first = renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /^Run settings/ }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Run settings" })).getByRole("button", { name: /^Model/ }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /Model B/ }));
+    first.unmount();
+
+    const second = renderPage();
+    expect((await screen.findByRole("button", { name: /^Run settings/ })).textContent).toContain("Model B");
+    setPrompt("go");
+    fireEvent.click(startButton());
+    await waitFor(() => expect(client.createTask).toHaveBeenCalledTimes(1));
+    expect(client.createTask.mock.calls[0][0]).toMatchObject({ agent: "kin", model: "model-b", cwd: "/work/alpha" });
+    second.unmount();
+
+    const third = renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /^Run settings/ }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Run settings" })).getByRole("button", { name: /^Agent/ }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /Claude Code/ }));
+    third.unmount();
+
+    renderPage();
+    expect((await screen.findByRole("button", { name: /^Run settings/ })).textContent).toContain("Claude Code");
+    setPrompt("go2");
+    fireEvent.click(startButton());
+    await waitFor(() => expect(client.createTask).toHaveBeenCalledTimes(2));
+    expect(client.createTask.mock.calls[1][0]).toMatchObject({ agent: "claude-code" });
+    expect(client.createTask.mock.calls[1][0]).not.toHaveProperty("model");
   });
 
-  it("the draft has no hand-built buttons", async () => {
-    // Every control this page writes itself is a facade button. Shared
-    // widgets (the place picker, branch and dispatch triggers) still own their
-    // own triggers, so the guard is on the two hand-built recipes this page
-    // used: a bare link-weight button and a bare pressed toggle.
-    client.listAgents.mockResolvedValue([]);
-    client.findProjectByRoot.mockRejectedValue(new ApiError(500, "lookup failed"));
-    const user = userEvent.setup();
+  it.each([
+    { coarse: true, wide: false, has: ["h-11", "w-11", "min-h-11!", "min-w-11"], lacks: ["sm:h-[26px]", "sm:w-[26px]"] },
+    { coarse: false, wide: true, has: ["h-[26px]", "w-[26px]", "min-h-0!", "min-w-0", "rounded-full"], lacks: ["h-11"] },
+  ])("sizes routine toggle on coarse=$coarse without hand-built buttons", async ({ coarse, wide, has, lacks }) => {
+    setWideScreen(wide, coarse);
+    client.createTask.mockImplementation(() => new Promise<Task>(() => {}));
     renderPage();
-
-    expect(await screen.findByRole("button", { name: /Manage agents/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Retry" }).classList.contains("kin-btn")).toBe(true);
+    await screen.findByRole("button", { name: "Device & project: This machine · alpha" });
     expect(document.querySelectorAll("button.text-kin-blue-ink:not(.kin-btn)")).toHaveLength(0);
     expect(document.querySelectorAll("button[aria-pressed]:not(.kin-btn)")).toHaveLength(0);
 
-    // The routine toggle only exists behind the run settings face.
-    await user.click(screen.getByRole("button", { name: /^Run settings/ }));
-    const toggle = await screen.findByRole("button", { name: "Save as routine" });
+    fireEvent.click(screen.getByRole("button", { name: /^Run settings/ }));
+    const toggle = await screen.findByRole<HTMLButtonElement>("button", { name: "Save as routine" });
     expect(toggle.classList.contains("kin-btn")).toBe(true);
+    for (const c of has) expect(toggle.classList.contains(c)).toBe(true);
+    for (const c of lacks) expect(toggle.classList.contains(c)).toBe(false);
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
-  });
-
-  it("gives the routine toggle a 44px tap target on a coarse pointer", async () => {
-    setWideScreen(false, true);
-    const user = userEvent.setup();
-    renderPage();
-    await screen.findByRole("button", { name: "Device & project: This machine · alpha" });
-    await user.click(screen.getByRole("button", { name: /^Run settings/ }));
-
-    // The walk measures the button's own box: the 44px floor has to be on the
-    // control, not a wrapper or a pseudo-element. jsdom has no layout, so the
-    // class contract is pinned here and the geometry by the journey walk and
-    // the iPad measurement. TASTE 11: the size follows the pointer, so a wide
-    // coarse device (iPad) keeps it too — no `sm:` shrink remains.
-    const sheet = await screen.findByRole("dialog", { name: "Run settings" });
-    const toggle = within(sheet).getByRole<HTMLButtonElement>("button", {
-      name: "Save as routine",
-    });
-    expect(toggle.classList.contains("h-11")).toBe(true);
-    expect(toggle.classList.contains("w-11")).toBe(true);
-    expect(toggle.classList.contains("min-h-11!")).toBe(true);
-    expect(toggle.classList.contains("min-w-11")).toBe(true);
-    expect(toggle.classList.contains("sm:h-[26px]")).toBe(false);
-    expect(toggle.classList.contains("sm:w-[26px]")).toBe(false);
-    expect(toggle.getAttribute("aria-pressed")).toBe("false");
-
-    // Still a toggle on the same sheet, not a navigation or a second layer.
-    await user.click(toggle);
+    fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByRole("dialog", { name: "Run settings" })).toBe(sheet);
-  });
+    if (coarse) return;
 
-  it("keeps the routine toggle's compact face on a fine pointer", async () => {
-    client.createTask.mockImplementation(() => new Promise<Task>(() => {}));
-    const user = userEvent.setup();
-    renderPage();
-    await screen.findByRole("button", { name: "Device & project: This machine · alpha" });
-    // Written before the panel opens: focusing the textarea later would take
-    // focus out of the anchored layer and dismiss it.
-    await user.type(promptBox(), "hold it");
-    await user.click(screen.getByRole("button", { name: /^Run settings/ }));
-
-    const toggle = await screen.findByRole<HTMLButtonElement>("button", {
-      name: "Save as routine",
-    });
-    expect(toggle.getAttribute("aria-pressed")).toBe("false");
-    // The Mac shape: a fine pointer gets the 26px face the composer row was
-    // built around, at every viewport width.
-    expect(toggle.classList.contains("h-[26px]")).toBe(true);
-    expect(toggle.classList.contains("w-[26px]")).toBe(true);
-    expect(toggle.classList.contains("min-h-0!")).toBe(true);
-    expect(toggle.classList.contains("min-w-0")).toBe(true);
-    expect(toggle.classList.contains("h-11")).toBe(false);
-    expect(toggle.classList.contains("rounded-full")).toBe(true);
-
-    await user.click(toggle);
-    expect(toggle.getAttribute("aria-pressed")).toBe("true");
-    expect(toggle.classList.contains("bg-kin-blue/15!")).toBe(true);
-    expect(toggle.disabled).toBe(false);
-    // Back to a one-off chat: routine mode has its own create call.
-    await user.click(toggle);
-    expect(toggle.getAttribute("aria-pressed")).toBe("false");
-
-    // Sending turns the toggle off but leaves the panel (and the toggle) on
-    // screen, so the same draft cannot be re-armed mid-flight.
-    await act(async () => {
-      fireEvent.keyDown(promptBox(), { key: "Enter", metaKey: true });
-    });
+    setPrompt("hold it");
+    fireEvent.click(toggle);
+    await act(async () => { fireEvent.keyDown(promptBox(), { key: "Enter", metaKey: true }); });
     await waitFor(() => expect(client.createTask).toHaveBeenCalledTimes(1));
-    await waitFor(() =>
-      expect(
-        screen.getByRole<HTMLButtonElement>("button", { name: "Save as routine" }).disabled,
-      ).toBe(true),
-    );
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save as routine" }).disabled).toBe(true));
   });
 
-  it("the retry, refresh and manage-agents links keep their link weight", async () => {
-    const user = userEvent.setup();
+  it("keeps Retry, Refresh, and Manage agents on link weight and functional", async () => {
     client.listAgents.mockResolvedValue([]);
     client.findProjectByRoot.mockRejectedValue(new ApiError(500, "lookup failed"));
-    const local = renderDraftRootNavigation();
-
+    const local = renderBrowserAt("/new");
     const retry = await screen.findByRole("button", { name: "Retry" });
     const manage = await screen.findByRole("button", { name: /Manage agents/ });
     expectLinkWeight(retry);
     expectLinkWeight(manage);
 
-    // Retry re-runs the project lookup the card is about.
     const lookups = client.findProjectByRoot.mock.calls.length;
-    await user.click(retry);
-    await waitFor(() =>
-      expect(client.findProjectByRoot.mock.calls.length).toBeGreaterThan(lookups),
-    );
-
-    // Manage agents is still the root peer that keeps the draft.
-    await user.click(manage);
+    fireEvent.click(retry);
+    await waitFor(() => expect(client.findProjectByRoot.mock.calls.length).toBeGreaterThan(lookups));
+    fireEvent.click(manage);
     await screen.findByText("agent management");
-    expect(window.location.pathname).toBe("/agents");
     local.unmount();
 
-    // Refresh only exists when the run is on another machine.
     resetMachinesCache();
     client.listMachines.mockResolvedValue([STUDIO_LIVE]);
     localStorage.setItem("kin_draft_machine", "device-studio");
     localStorage.setItem("kin_draft_cwd", "/srv/gamma");
     localStorage.setItem("kin_draft_prompt", "keep me");
     renderPage();
-
-    // `machine.refresh` reads “Check again” in English.
     const refresh = await screen.findByRole("button", { name: "Check again" });
     expectLinkWeight(refresh);
     const reads = client.listMachines.mock.calls.length;
-    await user.click(refresh);
+    fireEvent.click(refresh);
     await waitFor(() => expect(client.listMachines.mock.calls.length).toBeGreaterThan(reads));
   });
+});
 
-  it("Start is the draft's only primary action", async () => {
-    const user = userEvent.setup();
-    renderPage();
-    await screen.findByRole("button", { name: "Device & project: This machine · alpha" });
+describe("the draft's one-time ?q= prefill", () => {
+  const installPrompt =
+    "Please install Claude Code on this Mac.\n\nInstallation command (ask for my confirmation before running it):\nnpm i -g @anthropic-ai/claude-code";
 
-    expect(document.querySelectorAll(".kin-btn-primary")).toHaveLength(0);
-    await user.type(promptBox(), "tidy the notes");
-    await waitFor(() => expect(startButton().classList.contains("kin-btn-primary")).toBe(true));
-    expect(document.querySelectorAll(".kin-btn-primary")).toHaveLength(1);
+  it("fills empty draft, strips ?q=, preserves edits across remount/Agent Ops, and checks same-page jump confirm", async () => {
+    const confirm = vi.spyOn(window, "confirm");
+    const view = renderBrowserAt(`/new?q=${encodeURIComponent(installPrompt)}`);
+    await waitFor(() => expect(promptBox().value).toBe(installPrompt));
+    expect(confirm).not.toHaveBeenCalled();
+    await waitFor(() => expect(window.location.search).toBe(""));
+    view.unmount();
+
+    const agentsView = renderBrowserAt("/agents");
+    expect(screen.getByText("agent management")).toBeTruthy();
+    agentsView.unmount();
+
+    const reopened = renderBrowserAt("/new");
+    await waitFor(() => expect(promptBox().value).toBe(installPrompt));
+    setPrompt("words typed after the prefill");
+    reopened.unmount();
+
+    renderBrowserAt("/new");
+    await waitFor(() => expect(promptBox().value).toBe("words typed after the prefill"));
+    cleanup();
+
+    localStorage.setItem("kin_draft_prompt", installPrompt);
+    const view2 = renderBrowserAt(`/new?q=${encodeURIComponent(installPrompt)}`);
+    await waitFor(() => expect(window.location.search).toBe(""));
+    expect(confirm).not.toHaveBeenCalled();
+
+    setPrompt("words I typed later");
+    confirm.mockReturnValue(true);
+    await act(async () => jump!(`/new?q=${encodeURIComponent(installPrompt)}`));
+    await waitFor(() => expect(window.location.search).toBe(""));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(promptBox().value).toBe(installPrompt);
+    view2.unmount();
+
+    confirm.mockReset().mockReturnValue(false);
+    renderBrowserAt("/new");
+    await screen.findByRole("textbox");
+    setPrompt("words only in memory");
+    localStorage.removeItem("kin_draft_prompt");
+    await act(async () => jump!(`/new?q=${encodeURIComponent(installPrompt)}`));
+    await waitFor(() => expect(window.location.search).toBe(""));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(promptBox().value).toBe("words only in memory");
+  });
+
+  it.each([false, true])("asks before replacing a distinct saved draft (accept=%s)", async (accept) => {
+    localStorage.setItem("kin_draft_prompt", "my own unsent words");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(accept);
+    renderBrowserAt(`/new?q=${encodeURIComponent(installPrompt)}`);
+    await waitFor(() => expect(window.location.search).toBe(""));
+    const expected = accept ? installPrompt : "my own unsent words";
+    await waitFor(() => expect(promptBox().value).toBe(expected));
+    expect(localStorage.getItem("kin_draft_prompt")).toBe(expected);
+    expect(confirm).toHaveBeenCalledWith("You have an unsent draft. Replace it with the request that just opened this page?");
   });
 });

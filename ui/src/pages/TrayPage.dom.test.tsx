@@ -5,13 +5,6 @@ import userEvent from "@testing-library/user-event";
 import type { Approval, Task } from "../api/client";
 import { DEFAULT_LOCALE, setLocale } from "../i18n";
 
-/**
- * The tray is the one surface a reader meets without the rest of the console:
- * a 360×480 popover. It used to be the one surface that never went through the
- * i18n layer, so a Chinese reader got English there and the empty state called
- * a conversation a "task" — a word the product does not use for one.
- */
-
 const fixtures = vi.hoisted(() => ({
   approvals: [] as unknown[],
   tasks: [] as unknown[],
@@ -134,8 +127,6 @@ describe("the tray", () => {
   it("keeps approve, deny and the footer actions wired", async () => {
     setLocale("en");
     fixtures.approvals = [approval()];
-    // openMain assigns `location.href` after posting, and jsdom has no
-    // navigation to implement; the virtual console's report is noise here.
     const quietConsole = vi.spyOn(console, "error").mockImplementation(() => {});
     const post = vi.spyOn(window, "postMessage").mockImplementation(() => {});
     render(<TrayPage />);

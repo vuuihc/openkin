@@ -3,16 +3,6 @@ import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { TaskEvent } from "../../api/client";
 
-/**
- * What one streaming token is allowed to redraw.
- *
- * A token rebuilds every item in the transcript (the projection is pure over
- * the whole event array), so identity cannot tell a changed message from an
- * unchanged one. The message components compare what they draw instead, and
- * `Markdown` is where that becomes measurable: the stub below counts every
- * body that was rendered, so a redraw of all 300 messages shows up as 300
- * entries rather than as a vague feeling of jank.
- */
 const rendered = vi.hoisted(() => ({ texts: [] as string[] }));
 
 vi.mock("../Markdown", () => ({
@@ -52,8 +42,6 @@ describe("a streaming token", () => {
         hostSpeaker="kin"
       />,
     );
-    // The user bubble draws its text directly; only assistant bodies go through
-    // Markdown, which is where the parse cost lives.
     expect(rendered.texts).toEqual(["an earlier answer", "because "]);
 
     rendered.texts.length = 0;
@@ -69,16 +57,11 @@ describe("a streaming token", () => {
   it("redraws nothing when the transcript is the same", () => {
     const view = render(<ChatStream events={[user, answer("done")]} hostSpeaker="kin" />);
     rendered.texts.length = 0;
-    // A new array with the same events: what a poll or a task-metadata update
-    // hands down between tokens.
     view.rerender(<ChatStream events={[user, answer("done")]} hostSpeaker="kin" />);
     expect(rendered.texts).toEqual([]);
   });
 
   it("redraws a message whose partial flag settled", () => {
-    // The final text can be byte-identical to the last streamed preview; the
-    // typing mark and the action row still change, so the flag is part of the
-    // comparison.
     const view = render(<ChatStream events={[user, answer("done")]} hostSpeaker="kin" />);
     rendered.texts.length = 0;
     view.rerender(<ChatStream events={[user, answer("done", true)]} hostSpeaker="kin" />);
@@ -86,9 +69,6 @@ describe("a streaming token", () => {
   });
 
   it("keeps the parsed body when only a control flag changes", () => {
-    // Busy flips while the body stays byte-identical: the buttons have to
-    // disable, the parse must not run again. Two memos stack here — the row
-    // and the body — so the assertion covers the pair rather than either one.
     const view = render(
       <ChatStream events={[user, answer("done")]} hostSpeaker="kin" showMessageActions />,
     );
@@ -104,16 +84,6 @@ describe("a streaming token", () => {
     expect(rendered.texts).toEqual([]);
   });
 });
-
-/*
- * What the comparators promise, clause by clause.
- *
- * A missing clause is invisible at runtime until the day the prop changes and
- * the screen keeps the old value, so each clause the components read gets a
- * row here. The rows are the props list, not a sample: add a prop to the
- * component and to its comparator, and it needs a row; the type of the table
- * keeps both sides in step.
- */
 
 const messageProps = (
   over: Partial<AssistantMessageItemProps> = {},
@@ -153,8 +123,6 @@ describe("sameMessage", () => {
   });
 
   it("holds still for a rebuilt item and fresh closures", () => {
-    // What the projection and the parent hand down on the next token for a
-    // message that did not change: a new item object, new callbacks.
     expect(sameMessage(messageProps(), messageProps())).toBe(true);
   });
 });

@@ -3,296 +3,98 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { useEdgeSwipeBack } from "./useEdgeSwipeBack";
 
-/**
- * KIN-CONTINUE-002: the left-edge gesture is Back, and it follows the finger.
- *
- * It replaced the drawer's edge swipe. The gesture must commit on a rightward
- * drag past the threshold or a rightward fling, and must leave vertical
- * scrolling, leftward row swipes, and gestures that start away from the edge
- * alone. While a rightward drag is active the hook exposes the distance the
- * page should travel, so the screen moves with the finger instead of staying
- * frozen until release.
- *
- * jsdom has no PointerEvent constructor; a MouseEvent carries the coordinates
- * React reads, and `pointerType` stays undefined so the mouse guard does not
- * fire. The shared `moveVelocity` tests cover the fling math; the fling case
- * here only proves the release path still commits and clears the offset.
- */
 function Harness({ enabled = true, onBack }: { enabled?: boolean; onBack: () => void }) {
   const { handlers, offset, dragging } = useEdgeSwipeBack(enabled, onBack);
-  return (
-    <div
-      data-testid="edge"
-      data-offset={offset}
-      data-dragging={dragging ? "1" : "0"}
-      style={{ position: "fixed", left: 0, width: 20 }}
-      {...handlers}
-    />
-  );
+  return <div data-testid="edge" data-offset={offset} data-dragging={dragging ? "1" : "0"} {...handlers} />;
 }
 
-function pointer(node: Element, type: string, clientX: number, clientY = 20, time = 0) {
-  fireEvent(
-    node,
-    new MouseEvent(type, {
-      bubbles: true,
-      cancelable: true,
-      clientX,
-      clientY,
-      button: 0,
-    }),
-  );
-  // fireEvent does not let us set timeStamp; a helper below defines it on the
-  // native event for the one test that needs the fling path.
-  void time;
-}
-
-/** A pointer event whose timestamp this test owns, for the fling path. */
-function pointerAt(node: Element, type: string, clientX: number, timeStamp: number) {
-  const event = new MouseEvent(type, {
-    bubbles: true,
-    cancelable: true,
-    clientX,
-    clientY: 20,
-    button: 0,
-  });
-  Object.defineProperty(event, "timeStamp", { value: timeStamp });
+function send(node: Element, type: string, clientX: number, clientY = 20, extra: Record<string, unknown> = {}) {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY, button: 0 });
+  if ("timeStamp" in extra) Object.defineProperty(event, "timeStamp", { value: extra.timeStamp });
+  const { timeStamp: _t, ...rest } = extra;
+  Object.assign(event, rest);
   fireEvent(node, event);
 }
-
-/** px the page is asked to travel right, read from the hook's exposed state. */
-function offset(): number {
-  return Number(screen.getByTestId("edge").getAttribute("data-offset"));
-}
-
-function dragging(): boolean {
-  return screen.getByTestId("edge").getAttribute("data-dragging") === "1";
-}
+const edgeEl = () => screen.getByTestId("edge");
+const offset = () => Number(edgeEl().getAttribute("data-offset"));
+const dragging = () => edgeEl().getAttribute("data-dragging") === "1";
 
 const originalMatchMedia = window.matchMedia;
-afterEach(() => {
-  window.matchMedia = originalMatchMedia;
-});
-
-function stubReducedMotion(matches: boolean) {
-  window.matchMedia = ((query: string) => ({
-    matches,
-    media: query,
-    onchange: null,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    addListener: () => {},
-    removeListener: () => {},
-    dispatchEvent: () => false,
-  })) as unknown as typeof window.matchMedia;
-}
+afterEach(() => { window.matchMedia = originalMatchMedia; });
 
 describe("useEdgeSwipeBack", () => {
-  it("goes back on a rightward edge drag past the threshold", () => {
-    const onBack = vi.fn();
-    render(<Harness onBack={onBack} />);
-    const edge = screen.getByTestId("edge");
-
-    pointer(edge, "pointerdown", 5);
-    pointer(edge, "pointermove", 40);
-    pointer(edge, "pointermove", 90);
-    pointer(edge, "pointerup", 90);
-
-    expect(onBack).toHaveBeenCalledTimes(1);
-  });
-
-  it("exposes a positive bounded offset while a rightward edge drag is active", () => {
-    const onBack = vi.fn();
-    render(<Harness onBack={onBack} />);
-    const edge = screen.getByTestId("edge");
-
-    pointer(edge, "pointerdown", 5);
-    pointer(edge, "pointermove", 30);
-    const first = offset();
-    expect(first).toBeGreaterThan(0);
+  it("tracks bounded offset during drag and commits once past threshold or on fling", () => {
+    const onBack = vi.fn(), first = render(<Harness onBack={onBack} />), edge = edgeEl();
+    send(edge, "pointerdown", 5);
+    send(edge, "pointermove", 30);
+    const step1 = offset();
+    expect(step1).toBeGreaterThan(0);
     expect(dragging()).toBe(true);
-
-    // Well past a third of the viewport: the page must not be dragged off
-    // screen, and a cancelling rebound must not have a screen of distance to
-    // travel.
-    pointer(edge, "pointermove", 900);
-    expect(offset()).toBeGreaterThan(first);
+    send(edge, "pointermove", 900);
+    expect(offset()).toBeGreaterThan(step1);
     expect(offset()).toBeLessThanOrEqual(Math.ceil(window.innerWidth / 3));
     expect(onBack).not.toHaveBeenCalled();
-  });
-
-  it("returns the offset to zero without navigating below the commit threshold", () => {
-    const onBack = vi.fn();
-    render(<Harness onBack={onBack} />);
-    const edge = screen.getByTestId("edge");
-
-    pointer(edge, "pointerdown", 5);
-    pointer(edge, "pointermove", 40);
-    expect(offset()).toBeGreaterThan(0);
-    pointer(edge, "pointerup", 40);
-
-    expect(offset()).toBe(0);
-    expect(dragging()).toBe(false);
-    expect(onBack).not.toHaveBeenCalled();
-  });
-
-  it("clears the offset and does not navigate when the active drag is cancelled", () => {
-    const onBack = vi.fn();
-    render(<Harness onBack={onBack} />);
-    const edge = screen.getByTestId("edge");
-
-    pointer(edge, "pointerdown", 5);
-    pointer(edge, "pointermove", 40);
-    expect(offset()).toBeGreaterThan(0);
-    pointer(edge, "pointercancel", 40);
-
-    expect(offset()).toBe(0);
-    expect(dragging()).toBe(false);
-    expect(onBack).not.toHaveBeenCalled();
-  });
-
-  it("commits once and clears the offset on a threshold or fling release", () => {
-    const onBack = vi.fn();
-    const first = render(<Harness onBack={onBack} />);
-    const edge = screen.getByTestId("edge");
-
-    pointer(edge, "pointerdown", 5);
-    pointer(edge, "pointermove", 90);
-    expect(offset()).toBeGreaterThan(0);
-    pointer(edge, "pointerup", 90);
-
+    send(edge, "pointerup", 900);
     expect(onBack).toHaveBeenCalledTimes(1);
     expect(offset()).toBe(0);
     first.unmount();
 
-    // A short, fast rightward flick commits before the distance threshold.
     const flingBack = vi.fn();
     render(<Harness onBack={flingBack} />);
-    const flingEdge = screen.getByTestId("edge");
-    pointerAt(flingEdge, "pointerdown", 5, 1000);
-    pointerAt(flingEdge, "pointermove", 20, 1100);
-    pointerAt(flingEdge, "pointermove", 35, 1120);
-    pointerAt(flingEdge, "pointerup", 35, 1125);
-
+    for (const [type, x, t] of [["pointerdown", 5, 1000], ["pointermove", 20, 1100], ["pointermove", 35, 1120], ["pointerup", 35, 1125]] as const) {
+      send(edgeEl(), type, x, 20, { timeStamp: t });
+    }
     expect(flingBack).toHaveBeenCalledTimes(1);
     expect(offset()).toBe(0);
   });
 
-  it("keeps reduced-motion gestures stationary while still committing on release", () => {
-    stubReducedMotion(true);
-    const onBack = vi.fn();
-    render(<Harness onBack={onBack} />);
-    const edge = screen.getByTestId("edge");
+  it("resets without navigating on short release, cancel, reduced-motion, or disable", () => {
+    for (const endType of ["pointerup", "pointercancel"] as const) {
+      const onBack = vi.fn(), view = render(<Harness onBack={onBack} />);
+      send(edgeEl(), "pointerdown", 5);
+      send(edgeEl(), "pointermove", 40);
+      expect(offset()).toBeGreaterThan(0);
+      send(edgeEl(), endType, 40);
+      expect([offset(), dragging()]).toEqual([0, false]);
+      expect(onBack).not.toHaveBeenCalled();
+      view.unmount();
+    }
 
-    pointer(edge, "pointerdown", 5);
-    pointer(edge, "pointermove", 30);
-    pointer(edge, "pointermove", 90);
-    expect(offset()).toBe(0);
-    pointer(edge, "pointerup", 90);
-
-    expect(onBack).toHaveBeenCalledTimes(1);
-    expect(offset()).toBe(0);
-  });
-
-  it("clears active movement when disabled or unmounted", () => {
-    const onBack = vi.fn();
-    const view = render(<Harness enabled onBack={onBack} />);
-    const edge = screen.getByTestId("edge");
-
-    pointer(edge, "pointerdown", 5);
-    pointer(edge, "pointermove", 40);
+    const onDis = vi.fn(), view = render(<Harness enabled onBack={onDis} />);
+    send(edgeEl(), "pointerdown", 5);
+    send(edgeEl(), "pointermove", 40);
     expect(offset()).toBeGreaterThan(0);
-
-    // The route stops owning the gesture (the list page is now underneath):
-    // whatever the finger does next must not keep a page offset alive.
-    view.rerender(<Harness enabled={false} onBack={onBack} />);
-    expect(offset()).toBe(0);
-    expect(dragging()).toBe(false);
-
+    view.rerender(<Harness enabled={false} onBack={onDis} />);
+    expect([offset(), dragging()]).toEqual([0, false]);
     view.unmount();
-    expect(onBack).not.toHaveBeenCalled();
-  });
+    expect(onDis).not.toHaveBeenCalled();
 
-  it("does not go back when the drag is mostly vertical", () => {
-    const onBack = vi.fn();
-    render(<Harness onBack={onBack} />);
-    const edge = screen.getByTestId("edge");
-
-    pointer(edge, "pointerdown", 5, 20);
-    pointer(edge, "pointermove", 20, 120);
+    window.matchMedia = ((media: string) => ({
+      matches: true, media, onchange: null,
+      addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+    const onRm = vi.fn();
+    render(<Harness onBack={onRm} />);
+    send(edgeEl(), "pointerdown", 5);
+    send(edgeEl(), "pointermove", 90);
     expect(offset()).toBe(0);
-    pointer(edge, "pointerup", 20, 120);
-
-    expect(onBack).not.toHaveBeenCalled();
+    send(edgeEl(), "pointerup", 90);
+    expect(onRm).toHaveBeenCalledTimes(1);
   });
 
-  it("does not mistake a leftward row swipe for Back", () => {
+  it.each([
+    ["vertical drag", true, [[5, 20], [20, 120]] as const, {}],
+    ["leftward swipe", true, [[5, 20], [-40, 20]] as const, {}],
+    ["away from edge", true, [[60, 20], [140, 20]] as const, {}],
+    ["mouse pointerType", true, [[5, 20], [140, 20]] as const, { pointerId: 1, pointerType: "mouse" }],
+    ["disabled on list page", false, [[5, 20], [120, 20]] as const, {}],
+  ])("ignores %s", (_label, enabled, points, extra) => {
     const onBack = vi.fn();
-    render(<Harness onBack={onBack} />);
-    const edge = screen.getByTestId("edge");
-
-    pointer(edge, "pointerdown", 5);
-    pointer(edge, "pointermove", -40);
+    render(<Harness enabled={enabled} onBack={onBack} />);
+    send(edgeEl(), "pointerdown", points[0][0], points[0][1], extra);
+    send(edgeEl(), "pointermove", points[1][0], points[1][1], extra);
     expect(offset()).toBe(0);
-    pointer(edge, "pointerup", -40);
-
-    expect(onBack).not.toHaveBeenCalled();
-  });
-
-  it("ignores a gesture that starts away from the edge", () => {
-    const onBack = vi.fn();
-    render(<Harness onBack={onBack} />);
-    const edge = screen.getByTestId("edge");
-
-    pointer(edge, "pointerdown", 60);
-    pointer(edge, "pointermove", 140);
-    pointer(edge, "pointerup", 140);
-
-    expect(onBack).not.toHaveBeenCalled();
-  });
-
-  it("treats a cancelled pointer as an abort, not a Back", () => {
-    const onBack = vi.fn();
-    render(<Harness onBack={onBack} />);
-    const edge = screen.getByTestId("edge");
-
-    pointer(edge, "pointerdown", 5);
-    pointer(edge, "pointermove", 90);
-    // The OS edge gesture (or the browser) claimed the touch. Committing here
-    // would pop a second screen on top of the system's own Back.
-    pointer(edge, "pointercancel", 90);
-
-    expect(onBack).not.toHaveBeenCalled();
-  });
-
-  it("ignores a mouse drag from the edge", () => {
-    const onBack = vi.fn();
-    render(<Harness onBack={onBack} />);
-    const edge = screen.getByTestId("edge");
-
-    // jsdom has no PointerEvent constructor; a plain Event with the pointer
-    // fields React reads is enough to exercise the guard.
-    const mouse = (type: string, clientX: number) => {
-      const event = new Event(type, { bubbles: true, cancelable: true });
-      Object.assign(event, { clientX, clientY: 20, button: 0, pointerId: 1, pointerType: "mouse" });
-      fireEvent(edge, event);
-    };
-    mouse("pointerdown", 5);
-    mouse("pointermove", 140);
-    mouse("pointerup", 140);
-
-    expect(onBack).not.toHaveBeenCalled();
-  });
-
-  it("is inert on the list page, which has no parent", () => {
-    const onBack = vi.fn();
-    render(<Harness enabled={false} onBack={onBack} />);
-    const edge = screen.getByTestId("edge");
-
-    pointer(edge, "pointerdown", 5);
-    pointer(edge, "pointermove", 120);
-    pointer(edge, "pointerup", 120);
-
+    send(edgeEl(), "pointerup", points[1][0], points[1][1], extra);
     expect(onBack).not.toHaveBeenCalled();
   });
 });

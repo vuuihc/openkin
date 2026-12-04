@@ -4,12 +4,6 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import MachineTaskPage from "./MachineTaskPage";
 
-/**
- * The run detail page is read-only: the machine that owns the run keeps its
- * approvals and replies. The one action it does have is re-reading a failed
- * load, and that retry is the shared facade's, not a hand-rolled button.
- */
-
 const mocks = vi.hoisted(() => ({ retry: vi.fn() }));
 
 vi.mock("../hooks/useRemoteTaskRun", () => ({
@@ -54,8 +48,6 @@ vi.mock("../lib/attachments", () => ({ displayUserPrompt: (value: string) => val
 vi.mock("../lib/phoneNavigation", () => ({ onGuardedLinkClick: () => false }));
 
 function renderPage() {
-  // The run lives on the task detail page now; the device says where. The old
-  // `/machines/:device/tasks/:id` path redirects here.
   return render(
     <MemoryRouter initialEntries={["/tasks/run-1?device=dev-a"]}>
       <Routes>

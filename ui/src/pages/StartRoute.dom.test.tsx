@@ -20,14 +20,6 @@ function viewport(wide: boolean) {
   });
 }
 
-/**
- * KIN-CONTINUE-001, step 1 (Mac): opening the app without touching anything
- * lands in the conversation that was last open. A first run lands on the draft.
- *
- * KIN-CONTINUE-002, step 1 (phone): the list is the navigation root, so `/`
- * lands on it — superseding the phone half of CONTINUE-001's step 1.
- */
-
 function Landing() {
   return <span>landed</span>;
 }

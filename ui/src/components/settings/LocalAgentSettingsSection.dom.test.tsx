@@ -1,149 +1,276 @@
 // @vitest-environment jsdom
-// KIN-SETTINGS-001 — 改默认设置（J6）：本套件持有本地 agent 列表与手动导入的验收行。
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import type { ComponentProps } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { LocalAgentSettingsSection } from "./LocalAgentSettingsSection";
+import { canImportAgentSessions, LocalAgentSettingsSection } from "./LocalAgentSettingsSection";
 import type { AgentProvider } from "../../api/client";
-import { setLocale } from "../../i18n";
+import { setLocale, t } from "../../i18n";
 
-/**
- * The rendering half of the settings section. Its pure helper — the capability
- * predicate — is covered in the sibling file, and it can be right while the
- * section hands the wrong thing to the wrong control: a per-provider row that
- * imports *everything*, or a main button that stays live through a fan-out, is
- * a bug that only shows up on screen.
- */
+beforeEach(() => setLocale("en"));
+afterEach(() => vi.unstubAllGlobals());
 
-beforeEach(() => {
-  // The console's default locale is Chinese; the assertions below are about
-  // labels, so the test says which language it means.
-  setLocale("en");
+const provider = (over: Partial<AgentProvider> & { id: string }): AgentProvider => ({
+  name: over.id,
+  kind: "cli",
+  state: "available",
+  installed: true,
+  available: true,
+  last_scanned_at: "2026-10-26T09:07:00",
+  ...over,
 });
 
-function provider(over: Partial<AgentProvider> & { id: string }): AgentProvider {
-  return {
-    name: over.id,
-    kind: "cli",
-    state: "available",
-    installed: true,
-    available: true,
-    last_scanned_at: "2026-10-26T00:00:00Z",
-    ...over,
-  };
-}
-
-/** A provider whose session listing works, which is the only kind the section
- *  offers an import for. */
 const codex = provider({
   id: "codex",
   name: "Codex",
   capabilities: [{ capability: "session_list", state: "available" }],
 });
+const claude = provider({
+  id: "claude-code",
+  name: "Claude Code",
+  capabilities: [{ capability: "session_list", state: "available" }],
+});
+const gemini = provider({
+  id: "gemini-cli",
+  name: "Gemini CLI",
+  state: "unsupported",
+  installed: false,
+  available: false,
+  capabilities: [{ capability: "session_list", state: "unsupported" }],
+});
 
-type SectionProps = {
-  importing?: boolean;
-  providers?: AgentProvider[];
-  onImportSessions?: () => void;
-  onImportProviderSessions?: (agentId: string) => void;
+const hhmm = (iso: string) => {
+  const d = new Date(iso);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
+const lastDetected = (iso: string) => t("settings.localAgents.lastDetected", { value: hhmm(iso) });
+const group = (title: string) =>
+  screen.getByRole("heading", { name: title, level: 2 }).closest("section") as HTMLElement;
 
-function section(props: SectionProps) {
-  return (
+function renderSection(over: Partial<ComponentProps<typeof LocalAgentSettingsSection>> = {}) {
+  return render(
     <LocalAgentSettingsSection
       active
-      agentProviders={props.providers ?? [codex]}
+      agentProviders={[codex]}
+      providersStatus="ready"
+      providersError={null}
+      online
       refreshingAgentCatalog={false}
-      importingSessions={props.importing ?? false}
+      importingSessions={false}
       settingsBusy={false}
-      onRefreshAgentCatalog={() => {}}
-      onImportSessions={props.onImportSessions ?? vi.fn()}
-      onImportProviderSessions={props.onImportProviderSessions ?? vi.fn()}
-      onSaveSettings={() => {}}
+      onRefreshAgentCatalog={vi.fn()}
+      onImportSessions={vi.fn()}
+      onImportProviderSessions={vi.fn()}
+      onSaveSettings={vi.fn()}
       roles={[]}
-      onRolesChange={() => {}}
-    />
+      onRolesChange={vi.fn()}
+      {...over}
+    />,
   );
 }
 
-const mainImport = () => screen.getByRole("button", { name: "Import sessions now" });
+describe("LocalAgentSettingsSection", () => {
+  it("renders import + roles groups with facade weights, no auto-import, and no lifecycle controls", () => {
+    renderSection({ agentProviders: [codex, gemini] });
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      t("settings.localAgents.importHeading"),
+      t("settings.roles.heading"),
+    ]);
+    expect(screen.getAllByText(lastDetected("2026-10-26T09:07:00")).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/auto-import|automatic sync/i)).toBeNull();
+    expect(screen.getByRole("button", { name: "Refresh detection" }).className).toContain("kin-btn-secondary");
+    expect(screen.getByRole("button", { name: "Import sessions now" }).className).toContain("kin-btn-secondary");
+    expect(screen.getByRole("button", { name: "Save session settings" }).className).toContain("kin-btn-primary");
+    expect(screen.queryByRole("button", { name: t("settings.localAgents.importProvider") })).toBeNull();
+    expect(
+      screen.queryByRole("button", {
+        name: t("settings.localAgents.importProviderLabel", { name: "Gemini CLI" }),
+      }),
+    ).toBeNull();
+    expect(screen.getByText(t("settings.localAgents.importUnsupportedReason"))).toBeTruthy();
 
-describe("the settings section's import controls", () => {
-  it("runs the import it is labelled with, and says so while one is running", async () => {
+    for (const forbidden of [/install/i, /update/i, /uninstall/i, /sign in/i, /login/i, /smoke/i, /usage/i]) {
+      expect(screen.queryByRole("button", { name: forbidden, hidden: true })).toBeNull();
+      expect(screen.queryByRole("link", { name: forbidden, hidden: true })).toBeNull();
+    }
+  });
+
+  it.each([
+    ["failed with existing rows", "failed", [codex], () => t("settings.localAgents.detectionFailed", { reason: "daemon down" }), () => t("settings.localAgents.retryDetection"), false],
+    ["failed initial empty read", "failed", [], () => t("settings.localAgents.firstReadFailed"), () => t("common.retry"), true],
+    ["loading initial read", "loading", [], () => t("settings.localAgents.refreshing"), null, true],
+    ["ready empty read", "ready", [], () => t("settings.localAgents.emptyImport"), null, false],
+  ] as const)("provider read state: %s", (_name, providersStatus, agentProviders, expectedText, retryBtn, checkNoEmpty) => {
+    renderSection({ providersStatus, providersError: "daemon down", agentProviders: [...agentProviders] });
+    const imports = group(t("settings.localAgents.importHeading"));
+    expect(within(imports).getAllByText(expectedText()).length).toBeGreaterThan(0);
+    if (retryBtn) expect((within(imports).getByRole("button", { name: retryBtn() }) as HTMLButtonElement).disabled).toBe(false);
+    if (checkNoEmpty) expect(screen.queryByText(t("settings.localAgents.emptyImport"))).toBeNull();
+  });
+
+  it("handles refresh busy transitions, explicit imports, and disables all imports while busy", async () => {
     const user = userEvent.setup();
+    const onRefreshAgentCatalog = vi.fn();
     const onImportSessions = vi.fn();
-    const { rerender } = render(section({ onImportSessions }));
-
-    await user.click(mainImport());
-    expect(onImportSessions).toHaveBeenCalledTimes(1);
-
-    // An import started anywhere in the console — the sidebar's menu or
-    // Agent Ops — reaches this button too, because they share one flag.
-    // The label is the whole of its progress reporting: there is no spinner.
-    rerender(section({ onImportSessions, importing: true }));
-    const running = screen.getByRole("button", { name: /importing/i });
-    expect((running as HTMLButtonElement).disabled).toBe(true);
-
-    await user.click(running);
-    expect(onImportSessions).toHaveBeenCalledTimes(1);
-  });
-
-  it("imports the provider whose row was pressed, not every provider", async () => {
-    const user = userEvent.setup();
     const onImportProviderSessions = vi.fn();
-    render(
-      section({
-        onImportProviderSessions,
-        providers: [
-          codex,
-          provider({
-            id: "claude-code",
-            name: "Claude Code",
-            capabilities: [{ capability: "session_list", state: "available" }],
-          }),
-        ],
-      }),
+    const old = provider({ ...codex, last_scanned_at: "2026-10-26T08:00:00" });
+
+    const { rerender } = renderSection({
+      agentProviders: [old, claude],
+      onRefreshAgentCatalog,
+      onImportSessions,
+      onImportProviderSessions,
+    });
+    expect(onRefreshAgentCatalog).not.toHaveBeenCalled();
+    expect(onImportSessions).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: t("settings.localAgents.refresh") }));
+    expect(onRefreshAgentCatalog).toHaveBeenCalledTimes(1);
+    expect(onImportSessions).not.toHaveBeenCalled();
+
+    rerender(
+      <LocalAgentSettingsSection
+        active
+        agentProviders={[old, claude]}
+        providersStatus="ready"
+        providersError={null}
+        online
+        refreshingAgentCatalog
+        importingSessions={false}
+        settingsBusy={false}
+        onRefreshAgentCatalog={onRefreshAgentCatalog}
+        onImportSessions={onImportSessions}
+        onImportProviderSessions={onImportProviderSessions}
+        onSaveSettings={vi.fn()}
+        roles={[]}
+        onRolesChange={vi.fn()}
+      />,
     );
+    expect(screen.getByText(lastDetected("2026-10-26T08:00:00"))).toBeTruthy();
+    expect((screen.getByRole("button", { name: t("settings.localAgents.refreshing") }) as HTMLButtonElement).disabled).toBe(true);
 
-    // Provider-named imports (KIN-AGENTS-002), one per importable provider in
-    // the import group. The *id* is what is asserted.
-    const rows = screen.getAllByRole("button", { name: /^Import sessions from / });
-    expect(rows).toHaveLength(2);
-    await user.click(rows[1]);
+    rerender(
+      <LocalAgentSettingsSection
+        active
+        agentProviders={[provider({ ...codex, last_scanned_at: "2026-10-26T09:42:00" }), claude]}
+        providersStatus="ready"
+        providersError={null}
+        online
+        refreshingAgentCatalog={false}
+        importingSessions={false}
+        settingsBusy={false}
+        onRefreshAgentCatalog={onRefreshAgentCatalog}
+        onImportSessions={onImportSessions}
+        onImportProviderSessions={onImportProviderSessions}
+        onSaveSettings={vi.fn()}
+        roles={[]}
+        onRolesChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(lastDetected("2026-10-26T09:42:00"))).toBeTruthy();
+    expect(screen.queryByRole("combobox")).toBeNull();
 
-    expect(onImportProviderSessions).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Import sessions now" }));
+    expect(onImportSessions).toHaveBeenCalledTimes(1);
+    await user.click(
+      screen.getByRole("button", { name: t("settings.localAgents.importProviderLabel", { name: "Claude Code" }) }),
+    );
     expect(onImportProviderSessions).toHaveBeenCalledWith("claude-code");
+
+    rerender(
+      <LocalAgentSettingsSection
+        active
+        agentProviders={[codex, claude]}
+        providersStatus="ready"
+        providersError={null}
+        online
+        refreshingAgentCatalog={false}
+        importingSessions
+        settingsBusy={false}
+        onRefreshAgentCatalog={onRefreshAgentCatalog}
+        onImportSessions={onImportSessions}
+        onImportProviderSessions={onImportProviderSessions}
+        onSaveSettings={vi.fn()}
+        roles={[]}
+        onRolesChange={vi.fn()}
+      />,
+    );
+    const imports = group(t("settings.localAgents.importHeading"));
+    for (const button of [
+      ...within(imports).getAllByRole("button", { name: /^Import sessions from / }),
+      within(imports).getByRole("button", { name: t("settings.localAgents.importing") }),
+    ]) {
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+    }
   });
 
-  it("offers no automatic-import control, only the explicit import buttons", () => {
-    render(section({}));
+  it("renders saved roles, disables writes offline, and applies 44px floor on coarse pointer", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(pointer: coarse)",
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    const { rerender } = renderSection({
+      online: false,
+      roles: [{ id: "role-1", name: "Security review", prompt: "Review this diff." }],
+    });
+    expect(
+      (screen.getByLabelText(t("settings.roles.name", { index: 1 })) as HTMLInputElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByLabelText(t("settings.roles.prompt", { index: 1 })) as HTMLTextAreaElement).value,
+    ).toBe("Review this diff.");
+    expect(screen.getAllByText(/^Offline/)).toHaveLength(2);
+    const imports = group(t("settings.localAgents.importHeading"));
+    const refresh = within(imports).getByRole("button", { name: t("settings.localAgents.refresh") });
+    expect(refresh.title).toBe(t("settings.localAgents.offlineImport"));
+    for (const btn of within(imports).getAllByRole("button")) {
+      expect((btn as HTMLButtonElement).disabled).toBe(true);
+    }
+    expect(
+      (
+        within(group(t("settings.roles.heading"))).getByRole("button", {
+          name: t("settings.localAgents.save"),
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
 
-    // KIN-AGENTS-001: an agent's history is never imported automatically, so
-    // there is no policy switch to mislead anyone into thinking it might be.
-    expect(screen.queryByText(/auto-import/i)).toBeNull();
-    expect(screen.queryByText(/automatic sync/i)).toBeNull();
-    expect(screen.getByRole("button", { name: "Import sessions now" })).not.toBeNull();
-    expect(screen.getAllByRole("button", { name: "Import sessions from Codex" })).not.toHaveLength(
-      0,
+    rerender(
+      <LocalAgentSettingsSection
+        active
+        agentProviders={[codex]}
+        providersStatus="ready"
+        providersError={null}
+        online
+        refreshingAgentCatalog={false}
+        importingSessions={false}
+        settingsBusy={false}
+        onRefreshAgentCatalog={vi.fn()}
+        onImportSessions={vi.fn()}
+        onImportProviderSessions={vi.fn()}
+        onSaveSettings={vi.fn()}
+        roles={[]}
+        onRolesChange={vi.fn()}
+      />,
     );
+    expect(
+      screen.getByRole("button", { name: t("settings.localAgents.importProviderLabel", { name: "Codex" }) })
+        .className,
+    ).toContain("min-h-11 px-2.5 py-1 text-caption");
   });
+});
 
-  it("offers no import for a provider that cannot list sessions", () => {
-    render(
-      section({
-        providers: [
-          provider({
-            id: "gemini",
-            name: "Gemini",
-            state: "unsupported",
-            capabilities: [{ capability: "session_list", state: "unsupported" }],
-          }),
-        ],
-      }),
-    );
-
-    // The row stays, but nothing invites an errand that cannot run.
-    expect(screen.getAllByText("Gemini")).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "Import sessions from Gemini" })).toBeNull();
+describe("canImportAgentSessions", () => {
+  it.each([
+    ["available session_list", [{ capability: "session_list", state: "available" as const }], true],
+    ["unsupported session_list", [{ capability: "session_list", state: "unsupported" as const }], false],
+    ["no capabilities", [], false],
+  ])("%s", (_name, capabilities, expected) => {
+    expect(canImportAgentSessions(provider({ id: "claude", capabilities }))).toBe(expected);
   });
 });

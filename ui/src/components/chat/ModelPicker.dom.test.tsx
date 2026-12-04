@@ -6,14 +6,6 @@ import { setLocale } from "../../i18n";
 import { CUSTOM_MODEL_ID, modelPickerOptions } from "../../lib/agentModels";
 import ModelPicker from "./ModelPicker";
 
-/**
- * The picker hands the choice control a *selected id*, and the control marks
- * whichever option carries it. A custom model id matches no option, and picking
- * "Custom" stores "" — which is the id of the Default row. Passing the raw
- * value to the control therefore marks the wrong row (or none) while the chip
- * says something else. The control itself is stubbed here: what this test pins
- * is the contract with it, not the popover/sheet rendering.
- */
 vi.mock("../ui/SearchSelect", () => ({
   default: (props: {
     label: string;
@@ -27,9 +19,6 @@ vi.mock("../ui/SearchSelect", () => ({
         data-testid="trigger"
         data-value={props.value}
         data-display={props.display ?? ""}
-        // The literal, because a `vi.mock` factory is hoisted above imports;
-        // the assertions below use `CUSTOM_MODEL_ID` so a rename shows up as a
-        // failing assertion rather than a silently inert stub.
         onClick={() => props.onChange("__custom__")}
       >
         {props.label}
@@ -83,9 +72,6 @@ describe("ModelPicker compact sheet selection", () => {
   });
 });
 
-// KIN-CONTINUE-001, step 5: on a Mac the model panel is grouped by provider and
-// walkable from the keyboard. The stub above is about selection semantics; this
-// one renders the real control, because groups and arrow keys live in it.
 describe("the desktop model panel", () => {
   it("heads each provider's models and walks them with the arrow keys", async () => {
     const { default: SearchSelect } =
@@ -110,8 +96,6 @@ describe("the desktop model panel", () => {
       />,
     );
 
-    // Two triggers share the name: the desktop popover and the phone sheet are
-    // separate controls so neither can be left mounted behind the other.
     await userEvent.click(screen.getAllByRole("button", { name: /^Model/ })[0]);
 
     expect(screen.getByText("volcengine")).toBeTruthy();
@@ -123,9 +107,6 @@ describe("the desktop model panel", () => {
   it("separates same-named gateway models under their full provider path", async () => {
     const { default: SearchSelect } =
       await vi.importActual<typeof import("../ui/SearchSelect")>("../ui/SearchSelect");
-    // A gateway fronts several upstreams; every row is labelled "GLM 5.3" and
-    // only the nested segment says which one will run. Grouping by the first
-    // segment alone left all of them under one heading.
     const options = modelPickerOptions(
       [
         { id: "volcengine-gw/dashscope/glm-5.3[1m]", label: "GLM 5.3" },
@@ -150,8 +131,6 @@ describe("the desktop model panel", () => {
     expect(screen.getByText("volcengine-gw/volcengine")).toBeTruthy();
     expect(screen.getAllByText("GLM 5.3")).toHaveLength(2);
 
-    // The provider is searchable text, not only a heading: typing it narrows
-    // the list to that upstream's row.
     await userEvent.type(screen.getByRole("combobox"), "dashscope");
     expect(screen.getAllByRole("option")).toHaveLength(1);
   });

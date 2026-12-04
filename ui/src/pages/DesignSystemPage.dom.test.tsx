@@ -6,20 +6,6 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { setLocale } from "../i18n";
 import DesignSystemPage, { designSystemRoute } from "./DesignSystemPage";
 
-/**
- * F4: the developer-only gallery at `/dev/components`.
- *
- * Two contracts live here. The first is absence: the production build must
- * register no such route, and the flag that decides it is a prop so the test
- * can prove that shape without touching `import.meta.env`. The second is the
- * gallery itself: every adopted control, every state the rules name, and one
- * real phone form and desktop form — not a screenshot or a code sample.
- *
- * React Router v6 rejects a component child inside `<Routes>`; a returned
- * `<Route>` or `null` is the supported conditional shape, so the helper below
- * mounts what `App` mounts: `{designSystemRoute(dev)}`.
- */
-
 function renderAt(path: string, dev: boolean) {
   return render(
     <MemoryRouter initialEntries={[path]}>
@@ -120,10 +106,6 @@ describe("the gallery", () => {
     const states = primitive(container, "States");
 
     expect(states.querySelector('[data-state="default"] button')).toBeTruthy();
-    // jsdom cannot apply :hover/:active, so the hover and pressed cases are
-    // marked on wrappers with `data-state="hover"` / `data-state="pressed"`;
-    // the control's own shipped classes draw the wash. This is the documented
-    // hook for the later visual pass.
     expect(states.querySelector('[data-state="hover"] button')).toBeTruthy();
     expect(states.querySelector('[data-state="pressed"] button')).toBeTruthy();
 
@@ -144,8 +126,6 @@ describe("the gallery", () => {
     }
     expect(document.activeElement).toBe(focusTarget);
 
-    // IME: the searchable picker is a real text field with the shared guard.
-    // The intermediate composition value must not commit a selection.
     const ime = states.querySelector<HTMLElement>('[data-gallery-control="ime-search"]');
     if (!ime) throw new Error("missing IME demo");
     const trigger = Array.from(ime.querySelectorAll("button")).find(
@@ -209,8 +189,6 @@ describe("the gallery", () => {
       await user.tab();
       reached.push(document.activeElement as HTMLElement);
     }
-    // Every control is a tab stop, in document order: no tabIndex={-1} on a
-    // visible control and no aria-hidden wrapper around a focusable one.
     expect(reached).toEqual(controls);
   });
 });

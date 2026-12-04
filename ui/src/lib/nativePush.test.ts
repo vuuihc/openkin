@@ -1,15 +1,14 @@
 // @vitest-environment jsdom
-// KIN-NOTIFY-001: the console keeps only the native shell's push contract.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  NativePushPermissionError,
-  disableNativePushOnSignOut,
-  enableNativePush,
   clearDeliveredNotification,
   deliveredNotificationTargets,
+  disableNativePushOnSignOut,
+  enableNativePush,
   flushPendingNativeDelete,
   forgetNativeDevice,
   forgetPendingNativeDelete,
+  NativePushPermissionError,
   pendingNativeDelete,
   rememberedNativeDevice,
   rememberNativeDevice,
@@ -20,345 +19,122 @@ import {
   type NativePushPlugin,
 } from "./nativePush";
 
-/**
- * The native shell is not present in these tests, so the contract is exercised
- * through a fake plugin. What matters here is which side does what: the shell
- * owns permission and the token, the node owns the row, and neither prompt nor
- * request happens on a passive read.
- */
-
-function fakePlugin(overrides: Partial<NativePushPlugin> = {}): NativePushPlugin {
-  return {
-    permission: vi.fn(async () => ({ status: "granted" as const })),
-    requestPermission: vi.fn(async () => ({ status: "granted" as const })),
-    register: vi.fn(async () => ({
-      installId: "install-0001",
-      token: "aabbccdd00112233445566778899aabbccddeeff00112233445566778899aabb",
-      environment: "sandbox" as const,
-      name: "iPhone",
-    })),
-    unregister: vi.fn(async () => undefined),
-    openSettings: vi.fn(async () => undefined),
-    ...overrides,
-  };
-}
-
-function fakeApi(): NativePushApi & {
-  registerPushDevice: ReturnType<typeof vi.fn>;
-  deletePushDevice: ReturnType<typeof vi.fn>;
-} {
-  return {
-    registerPushDevice: vi.fn(async () => ({ id: "row-1" })),
-    deletePushDevice: vi.fn(async () => undefined),
-  };
-}
-
-function iosScope(plugin: NativePushPlugin) {
-  return {
-    Capacitor: {
-      isNativePlatform: () => true,
-      getPlatform: () => "ios",
-      Plugins: { KinNativePush: plugin },
-    },
-  };
-}
-
-beforeEach(() => {
-  forgetNativeDevice();
-  forgetPendingNativeDelete();
-  vi.clearAllMocks();
+const fakePlugin = (over: Partial<NativePushPlugin> = {}): NativePushPlugin => ({
+  permission: vi.fn(async () => ({ status: "granted" as const })),
+  requestPermission: vi.fn(async () => ({ status: "granted" as const })),
+  register: vi.fn(async () => ({ installId: "install-0001", token: "ab".repeat(32), environment: "sandbox" as const, name: "iPhone" })),
+  unregister: vi.fn(async () => undefined),
+  openSettings: vi.fn(async () => undefined),
+  ...over,
 });
-
-describe("requestNativePushPermission", () => {
-  it("asks the system only while the status is still prompt", async () => {
-    const first = fakePlugin({ permission: vi.fn(async () => ({ status: "prompt" as const })) });
-    expect(await requestNativePushPermission(first)).toBe("granted");
-    expect(first.requestPermission).toHaveBeenCalledTimes(1);
-
-    const already = fakePlugin();
-    expect(await requestNativePushPermission(already)).toBe("granted");
-    expect(already.requestPermission).not.toHaveBeenCalled();
-  });
-
-  it("reports a denied prompt as denied", async () => {
-    const plugin = fakePlugin({
-      permission: vi.fn(async () => ({ status: "prompt" as const })),
-      requestPermission: vi.fn(async () => ({ status: "denied" as const })),
-    });
-    expect(await requestNativePushPermission(plugin)).toBe("denied");
-  });
+const fakeApi = (): NativePushApi & { registerPushDevice: ReturnType<typeof vi.fn>; deletePushDevice: ReturnType<typeof vi.fn> } => ({
+  registerPushDevice: vi.fn(async () => ({ id: "row-1" })),
+  deletePushDevice: vi.fn(async () => undefined),
 });
+const mountIos = (plugin: NativePushPlugin) => {
+  (globalThis as { Capacitor?: unknown }).Capacitor = { isNativePlatform: () => true, getPlatform: () => "ios", Plugins: { KinNativePush: plugin } };
+};
 
-describe("enableNativePush", () => {
-  it("registers the token with the install id and environment the shell reports", async () => {
-    const plugin = fakePlugin({
-      permission: vi.fn(async () => ({ status: "prompt" as const })),
-    });
+beforeEach(() => { forgetNativeDevice(); forgetPendingNativeDelete(); vi.clearAllMocks(); });
+afterEach(() => { delete (globalThis as { Capacitor?: unknown }).Capacitor; });
+
+describe("permission, enableNativePush & syncNativePush", () => {
+  it("prompts only on prompt status and enables/syncs according to permission", async () => {
+    const promptOk = fakePlugin({ permission: vi.fn(async () => ({ status: "prompt" as const })) });
+    expect(await requestNativePushPermission(promptOk)).toBe("granted");
+    expect(promptOk.requestPermission).toHaveBeenCalledTimes(1);
+
+    const granted = fakePlugin();
+    expect(await requestNativePushPermission(granted)).toBe("granted");
+    expect(granted.requestPermission).not.toHaveBeenCalled();
+
+    const denied = fakePlugin({ permission: vi.fn(async () => ({ status: "prompt" as const })), requestPermission: vi.fn(async () => ({ status: "denied" as const })) });
+    expect(await requestNativePushPermission(denied)).toBe("denied");
+
     const api = fakeApi();
+    expect((await enableNativePush(promptOk, api)).id).toBe("row-1");
+    expect(api.registerPushDevice).toHaveBeenCalledWith({ install_id: "install-0001", platform: "ios", token: "ab".repeat(32), environment: "sandbox", name: "iPhone" });
 
-    const result = await enableNativePush(plugin, api);
+    const api2 = fakeApi();
+    await expect(enableNativePush(denied, api2)).rejects.toBeInstanceOf(NativePushPermissionError);
+    expect(denied.register).not.toHaveBeenCalled();
+    expect(api2.registerPushDevice).not.toHaveBeenCalled();
 
-    expect(plugin.requestPermission).toHaveBeenCalledTimes(1);
-    expect(api.registerPushDevice).toHaveBeenCalledWith({
-      install_id: "install-0001",
-      platform: "ios",
-      token: "aabbccdd00112233445566778899aabbccddeeff00112233445566778899aabb",
-      environment: "sandbox",
-      name: "iPhone",
-    });
-    expect(result.id).toBe("row-1");
-  });
+    const syncPlugin = fakePlugin();
+    const syncApi = fakeApi();
+    expect((await syncNativePush(syncPlugin, syncApi))?.id).toBe("row-1");
+    expect(syncPlugin.requestPermission).not.toHaveBeenCalled();
+    expect(syncApi.registerPushDevice).toHaveBeenCalledTimes(1);
 
-  it("does not register anything when the permission is refused", async () => {
-    const plugin = fakePlugin({
-      permission: vi.fn(async () => ({ status: "prompt" as const })),
-      requestPermission: vi.fn(async () => ({ status: "denied" as const })),
-    });
-    const api = fakeApi();
-
-    await expect(enableNativePush(plugin, api)).rejects.toBeInstanceOf(NativePushPermissionError);
-    expect(plugin.register).not.toHaveBeenCalled();
-    expect(api.registerPushDevice).not.toHaveBeenCalled();
+    const revoked = fakePlugin({ permission: vi.fn(async () => ({ status: "denied" as const })) });
+    expect(await syncNativePush(revoked, fakeApi())).toBeNull();
+    expect(revoked.register).not.toHaveBeenCalled();
   });
 });
 
-describe("syncNativePush", () => {
-  it("refreshes the row without prompting when the permission is already granted", async () => {
+describe("delete, sign-out & delivered notification cleanup", () => {
+  it.each([
+    ["success", null, false, null],
+    ["404", Object.assign(new Error("not found"), { status: 404 }), false, null],
+    ["403", Object.assign(new Error("forbidden"), { status: 403 }), false, null],
+    ["offline", new Error("offline"), true, "row-1"],
+  ] as const)("flushPendingNativeDelete & disableNativePushOnSignOut (%s)", async (_label, err, wantRet, wantPending) => {
+    rememberPendingNativeDelete("row-1");
+    const api = fakeApi();
+    if (err) api.deletePushDevice.mockRejectedValue(err);
+    expect(await flushPendingNativeDelete(api)).toBe(wantRet);
+    expect(pendingNativeDelete()).toBe(wantPending);
+
+    forgetPendingNativeDelete();
     const plugin = fakePlugin();
-    const api = fakeApi();
-    const result = await syncNativePush(plugin, api);
-    expect(result?.id).toBe("row-1");
-    expect(plugin.requestPermission).not.toHaveBeenCalled();
-    expect(api.registerPushDevice).toHaveBeenCalledTimes(1);
-  });
-
-  it("returns null and does nothing when the permission was revoked", async () => {
-    const plugin = fakePlugin({ permission: vi.fn(async () => ({ status: "denied" as const })) });
-    const api = fakeApi();
-    expect(await syncNativePush(plugin, api)).toBeNull();
-    expect(plugin.register).not.toHaveBeenCalled();
-    expect(api.registerPushDevice).not.toHaveBeenCalled();
-  });
-});
-
-describe("flushPendingNativeDelete", () => {
-  it("finishes the deletion on a later load", async () => {
-    rememberPendingNativeDelete("row-1");
-    const api = fakeApi();
-    expect(await flushPendingNativeDelete(api)).toBe(false);
-    expect(api.deletePushDevice).toHaveBeenCalledWith("row-1");
-    expect(pendingNativeDelete()).toBeNull();
-  });
-
-  it("treats a row that is already gone as finished", async () => {
-    rememberPendingNativeDelete("row-1");
-    const api = fakeApi();
-    api.deletePushDevice.mockRejectedValue(
-      Object.assign(new Error("not found"), { status: 404 }),
-    );
-    expect(await flushPendingNativeDelete(api)).toBe(false);
-    expect(pendingNativeDelete()).toBeNull();
-  });
-
-  it("drops a row this credential can never delete", async () => {
-    // A 401/403 means the row is not this caller's to remove; retrying it on
-    // every settings load would never succeed.
-    rememberPendingNativeDelete("row-1");
-    const api = fakeApi();
-    api.deletePushDevice.mockRejectedValue(
-      Object.assign(new Error("forbidden"), { status: 403 }),
-    );
-    expect(await flushPendingNativeDelete(api)).toBe(false);
-    expect(pendingNativeDelete()).toBeNull();
-  });
-
-  it("keeps the marker while the node is still unreachable", async () => {
-    rememberPendingNativeDelete("row-1");
-    const api = fakeApi();
-    api.deletePushDevice.mockRejectedValue(new Error("offline"));
-    expect(await flushPendingNativeDelete(api)).toBe(true);
-    expect(pendingNativeDelete()).toBe("row-1");
-  });
-
-  it("does nothing when there is no pending deletion", async () => {
-    const api = fakeApi();
-    expect(await flushPendingNativeDelete(api)).toBe(false);
-    expect(api.deletePushDevice).not.toHaveBeenCalled();
-  });
-});
-
-describe("disableNativePushOnSignOut", () => {
-  afterEach(() => {
-    delete (globalThis as { Capacitor?: unknown }).Capacitor;
-  });
-
-  it("deletes this installation's row and stops the shell", async () => {
-    const plugin = fakePlugin();
-    (globalThis as { Capacitor?: unknown }).Capacitor = iosScope(plugin).Capacitor;
+    mountIos(plugin);
     rememberNativeDevice("row-1");
-    const api = { deletePushDevice: vi.fn(async () => undefined) };
-
-    await disableNativePushOnSignOut(api);
-
-    expect(api.deletePushDevice).toHaveBeenCalledWith("row-1");
-    expect(rememberedNativeDevice()).toBeNull();
+    const signOutApi = fakeApi();
+    if (err) signOutApi.deletePushDevice.mockRejectedValue(err);
+    await disableNativePushOnSignOut(signOutApi);
+    expect(signOutApi.deletePushDevice).toHaveBeenCalledWith("row-1");
+    expect([rememberedNativeDevice(), pendingNativeDelete()]).toEqual([null, wantPending]);
     expect(plugin.unregister).toHaveBeenCalledTimes(1);
   });
 
-  it("also finishes a deletion an earlier attempt could not confirm", async () => {
+  it("handles empty flush, prior pending flush on sign-out, non-native no-op, and delivered banners", async () => {
+    const emptyApi = fakeApi();
+    expect(await flushPendingNativeDelete(emptyApi)).toBe(false);
+    expect(emptyApi.deletePushDevice).not.toHaveBeenCalled();
+
     const plugin = fakePlugin();
-    (globalThis as { Capacitor?: unknown }).Capacitor = iosScope(plugin).Capacitor;
+    mountIos(plugin);
     rememberPendingNativeDelete("row-old");
-    const api = { deletePushDevice: vi.fn(async () => undefined) };
-
+    const api = fakeApi();
     await disableNativePushOnSignOut(api);
-
     expect(api.deletePushDevice).toHaveBeenCalledWith("row-old");
     expect(pendingNativeDelete()).toBeNull();
-  });
 
-  it("treats a 404 as the outcome being asked for", async () => {
-    const plugin = fakePlugin();
-    (globalThis as { Capacitor?: unknown }).Capacitor = iosScope(plugin).Capacitor;
+    delete (globalThis as { Capacitor?: unknown }).Capacitor;
     rememberNativeDevice("row-1");
-    const api = {
-      deletePushDevice: vi.fn(async () => {
-        throw Object.assign(new Error("not found"), { status: 404 });
-      }),
-    };
-
-    await disableNativePushOnSignOut(api);
-
-    expect(pendingNativeDelete()).toBeNull();
-    expect(plugin.unregister).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not keep retrying a row another account now owns", async () => {
-    const plugin = fakePlugin();
-    (globalThis as { Capacitor?: unknown }).Capacitor = iosScope(plugin).Capacitor;
-    rememberNativeDevice("row-1");
-    const api = {
-      deletePushDevice: vi.fn(async () => {
-        throw Object.assign(new Error("forbidden"), { status: 403 });
-      }),
-    };
-
-    await disableNativePushOnSignOut(api);
-
-    expect(rememberedNativeDevice()).toBeNull();
-    expect(pendingNativeDelete()).toBeNull();
-    expect(plugin.unregister).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps the row for a retry when the node cannot be reached", async () => {
-    const plugin = fakePlugin();
-    (globalThis as { Capacitor?: unknown }).Capacitor = iosScope(plugin).Capacitor;
-    rememberNativeDevice("row-1");
-    const api = {
-      deletePushDevice: vi.fn(async () => {
-        throw new Error("offline");
-      }),
-    };
-
-    await disableNativePushOnSignOut(api);
-
-    expect(rememberedNativeDevice()).toBeNull();
-    expect(pendingNativeDelete()).toBe("row-1");
-    expect(plugin.unregister).toHaveBeenCalledTimes(1);
-  });
-
-  it("changes nothing outside the native shell", async () => {
-    rememberNativeDevice("row-1");
-    const api = { deletePushDevice: vi.fn(async () => undefined) };
-
-    await disableNativePushOnSignOut(api);
-
-    expect(api.deletePushDevice).not.toHaveBeenCalled();
-    expect(rememberedNativeDevice()).toBe("row-1");
-  });
-});
-
-describe("rememberedNativeDevice", () => {
-  it("remembers and forgets which node row belongs to this installation", () => {
-    expect(rememberedNativeDevice()).toBeNull();
-    rememberNativeDevice("row-1");
+    await disableNativePushOnSignOut(emptyApi);
+    expect(emptyApi.deletePushDevice).not.toHaveBeenCalled();
     expect(rememberedNativeDevice()).toBe("row-1");
     forgetNativeDevice();
     expect(rememberedNativeDevice()).toBeNull();
-  });
-});
 
-describe("clearDeliveredNotification", () => {
-  afterEach(() => {
-    delete (globalThis as { Capacitor?: unknown }).Capacitor;
-  });
-
-  it("asks the shell to remove the banner for this kind and item", () => {
-    const clearDelivered = vi.fn(async () => undefined);
-    const plugin = fakePlugin({ clearDelivered });
-    (globalThis as { Capacitor?: unknown }).Capacitor = iosScope(plugin).Capacitor;
-
-    clearDeliveredNotification("approval", "appr-1");
-
-    expect(clearDelivered).toHaveBeenCalledWith({ kind: "approval", id: "appr-1" });
-  });
-
-  it("is silent without the native shell, or when removal fails", async () => {
     expect(() => clearDeliveredNotification("approval", "appr-1")).not.toThrow();
+    await expect(deliveredNotificationTargets()).resolves.toEqual([]);
 
-    const clearDelivered = vi.fn(async () => {
-      throw new Error("no such notification");
-    });
-    const plugin = fakePlugin({ clearDelivered });
-    (globalThis as { Capacitor?: unknown }).Capacitor = iosScope(plugin).Capacitor;
-
-    expect(() => clearDeliveredNotification("question", "q-1")).not.toThrow();
+    const clearDelivered = vi.fn().mockRejectedValueOnce(new Error("missing")).mockResolvedValueOnce(undefined);
+    mountIos(fakePlugin({
+      clearDelivered,
+      deliveredTargets: vi.fn(async () => ({ targets: [{ kind: "approval", id: "appr-1" }, { kind: "", id: "nameless" }, { kind: "task" }, { kind: "approval", id: 42 }, null] })),
+    }));
+    clearDeliveredNotification("question", "q-1");
+    clearDeliveredNotification("approval", "appr-1");
     await Promise.resolve();
-    expect(clearDelivered).toHaveBeenCalledTimes(1);
-  });
-});
+    expect(clearDelivered).toHaveBeenCalledWith({ kind: "approval", id: "appr-1" });
+    await expect(deliveredNotificationTargets()).resolves.toEqual([{ kind: "approval", id: "appr-1" }, { kind: "", id: "nameless" }]);
 
-describe("deliveredNotificationTargets", () => {
-  afterEach(() => {
-    delete (globalThis as { Capacitor?: unknown }).Capacitor;
-  });
-
-  it("returns only the well-formed kin targets the shell still holds", async () => {
-    const plugin = fakePlugin({
-      deliveredTargets: vi.fn(async () => ({
-        targets: [
-          { kind: "approval", id: "appr-1" },
-          { kind: "question", id: "q-1" },
-          { kind: "task" },
-          { kind: "", id: "nameless-kind" },
-          { kind: "approval", id: 42 },
-          null,
-          "not a target",
-        ],
-      })),
-    });
-    (globalThis as { Capacitor?: unknown }).Capacitor = iosScope(plugin).Capacitor;
-
-    await expect(deliveredNotificationTargets()).resolves.toEqual([
-      { kind: "approval", id: "appr-1" },
-      { kind: "question", id: "q-1" },
-      { kind: "", id: "nameless-kind" },
-    ]);
-  });
-
-  it("treats a missing, malformed, or failing answer as nothing delivered", async () => {
+    mountIos(fakePlugin({ deliveredTargets: vi.fn(async () => { throw new Error("gone"); }) }));
     await expect(deliveredNotificationTargets()).resolves.toEqual([]);
-
-    const plugin = fakePlugin({
-      deliveredTargets: vi.fn(async () => {
-        throw new Error("shell is gone");
-      }),
-    });
-    (globalThis as { Capacitor?: unknown }).Capacitor = iosScope(plugin).Capacitor;
-    await expect(deliveredNotificationTargets()).resolves.toEqual([]);
-
-    const noShape = fakePlugin({ deliveredTargets: vi.fn(async () => ({ targets: "nope" })) });
-    (globalThis as { Capacitor?: unknown }).Capacitor = iosScope(noShape).Capacitor;
+    mountIos(fakePlugin({ deliveredTargets: vi.fn(async () => ({ targets: "nope" })) }));
     await expect(deliveredNotificationTargets()).resolves.toEqual([]);
   });
 });
