@@ -24,8 +24,8 @@
     "label": "the step never fires, so a cached FAIL still waits behind the serialised gate",
     "file": "rsi/runtime/merge.sh",
     "test": "RSI_TEST_ONLY=test_cached_fail_sends_back_before_gate bash rsi/runtime/tests/test-merge-review-early-fail.sh",
-    "old": "  REV_EARLY_NOTE=\"independent review FAIL (cached)\"\n  return 0",
-    "new": "  REV_EARLY_NOTE=\"independent review FAIL (cached)\"\n  return 1"
+    "old": "  [ -z \"${REV_EARLY_OUT:-}\" ] || printf '%s\\t%s\\n' \"$REV_EARLY_NOTE\" \"$s_model\" > \"$REV_EARLY_OUT\" 2>/dev/null\n  return 0",
+    "new": "  [ -z \"${REV_EARLY_OUT:-}\" ] || printf '%s\\t%s\\n' \"$REV_EARLY_NOTE\" \"$s_model\" > \"$REV_EARLY_OUT\" 2>/dev/null\n  return 1"
   },
   {
     "label": "a verified PASS for this head is overridden by the stale strong FAIL, turning a legitimate PASS into a sendback",
