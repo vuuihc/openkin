@@ -1439,7 +1439,7 @@ gate_no_verdict_reason() { # <log> [rc]
 }
 # True when the log carries no verdict line at all: the gate died before printing one.
 gate_log_unjudged() { # <log>
-  [ -r "$1" ] || return 1
+  [ -e "$1" ] || return 1
   ! grep -q '^GATE_RESULT' "$1" 2>/dev/null
 }
 # An unjudged gate is retried, never sent back — but not silently forever: the second unjudged
@@ -1511,7 +1511,7 @@ batch_run_gate() { # <id> <worktree> <log> -> prints the verdict; one flake re-r
   case "$v" in NO_VERDICT*) echo "$v"; return 0 ;; esac
   # The verifier's existing flake rule, once per batch: only failing tests outside the union's own
   # footprint (or known-flaky). A second failure is a real failure.
-  if [ ! -e "$STATE/merge/$id.outside-retry" ] && outside_tests_only "$wt" "$gl" "" "$STATE/merge/$id.outside-reason.txt"; then
+  if ! gate_no_verdict_reason "$gl" "$rc" >/dev/null 2>&1 && [ ! -e "$STATE/merge/$id.outside-retry" ] && outside_tests_only "$wt" "$gl" "" "$STATE/merge/$id.outside-reason.txt"; then
     touch "$STATE/merge/$id.outside-retry"
     say "batch $id: gate failed only on tests outside the union footprint (or known-flaky); rerunning once" >&2
     if mklock "$STATE/.gate.lock" 1800; then
@@ -3175,7 +3175,7 @@ if [ $NEED_GATE -eq 1 ]; then
     fi
     GATE_OUTSIDE=0
     if [ $GRC -ne 0 ] || ! grep -q '^GATE_RESULT=PASS' "$GL"; then
-      if outside_tests_only "$WT" "$GL" && [ ! -e "$STATE/merge/$SLUG.gate-outside-retry.$SHA" ]; then
+      if ! gate_no_verdict_reason "$GL" "$GRC" >/dev/null 2>&1 && outside_tests_only "$WT" "$GL" && [ ! -e "$STATE/merge/$SLUG.gate-outside-retry.$SHA" ]; then
         say "#$N $SLUG: gate failed only on tests outside the PR footprint (or known-flaky): $(tr -d '\n' < "$STATE/merge/$SLUG.outside-reason.txt"); rerunning gate once"
         GL="$RUNS/gate-merge-$SLUG-$(date +%H%M%S).log"
         if mklock "$STATE/.gate.lock" 1800; then
@@ -3204,11 +3204,6 @@ if [ $NEED_GATE -eq 1 ]; then
         gate_no_verdict_skip "$N" "$SLUG" "$NVR" "$GL" "$SHA"
       fi
       GATE_OK=0; GATE_NOTE="$(grep '^GATE_RESULT' "$GL" | head -1)"
-      # Belt: a log with nothing to quote (no verdict line, or unreadable) is never printed as
-      # "gate FAIL: " and sent back; it takes the same skip.
-      if [ -z "$GATE_NOTE" ]; then
-        gate_no_verdict_skip "$N" "$SLUG" "the gate logged no verdict line" "$GL" "$SHA"
-      fi
       outside_tests_only "$WT" "$GL" && GATE_OUTSIDE=1
       say "#$N $SLUG: gate FAIL: $GATE_NOTE$([ $GATE_OUTSIDE -eq 1 ] && echo ' (outside-footprint or known-flaky tests)')"
     fi

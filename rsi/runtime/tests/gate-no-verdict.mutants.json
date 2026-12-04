@@ -117,5 +117,12 @@
     "test": "RSI_TEST_ONLY=test_merge_empty_gate_log_after_a_sigkill_is_no_verdict bash rsi/runtime/tests/test-gate-no-verdict.sh",
     "old": "gate_no_verdict_skip() { # <pr> <slug> <reason>\n  say",
     "new": "gate_no_verdict_skip() { # <pr> <slug> <reason>\n  mkdir -p \"$STATE/sendback\" 2>/dev/null; : > \"$STATE/sendback/$2.md\"\n  say"
+  },
+  {
+    "label": "the verifier's unjudged-gate skip call is deleted, so a SIGKILLed gate is judged and sent back",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_merge_one_verifier_skips_an_unjudged_gate bash rsi/runtime/tests/test-gate-no-verdict.sh",
+    "old": "        gate_no_verdict_skip \"$N\" \"$SLUG\" \"$NVR\" \"$GL\" \"$SHA\"\n",
+    "new": ""
   }
 ]

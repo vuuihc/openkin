@@ -496,6 +496,86 @@ test_batch_unjudged_gate_log_is_no_verdict() {
   return 0
 }
 
+# 17. The verifier arm itself, not the seam. 2026-12-04: the gate's process tree was SIGKILLed
+# (exit 137, empty log) on a PR whose failing tests were outside its footprint, so the
+# outside-footprint rule paid for a second full gate on a log that had judged nothing. The real
+# `--one` verifier must take the unjudged skip on the FIRST unjudged log: one gate run, no
+# sendback, no attempt burned, the signal named, and the per-head retry marker written so a
+# permanently broken gate still escalates.
+test_merge_one_verifier_skips_an_unjudged_gate() {
+  local base="$T/one" home="$T/one/home" wtroot="$T/one/home/.kin/worktrees" ctrl="$T/one/ctrl"
+  local wt rt st gh runs sha dh n out rc
+  rm -rf "$base"; mkdir -p "$wtroot"
+  $GIT init -q --bare "$base/origin.git" || fail "one-unjudged: bare init"
+  $GIT -C "$base/origin.git" symbolic-ref HEAD refs/heads/main || fail "one-unjudged: bare HEAD"
+  $GIT init -q -b main "$base/seed" || fail "one-unjudged: seed init"
+  ( cd "$base/seed" && $GIT config user.email t@t && $GIT config user.name t \
+    && $GIT config commit.gpgsign false \
+    && echo base > f && $GIT add f && $GIT commit -qm init \
+    && $GIT checkout -qb rsi/unjudged \
+    && echo lane > g && $GIT add g && $GIT commit -qm lane \
+    && $GIT push -q "$base/origin.git" main rsi/unjudged ) || fail "one-unjudged: seed push"
+  $GIT clone -q "$base/origin.git" "$ctrl" || fail "one-unjudged: clone"
+  ( cd "$ctrl" && $GIT config user.email t@t && $GIT config user.name t \
+    && $GIT config commit.gpgsign false \
+    && $GIT branch rsi/unjudged origin/rsi/unjudged \
+    && $GIT worktree add "$wtroot/rsi-unjudged" rsi/unjudged >/dev/null ) \
+    || fail "one-unjudged: worktree add"
+  wt="$wtroot/rsi-unjudged"; rt="$ctrl/rsi/runtime"; st="$ctrl/rsi/state"
+  mkdir -p "$rt/runs" "$st/merge" "$st/sendback" "$st/merge/unjudged.lock"
+  # Paid dependencies stubbed: only the gate and the outside-footprint rule are under test.
+  noop='#!/bin/sh
+exit 0'
+  for f in prep-worktree.sh screenshots-obligation.sh run.sh; do
+    printf '%s\n' "$noop" > "$rt/$f"; chmod +x "$rt/$f"
+  done
+  # A log with no verdict line would qualify as "outside footprint" under the old rule; the guard
+  # must keep the verifier from buying a second gate with a log that judged nothing.
+  printf '%s\n' "$noop" > "$rt/outside-tests.py"; chmod +x "$rt/outside-tests.py"
+  printf '#!/bin/sh\necho 1\n' > "$rt/diff-size.sh"; chmod +x "$rt/diff-size.sh"
+  : > "$rt/review-tier.py"; : > "$rt/slices.py"; : > "$rt/item_marker.py"; : > "$rt/lanes.py"
+  runs="$T/one/gate-runs"
+  cat > "$rt/gate.sh" <<SH
+#!/bin/bash
+printf 'ran\n' >> "$runs"
+exit 137
+SH
+  chmod +x "$rt/gate.sh"
+  gh="$T/one/gh"
+  cat > "$gh" <<'SH'
+#!/bin/bash
+case "$*" in
+  *"--json body"*) echo "one unjudged case body" ;;
+  *"pr checks"*) echo "no checks reported" ;;
+esac
+exit 0
+SH
+  chmod +x "$gh"
+  sha="$($GIT -C "$wt" rev-parse HEAD)" || fail "one-unjudged: HEAD"
+  dh="$($GIT -C "$wt" diff origin/main...HEAD -- . ':!web/dist/index.html' ':!*package-lock.json' | shasum | cut -c1-16)"
+  echo 1 > "$st/merge/unjudged.attempts"
+  printf '%s PASS %s reviewer-alt\n' "$dh" "$sha" > "$st/merge/unjudged.reviewed"
+  : > "$st/merge/unjudged.force-alt"   # pin the cached review's role against the tier script
+  out="$(HOME="$home" RSI_CTRL="$ctrl" RSI_GH="$gh" RSI_HEAD_POLL_SECS=1 \
+    bash "$MERGE" --one 51 unjudged "unjudged case" 2>"$T/one/err")"
+  rc=$?
+  [ "$rc" -eq 0 ] || fail "one-unjudged: verifier exited $rc ($out; $(cat "$T/one/err"))"
+  n=0; [ -f "$runs" ] && n="$(wc -l < "$runs" | tr -d ' ')"
+  [ "$n" -eq 1 ] \
+    || fail "one-unjudged: gate ran $n times, want 1 (an unjudged log bought an outside-footprint re-gate)"
+  case "$out" in
+    *"gate could not judge ("*"signal 9"*) ;;
+    *) fail "one-unjudged: no unjudged skip naming signal 9 in: $out" ;;
+  esac
+  [ -z "$(ls -A "$st/sendback")" ] \
+    || fail "one-unjudged: wrote a sendback: $(ls -A "$st/sendback")"
+  [ "$(cat "$st/merge/unjudged.attempts")" = 1 ] \
+    || fail "one-unjudged: attempts moved to $(cat "$st/merge/unjudged.attempts")"
+  [ -f "$st/merge/unjudged.gate-unjudged.$sha" ] \
+    || fail "one-unjudged: no per-head retry marker at merge/unjudged.gate-unjudged.$sha"
+  return 0
+}
+
 run() {
   if [ -n "$ONLY" ] && [ "$1" != "$ONLY" ]; then return 0; fi
   CASE="$1"
@@ -519,4 +599,5 @@ run test_merge_log_without_a_verdict_line_is_no_verdict
 run test_merge_unjudged_retry_is_bounded_and_escalates
 run test_merge_red_verdict_still_reaches_the_judge
 run test_batch_unjudged_gate_log_is_no_verdict
+run test_merge_one_verifier_skips_an_unjudged_gate
 echo ALL-PASS
