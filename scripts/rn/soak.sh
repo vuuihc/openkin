@@ -17,6 +17,7 @@
 # Usage:
 #   ./scripts/rn/soak.sh                 # the real run, ~11 minutes
 #   ./scripts/rn/soak.sh --plan-json     # the phase plan, boots nothing
+#   ./scripts/rn/soak.sh --driver-check-only  # the UI-driver pre-flight only
 #   ./scripts/rn/soak.sh --out DIR       # screenshots land in DIR (default
 #                                        # rsi/state/shots/rn-stream-soak-sim);
 #                                        # soak.json lands in rsi/state/
@@ -31,9 +32,11 @@ SLUG=rn-stream-soak-sim
 DEVICE='iPhone 17e'
 OUT=
 PLAN=0
+DRIVER_CHECK_ONLY=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --plan-json) PLAN=1; shift ;;
+    --driver-check-only) DRIVER_CHECK_ONLY=1; shift ;;
     --out)
       [[ $# -ge 2 ]] || { printf 'PRECONDITION arguments: --out needs a value\n' >&2; exit 2; }
       OUT="$2"; shift 2 ;;
@@ -81,6 +84,19 @@ done
   printf 'PRECONDITION plan: the phase table has no stall phase\n' >&2; exit 2
 }
 PROBE_TIMEOUT_S=$(( STALL_SECONDS / 6 ))
+# The UI driver is the first thing that can wedge before sampling: on
+# 2026-12-04 a freshly erased iPhone 17e spent 290s (04:04) and then 146s
+# (04:33) inside Maestro's XCTest-driver startup before exiting
+# IOSDriverTimeoutException, so neither run took one sample. One hierarchy
+# probe is bound to two stall phases (90 x 2 = 180s): Maestro's own readiness
+# timeout reported at 146s, so 180s leaves 34s of headroom over the slowest
+# observed failure report, and the 04:04 wedge is still cut ~110s earlier.
+# One reset plus the retry fits the 600s Maestro bound the pairing step
+# already carries. Each bounded step may overrun by timeout's 3s kill-after
+# grace, and the hung-shutdown fallback adds the 10s Simulator kill plus a
+# second 20s shutdown: 2 x (180 + 3) + (20 + 3) + (10 + 3) + (20 + 3) +
+# (45 + 3) + (60 + 3) = 536s < 600s.
+DRIVER_PROBE_TIMEOUT_S=$(( STALL_SECONDS * 2 ))
 SCREENSHOT_TIMEOUT_S=15
 if (( 2 * PROBE_TIMEOUT_S + SAMPLE_INTERVAL_S >= STALL_SECONDS / 2 )); then
   printf 'PRECONDITION plan: two %ss probes plus a %ss gap must fit inside half the %ss stall\n' \
@@ -104,6 +120,7 @@ plan_json() {
     "$DEVICE" "$SAMPLE_INTERVAL_S" "$SCREENSHOT_INTERVAL_S"
   printf '"probe_timeout_s":%d,"screenshot_timeout_s":%d,' \
     "$PROBE_TIMEOUT_S" "$SCREENSHOT_TIMEOUT_S"
+  printf '"driver_probe_timeout_s":%d,' "$DRIVER_PROBE_TIMEOUT_S"
   # The shot goes first when both fall due: a hung probe otherwise delays the
   # one in-stall screenshot and the sample's t_s stops being its capture time.
   printf '"screenshot_before_probe":true,"screen":{"width":%d,"height":%d},' \
@@ -131,6 +148,97 @@ bounded_run() {
     printf 'no verdict: command exceeded %ss\n' "$limit" >&2
   fi
   return "$rc"
+}
+# The simulator belongs to the lane whose pid the slot names; outside a lane
+# (a human shell) there is no slot and the host is the human's. Cleanup and the
+# standalone driver check share this one rule: a lane that does not own the
+# slot never shuts down, boots or kills the device a live run is using.
+simulator_owned() {
+  [[ -z "${RSI_LANE_PID:-}" || -z "${RSI_SIM_SLOT:-}" ]] && return 0
+  [[ "$(cat "$RSI_SIM_SLOT/pid" 2>/dev/null || true)" == "$RSI_LANE_PID" ]]
+}
+# The standalone check may run when no other lane holds the simulator: a
+# missing slot is free (the boot shim will acquire it), a slot naming this lane
+# is ours, and a slot naming another owner is theirs.
+simulator_free_or_owned() {
+  simulator_owned && return 0
+  [[ -n "${RSI_LANE_PID:-}" && -n "${RSI_SIM_SLOT:-}" && ! -e "$RSI_SIM_SLOT" ]]
+}
+# Resolve this soak's device to its UDID before touching it, for the same
+# reason the capture does: the literal `booted` target would drive whichever
+# simulator happens to be up — possibly a parallel capture's — and "any device
+# is booted" would refuse a soak beside an unrelated booted device. While this
+# soak owns the device it names the UDID in its lane's lock dir, so a lane
+# ending leaves it up (lane_release_host reads live lanes' claims).
+soak_resolve_device() {
+  local available booted BOOTED_STATE
+  available="$(bounded_run 10 xcrun simctl list devices available -j)" || precondition 'simulator: xcrun simctl list devices available failed'
+  SOAK_UDID="$(python3 -c 'import json,sys
+name = sys.argv[1]
+for devices in json.load(sys.stdin)["devices"].values():
+    for device in devices:
+        if device.get("name") == name and device.get("udid"):
+            print(device["udid"])
+            sys.exit(0)
+sys.exit(3)' "$DEVICE" <<<"$available")" || precondition "simulator: $DEVICE is not an available simulator on this host"
+  booted="$(bounded_run 10 xcrun simctl list devices booted -j)" || precondition 'simulator: the booted device list could not be read'
+  BOOTED_STATE="$(python3 -c 'import json,sys
+udid = sys.argv[1]
+print("booted" if any(d.get("udid") == udid for ds in json.load(sys.stdin)["devices"].values() for d in ds) else "free")' "$SOAK_UDID" <<<"$booted")" || precondition 'simulator: the booted device list could not be read'
+  if [[ "$BOOTED_STATE" == booted ]]; then
+    precondition "simulator: $DEVICE ($SOAK_UDID) is already booted; leave its owner alone"
+  fi
+  SIM_CLAIM=""
+  if [[ -n "${RSI_LANE_LOCK:-}" && -d "$RSI_LANE_LOCK" ]]; then
+    SIM_CLAIM="$RSI_LANE_LOCK/sim.$SOAK_UDID"
+    : > "$SIM_CLAIM"
+  fi
+}
+
+# The last line that looks like the driver's own failure, or the last output
+# line when it printed no recognisable exception. The precondition quotes it
+# verbatim; a summary would hide which service wedged.
+driver_error_line() {
+  local line
+  line="$(grep -E 'IOSDriverTimeoutException|ConnectException|DTServiceHubClient|Exception|[Ee]rror' "$1" 2>/dev/null | tail -1 || true)"
+  if [[ -z "$line" ]]; then
+    line="$(grep -v '^[[:space:]]*$' "$1" 2>/dev/null | tail -1 || true)"
+  fi
+  printf '%s' "${line:-the probe produced no output}"
+}
+driver_probe() {
+  bounded_run "$DRIVER_PROBE_TIMEOUT_S" maestro --device "$SOAK_UDID" hierarchy --no-ansi >"$1" 2>&1
+}
+# One bounded service-hub reset: shutdown, boot, bootstatus. Only a shutdown
+# that hangs earns the Simulator app kill; every step has its own bound.
+driver_reset() {
+  local log="$BUILD_DIR/driver-reset.log" rc=0
+  bounded_run 20 xcrun simctl shutdown "$SOAK_UDID" >>"$log" 2>&1 || rc=$?
+  # Only a shutdown that hit its bound is the wedge the Simulator app kill
+  # recovers from; an immediate error (the device is already down) is not.
+  if [[ "$rc" == 124 || "$rc" == 137 ]]; then
+    bounded_run 10 killall Simulator >>"$log" 2>&1 || true
+    bounded_run 20 xcrun simctl shutdown "$SOAK_UDID" >>"$log" 2>&1 || true
+  fi
+  SIM_ATTEMPTED=1
+  bounded_run 45 xcrun simctl boot "$SOAK_UDID" >>"$log" 2>&1 || return 1
+  bounded_run 60 xcrun simctl bootstatus "$SOAK_UDID" -b >>"$log" 2>&1 || return 1
+}
+# One probe, at most one reset, one retry. A second failure is a precondition
+# and the phase table is never started, so a blind run leaves no samples.
+driver_preflight() {
+  local first="$BUILD_DIR/driver-probe.log"
+  local retry="$BUILD_DIR/driver-probe-retry.log"
+  if driver_probe "$first"; then return 0; fi
+  if grep -q 'is not connected' "$first"; then
+    printf 'driver-preflight: device is shut down; booting it once\n' >&2
+  else
+    printf 'driver-preflight: %s; resetting the simulator once\n' \
+      "$(driver_error_line "$first")" >&2
+  fi
+  driver_reset || precondition "maestro-driver: $(driver_error_line "$first"); the simulator reset failed"
+  if driver_probe "$retry"; then return 0; fi
+  precondition "maestro-driver: $(driver_error_line "$retry")"
 }
 redact() {
   sed -E -e 's/(token=)[^[:space:]"<>]+/\1<redacted>/g' \
@@ -186,10 +294,7 @@ cleanup() {
     [[ -z "$pid" ]] && continue
     wait "$pid" 2>/dev/null || true
   done
-  if [[ "$SIM_ATTEMPTED" == 1 ]] && {
-    [[ -z "${RSI_LANE_PID:-}" || -z "${RSI_SIM_SLOT:-}" ]] ||
-      [[ "$(cat "$RSI_SIM_SLOT/pid" 2>/dev/null || true)" == "$RSI_LANE_PID" ]]
-  }; then
+  if [[ "$SIM_ATTEMPTED" == 1 ]] && simulator_owned && [[ -n "$SOAK_UDID" ]]; then
     bounded_run 20 xcrun simctl shutdown "$SOAK_UDID" >/dev/null 2>&1 || true
   fi
   # The claim is this run's alone: it ends with the device this trap shut down.
@@ -200,6 +305,24 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# The driver pre-flight doubles as a self-check: it needs no daemon, Metro,
+# seed or real simulator, so `--driver-check-only` runs only the probe and its
+# one reset/retry and exits before any run precondition below.
+if [[ "$DRIVER_CHECK_ONLY" == 1 ]]; then
+  export PATH="$ROOT/rsi/runtime/shim:$PATH:$HOME/.maestro/bin"
+  for tool in timeout maestro xcrun; do
+    command -v "$tool" >/dev/null || precondition "tool: $tool is missing; never installed automatically"
+  done
+  # The probe can reset the simulator (shutdown, killall, boot). A check is a
+  # self-test, not permission to take a device a live lane owns: a foreign slot
+  # owner stops the run before the first probe touches anything.
+  simulator_free_or_owned || precondition 'simulator: the lane slot is held by another owner; leave its device alone'
+  soak_resolve_device
+  driver_preflight
+  printf 'driver-check: ok\n'
+  exit 0
+fi
 
 for tool in timeout python3 go curl npx; do
   command -v "$tool" >/dev/null || precondition "tool: $tool is missing; never installed automatically"
@@ -366,42 +489,16 @@ if ! bounded_run 3 curl -fsS --max-time 2 "http://127.0.0.1:$METRO_PORT/" >/dev/
 fi
 wait_http "http://127.0.0.1:$METRO_PORT/" 90 || fail 'Metro readiness'
 
-# Resolve this soak's device to its UDID before touching it, for the same
-# reason the capture does: the literal `booted` target would drive whichever
-# simulator happens to be up — possibly a parallel capture's — and "any device
-# is booted" would refuse a soak beside an unrelated booted device. While this
-# soak owns the device it names the UDID in its lane's lock dir, so a lane
-# ending leaves it up (lane_release_host reads live lanes' claims).
-soak_resolve_device() {
-  local available booted BOOTED_STATE
-  available="$(bounded_run 10 xcrun simctl list devices available -j)" || precondition 'simulator: xcrun simctl list devices available failed'
-  SOAK_UDID="$(python3 -c 'import json,sys
-name = sys.argv[1]
-for devices in json.load(sys.stdin)["devices"].values():
-    for device in devices:
-        if device.get("name") == name and device.get("udid"):
-            print(device["udid"])
-            sys.exit(0)
-sys.exit(3)' "$DEVICE" <<<"$available")" || precondition "simulator: $DEVICE is not an available simulator on this host"
-  booted="$(bounded_run 10 xcrun simctl list devices booted -j)" || precondition 'simulator: the booted device list could not be read'
-  BOOTED_STATE="$(python3 -c 'import json,sys
-udid = sys.argv[1]
-print("booted" if any(d.get("udid") == udid for ds in json.load(sys.stdin)["devices"].values() for d in ds) else "free")' "$SOAK_UDID" <<<"$booted")" || precondition 'simulator: the booted device list could not be read'
-  if [[ "$BOOTED_STATE" == booted ]]; then
-    precondition "simulator: $DEVICE ($SOAK_UDID) is already booted; leave its owner alone"
-  fi
-  SIM_CLAIM=""
-  if [[ -n "${RSI_LANE_LOCK:-}" && -d "$RSI_LANE_LOCK" ]]; then
-    SIM_CLAIM="$RSI_LANE_LOCK/sim.$SOAK_UDID"
-    : > "$SIM_CLAIM"
-  fi
-}
 soak_resolve_device
 SIM_ATTEMPTED=1
 bounded_run 60 xcrun simctl erase "$SOAK_UDID"
 bounded_run 45 xcrun simctl boot "$SOAK_UDID"
 bounded_run 60 xcrun simctl bootstatus "$SOAK_UDID" -b
 bounded_run 120 xcrun simctl install "$SOAK_UDID" "$EXPO_APP"
+# A dead XCTest driver would otherwise consume the whole pairing step (600s)
+# before the first phase; probe it under the phase-derived bound, reset the
+# service hub once, retry once, and only then start the run.
+driver_preflight
 # Expo Go's floating dev button covers the header; hide it before launch.
 bounded_run 60 xcrun simctl spawn "$SOAK_UDID" defaults write host.exp.Exponent EXDevMenuShowFloatingActionButton -bool false
 bounded_run 60 xcrun simctl launch "$SOAK_UDID" host.exp.Exponent
@@ -431,7 +528,7 @@ task_max_seq() {
 sampler() {
   python3 -B "$ROOT/scripts/rn/soak_sample.py" \
     --plan "$PLAN_FILE" \
-    --probe "maestro hierarchy --device $SOAK_UDID --no-ansi --no-reinstall-driver" \
+    --probe "maestro --device $SOAK_UDID hierarchy --no-ansi --no-reinstall-driver" \
     --shot "xcrun simctl io $SOAK_UDID screenshot" \
     --log "$SAMPLES_LOG" \
     --stop-file "$BUILD_DIR/sampling.stop" \
