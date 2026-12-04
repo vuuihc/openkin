@@ -37,6 +37,10 @@ const zh = {
   chat: {
     ...sharedZh.chat,
     activityRunningTokens: "运行中 · 已用 {tokens} Token",
+    runSettingsEntry: "运行设置",
+    runSettingsOpen: "运行设置：{value}",
+    runSettingsHint: "这些设置用于下一条消息；正在跑的这一轮不受影响。",
+    runSettingsUnavailable: "这台设备没有提供可切换的设置，当前值仅供查看。",
     progress: {
       ...sharedZh.chat.progress,
       toolCalls: "{count} 个工具调用",
@@ -111,6 +115,12 @@ const en: typeof zh = {
   chat: {
     ...sharedEn.chat,
     activityRunningTokens: "Running · {tokens} tokens used",
+    runSettingsEntry: "Run settings",
+    runSettingsOpen: "Run settings: {value}",
+    runSettingsHint:
+      "These settings apply to your next message; the running round is unaffected.",
+    runSettingsUnavailable:
+      "This device offers no switchable settings; these values are read-only.",
     progress: {
       ...sharedEn.chat.progress,
       toolCalls: "{count} tool calls",

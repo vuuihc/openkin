@@ -1195,6 +1195,7 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     expect(await model.send("keep me")).toEqual({
       ok: false,
       reason: "unreachable",
+      status: null,
     });
     expect(prompts).toEqual([]);
     expect(model.getState().sendQueue).toEqual([]);
@@ -1332,7 +1333,11 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
 
     // The screen puts the words back in the composer on failure; a lingering
     // bubble would show them twice.
-    expect(await model.send("ship it")).toEqual({ ok: false, reason: "unreachable" });
+    expect(await model.send("ship it")).toEqual({
+      ok: false,
+      reason: "unreachable",
+      status: 500,
+    });
     expect(pendingTurns(model.getState().turns)).toEqual([]);
     expect(model.getState().turns).toEqual(before);
     model.close();
@@ -1896,6 +1901,7 @@ describe("KIN-MOBILE-001 §8 resume band", () => {
     expect(await model.send("pointless")).toEqual({
       ok: false,
       reason: "offline",
+      status: null,
     });
     expect(prompts).toEqual([]);
 

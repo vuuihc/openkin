@@ -1,0 +1,150 @@
+appId: host.exp.Exponent
+---
+- openLink: "${EXP_URL}/--/pair"
+- tapOn:
+    text: "Open|打开"
+    optional: true
+# Expo Go's first-launch developer sheet can mount after the link opens; wait
+# for its Continue (optional: a warm install never shows it) so the taps below
+# cannot run before it exists and leave it covering the pairing controls.
+- extendedWaitUntil:
+    visible: "Continue"
+    timeout: 15000
+    optional: true
+- waitForAnimationToEnd:
+    timeout: 8000
+- tapOn:
+    text: "Continue"
+    optional: true
+- tapOn:
+    text: "Close"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "pair-segment-node"
+    timeout: 180000
+- tapOn:
+    id: "pair-segment-node"
+# Cold first bundle (measured 2026-12-03, iPad Air 11-inch): the first tap can be
+# swallowed while Expo Go finishes its first load, leaving the Hub form on screen.
+# Wait for the node form by testID, and tap the segment again once only when the
+# form never mounted.
+- extendedWaitUntil:
+    visible:
+      id: "pair-node-link"
+    timeout: 30000
+    optional: true
+- runFlow:
+    when:
+      notVisible:
+        id: "pair-node-link"
+    commands:
+      - tapOn:
+          id: "pair-segment-node"
+      - extendedWaitUntil:
+          visible:
+            id: "pair-node-link"
+          timeout: 30000
+- tapOn:
+    id: "pair-node-link"
+- tapOn:
+    text: "Continue|继续"
+    optional: true
+- waitForAnimationToEnd:
+    timeout: 2000
+- eraseText: 200
+- inputText: "${PAIR_URL}"
+- pressKey: Enter
+- extendedWaitUntil:
+    visible:
+      id: "push-ask-card"
+    timeout: 20000
+    optional: true
+- tapOn:
+    id: "push-ask-dismiss"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "list-root"
+    timeout: 30000
+- assertVisible:
+    id: "list-root"
+- waitForAnimationToEnd:
+    timeout: 8000
+- tapOn:
+    text: "关闭|Close"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "push-ask-card"
+    timeout: 30000
+    optional: true
+- tapOn:
+    id: "push-ask-dismiss"
+    optional: true
+- assertVisible:
+    text: ".*\\[seed\\] reading.*"
+- waitForAnimationToEnd:
+    timeout: 5000
+- tapOn:
+    text: ".*\\[seed\\] reading.*"
+# The first navigation to the conversation route comes from Expo Go's cold
+# bundle: the same 240s bound usage.yaml uses applies to this first in-app
+# navigation.
+- extendedWaitUntil:
+    visible:
+      id: "conversation:composer"
+    timeout: 240000
+# The run sheet opens from the composer footer entry. Keep the reading fixture
+# assertions before the sheet: the 820 shot is the reading surface with the
+# sheet over it, never an empty or placeholder view.
+- assertVisible:
+    text: ".*Tablet reading fixture.*"
+- assertVisible:
+    id: "conversation:md:table:4"
+# The 820 frame must show the answer's markdown table (MANDATE gate 5), but
+# the open sheet covers the reading pane from y≈670pt down on that frame
+# (measured 2026-12-04) and this fixture fits the pane's viewport, so no
+# scroll can lift the table above the card (two 590pt upward swipes left the
+# frame unchanged). The capture runner photographs the
+# reading state after closing the sheet as its own frame
+# (`<width>-run-settings-reading-<scheme>.png`); this gesture is the tablet's
+# old attempt and moves nothing. The phone keeps the sheet over the answer's
+# beginning.
+- runFlow:
+    when:
+      true: "${SHOT_LIFT == '1'}"
+    commands:
+      - swipe:
+          start: "50%, 62%"
+          end: "50%, 34%"
+          duration: 1000
+      - waitForAnimationToEnd:
+          timeout: 5000
+- extendedWaitUntil:
+    visible:
+      id: "conversation:run-settings"
+    timeout: 30000
+- tapOn:
+    id: "conversation:run-settings"
+- extendedWaitUntil:
+    visible:
+      id: "thread-run-sheet"
+    timeout: 30000
+# The model row opens the sheet's second layer (the options list). The ×
+# reaches the sheet's dismissal chain: the open layer closes first, the sheet
+# stays. The screenshot is the sheet with its rows over the conversation.
+- tapOn:
+    id: "thread-row-model"
+- extendedWaitUntil:
+    visible:
+      id: "thread-run-layer"
+    timeout: 30000
+- tapOn:
+    id: "thread-run-close"
+- assertNotVisible:
+    id: "thread-run-layer"
+- assertVisible:
+    id: "thread-run-sheet"
+- waitForAnimationToEnd:
+    timeout: 5000

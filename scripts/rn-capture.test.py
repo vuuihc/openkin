@@ -204,6 +204,76 @@ class CaptureTests(unittest.TestCase):
                 for scheme in ("light", "dark"):
                     self.assertIn(f"1180-{journey}-{scheme}.png", result.stdout)
 
+    def test_run_settings_journey_plans_and_reaches_the_sheet(self):
+        # The conversation's run sheet is a new surface: the capture runner
+        # must accept its journey and the flow must open the sheet through the
+        # composer entry, open the model layer, and close that layer with the
+        # sheet's ×. Removing the journey from the runner (or the flow's
+        # sheet steps) leaves this red.
+        result = self.run_capture("--journey", "run-settings", "--scheme", "both",
+                                  "--device", "iPhone 17e", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        for scheme in ("light", "dark"):
+            self.assertIn(f"390-run-settings-{scheme}.png", result.stdout)
+        # The sheet's rows are switchable only when a machine with agents is in
+        # /api/machines, which a standalone daemon never is (runsWork). The
+        # plan names the Node catalogue this journey starts, so dropping the
+        # wiring that starts it leaves this red.
+        self.assertIn("catalogue=node", result.stdout)
+        other = self.run_capture("--journey", "list", "--scheme", "both",
+                                 "--device", "iPhone 17e", "--dry-run")
+        self.assertNotIn("catalogue=node", other.stdout)
+        # Gate 5's 820 frame must show the answer's markdown table, and the
+        # open sheet covers the phone's clear window entirely. The plan names
+        # the tablet's lift and the phone's absence of it, so lifting the
+        # wrong device leaves this red.
+        self.assertIn("lift=0", result.stdout)
+        tablet = self.run_capture("--journey", "run-settings", "--scheme", "dark",
+                                  "--device", "iPad Air 11-inch (M4)", "--dry-run")
+        self.assertIn("lift=1", tablet.stdout)
+        # Gate 5's 820 frame must show the conversation's markdown table. The
+        # open sheet's fixed card top sits over the pane and the pane fits its
+        # viewport, so the same run also photographs the reading state after
+        # closing the sheet; the plan must name that second frame.
+        self.assertIn("820-run-settings-reading-dark.png", tablet.stdout)
+        flow = (ROOT / "scripts/rn/flows/run-settings.yaml").read_text()
+        self.assertIn('id: "conversation:run-settings"', flow)
+        self.assertIn('id: "thread-row-model"', flow)
+        self.assertIn('id: "thread-run-close"', flow)
+
+    def test_run_settings_capture_photographs_the_reading_state_with_the_table(self):
+        # Gate 5's 820 frame must show the conversation's markdown table. The
+        # open sheet's fixed card top covers the pane's lower half and the pane
+        # fits its viewport, so no scroll can lift the table above the card;
+        # an open sheet also hides the conversation from the accessibility
+        # tree. The capture must therefore run a second flow after the sheet
+        # frame: close the sheet through its × and leave the table on screen.
+        # Removing that flow (or its close/assert steps) leaves this red.
+        root, result, calls = self.runtime(journey="run-settings")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        shots = sorted(p.name for p in (root/'rsi/state/shots/fixture/rn').glob('*.png'))
+        self.assertEqual(shots, [
+            '390-run-settings-dark.png', '390-run-settings-light.png',
+            '390-run-settings-reading-dark.png',
+            '390-run-settings-reading-light.png',
+        ])
+        reading_flow = (root/'run-settings-reading.yaml').read_text()
+        self.assertIn('id: "thread-run-close"', reading_flow)
+        self.assertIn('id: "conversation:md:table:4"', reading_flow)
+        events = []
+        for name, args in calls:
+            if name == 'maestro':
+                events.append(Path(args[-1]).name)
+            elif name == 'xcrun' and args[:2] == ['simctl', 'io']:
+                events.append('screenshot')
+        self.assertEqual(events, [
+            'run-settings.yaml', 'screenshot',
+            'run-settings-reading.yaml', 'screenshot',
+            'run-settings.yaml', 'screenshot',
+            'run-settings-reading.yaml', 'screenshot',
+        ], calls)
+        self.assert_cleaned(root)
+
     def test_real_run_without_a_slug_is_refused_before_the_java_check(self):
         # The dry-run exemption must not become a bypass: a real run with no
         # --slug and no --out has no evidence directory to name, and its
@@ -312,7 +382,7 @@ class CaptureTests(unittest.TestCase):
     def test_pairing_flow_keeps_the_pairing_flag(self):
         plan = self.plan()
         self.assertIn("/pair?pairing=1&token=<redacted>", plan)
-        for journey in ("list", "thread", "thread-focus", "keyboard", "approvals", "usage"):
+        for journey in ("list", "thread", "thread-focus", "keyboard", "approvals", "usage", "run-settings"):
             flow = (ROOT / f"scripts/rn/flows/{journey}.yaml").read_text()
             self.assertIn("${PAIR_URL}", flow)
             self.assertIn("timeout:", flow)
@@ -323,7 +393,7 @@ class CaptureTests(unittest.TestCase):
         # covers the pairing screen while it loads, and the node form mounts
         # only after the toggle's state change. A tap that runs before either
         # is on screen is swallowed, so both waits must precede their tap.
-        for journey in ("list", "thread", "thread-focus", "keyboard", "approvals", "usage"):
+        for journey in ("list", "thread", "thread-focus", "keyboard", "approvals", "usage", "run-settings"):
             steps = parse_flow(ROOT / f"scripts/rn/flows/{journey}.yaml")
             link_wait = next(
                 position for position, step in enumerate(steps)
@@ -443,7 +513,7 @@ class CaptureTests(unittest.TestCase):
         # focus and the app rejected "h.0.1:64614/pair?...". Every flow pastes
         # the same one-time link into the same input, so every flow must let
         # the keyboard settle and clear the field before `inputText`.
-        for journey in ("list", "thread", "thread-focus", "keyboard", "approvals", "usage"):
+        for journey in ("list", "thread", "thread-focus", "keyboard", "approvals", "usage", "run-settings"):
             steps = parse_flow(ROOT / f"scripts/rn/flows/{journey}.yaml")
             tap = next(
                 position for position, step in enumerate(steps)
@@ -904,7 +974,7 @@ class CaptureTests(unittest.TestCase):
         bounds = dict(re.findall(
             r"^\s*(\S+)\) MAESTRO_LIMIT=(\d+) ;;$", RUNNER.read_text(), re.M))
         self.assertEqual(bounds.get("*"), "420", "list and thread keep the 420s bound")
-        for journey in ("list", "thread", "thread-focus", "keyboard", "approvals", "usage"):
+        for journey in ("list", "thread", "thread-focus", "keyboard", "approvals", "usage", "run-settings"):
             total_ms = flow_timeouts_ms(parse_flow(ROOT / f"scripts/rn/flows/{journey}.yaml"))
             limit_ms = int(bounds.get(journey, bounds["*"])) * 1000
             self.assertLessEqual(
@@ -917,12 +987,17 @@ class CaptureTests(unittest.TestCase):
 
     def test_output_files_are_named_by_width_journey_scheme(self):
         for device, width in DEVICES:
-            for journey in ("list", "thread", "keyboard", "approvals", "usage"):
+            for journey in ("list", "thread", "keyboard", "approvals", "usage", "run-settings"):
                 files = re.findall(r"^output=(.+)$", self.plan(device, journey), re.M)
                 expected = [f"{width}-{journey}-light.png", f"{width}-{journey}-dark.png"]
                 if journey == "thread":
                     expected += [f"{width}-thread-running-light.png",
                                  f"{width}-thread-running-dark.png"]
+                if journey == "run-settings":
+                    expected = [f"{width}-run-settings-light.png",
+                                f"{width}-run-settings-reading-light.png",
+                                f"{width}-run-settings-dark.png",
+                                f"{width}-run-settings-reading-dark.png"]
                 self.assertEqual([Path(p).name for p in files], expected)
                 self.assertTrue(all(f"rsi/state/shots/capture-test/rn/" in p for p in files))
         result = self.run_capture("--journey", "thread", "--scheme", "dark",
@@ -1004,6 +1079,14 @@ elif name == 'curl':
             print('{"id":"test-reading","status":"succeeded"}')
     elif url.endswith('/api/pairing/sessions'):
         print(json.dumps({"secret": "example-" + "code"}))
+    elif url.endswith('/api/pairing/exchange'):
+        print(json.dumps({"token": "node-token"}))
+    elif url.endswith('/api/machines'):
+        # The run-settings journey starts a Node catalogue so its rows are
+        # switchable; without an agent here the harness refuses the run.
+        print(json.dumps([{"id": "fixture-node", "agents": [
+            {"id": "claude-code", "label": "Claude Code",
+             "models": ["auto/fixture"], "permissionModes": ["yolo"]}]}]))
     elif url.endswith('/api/health'):
         sys.exit(0 if list(root.glob('daemon.pid')) else 22)
     else:
@@ -1060,6 +1143,10 @@ elif name == 'maestro':
         # The running capture reuses the already-paired app; keep the generated
         # flow so a test can read the step the screenshot depends on.
         (root/'thread-running.yaml').write_text(flow.read_text())
+    elif flow.name == 'run-settings-reading.yaml':
+        # The reading frame closes the sheet and asserts the table; keep the
+        # generated flow so the test can pin both steps.
+        (root/'run-settings-reading.yaml').write_text(flow.read_text())
     elif flow.name == 'landscape.yaml':
         # The rotation flow is generated inside the build directory, which
         # cleanup deletes; keep it so a test can read what the capture rotated.
