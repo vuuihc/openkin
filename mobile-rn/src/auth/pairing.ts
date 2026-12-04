@@ -1,5 +1,6 @@
 import type { Task } from "@ui/api/contract";
 import {
+  DEFAULT_TIMEOUT_MS,
   apiFetch,
   isDisconnected,
   listTasksPath,
@@ -41,6 +42,16 @@ export type PairingReason =
  */
 export const PAIRING_DEADLINE_MS = 20_000;
 
+/**
+ * The ceiling on the boot decision's Keychain read (AGENTS.md §13). The
+ * Keychain is a local call and normally answers in milliseconds; the only
+ * other wait the boot path may ever stack is one node request, which the
+ * transport already bounds at 15 s. A boot decision that outlived one full
+ * request bound is indistinguishable from a hung splash, so the same 15 s is
+ * the ceiling, not a second, longer one on top (AGENTS.md §30).
+ */
+export const BOOT_DECISION_DEADLINE_MS = DEFAULT_TIMEOUT_MS;
+
 export type AppRoute = "pairing" | "list";
 
 export type AppState = {
@@ -63,12 +74,25 @@ export type PairingOptions = {
   networkProbe?: NetworkProbe;
   /** Tests shrink the whole-attempt bound so a stalled host settles fast. */
   deadlineMs?: number;
+  /** Tests shrink the boot decision's Keychain bound so a wedged read settles fast. */
+  bootDeadlineMs?: number;
 };
 
 export type Pairing = {
   pairWithLink(raw: string): Promise<AppState>;
   resume(): Promise<AppState>;
-  /** The boot decision: where the next frame starts. */
+  /**
+   * The boot decision: where the next frame starts, from the Keychain alone.
+   *
+   * It exists beside `resume` because the two waits are different facts. The
+   * Keychain answers in milliseconds; the node may not answer for seconds,
+   * and a cold start must not hold the first frame on it. Expiry is a later
+   * fact too: this never calls the node, so a token the node would reject
+   * still boots to the list shell, and the authoritative `resume` retires it
+   * and clears the Keychain afterwards.
+   */
+  bootRoute(): Promise<AppState>;
+  /** The authoritative resume: re-reads the node and moves the route when it must. */
   startRoute(): Promise<AppState>;
   /**
    * A successful Hub sign-in is a fresh credential; a node token retired
@@ -284,6 +308,61 @@ export function createPairing(options: PairingOptions = {}): Pairing {
     return state("pairing", "unreachable", origin, []);
   }
 
+  /**
+   * The boot decision from the Keychain alone: the list shell when an entry
+   * exists, the pairing entry when none does. It never calls `apiFetch` and
+   * therefore never waits on the node (the seconds the splash used to spend);
+   * whether the token is still accepted is `resume`'s answer, taken after the
+   * first frame.
+   *
+   * The read is bounded (BOOT_DECISION_DEADLINE_MS): a wedged platform call
+   * must not pin the splash forever, and a deadline retires this generation so
+   * the late answer cannot repaint the pairing entry it settled on (AGENTS.md
+   * §11 / §13).
+   */
+  async function bootRoute(): Promise<AppState> {
+    const myFlow = ++flowId;
+    const store = await backend();
+    if (myFlow !== flowId) return current;
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<"deadline">((resolve) => {
+      timer = setTimeout(
+        () => resolve("deadline"),
+        options.bootDeadlineMs ?? BOOT_DECISION_DEADLINE_MS,
+      );
+    });
+
+    const answer = (async (): Promise<AppState> => {
+      // A token retired earlier in this run is already known dead; do not let
+      // a stale entry boot the list back to `/pair?reason=expired` (the same
+      // answer `resume` gives, without the Keychain clear it owns).
+      if (retired) {
+        return state("pairing", "expired", lastOrigin, []);
+      }
+      const session = await readSession(store);
+      if (myFlow !== flowId) return current;
+      if (session === null) {
+        return state("pairing", "none", lastOrigin, []);
+      }
+      lastOrigin = session.origin;
+      return state("list", "none", session.origin, []);
+    })();
+
+    try {
+      const settled = await Promise.race([answer, deadline]);
+      if (settled !== "deadline") return settled;
+    } finally {
+      clearTimeout(timer);
+    }
+
+    // The Keychain never answered. Retire this generation, so the late read
+    // cannot repaint the pairing entry this deadline just settled on.
+    if (myFlow !== flowId) return current;
+    flowId += 1;
+    return state("pairing", "none", lastOrigin, []);
+  }
+
   async function resume(): Promise<AppState> {
     const myFlow = ++flowId;
     const store = await backend();
@@ -309,7 +388,7 @@ export function createPairing(options: PairingOptions = {}): Pairing {
     retired = false;
   }
 
-  return { pairWithLink, resume, startRoute: resume, clearRetired };
+  return { pairWithLink, resume, bootRoute, startRoute: resume, clearRetired };
 }
 
 /** The app-wide instance. R2b's pairing screen and list route use this. */
