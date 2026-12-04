@@ -284,6 +284,26 @@ export function runSettingsForAgent(
   };
 }
 
+/** The three rows of a run-settings sheet, in display order. */
+export type RunSettingsRowKey = "agent" | "model" | "permission";
+
+/** KIN-START-003 / §5 — one row's pick, shared by both sheets; null if absent. */
+export function pickRunSettings(
+  device: StartDevice | undefined,
+  current: RunSettings | null,
+  row: RunSettingsRowKey,
+  id: string,
+): RunSettings | null {
+  if (row === "agent") {
+    const next = device?.agents.find((item) => item.id === id);
+    return next ? runSettingsForAgent(next, current) : null;
+  }
+  if (current === null) return null;
+  return row === "model"
+    ? { ...current, model: id }
+    : { ...current, permissionMode: id };
+}
+
 /** One target from a device and a project key, or null when it is gone. */
 export function targetFor(
   devices: readonly StartDevice[],

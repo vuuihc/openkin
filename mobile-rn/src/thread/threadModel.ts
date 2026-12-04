@@ -41,6 +41,14 @@ import {
 } from "../api/transport";
 import { createQueueMemory, type QueueMemory } from "./queueMemory";
 import {
+  followUpBody,
+  promptRunConfig,
+  taskRunSettings,
+  type RunConfigFields,
+  type RunSettings,
+  type TaskRunSettings,
+} from "./runSettings";
+import {
   createFetchStreamSource,
   defaultSchedule,
   startTaskStream,
@@ -96,6 +104,18 @@ function outranksResuming(reason: TransportReason): boolean {
 }
 
 /**
+ * The node's own refusal sentence from a failed prompt POST's body, when it
+ * wrote one. The transport never interprets the body; the conversation draws
+ * the node's reason verbatim so a refused agent/permission pair is not
+ * reported as a generic connection failure.
+ */
+function refusalMessage(data: unknown): string | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const error = (data as { error?: unknown }).error;
+  return typeof error === "string" && error.trim() !== "" ? error : undefined;
+}
+
+/**
  * The banner a resume ends on, or `undefined` when it must leave the state
  * alone. A success with nothing to merge publishes no update of its own, so
  * the resume — not the catch-up — is what takes 「正在重连…」 down. A refusal
@@ -120,6 +140,8 @@ function bannerAfterResume(
 export type QueuedSend = {
   id: string;
   text: string;
+  /** KIN-CONTINUE-001 §5 — the pick made when this send was queued. */
+  runConfig?: RunSettings | null;
 };
 
 export type ThreadState = {
@@ -143,6 +165,8 @@ export type ThreadState = {
    * read; the running round's activity line draws only when it is known.
    */
   tokensUsed?: number | null;
+  /** KIN-CONTINUE-001 §5 — the task row's current values; absent until read. */
+  runSettings?: TaskRunSettings | null;
   /**
    * The approvals this conversation already decided, joined from its own
    * events by the shared helper the web console uses (KIN-MOBILE-001 §6
@@ -322,7 +346,16 @@ export async function loadThread(
 
 export type SendOutcome =
   | { ok: true; queued: boolean }
-  | { ok: false; reason: TransportReason | "empty" | "stale" };
+  | {
+      ok: false;
+      reason: TransportReason | "empty" | "stale";
+      /**
+       * The node's own refusal sentence when its body carried one (a refused
+       * agent/permission pair, for example). The composer draws it verbatim
+       * instead of pretending the pick applied.
+       */
+      message?: string;
+    };
 
 export type StopOutcome =
   | { ok: true }
@@ -371,7 +404,12 @@ export type Thread = {
    * while the stream is healthy, before the first read, or after `close()`.
    */
   resume(): Promise<ThreadState>;
-  send(text: string): Promise<SendOutcome>;
+  /** `baseline` is the task's effective values, so an unchanged pick sends nothing. */
+  send(
+    text: string,
+    runSettings?: RunSettings | null,
+    baseline?: TaskRunSettings | null,
+  ): Promise<SendOutcome>;
   cancelQueued(id: string): void;
   stop(): Promise<StopOutcome>;
   close(): void;
@@ -515,6 +553,7 @@ export function createThread(options: ThreadOptions): Thread {
       // The read's task row is the durable count; a failed read publishes no
       // count at all, so the last known number survives it.
       tokensUsed: (loadedTask?.tokens_in ?? 0) + (loadedTask?.tokens_out ?? 0),
+      runSettings: taskRunSettings(loadedTask),
     });
     return state;
   };
@@ -831,12 +870,12 @@ export function createThread(options: ThreadOptions): Thread {
     });
   };
 
-  const postPrompt = (text: string) =>
+  const postPrompt = (text: string, config: RunConfigFields) =>
     apiFetch<Task>(origin, promptPath(taskId), {
       ...request,
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: text }),
+      body: JSON.stringify(followUpBody(text, config)),
     });
 
   const postStop = () =>
@@ -865,7 +904,10 @@ export function createThread(options: ThreadOptions): Thread {
         // it could never settle.
         const local = pendingSend(item.text, events);
         inFlightId = item.id;
-        const result = await postPrompt(item.text);
+        const result = await postPrompt(
+          item.text,
+          promptRunConfig(taskRunSettings(task), item.runConfig ?? null),
+        );
         inFlightId = null;
         if (myGeneration !== generation) return;
         if (!result.ok) {
@@ -885,6 +927,9 @@ export function createThread(options: ThreadOptions): Thread {
           sendQueue: state.sendQueue.filter((queued) => queued.id !== item.id),
           running,
           turns: project(state.turns),
+          // The accepted prompt's run settings are the task's now; a picker
+          // that opened while it was queued starts from these.
+          runSettings: taskRunSettings(result.data),
         });
         // One prompt per round: an accepted prompt opens a new round, so the
         // rest of the queue waits for that round's `result` (which flushes
@@ -994,7 +1039,7 @@ export function createThread(options: ThreadOptions): Thread {
       return state;
     },
 
-    async send(text) {
+    async send(text, runSettings = null, baseline = null) {
       const trimmed = text.trim();
       if (!trimmed) return { ok: false, reason: "empty" };
       // Neither an offline node nor one still reconnecting takes a prompt; a
@@ -1007,9 +1052,13 @@ export function createThread(options: ThreadOptions): Thread {
         };
       }
       // A queue that still holds items (a failed flush keeps them) must keep
-      // its order: a direct post here would jump ahead of the queue.
+      // its order: a direct post here would jump ahead of the queue. The
+      // picked settings travel with the row, so a later pick cannot rewrite
+      // the prompt that was already waiting (KIN-CONTINUE-001 §5).
       if (state.running || flushing || state.sendQueue.length > 0) {
-        publish({ sendQueue: [...state.sendQueue, { id: newId(), text: trimmed }] });
+        const item: QueuedSend = { id: newId(), text: trimmed };
+        if (runSettings !== null) item.runConfig = runSettings;
+        publish({ sendQueue: [...state.sendQueue, item] });
         return { ok: true, queued: true };
       }
       const myGeneration = generation;
@@ -1019,7 +1068,14 @@ export function createThread(options: ThreadOptions): Thread {
       const local = pendingSend(trimmed, events);
       pending = [...pending, local];
       publish({ turns: project(state.turns) });
-      const result = await postPrompt(trimmed);
+      // Only the values this prompt changes travel: the endpoint keeps the
+      // task's current agent/model/permission for anything omitted. The
+      // effective baseline fills the agent's defaults into a row that predates
+      // the field, so an unchanged display saves nothing.
+      const result = await postPrompt(
+        trimmed,
+        promptRunConfig(baseline ?? taskRunSettings(task), runSettings),
+      );
       if (myGeneration !== generation) return { ok: false, reason: "stale" };
       if (!result.ok) {
         // A refused send is handed back to the composer; keeping the local
@@ -1032,13 +1088,18 @@ export function createThread(options: ThreadOptions): Thread {
             : state.banner,
           reason: result.reason,
         });
-        return { ok: false, reason: result.reason };
+        return {
+          ok: false,
+          reason: result.reason,
+          message: refusalMessage(result.data),
+        };
       }
       task = result.data;
       publish({
         running: !isTerminalStatus(result.data.status),
         reason: null,
         banner: null,
+        runSettings: taskRunSettings(result.data),
       });
       return { ok: true, queued: false };
     },

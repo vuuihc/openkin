@@ -10,7 +10,7 @@
  * them to this conversation at render time.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   ActivityIndicator,
   AppState,
@@ -48,6 +48,13 @@ import {
 } from "../providers/providersModel";
 import { sharedDraftMemory, type DraftMemory } from "../thread/draftMemory";
 import {
+  effectiveTaskRunSettings,
+  runSettingsOf,
+  sameRunSettings,
+  sharedRunSettingsMemory,
+  type RunSettingsMemory,
+} from "../thread/runSettings";
+import {
   createFocusClaims,
   leadWith,
   revealFor,
@@ -57,6 +64,12 @@ import {
   sharedReadingMemory,
   type ReadingMemory,
 } from "../thread/readingMemory";
+import {
+  readStartHandoffState,
+  subscribeStartHandoff,
+  type RunSettings,
+  type StartDevice,
+} from "../start/startModel";
 import type { StreamSource } from "../thread/stream";
 import {
   createThread,
@@ -206,6 +219,20 @@ export type ConversationScreenProps = {
    * (KIN-MOBILE-001 R7).
    */
   appState?: AppStateLike;
+  /**
+   * The machines and agents the run sheet offers (KIN-CONTINUE-001 §5).
+   * Production reads the same live handoff the new-chat surface uses — the
+   * list writes it on every read — so the conversation never invents a
+   * catalogue; tests inject a fixture.
+   */
+  devices?: readonly StartDevice[];
+  /**
+   * What the route must not forget when it unmounts: the agent / model /
+   * permission picked for the next prompt (KIN-CONTINUE-001 §5 离开再回来).
+   * Production uses the app's one shared memory, so Back and a re-open land
+   * on the same pick; tests inject a fresh one per case.
+   */
+  runSettingsMemory?: RunSettingsMemory;
 };
 
 export default function ConversationScreen({
@@ -225,8 +252,33 @@ export default function ConversationScreen({
   source,
   networkProbe,
   appState,
+  devices: injectedDevices,
+  runSettingsMemory = sharedRunSettingsMemory,
 }: ConversationScreenProps) {
   const [state, setState] = useState<ThreadState | null>(null);
+  // The machines and agents the run sheet offers: the list's live handoff,
+  // the same source the new-chat sheet reads, so the conversation never
+  // invents a catalogue.
+  const handoff = useSyncExternalStore(
+    subscribeStartHandoff,
+    readStartHandoffState,
+    readStartHandoffState,
+  );
+  const devices = injectedDevices ?? handoff.devices;
+  // KIN-CONTINUE-001 §5 — the agent / model / permission picked for the next
+  // prompt, tagged with its conversation so a split-route swap never shows
+  // another conversation's pick. The memory is the copy the next mount reads.
+  const [picked, setPicked] = useState<{
+    taskId: string;
+    settings: RunSettings;
+  } | null>(() => {
+    const settings = runSettingsMemory.read(taskId);
+    return settings === null ? null : { taskId, settings };
+  });
+  useEffect(() => {
+    const settings = runSettingsMemory.read(taskId);
+    setPicked(settings === null ? null : { taskId, settings });
+  }, [taskId, runSettingsMemory]);
   // The session read's attempt. A retry after a timed-out Keychain call
   // re-runs the effect; nothing else about the screen is a read to retry
   // while no thread exists.
@@ -598,17 +650,97 @@ export default function ConversationScreen({
     [settled],
   );
 
+  // KIN-CONTINUE-001 §5 — the machine is the task's own (`executing_device_id`);
+  // a stale handoff falls back to the device offering its agent, then to the
+  // first catalogue. The sheet and the entry draw the pick, else the task row.
+  const runDevice = useMemo(() => {
+    const wanted = state?.runSettings;
+    if (wanted !== null && wanted !== undefined) {
+      if (wanted.deviceId !== "") {
+        const byId = devices.find((item) => item.id === wanted.deviceId);
+        if (byId !== undefined) return byId;
+      }
+      const byAgent = devices.find((item) =>
+        item.agents.some((agent) => agent.id === wanted.agent),
+      );
+      if (byAgent !== undefined) return byAgent;
+    }
+    return devices.find((item) => item.agents.length > 0) ?? devices[0];
+  }, [devices, state?.runSettings]);
+  // A row written before `model` was recorded runs the agent's default; the
+  // sheet shows it, so the diff baseline must mean the same thing.
+  const baselineRunSettings = effectiveTaskRunSettings(
+    state?.runSettings ?? null,
+    runDevice,
+  );
+  const baseRunSettings = runSettingsOf(baselineRunSettings);
+  const pickedForTask =
+    picked !== null && picked.taskId === taskId ? picked.settings : null;
+  const displayedRunSettings = pickedForTask ?? baseRunSettings;
+  // The send reads these at tap: a repaint between the pick and the press must
+  // not hand the model an older value.
+  const displayedRef = useRef<RunSettings | null>(null);
+  displayedRef.current = displayedRunSettings;
+  const baselineRef = useRef<typeof baselineRunSettings>(null);
+  baselineRef.current = baselineRunSettings;
+  const pickedRef = useRef<RunSettings | null>(null);
+  pickedRef.current = pickedForTask;
+
+  const changeRunSettings = useCallback(
+    (next: RunSettings) => {
+      runSettingsMemory.write(taskId, next);
+      setPicked({ taskId, settings: next });
+    },
+    [runSettingsMemory, taskId],
+  );
+
+  /**
+   * A refused prompt's pick was not applied: the sheet goes back to the
+   * task's values (KIN-CONTINUE-001 §5 慢/失败 「保存失败时恢复旧值」). Only the
+   * exact draft that was sent is consumed — a late answer from a previous
+   * visit must not clear a newer pick (AGENTS.md §11).
+   */
+  const clearRunDraft = useCallback(
+    (sent: RunSettings | null) => {
+      if (sent === null) return;
+      if (!sameRunSettings(runSettingsMemory.read(taskId), sent)) return;
+      runSettingsMemory.clear(taskId);
+      setPicked((current) =>
+        current !== null &&
+        current.taskId === taskId &&
+        sameRunSettings(current.settings, sent)
+          ? null
+          : current,
+      );
+    },
+    [runSettingsMemory, taskId],
+  );
+
   // The composer's three writes go to the thread model, which owns the queue,
   // the stop and the offline refusal; this container only forwards. `send`
   // carries the model's answer back, because a refused send is the composer's
   // business: it is the only place that can put the words back and say why
   // (KIN-MOBILE-001 §5 失败). A press after unmount reaches a null ref and
   // posts nothing — and reports a refusal, so the words are not silently lost.
-  const send = useCallback((text: string): Promise<SendOutcome> => {
-    const thread = threadRef.current;
-    if (thread === null) return Promise.resolve({ ok: false, reason: "stale" });
-    return thread.send(text);
-  }, []);
+  const send = useCallback(
+    (text: string): Promise<SendOutcome> => {
+      const thread = threadRef.current;
+      if (thread === null) {
+        return Promise.resolve({ ok: false, reason: "stale" });
+      }
+      const sentPick = pickedRef.current;
+      return thread
+        .send(text, displayedRef.current, baselineRef.current)
+        .then((outcome) => {
+        // A stale answer belongs to a flow this screen no longer owns: the
+        // prompt was never posted, so its pick still describes the next one.
+        const stale = !outcome.ok && outcome.reason === "stale";
+        if (!stale && !outcome.ok) clearRunDraft(sentPick);
+        return outcome;
+      });
+    },
+    [clearRunDraft],
+  );
   const stop = useCallback(() => {
     void threadRef.current?.stop();
   }, []);
@@ -711,6 +843,17 @@ export default function ConversationScreen({
       onStop={threadRef.current === null ? undefined : stop}
       onWithdraw={threadRef.current === null ? undefined : withdraw}
       readingMemory={readingMemory}
+      // With no thread there is no composer and no next prompt to configure,
+      // so the run-settings entry is absent with it.
+      runSettings={
+        threadRef.current === null
+          ? undefined
+          : {
+              settings: displayedRunSettings,
+              device: runDevice,
+              onChange: changeRunSettings,
+            }
+      }
       state={state}
       t={t}
       usage={usageProps}

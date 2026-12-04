@@ -9,6 +9,21 @@
 「2026-12-02 · 配对 / 连接页（帧 01）」一节（#953，`cb53c186`），本文件不再认领它的验收。
 下方 2026-11-26 与 `14918d30` 的表仍是历史，不证明当前画面或真机表现。**
 
+## 2026-12-04 R-rn-thread-runsettings：对话内运行设置的行为证据；模拟器画面本轮未拍
+
+**结论：KIN-CONTINUE-001 §5 的对话内 agent / model / permission 选择器由 Jest
+行为测试与 8 个 mutants 钉住；本轮没有模拟器画面，因为 `scripts/rn-capture.sh`
+的 journey 表（list / thread / thread-focus / keyboard / approvals / usage）
+没有一条会打开对话的 run sheet，补一条 flow 属于下一轮。**
+
+| 项 | 值 |
+|---|---|
+| 日期 | 2026-12-04 |
+| 代码树 | lane 工作树 `rsi/rn-thread-runsettings` |
+| 命令 | `cd mobile-rn && npx tsc --noEmit`；`npx jest src/thread/runSettings.test.ts src/screens/Conversation.runSettings.test.tsx src/screens/Start.runSettings.test.tsx --runInBand`（28 passed）；`python3 scripts/mutants.py` 两个清单（8/8、10/10 red） |
+| 屏幕证据 | 无。`xcrun simctl list devices booted` 为空（主机空闲），但 harness 没有打开本功能的 journey；未新增 flow 以免超出 diff 上限 |
+| 不证明 | 390/820 明暗下的实际排版、第二层遮罩与固定高度观感；固定高度与绝对定位只有 Jest 断言，截图仍待补 |
+
 ## 2026-12-04 R-rn-soak-preflight：两次 soak 都在采样前死在 Maestro 的 XCTest driver；有界预检把它变成一次有界恢复与前置
 
 **结论：在本 lane 工作树（`origin/main` `e3c53793` 加本 PR 的

@@ -4,33 +4,30 @@
  * the same sheet as a second layer; the sheet's body keeps one fixed height,
  * so the card never grows and the three rows stay mounted underneath.
  *
- * Content only; `StartScreen` owns the one `StartSheet` shell and mounts this
- * body while the sheet is open.
+ * The rows and their layer are `RunSettingsRows`, shared with the
+ * conversation's own run sheet; this body owns the start sheet's header,
+ * read status, notes and Done.
  */
 
-import { useEffect, useRef, useState, type ComponentRef } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useRef, type ComponentRef } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { focusNode } from "../a11y/focus";
 import { t as appT } from "../i18n";
+import RunSettingsRows from "./RunSettingsRows";
 import {
   permissionLabelKey,
-  runSettingsForAgent,
+  pickRunSettings,
   type RunSettings,
   type StartDevice,
   type StartReadState,
 } from "./startModel";
 import { useTheme } from "../theme/useTheme";
-import { radius, type Palette } from "../theme/tokens";
+import { type Palette } from "../theme/tokens";
 
 type Translate = (
   key: string,
   params?: Record<string, string | number>,
 ) => string;
-
-/** Fixed body height: a second layer overlays it, it never resizes the card. */
-export const RUN_SHEET_BODY_HEIGHT = 380;
-
-type RowKey = "agent" | "model" | "permission";
 
 export type StartRunSheetProps = {
   device: StartDevice | undefined;
@@ -63,41 +60,20 @@ export default function StartRunSheet({
   const { colors } = useTheme();
   const styles = makeStyles(colors);
   const titleRef = useRef<ComponentRef<typeof Text> | null>(null);
-  const agentRowRef = useRef<ComponentRef<typeof View> | null>(null);
-  const modelRowRef = useRef<ComponentRef<typeof View> | null>(null);
-  const permissionRowRef = useRef<ComponentRef<typeof View> | null>(null);
-  const rowRefs = {
-    agent: agentRowRef,
-    model: modelRowRef,
-    permission: permissionRowRef,
-  };
-  const firstOptionRef = useRef<ComponentRef<typeof View> | null>(null);
-  const [layer, setLayer] = useState<RowKey | null>(null);
+  // The open layer's dismiss, kept beside the registration so this body's own ×
+  // closes a layer before the sheet, exactly as drag and Android back do.
+  const layerDismiss = useRef<(() => boolean) | null>(null);
+  const registerLayerDismiss = useCallback(
+    (dismiss: (() => boolean) | null) => {
+      layerDismiss.current = dismiss;
+      registerDismiss?.(dismiss);
+    },
+    [registerDismiss],
+  );
 
   useEffect(() => {
     focusNode(titleRef);
   }, []);
-
-  useEffect(() => {
-    if (layer !== null) focusNode(firstOptionRef);
-  }, [layer]);
-
-  /**
-   * KIN-START-003 §4/§5: while a layer is open the sheet's dismissals close
-   * that layer and return focus to the row that opened it; the sheet stays.
-   * Returns false when there was no layer, so the shell closes normally.
-   */
-  function dismissLayer(): boolean {
-    if (layer === null) return false;
-    setLayer(null);
-    focusNode(rowRefs[layer]);
-    return true;
-  }
-
-  useEffect(() => {
-    registerDismiss?.(dismissLayer);
-    return () => registerDismiss?.(null);
-  }, [layer, registerDismiss]);
 
   const agent =
     device?.agents.find((item) => item.id === settings?.agentId) ??
@@ -105,29 +81,26 @@ export default function StartRunSheet({
     null;
   const disabled = agent === null;
 
-  const rows: {
-    key: RowKey;
-    label: string;
-    value: string;
-    options: { id: string; label: string }[];
-  }[] = [
+  const rows = [
     {
-      key: "agent",
+      key: "agent" as const,
       label: t("start.agent"),
       value: agent?.label ?? t("start.noAgents"),
       options: (device?.agents ?? []).map((item) => ({
         id: item.id,
         label: item.label,
       })),
+      selectedId: settings?.agentId ?? "",
     },
     {
-      key: "model",
+      key: "model" as const,
       label: t("start.model"),
       value: settings?.model || agent?.defaultModel || t("start.defaultModel"),
       options: (agent?.models ?? []).map((item) => ({ id: item, label: item })),
+      selectedId: settings?.model ?? "",
     },
     {
-      key: "permission",
+      key: "permission" as const,
       label: t("start.permission"),
       value: t(
         permissionLabelKey(settings?.permissionMode ?? agent?.defaultPermission),
@@ -136,23 +109,14 @@ export default function StartRunSheet({
         id: item,
         label: t(permissionLabelKey(item)),
       })),
+      selectedId: settings?.permissionMode ?? "",
     },
   ];
-  const open = rows.find((row) => row.key === layer) ?? null;
 
-  function pick(row: RowKey, id: string) {
+  function pick(row: "agent" | "model" | "permission", id: string) {
     if (settings === null || agent === null) return;
-    if (row === "agent") {
-      const next = device?.agents.find((item) => item.id === id);
-      if (!next) return;
-      onChange(runSettingsForAgent(next, settings));
-    } else if (row === "model") {
-      onChange({ ...settings, model: id });
-    } else {
-      onChange({ ...settings, permissionMode: id });
-    }
-    setLayer(null);
-    focusNode(rowRefs[row]);
+    const next = pickRunSettings(device, settings, row, id);
+    if (next !== null) onChange(next);
   }
 
   return (
@@ -170,7 +134,7 @@ export default function StartRunSheet({
           accessibilityLabel={t("app.close")}
           accessibilityRole="button"
           onPress={() => {
-            if (!dismissLayer()) onClose();
+            if (!(layerDismiss.current?.() ?? false)) onClose();
           }}
           style={styles.close}
           testID="start-sheet-close"
@@ -196,36 +160,13 @@ export default function StartRunSheet({
         <Text style={styles.note}>{t("start.stale")}</Text>
       ) : null}
 
-      <View
-        style={[styles.body, { height: RUN_SHEET_BODY_HEIGHT }]}
-        testID="start-run-sheet-body"
+      <RunSettingsRows
+        disabled={disabled}
+        onPick={pick}
+        read={read}
+        registerDismiss={registerLayerDismiss}
+        rows={rows}
       >
-        {rows.map((row) => (
-          <Pressable
-            accessibilityLabel={`${row.label}: ${row.value}`}
-            accessibilityRole="button"
-            accessibilityState={{ disabled }}
-            disabled={disabled}
-            key={row.key}
-            onPress={() => setLayer(row.key)}
-            ref={rowRefs[row.key]}
-            style={({ pressed }) => [
-              styles.row,
-              disabled && styles.rowDisabled,
-              pressed && styles.pressed,
-            ]}
-            testID={`start-row-${row.key}`}
-          >
-            <Text style={styles.rowLabel}>{row.label}</Text>
-            <Text numberOfLines={1} style={styles.rowValue}>
-              {read === "loading"
-                ? `${row.value} · ${t("start.loading")}`
-                : row.value}
-            </Text>
-            <Text style={styles.chevron}>{">"}</Text>
-          </Pressable>
-        ))}
-
         {disabled ? (
           <Text style={styles.note} testID="start-run-disabled-reason">
             {t("start.noAgents")}
@@ -246,60 +187,13 @@ export default function StartRunSheet({
         >
           <Text style={styles.doneText}>{t("start.done")}</Text>
         </Pressable>
-
-        {open !== null ? (
-          <ScrollView
-            contentContainerStyle={styles.layerBody}
-            style={styles.layer}
-            testID="start-run-layer"
-          >
-            <Text style={styles.layerTitle}>{open.label}</Text>
-            {open.options.length === 0 ? (
-              <Text style={styles.note}>{t("start.optionsEmpty")}</Text>
-            ) : (
-              open.options.map((option, index) => {
-                const selected =
-                  open.key === "agent"
-                    ? option.id === settings?.agentId
-                    : open.key === "model"
-                      ? option.id === settings?.model
-                      : option.id === settings?.permissionMode;
-                return (
-                  <Pressable
-                    accessibilityLabel={`${option.label}，${
-                      selected ? t("start.selected") : t("start.notSelected")
-                    }`}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    key={option.id}
-                    onPress={() => pick(open.key, option.id)}
-                    ref={index === 0 ? firstOptionRef : undefined}
-                    style={({ pressed }) => [
-                      styles.row,
-                      selected && styles.rowSelected,
-                      pressed && styles.pressed,
-                    ]}
-                    testID={`start-option:${option.id}`}
-                  >
-                    <Text style={styles.rowLabel}>{option.label}</Text>
-                    {selected ? (
-                      <Text style={styles.current}>{t("start.current")}</Text>
-                    ) : null}
-                  </Pressable>
-                );
-              })
-            )}
-          </ScrollView>
-        ) : null}
-      </View>
+      </RunSettingsRows>
     </View>
   );
 }
 
 const makeStyles = (colors: Palette) =>
   StyleSheet.create({
-    body: { position: "relative", },
-    chevron: { color: colors.muted, fontSize: 16, },
     close: {
       alignItems: "center",
       justifyContent: "center",
@@ -307,7 +201,6 @@ const makeStyles = (colors: Palette) =>
       minWidth: 44,
     },
     closeText: { color: colors.muted, fontSize: 22, lineHeight: 26, },
-    current: { color: colors.blueInk, fontSize: 12, fontWeight: "600", },
     done: {
       alignItems: "center",
       backgroundColor: colors.blue,
@@ -325,24 +218,6 @@ const makeStyles = (colors: Palette) =>
       justifyContent: "space-between",
       minHeight: 44,
     },
-    layer: {
-      backgroundColor: colors.panel,
-      borderRadius: radius.card,
-      bottom: 0,
-      left: 0,
-      position: "absolute",
-      right: 0,
-      top: 0,
-    },
-    layerBody: { paddingBottom: 12, paddingHorizontal: 4, },
-    layerTitle: {
-      color: colors.muted,
-      fontSize: 12,
-      letterSpacing: 0.6,
-      paddingHorizontal: 8,
-      paddingVertical: 10,
-      textTransform: "uppercase",
-    },
     note: { color: colors.muted, fontSize: 13, paddingVertical: 6, },
     pressed: { opacity: 0.85, },
     retry: {
@@ -353,20 +228,6 @@ const makeStyles = (colors: Palette) =>
       paddingHorizontal: 8,
     },
     retryText: { color: colors.blueInk, fontSize: 15, fontWeight: "600", },
-    row: {
-      alignItems: "center",
-      borderRadius: 10,
-      flexDirection: "row",
-      gap: 8,
-      marginTop: 8,
-      minHeight: 52,
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-    },
-    rowDisabled: { opacity: 0.6, },
-    rowLabel: { color: colors.text, fontSize: 15, fontWeight: "600", },
-    rowSelected: { backgroundColor: colors.fillStrong, },
-    rowValue: { color: colors.muted, flex: 1, fontSize: 15, textAlign: "right", },
     status: { paddingTop: 4, },
     title: { color: colors.text, flex: 1, fontSize: 18, fontWeight: "700", },
     warn: { color: colors.orangeInk, fontSize: 14, paddingVertical: 6, },

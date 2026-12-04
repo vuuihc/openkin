@@ -23,21 +23,25 @@ export type QueueMemory = {
   write(taskId: string, items: readonly QueuedSend[]): void;
 };
 
+/** One stored row, detached from the caller's object (its pick included). */
+function copy(item: QueuedSend): QueuedSend {
+  return item.runConfig == null
+    ? { ...item }
+    : { ...item, runConfig: { ...item.runConfig } };
+}
+
 /** A fresh memory; tests inject one per case, the app uses `sharedQueueMemory`. */
 export function createQueueMemory(): QueueMemory {
   const queues = new Map<string, QueuedSend[]>();
   return {
     // A copy per read: a caller that edits what it was handed must not edit
     // the stored queue behind the model's back.
-    read: (taskId) => (queues.get(taskId) ?? []).map((item) => ({ ...item })),
+    read: (taskId) => (queues.get(taskId) ?? []).map(copy),
     write: (taskId, items) => {
       if (items.length === 0) {
         queues.delete(taskId);
       } else {
-        queues.set(
-          taskId,
-          items.map((item) => ({ ...item })),
-        );
+        queues.set(taskId, items.map(copy));
       }
     },
   };

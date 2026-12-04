@@ -14,7 +14,7 @@
  * disagree with the web console about what belongs to a turn.
  */
 
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -83,6 +83,11 @@ import {
   type SpineTone,
 } from "../thread/turnSpine";
 import type { SendOutcome, ThreadState } from "../thread/threadModel";
+import {
+  permissionLabelKey,
+  type RunSettings,
+  type StartDevice,
+} from "../start/startModel";
 import type { Approval } from "../../../ui/src/api/contract";
 import {
   approvalDecisionTitle,
@@ -91,6 +96,7 @@ import {
 } from "./Approvals";
 import ConversationSkeleton from "./ConversationSkeleton";
 import ProviderUsageSheet from "./ProviderUsageSheet";
+import ThreadRunSheet from "./ThreadRunSheet";
 import { MessageBody } from "./MarkdownBody";
 
 /** The signed touch floor; every control on this screen meets it. */
@@ -211,6 +217,20 @@ export type ConversationViewProps = {
     onOpen?: () => void;
     /** The sheet closed: the container drops an in-flight read. */
     onClose?: () => void;
+  };
+  /**
+   * KIN-CONTINUE-001 §5 — the conversation's run settings, already wired by
+   * the container. The composer's footer entry names the current agent ·
+   * model · permission and opens the sheet that changes them for the next
+   * prompt; the running round is unaffected. Absent when there is no thread
+   * to post through, and then the entry is not drawn either.
+   */
+  runSettings?: {
+    /** The drawn values: the reader's pick, else the task's own. */
+    settings: RunSettings | null;
+    /** The machine running this task, with the agents it offers. */
+    device: StartDevice | undefined;
+    onChange: (next: RunSettings) => void;
   };
 };
 
@@ -679,6 +699,15 @@ type ComposerProps = {
    * (DESIGN.md:47), so Send keeps its outline even with a draft.
    */
   primaryTaken: boolean;
+  /**
+   * KIN-CONTINUE-001 §5 — the footer entry naming the current values. Absent
+   * when there is no catalogue, rather than a dead control.
+   */
+  runSettings?: {
+    label: string;
+    onPress: () => void;
+    entryRef: RefObject<ViewInstance | null>;
+  };
 };
 
 /**
@@ -707,6 +736,7 @@ function Composer({
   onWithdraw,
   draftMemory,
   primaryTaken,
+  runSettings,
 }: ComposerProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -738,10 +768,13 @@ function Composer({
   }, []);
   const [sending, setSending] = useState(false);
   // The last refused send's reason, tagged with the task it was typed for so a
-  // swapped conversation never shows another conversation's failure.
+  // swapped conversation never shows another conversation's failure. The
+  // node's own sentence, when it wrote one, is drawn verbatim: a refused
+  // agent/permission pair must not read as a lost connection.
   const [failure, setFailure] = useState<{
     taskId: string;
     reason: SendFailure;
+    message?: string;
   } | null>(null);
   // A disconnected node takes nothing, so Send is closed; the transcript
   // above states why. An empty box has nothing to send, and a post already in
@@ -780,7 +813,11 @@ function Composer({
         ? { taskId: forTask, text: sent }
         : current,
     );
-    setFailure({ taskId: forTask, reason: outcome.reason });
+    setFailure({
+      taskId: forTask,
+      reason: outcome.reason,
+      message: outcome.message,
+    });
   };
 
   const send = (): void => {
@@ -848,7 +885,7 @@ function Composer({
           style={styles.notice}
           testID="conversation:sendFailure"
         >
-          {t(reasonKey(failure.reason))}
+          {failure.message ?? t(reasonKey(failure.reason))}
         </Text>
       ) : null}
       <View style={styles.composerRow}>
@@ -935,6 +972,25 @@ function Composer({
           </Pressable>
         ) : null}
       </View>
+      {runSettings !== undefined ? (
+        // The composer's bottom bar: the three settings the next message will
+        // use, named before the sheet opens (KIN-CONTINUE-001 §5 起点). One
+        // row, one press, the same 44pt floor as every control here.
+        <Pressable
+          accessibilityLabel={t("chat.runSettingsOpen", {
+            value: runSettings.label,
+          })}
+          accessibilityRole="button"
+          onPress={runSettings.onPress}
+          ref={runSettings.entryRef}
+          style={styles.runSettingsEntry}
+          testID="conversation:run-settings"
+        >
+          <Text numberOfLines={1} style={styles.runSettingsEntryText}>
+            {runSettings.label}
+          </Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -952,6 +1008,7 @@ export default function ConversationView({
   draftMemory = sharedDraftMemory,
   readingMemory = sharedReadingMemory,
   usage,
+  runSettings,
 }: ConversationViewProps) {
   // The device's own insets; a missing provider is a device that reports none.
   const insets = useContext(SafeAreaInsetsContext) ?? NO_INSETS;
@@ -975,6 +1032,12 @@ export default function ConversationView({
   // Whether the sheet is up is the person's own transient UI, so it lives in
   // this view; the window choice and the rows are the model's (AGENTS.md §11).
   const [usageOpen, setUsageOpen] = useState(false);
+  // KIN-CONTINUE-001 §5 — whether the run sheet is up. Like the usage sheet,
+  // the open/close state is this view's own transient UI; the values and the
+  // pick belong to the container, so a repaint never loses them.
+  const [runSettingsOpen, setRunSettingsOpen] = useState(false);
+  const runSettingsRef = useRef<ViewInstance | null>(null);
+  const runSettingsWasOpen = useRef(false);
   // The 用量 entry that opened the sheet: closing it puts the reader back on
   // this control, not wherever the vanished modal left them
   // (`KIN-MOBILE-001.md:124`). It is the header's own node, so the return move
@@ -1067,6 +1130,13 @@ export default function ConversationView({
     if (usageWasOpen.current && !usageOpen) focusNode(usageRef);
     usageWasOpen.current = usageOpen;
   }, [usageOpen]);
+
+  // Closing the run sheet puts the reader back on the entry that opened it,
+  // once per close — the same rule as the usage sheet beside it.
+  useEffect(() => {
+    if (runSettingsWasOpen.current && !runSettingsOpen) focusNode(runSettingsRef);
+    runSettingsWasOpen.current = runSettingsOpen;
+  }, [runSettingsOpen]);
 
   const toggleStep = (key: string, next?: boolean): void => {
     setExpandedSteps((current) => ({
@@ -1334,6 +1404,26 @@ export default function ConversationView({
     state.tokensUsed != null
       ? `${t("usage.title")} ${formatTokenCount(state.tokensUsed)}`
       : t("usage.title");
+  // KIN-CONTINUE-001 §5 起点 — the next message's three settings on the
+  // composer's footer; an unread row says 加载中 instead of inventing values.
+  const runSettingsAgent =
+    runSettings?.device?.agents.find(
+      (item) => item.id === runSettings.settings?.agentId,
+    ) ?? null;
+  const runSettingsLabel =
+    runSettings === undefined
+      ? null
+      : runSettings.settings === null
+        ? t("start.loading")
+        : [
+            runSettingsAgent?.label ?? runSettings.settings.agentId,
+            runSettings.settings.model ||
+              runSettingsAgent?.defaultModel ||
+              t("start.defaultModel"),
+            t(permissionLabelKey(runSettings.settings.permissionMode)),
+          ]
+            .filter((part) => part !== "")
+            .join(" · ");
   return (
     // The keyboard-avoiding box wraps the transcript and the composer: on iOS
     // its padding moves the composer above the keyboard and shrinks the
@@ -1576,6 +1666,15 @@ export default function ConversationView({
             onStop={onStop}
             onWithdraw={onWithdraw}
             primaryTaken={primaryTaken}
+            runSettings={
+              runSettingsLabel === null
+                ? undefined
+                : {
+                    label: runSettingsLabel,
+                    onPress: () => setRunSettingsOpen(true),
+                    entryRef: runSettingsRef,
+                  }
+            }
             state={state}
             t={t}
           />
@@ -1594,6 +1693,19 @@ export default function ConversationView({
           state={usage.state}
           t={t}
           visible={usageOpen}
+        />
+      ) : null}
+      {runSettings !== undefined && onSend ? (
+        // Same rule as the usage sheet: an overlay beside the scroller, never
+        // inside it, so the transcript keeps its place. The sheet changes the
+        // next prompt only; the running round is untouched.
+        <ThreadRunSheet
+          device={runSettings.device}
+          onChange={runSettings.onChange}
+          onClose={() => setRunSettingsOpen(false)}
+          settings={runSettings.settings}
+          t={t}
+          visible={runSettingsOpen}
         />
       ) : null}
     </KeyboardAvoidingView>
@@ -1741,6 +1853,19 @@ const makeStyles = (
     alignItems: "flex-end",
     flexDirection: "row",
     gap: 8,
+  },
+  runSettingsEntry: {
+    alignItems: "center",
+    alignSelf: "flex-start",
+    borderRadius: 12,
+    justifyContent: "center",
+    minHeight: 44,
+    paddingHorizontal: 8,
+  },
+  runSettingsEntryText: {
+    color: colors.muted,
+    fontSize: 13,
+    fontWeight: "600",
   },
   container: {
     backgroundColor: colors.bg,
