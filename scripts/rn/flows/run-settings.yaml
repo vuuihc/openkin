@@ -102,11 +102,15 @@ appId: host.exp.Exponent
     text: ".*Tablet reading fixture.*"
 - assertVisible:
     id: "conversation:md:table:4"
-# The 820 frame must show the answer's markdown table (MANDATE gate 5), and
-# the sheet will cover the reading pane's lower half. The tablet has room
-# above the sheet for the table, so lift the answer by a fixed 28%-of-height
-# drag; the phone's clear window is too short for the table and keeps the
-# sheet over the beginning of the same long answer.
+# The 820 frame must show the answer's markdown table (MANDATE gate 5), but
+# the open sheet covers the reading pane from y≈670pt down on that frame
+# (measured 2026-12-04) and this fixture fits the pane's viewport, so no
+# scroll can lift the table above the card (two 590pt upward swipes left the
+# frame unchanged). The capture runner photographs the
+# reading state after closing the sheet as its own frame
+# (`<width>-run-settings-reading-<scheme>.png`); this gesture is the tablet's
+# old attempt and moves nothing. The phone keeps the sheet over the answer's
+# beginning.
 - runFlow:
     when:
       true: "${SHOT_LIFT == '1'}"

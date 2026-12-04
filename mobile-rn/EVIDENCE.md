@@ -14,18 +14,23 @@
 **结论：KIN-CONTINUE-001 §5 的对话内 agent / model / permission 选择器由 Jest
 行为测试与 mutants 钉住；模拟器证据由新增的 `run-settings` journey
 （`scripts/rn-capture.sh --journey run-settings`，flow 为
-`scripts/rn/flows/run-settings.yaml`）在 390 明暗、820 暗色与 1180×820 横屏暗色各拍一张：flow 打开
-`[seed] reading` 对话，断言长答案与其中的 markdown 表格在屏，打开
-`conversation:run-settings` sheet，进入 model 第二层再用 × 关回首层，截图停在
-sheet 覆盖同一段长答案的阅读面。**
+`scripts/rn/flows/run-settings.yaml`）拍摄：flow 打开 `[seed] reading` 对话，断言
+长答案与其中的 markdown 表格在屏，打开 `conversation:run-settings` sheet，进入
+model 第二层再用 × 关回首层，截图停在 sheet 覆盖同一段长答案的阅读面。sheet 打开时
+背景不在无障碍树里（RN Modal 的 `accessibilityViewIsModal`），且 820 上 sheet 从
+约 y=670pt 起盖住阅读面（2026-12-04 复拍帧实测）、阅读内容刚好装进自己的视口
+（实测两次 590pt 上滑后画面逐字节不变），单帧无法同时拍到 sheet 与表格；820 暗色的 gate-5 阅读态由同一轮关掉 sheet
+后补拍的 `820-run-settings-reading-dark.png` 给出（5 行表格与末句完整入画），
+harness 因此对每次外观写两张帧：`<width>-run-settings-<scheme>.png`（sheet）与
+`<width>-run-settings-reading-<scheme>.png`（阅读态）。**
 
 | 项 | 值 |
 |---|---|
 | 日期 | 2026-12-04 |
 | 代码树 | lane 工作树 `rsi/rn-thread-runsettings` |
-| 命令 | `cd mobile-rn && npx tsc --noEmit`；`npx jest src/thread/runSettings.test.ts src/screens/Conversation.runSettings.test.tsx src/screens/Start.runSettings.test.tsx src/shared/importContract.test.ts --runInBand`（39 passed）；`python3 scripts/mutants.py` 两个清单（10/10、10/10 red）；`JAVA_HOME=… bash scripts/rn-capture.sh --slug rn-thread-runsettings --journey run-settings --scheme {light,dark} --device 'iPhone 17e'`、`--scheme dark --device 'iPad Air 11-inch (M4)'` 与 `--scheme dark --device 'iPad Air 11-inch (M4)' --landscape`（1180×820） |
-| 屏幕证据 | `rsi/state/shots/rn-thread-runsettings/390-run-settings-light.png`、`390-run-settings-dark.png`（长答案上方的 sheet 首层）、`820-run-settings-dark.png`（暗色，sheet 覆盖在同一段长答案上；答案开头与 tool 行在屏，表格在开 sheet 前由 flow 断言可见）与 `1180-run-settings-dark.png`（横屏 1100-class，sheet 覆盖在分栏阅读面的长答案上）；均未入库 |
-| 不证明 | 第二层选项列表的排版（flow 打开并关回了它，截图停在回到首层之后）、拖拽与返回键关闭、真机表现；固定高度与绝对定位仍由 Jest 断言 |
+| 命令 | `cd mobile-rn && npx tsc --noEmit`；`npx jest src/thread/runSettings.test.ts src/screens/Conversation.runSettings.test.tsx src/screens/Start.runSettings.test.tsx src/shared/importContract.test.ts --runInBand`（39 passed）；`python3 scripts/mutants.py` 两个清单（10/10、10/10 red）；`python3 -B scripts/rn-capture.test.py`（capture 契约，含 reading 帧的顺序断言）；`JAVA_HOME=… bash scripts/rn-capture.sh --slug rn-thread-runsettings --journey run-settings --scheme {light,dark} --device 'iPhone 17e'`、`--scheme dark --device 'iPad Air 11-inch (M4)'` 与 `--scheme dark --device 'iPad Air 11-inch (M4)' --landscape`（1180×820）；复审后同一条 iPad 命令重拍 820 暗色，本轮 harness 先写 sheet 帧、关 sheet 后写 reading 帧 |
+| 屏幕证据 | `rsi/state/shots/rn-thread-runsettings/390-run-settings-light.png`、`390-run-settings-dark.png`（长答案上方的 sheet 首层）、`820-run-settings-dark.png`（暗色，sheet 覆盖在同一段长答案上；答案开头与 tool 行在屏）、`820-run-settings-reading-dark.png`（暗色，同一轮关掉 sheet 后的阅读面：5 行 Surface / Before / After 表格与末句完整入画）与 `1180-run-settings-dark.png`（横屏 1100-class，sheet 覆盖在分栏阅读面的长答案上）；均未入库；390 与 1180 的帧拍自 harness 改动前，只有 sheet 帧 |
+| 不证明 | 第二层选项列表的排版（flow 打开并关回了它，截图停在回到首层之后）、拖拽与返回键关闭、真机表现；固定高度与绝对定位仍由 Jest 断言。也不证明「sheet 与表格同处一帧」可行：sheet 在 820 上从约 y=670pt 起盖住阅读面（复拍帧实测），阅读内容装得进视口（两次 590pt 上滑画面不变），打开中的 Modal 又把背景移出无障碍树，所以 gate 5 的表格像素只能来自关 sheet 后的 reading 帧——这是两层叠放的几何结果，不是排版缺陷 |
 ## 2026-12-04 R-rn-soak-rerun：相位表完整跑完，90s stall 内四次采样看到「正在重连…」；baseline 前 9 个采样被 15s 探针上界杀死，分类器判红（基线盲）
 
 **结论：在本 lane 工作树（`origin/main` `b40c83e1` 加本 PR 的

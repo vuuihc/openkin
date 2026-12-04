@@ -203,6 +203,12 @@ if [[ "$DRY" == 1 ]]; then
     printf 'appearance=%s\n' "$appearance"
     printf 'pixels=%s\n' "$PIXELS"
     printf 'output=%s/%s-%s-%s.png\n' "$OUT" "$WIDTH" "$JOURNEY" "$appearance"
+    # The run-settings journey also photographs the reading state after the
+    # sheet closes: gate 5 wants the 820 frame to show the conversation's
+    # markdown table in pixels, and the open sheet (card top at y≈670pt on
+    # the 820 frame, measured 2026-12-04) sits over a reading pane that fits
+    # its viewport, so one frame cannot hold both.
+    [[ "$JOURNEY" == run-settings ]] && printf 'output=%s/%s-%s-reading-%s.png\n' "$OUT" "$WIDTH" "$JOURNEY" "$appearance"
   done
   # The thread capture photographs the same conversation twice: settled, then
   # with a follow-up turn still working so the running footer is painted.
@@ -485,6 +491,45 @@ PY
 )"
   [[ "$SIZE" == "$PIXELS" ]] || fail "unexpected screenshot size: $SIZE (expected $PIXELS)"
   printf 'written=%s pixels=%s\n' "$FILE" "$SIZE"
+  # Gate 5's 820 frame must show the conversation's markdown table in pixels.
+  # The open sheet covers the reading pane from y≈670pt down on that frame
+  # (measured on the 2026-12-04 recapture; its fixed 380pt body cannot
+  # shrink), and the reading pane's content fits its viewport (two 590pt
+  # upward swipes left the frame unchanged), so no scroll can lift the table
+  # above the card. An open sheet also hides the whole
+  # conversation from the accessibility tree (`accessibilityViewIsModal`), so
+  # an in-sheet assertion on the table can never pass. The same run therefore
+  # closes the sheet and photographs the reading state as its own frame.
+  if [[ "$JOURNEY" == run-settings ]]; then
+    READING_FLOW="$BUILD_DIR/run-settings-reading.yaml"
+    cat >"$READING_FLOW" <<'YAML'
+appId: host.exp.Exponent
+---
+# Close the sheet through its × and leave the conversation's table on screen:
+# this frame is the gate-5 reading state, the previous one is the sheet.
+- tapOn:
+    id: "thread-run-close"
+- extendedWaitUntil:
+    visible:
+      id: "conversation:md:table:4"
+    timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 5000
+YAML
+    bounded_run 120 maestro test --device "$SIM_UDID" --debug-output "$BUILD_DIR/maestro" "$READING_FLOW" >"$BUILD_DIR/maestro-reading.log" 2>&1 || fail 'Maestro reading journey'
+    FILE="$OUT/$WIDTH-$JOURNEY-reading-$appearance.png"
+    bounded_run 15 xcrun simctl io "$SIM_UDID" screenshot "$FILE" >"$BUILD_DIR/screenshot.log" 2>&1
+    SIZE="$(python3 - "$FILE" <<'PY'
+import struct, sys
+with open(sys.argv[1], 'rb') as f:
+    header = f.read(24)
+assert header[:8] == b'\x89PNG\r\n\x1a\n', 'not a PNG'
+print('%sx%s' % struct.unpack('>II', header[16:24]))
+PY
+)"
+    [[ "$SIZE" == "$PIXELS" ]] || fail "unexpected reading screenshot size: $SIZE (expected $PIXELS)"
+    printf 'written=%s pixels=%s\n' "$FILE" "$SIZE"
+  fi
   unset PAIR_URL SECRET PAIR_JSON
 done
 # The reading surface's running state: a follow-up turn keeps the task row
