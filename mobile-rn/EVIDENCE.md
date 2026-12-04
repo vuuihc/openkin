@@ -9,6 +9,52 @@
 「2026-12-02 · 配对 / 连接页（帧 01）」一节（#953，`cb53c186`），本文件不再认领它的验收。
 下方 2026-11-26 与 `14918d30` 的表仍是历史，不证明当前画面或真机表现。**
 
+## 2026-12-04 R-rn-soak-rerun：相位表完整跑完，90s stall 内四次采样看到「正在重连…」；baseline 前 9 个采样被 15s 探针上界杀死，分类器判红（基线盲）
+
+**结论：在本 lane 工作树（`origin/main` `b40c83e1` 加本 PR 的
+`scripts/rn/soak.py` / `soak.test.py` / `soak.mutants.json` 与本节，无产品代码改动）
+上执行同一条未缩短的 10 分钟模拟器 soak 一次。driver 预检这次第一个 probe 就通过，
+相位表 08:31:24–08:42:22 完整走完（657.6s）；90s stall（08:37:44–08:39:14）内应用
+重连 5 次，全部带 `after_seq=8`，从 stall 第 51 秒起无障碍采样连续四次看到
+「正在重连…」（790.2 / 800.4 / 808.7 / 818.7s），08:38:34 的截图
+（`0024-t790.png`）也显示横幅在答案上方。但采样器前 16 次 hierarchy 调用
+（08:31:22–08:35:40）都在 15s 上界内未返回，9 个 disruption 前的 baseline 采样
+全部是 error，分类器无法建立答案的基线计数，返回 `ok:false`，原因只有一条：
+基线盲。横幅观测是真的；这轮仍不是完整绿色，缺的是 transcript 存活判定所需的
+baseline，不是产品行为。分类器原先把这 9 个 error 采样读成「transcript was not
+open」，本 PR 改为「the baseline was blind」，并配一个失败先行测试与三个 mutant。**
+
+| 项 | 值 |
+|---|---|
+| 日期与时间 | 2026-12-04 08:25:25 起跑（RUN_START），08:31:22 第一个采样，08:42:19 最后一个，08:42:26 写出 JSON 并判红退出；`duration_s=657.6` |
+| 代码树 | lane 工作树，`origin/main` `b40c83e1` 加本 PR 的 `scripts/rn/soak.py` / `soak.test.py` / `soak.mutants.json` 与本节；`go build ./cmd/kin` 由本轮 soak 从该树构建 |
+| 设备 | iPhone 17e 模拟器（UDID 未入库），iOS 27.2，`xcrun simctl erase` 后冷启；Expo Go 58.0.7 |
+| 命令 | `JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home bash scripts/rn/soak.sh --out rsi/state/shots/rn-soak-rerun` |
+| 前置 | 起跑前 `python3 rsi/runtime/lanes.py host-ok` 退出 0；无已启动模拟器、无 maestro / `xcrun simctl` 进程；headroom `memory_available_mib=5101`、`swap_free_mib=919.50` |
+| driver 预检 | 第一个 probe 成功（`driver-probe.log` 写于 08:28:40），未触发 reset/retry；pairing 与阅读面断言随后完成（`opened=… marker=Tablet reading fixture`） |
+| 相位 | baseline 359.1–509.1s（08:31:24–08:33:54）→ blip-1 511.2–531.4 → settle-1 533.2–623.2 → blip-2 625.1–645.2 → settle-2 647.0–737.1 → stall 739.0–829.1（08:37:44–08:39:14）→ recover-1 830.8–920.9 → restart 922.8–925.0 → recover-2 926.6–1016.7；`expected_after_seq=8`，九个相位无 error |
+| 横幅 | 一个 `resuming` episode：790.2–818.7s，827.2s 清除；stall 内四个采样的 `visible_texts` 都含「正在重连…」；截图 `rsi/state/shots/rn-soak-rerun/0024-t790.png` 显示横幅在列表头、答案仍在屏上 |
+| 采样 | 60 个采样：前 16 个是 `hierarchy failed or timed out`（356.9–615.6s），第一个有效采样 632.7s（08:35:58）；此后每次调用 7–10s 完成。44 个有效采样里，每个都带答案的首行（2 个无障碍节点）或其末行（2 个节点），没有两者都缺的采样；stall 后 13 个采样只剩末行，是列表跟随 live edge 的已知形状（#991） |
+| 重连 | stall 内 5 次 `/api/events?after_seq=8`：773.1 / 784.3 / 796.2 / 810.2 / 828.2s；restart 后 924.7s 一次，同样 `after_seq=8`；无 0 或错 seq 的续传 |
+| 分类器 | `python3 -B scripts/rn/soak.py rsi/state/rn-stream-soak-sim.soak.json` 退出 1：`{"banner_episodes":[{"cleared_s":827.2,"end_s":818.7,"kinds":["resuming"],"start_s":790.2}],"duration_s":657.6,"ok":false,"phases":{"blips":2,"restarts":1,"stalls":1},"reasons":["the baseline was blind: none of 9 samples before the first disruption saw the transcript"]}` |
+| 屏幕证据 | baseline 答案在屏：`0010-t529.png`；stall 横幅：`0024-t790.png`、`0025-t809.png`；恢复后：`0033-t962.png`、`phase-08-recover-2.png`（均在 `rsi/state/shots/rn-soak-rerun/`，未入库） |
+
+**证明什么。** 证明 #1005 的有界 driver 预检在本机这次第一个 probe 就等到 driver，
+相位表完整执行、没有停在 pairing；证明 90s stall 会中止 live stream 并重试（stall 内
+5 次请求），每次都用 `after_seq=8` 续传；证明「正在重连…」在真实 stall 中被画到屏上
+（四个采样 + 截图），且答案在 stall 与 restart 后仍在屏上（每个有效采样都有首行或
+末行）。还证明采样器的 15s 探针上界只够覆盖热 driver：同样的 `maestro hierarchy`
+调用在 08:35:58 之后 7–10s 返回，在此之前 16 次都没在 15s 内返回，因此 baseline
+整段是盲的。分类器修复把这种盲基线命名为 `the baseline was blind`，不再误报
+transcript 没打开；失败先行测试与 9a/9b/9c 三个 mutant 证明这条分支真实执行。
+
+**不证明什么。** 不证明答案在 stall/restart 中不丢不重：没有 disruption 前的有效
+baseline 计数，分类器按规则跳过这项判定（原始采样看起来没有丢失，但不是判定）。
+不证明 blip-1 期间没有横幅（那段全盲）；blip-2 有一个有效采样（632.7s）无横幅，
+只能算一个观察点。不证明 restart 的最终判定（样本存在，未参与基线比较）。不证明
+真机行为（物理 iPhone 的 10 分钟 soak 仍 parked）。这不是产品红：横幅与答案都在屏上，
+红在采样器冷启动阶段的可见性缺口。
+
 ## 2026-12-04 R-rn-soak-preflight：两次 soak 都在采样前死在 Maestro 的 XCTest driver；有界预检把它变成一次有界恢复与前置
 
 **结论：在本 lane 工作树（`origin/main` `e3c53793` 加本 PR 的
