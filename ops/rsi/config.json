@@ -1,5 +1,5 @@
 {
-  "mode": "off",
+  "mode": "sprint",
   "max_concurrent": 1,
   "max_consecutive_failures": 2,
   "repo_root": "/Users/vuuihc/Workspace/study/kin-multidevice",

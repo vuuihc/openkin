@@ -31,7 +31,7 @@ class RunnerTests(unittest.TestCase):
         (self.root / "ops/rsi/prompts/polish.md").write_text("Polish prompt\n", encoding="utf-8")
         (self.root / "ops/rsi/BACKLOG.md").write_text("- [x] done item\n- [ ] build widget\n", encoding="utf-8")
         (self.root / "ops/rsi/FEEDBACK.md").write_text("- [ ] polish header\n", encoding="utf-8")
-        (self.root / ".gitignore").write_text("ops/rsi/runs/\n", encoding="utf-8")
+        (self.root / ".gitignore").write_text("ops/rsi/runs/\nnode_modules\n", encoding="utf-8")
         self.stub = Path(self.tmp.name) / "stub_agent.sh"
         self._write_stub("echo ok > widget.txt")
         self._write_config(mode="off", timeout_sec=10)
@@ -123,3 +123,16 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual((self.root / "widget.txt").read_text().strip(), "ok")
         self.assertIn("- [x] build widget", (self.root / "ops/rsi/BACKLOG.md").read_text())
         self.assertEqual(list(self.wt.glob("*")), [])
+
+    def test_worktree_links_node_modules_and_preserves_target(self) -> None:
+        tracked = self.root / "ui/package.json"
+        tracked.parent.mkdir(parents=True, exist_ok=True)
+        tracked.write_text("{}\n", encoding="utf-8")
+        pkg = self.root / "ui/node_modules/pkg.txt"
+        pkg.parent.mkdir(parents=True)
+        pkg.write_text("keep\n", encoding="utf-8")
+        self._write_config(mode="sprint", timeout_sec=10, check_cmd="test -f ui/node_modules/pkg.txt")
+        self._git("add", "ui/package.json")
+        self._git("commit", "-am", "link node_modules cfg")
+        self.assertEqual(runner.main(["--root", str(self.root), "run-once"]), 0)
+        self.assertEqual(pkg.read_text().strip(), "keep")

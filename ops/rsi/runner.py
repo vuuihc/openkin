@@ -20,6 +20,24 @@ from typing import Any
 DEFAULT_LOCK = Path(os.environ.get("OPENKIN_RSI_LOCK", "/tmp/openkin-rsi-v2.lock"))
 QUEUE_RE = re.compile(r"^(\s*-\s+\[\s\]\s+)(.+?)\s*$")
 DONE_RE = re.compile(r"^\s*-\s+\[[xX]\]\s+")
+WORKTREE_NODE_MODULES = ("ui/node_modules", "desktop/node_modules", "mobile-rn/node_modules")
+
+
+def link_node_modules(root: Path, wt_dir: Path) -> None:
+    """Symlink ignored node_modules dirs into an isolated git worktree so builds/checks run directly."""
+    for rel in WORKTREE_NODE_MODULES:
+        src, dst = root / rel, wt_dir / rel
+        if src.is_dir() and dst.parent.is_dir() and not dst.exists() and not dst.is_symlink():
+            dst.symlink_to(src)
+
+
+def cleanup_worktree(root: Path, wt_dir: Path) -> None:
+    """Unlink worktree node_modules symlinks before removal without touching main checkout targets."""
+    for rel in WORKTREE_NODE_MODULES:
+        dst = wt_dir / rel
+        if dst.is_symlink():
+            dst.unlink()
+    git(root, "worktree", "remove", "--force", str(wt_dir), check=False)
 
 
 def repo_root_from_cli(root_arg: str | None) -> Path:
@@ -211,6 +229,7 @@ def cmd_tick(root: Path, dry_run: bool, is_tick: bool) -> int:
 
         wt_root.mkdir(parents=True, exist_ok=True)
         git(root, "worktree", "add", "-b", branch, str(wt_dir), "main")
+        link_node_modules(root, wt_dir)
         runs_dir = root / "ops/rsi/runs"
         runs_dir.mkdir(parents=True, exist_ok=True)
         log_path = runs_dir / f"{run_id}-{slug}.log"
@@ -230,7 +249,7 @@ def cmd_tick(root: Path, dry_run: bool, is_tick: bool) -> int:
             log_fh.flush()
             rc, timed_out = run_pg_cmd(agent_argv, wt_dir, log_fh, timeout_sec, on_start=set_pid)
             if timed_out or rc != 0:
-                git(root, "worktree", "remove", "--force", str(wt_dir), check=False)
+                cleanup_worktree(root, wt_dir)
                 return record_failure(st, st_path, cfg, {
                     "ts": now_utc(), "mode": mode, "item": item,
                     "status": "agent_timeout" if timed_out else f"agent_exit_{rc}",
@@ -243,7 +262,7 @@ def cmd_tick(root: Path, dry_run: bool, is_tick: bool) -> int:
 
             ahead = int(git(wt_dir, "rev-list", "--count", "main..HEAD").stdout.strip() or "0")
             if ahead == 0:
-                git(root, "worktree", "remove", "--force", str(wt_dir), check=False)
+                cleanup_worktree(root, wt_dir)
                 return record_failure(st, st_path, cfg, {
                     "ts": now_utc(), "mode": mode, "item": item, "status": "no_changes",
                     "log": str(log_path),
@@ -255,29 +274,33 @@ def cmd_tick(root: Path, dry_run: bool, is_tick: bool) -> int:
             log_fh.flush()
             chk_rc, chk_to = run_pg_cmd(check_argv, wt_dir, log_fh, timeout_sec)
             if chk_to or chk_rc != 0:
-                git(root, "worktree", "remove", "--force", str(wt_dir), check=False)
+                cleanup_worktree(root, wt_dir)
                 return record_failure(st, st_path, cfg, {
                     "ts": now_utc(), "mode": mode, "item": item,
                     "status": "check_timeout" if chk_to else f"check_exit_{chk_rc}",
                     "branch": branch, "log": str(log_path),
                 })
 
+            if git(wt_dir, "status", "--porcelain", "--", "web/dist/index.html", check=False).stdout.strip():
+                git(wt_dir, "add", "web/dist/index.html")
+                git(wt_dir, "commit", "--amend", "--no-edit")
+
         merged = False
         if mode_cfg.get("auto_merge_main", True):
             rb = git(wt_dir, "rebase", "main", check=False)
             if rb.returncode != 0:
                 git(wt_dir, "rebase", "--abort", check=False)
-                git(root, "worktree", "remove", "--force", str(wt_dir), check=False)
+                cleanup_worktree(root, wt_dir)
                 return record_failure(st, st_path, cfg, {
                     "ts": now_utc(), "mode": mode, "item": item, "status": "rebase_conflict",
                     "branch": branch, "log": str(log_path),
                 })
             git(root, "merge", "--ff-only", branch)
-            git(root, "worktree", "remove", "--force", str(wt_dir), check=False)
+            cleanup_worktree(root, wt_dir)
             git(root, "branch", "-d", branch, check=False)
             merged = True
         else:
-            git(root, "worktree", "remove", "--force", str(wt_dir), check=False)
+            cleanup_worktree(root, wt_dir)
 
         mark_done(q_path, line_idx)
         info = {

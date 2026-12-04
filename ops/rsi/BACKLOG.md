@@ -4,10 +4,10 @@ Checked top-to-bottom (`- [ ] ...`). Keep each item small enough for one focused
 
 ## Codebase Slimming (`pstack` ~50% Waves)
 
-- [ ] Wave 1 (`internal/`): collapse one-caller wrappers, merge thin Go subpackages, trim brittle unit tests, flag unused side-packages for checklist
-- [ ] Wave 2 (`ui/src/`): consolidate overlapping `components/` & `lib/`, remove retired surface remnants and fragile text-locking tests
-- [ ] Wave 3 (`mobile-rn/`): slim shared protocol glue and remove redundant visual/contract test shells while keeping core screens green
-- [ ] Wave 4 (`desktop/` & `scripts/`): simplify Electron shell helpers and keep only essential dev/build/smoke scripts
+- [x] Wave 1 (`internal/`): collapse one-caller wrappers, merge thin Go subpackages, trim brittle unit tests, flag unused side-packages for checklist
+- [x] Wave 2 (`ui/src/`): consolidate overlapping `components/` & `lib/`, remove retired surface remnants and fragile text-locking tests
+- [x] Wave 3 (`mobile-rn/`): slim shared protocol glue and remove redundant visual/contract test shells while keeping core screens green
+- [x] Wave 4 (`desktop/` & `scripts/`): simplify Electron shell helpers and keep only essential dev/build/smoke scripts
 
 ## T3 Code Feature Catch-Up (F1–F5 Core)
 
