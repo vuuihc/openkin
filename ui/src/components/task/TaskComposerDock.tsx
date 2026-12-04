@@ -56,6 +56,8 @@ export type TaskComposerDockProps = {
   machine: { text: string; known: boolean } | null;
   /** How many approvals or questions are waiting on the person. */
   waitingCount: number;
+  /** Messages queued behind the running round; Stop drops them. */
+  queuedCount?: number;
   /** The oldest waiting entry is an approval, so the band can offer the decision. */
   pendingIsApproval: boolean;
   pendingCardOnScreen: boolean;
@@ -101,6 +103,7 @@ export default function TaskComposerDock({
   usageLoading,
   machine,
   waitingCount,
+  queuedCount = 0,
   pendingIsApproval,
   pendingCardOnScreen,
   pendingApprovalBusy,
@@ -112,6 +115,18 @@ export default function TaskComposerDock({
 }: TaskComposerDockProps) {
   const tr = useT();
   const rail = useMinWidth(1600);
+  // What each round control costs, said where the pointer rests on it: interrupt
+  // drops the work in flight and declines what waits on the person; stop also
+  // drops the queue.
+  const runHints = terminal
+    ? undefined
+    : {
+        interrupt:
+          waitingCount > 0
+            ? tr("composer.interruptCostWaiting", { count: String(waitingCount) })
+            : tr("composer.interruptCost"),
+        stop: queuedCount > 0 ? tr("composer.stopCostQueued", { count: String(queuedCount) }) : tr("composer.stop"),
+      };
 
   return (
     <div
@@ -198,13 +213,14 @@ export default function TaskComposerDock({
           focusSignal={focusSignal}
           placeholder={
             !terminal
-              ? tr("composer.queuedWhileRunning")
+              ? tr(waitingCount > 0 ? "composer.queuedWhileWaiting" : "composer.queuedWhileRunning")
               : tr("composer.followUpPlaceholder", { name: hostAgentName })
           }
           onValueChange={onValueChange}
           onAttachmentsChange={onAttachmentsChange}
           onSubmit={onSubmit}
           onStop={onStop}
+          runHints={runHints}
           footerWide
           footer={
             active ? (
@@ -221,6 +237,7 @@ export default function TaskComposerDock({
                   onPermissionChange={onComposerPermissionChange}
                   disabled={sending || stopping}
                   fallbackModelLabel={transcriptModel}
+                  note={tr("runConfig.sessionNote")}
                   extraRows={
                     <>
                       {/* The agent is the sheet's own locked row (no `agents`

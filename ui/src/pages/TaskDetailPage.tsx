@@ -1325,6 +1325,8 @@ export default function TaskDetailPage({
     const submittedDraft = draftPromptRef.current;
     const requestRevision = liveResources.currentRevision();
     const wasRunning = !isTerminal(task.status);
+    // An interrupt declines whatever is waiting on the person; the toast says so.
+    const declined = needsYou.length;
     try {
       const picked = composerModel.trim();
       const current = (task.model || "").trim();
@@ -1342,7 +1344,12 @@ export default function TaskDetailPage({
       }
       if (wasRunning) {
         if (opts?.interrupt) {
-          pushToast(tr("task.interruptedGuide"), "info");
+          pushToast(
+            declined > 0
+              ? tr("task.interruptedGuideDeclined", { count: String(declined) })
+              : tr("task.interruptedGuide"),
+            "info",
+          );
         } else {
           queuedGuideSinceRef.current = Date.now();
           setQueuedGuide(true);
@@ -2015,6 +2022,7 @@ export default function TaskDetailPage({
           unseen={unseen}
           showNewest={showNewest}
           queuedGuide={queuedGuide}
+          queuedCount={queuedPrompts.length}
           onApproveFirstPending={() => {
             const first = needsYou[0];
             if (first) void decideAndKeep(first.id, "approved");

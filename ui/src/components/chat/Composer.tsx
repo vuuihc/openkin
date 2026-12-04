@@ -44,6 +44,8 @@ type Props = {
   footerWide?: boolean;
   blockSend?: boolean;
   sendLabel?: string;
+  /** What interrupt and stop cost, said where the pointer rests on each. */
+  runHints?: { interrupt: string; stop: string };
   onSubmit: (text: string, opts?: { interrupt?: boolean }) => void | Promise<void>;
 };
 
@@ -195,7 +197,7 @@ function AttachmentTile({ item, onView, onRemove }: {
 export default function Composer({
   placeholder, disabled, busy, running, stopping, onStop, initialValue = "", initialAttachments = [],
   focusSignal = 0, onValueChange, onAttachmentsChange, agents = [], roles = [], hostAgentId, fileSearch,
-  footer, footerWide = false, blockSend = false, sendLabel, onSubmit,
+  footer, footerWide = false, blockSend = false, sendLabel, runHints, onSubmit,
 }: Props) {
   const tr = useT();
   const pushToast = useAppStore((s) => s.pushToast);
@@ -720,7 +722,7 @@ export default function Composer({
                 disabled={stopping || busy}
                 className="ml-auto h-11 w-11 rounded-full border-kin-red/35 bg-kin-red/15 p-0 text-kin-red-ink @xl:h-7 @xl:w-7 @xl:rounded-lg"
                 aria-label={tr("composer.stop")}
-                title={tr("composer.stop")}
+                title={runHints?.stop ?? tr("composer.stop")}
               >
                 <IconStop size={13} strokeWidth={2} />
               </Button>
@@ -744,7 +746,7 @@ export default function Composer({
                   disabled={disabled || blockSend || busy || stopping || uploading}
                   className="h-11 w-11 rounded-full border-kin-orange/40 bg-kin-orange/15 p-0 text-kin-orange-ink @xl:h-7 @xl:w-7 @xl:rounded-lg"
                   aria-label={tr("composer.interruptSend")}
-                  title={tr("composer.interruptSend")}
+                  title={runHints?.interrupt ?? tr("composer.interruptSend")}
                 >
                   <IconAlert size={13} strokeWidth={2} />
                 </Button>

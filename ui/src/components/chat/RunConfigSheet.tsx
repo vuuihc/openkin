@@ -46,6 +46,8 @@ export type RunConfigControlProps = {
   agents?: AgentInfo[];
   onAgentChange?: (agentId: string) => void;
   extraRows?: ReactNode;
+  /** One line under the rows: what applies when, and what is fixed. */
+  note?: string;
 };
 
 /** The face's model text: the catalog label, or the id's tail for a custom one. */
@@ -69,7 +71,7 @@ function AgentAvatarBadge({ avatar, flexNone = true }: { avatar: RunConfigAvatar
 export default function RunConfigControl(props: RunConfigControlProps) {
   const {
     agentName, agentId, agentAvatar, model, models, onModelChange, permission, permissionModes,
-    onPermissionChange, disabled, className = "", fallbackModelLabel, agents, onAgentChange, extraRows,
+    onPermissionChange, disabled, className = "", fallbackModelLabel, agents, onAgentChange, extraRows, note,
   } = props;
   const tr = useT();
   const [open, setOpen] = useState(false);
@@ -84,7 +86,7 @@ export default function RunConfigControl(props: RunConfigControlProps) {
   const body: SheetProps = {
     open, onClose: () => setOpen(false), agentName, agentId, agentAvatar, model: current, models,
     onModelChange, permission: mode, permissionModes, onPermissionChange, disabled, fallbackModelLabel,
-    agents, onAgentChange, extraRows,
+    agents, onAgentChange, extraRows, note,
   };
 
   return (
@@ -177,7 +179,7 @@ const PERMISSION_HINT_KEY: Record<PermissionMode, string> = {
 function RunConfigBody(props: Omit<SheetProps, "open" | "onClose"> & { optionPlacement?: "above" | "below" }) {
   const {
     agentName, agentId, agentAvatar, model, models, onModelChange, permission, permissionModes,
-    onPermissionChange, disabled, fallbackModelLabel, agents, onAgentChange, extraRows, optionPlacement = "above",
+    onPermissionChange, disabled, fallbackModelLabel, agents, onAgentChange, extraRows, note, optionPlacement = "above",
   } = props;
   const tr = useT();
   const [openRow, setOpenRow] = useState<RowId | null>(null);
@@ -337,6 +339,7 @@ function RunConfigBody(props: Omit<SheetProps, "open" | "onClose"> & { optionPla
       ) : null}
 
       {extraRows}
+      {note ? <p className="px-1 pt-1 text-caption text-kin-muted">{note}</p> : null}
     </div>
   );
 }

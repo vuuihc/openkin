@@ -90,6 +90,7 @@ describe("TaskComposerDock", () => {
       expect(within(panel).getAllByText(label).length).toBeGreaterThan(0);
     }
     expect(within(panel).getByText(t("machine.runsOn", { name: "node-1" }))).toBeTruthy();
+    expect(within(panel).getByText(t("runConfig.sessionNote"))).toBeTruthy();
     await user.keyboard("{Escape}");
 
     rerender(<TaskComposerDock {...props} terminal machine={null} />);
@@ -101,6 +102,23 @@ describe("TaskComposerDock", () => {
     rerender(<TaskComposerDock {...props} active={false} />);
     expect(container.querySelector("[data-kin-bottom-chrome]")).toBeNull();
     expect(Array.from(form.querySelectorAll("[aria-label]")).filter((e) => (e.getAttribute("aria-label") ?? "").startsWith(runPrefix))).toHaveLength(0);
+  });
+
+  it("names what interrupt and stop cost while the round waits on the person", async () => {
+    const user = userEvent.setup();
+    const waiting = setup({ waitingCount: 2, queuedCount: 3 });
+    const box = screen.getByPlaceholderText(t("composer.queuedWhileWaiting"));
+    expect(screen.getByRole("button", { name: t("composer.stop") }).getAttribute("title")).toBe(t("composer.stopCostQueued", { count: "3" }));
+    await user.type(box, "go on");
+    expect(screen.getByRole("button", { name: t("composer.interruptSend") }).getAttribute("title")).toBe(
+      t("composer.interruptCostWaiting", { count: "2" }),
+    );
+    waiting.unmount();
+
+    setup();
+    expect(screen.getByRole("button", { name: t("composer.stop") }).getAttribute("title")).toBe(t("composer.stop"));
+    await user.type(screen.getByPlaceholderText(t("composer.queuedWhileRunning")), "go on");
+    expect(screen.getByRole("button", { name: t("composer.interruptSend") }).getAttribute("title")).toBe(t("composer.interruptCost"));
   });
 
   it("renders the phone usage chip below the desktop breakpoint", () => {
