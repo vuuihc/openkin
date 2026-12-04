@@ -24,9 +24,7 @@ type oaiModelsResp struct {
 	} `json:"error"`
 }
 
-// ListModels queries the provider's model-listing endpoint and returns the
-// available model ids, sorted. Only openai-compatible providers are
-// supported (GET {base_url}/models); other kinds return an error.
+// ListModels queries the provider's model-listing endpoint and returns the available model ids, sorted.
 func ListModels(ctx context.Context, cfg Config) ([]string, error) {
 	cfg = cfg.Normalize()
 	if cfg.BaseURL == "" {

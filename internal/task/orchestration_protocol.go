@@ -22,7 +22,6 @@ type RequiredStep struct {
 }
 
 // RefinedStep is a model-proposed refinement of a required step.
-// The model may not reassign agent or invent indexes.
 type RefinedStep struct {
 	Index        int    `json:"index"`
 	Brief        string `json:"brief"`
@@ -117,7 +116,6 @@ func ParseRefinedPlanJSON(required []RequiredStep, raw string) (RefinedPlan, err
 }
 
 // ApplyRefinedPlan overlays validated briefs onto the deterministic plan.
-// Agent identity and step count stay engine-owned.
 func ApplyRefinedPlan(plan DelegatePlan, refined RefinedPlan) DelegatePlan {
 	out := plan
 	out.Steps = append([]DelegateStep(nil), plan.Steps...)
@@ -203,9 +201,6 @@ const (
 )
 
 var (
-	// These expressions intentionally only recognize explicit response-language
-	// instructions. A casual mention of a language in the task should not
-	// change the language of the final answer.
 	responseLanguageEnglishRE  = regexp.MustCompile(`(?i)(?:\b(?:answer|respond|reply|write|output|use)\s+(?:in\s+)?english\b|\b(?:in|into|to)\s+english\b|(?:英文|英语)(?:回答|回复|输出)|(?:用|使用|以)\s*(?:英文|英语))`)
 	responseLanguageChineseRE  = regexp.MustCompile(`(?i)(?:\b(?:answer|respond|reply|write|output|use)\s+(?:in\s+)?chinese\b|\b(?:in|into|to)\s+chinese\b|(?:中文|汉语|简体中文)(?:回答|回复|输出)|(?:用|使用|以)\s*(?:中文|汉语|简体中文))`)
 	internalSynthesisLineRE    = regexp.MustCompile(`(?i)^\s*(?:[-*]\s*)?(?:#{1,6}\s*)?(?:multi[- ]agent(?: run)? summary|request|workers?|worker results?|worker digest|workerdigest|deliverable|digest|handoff|prompt|session_search|details in task log)\s*:?(?:\s*)$`)
@@ -214,10 +209,6 @@ var (
 	workerStatusLineRE         = regexp.MustCompile(`^\s*(?:[-*]\s*)?\[[^]\r\n]+\](?:\s+\((?:ok|failed|error)\))?\s*$`)
 )
 
-// responseLanguageForPrompt follows the live user turn unless that turn
-// explicitly asks for another response language. The final instruction added
-// to synthesis prompts is also understood, which keeps this helper compatible
-// with callers that only have the complete synthesis prompt.
 func responseLanguageForPrompt(prompt string) responseLanguage {
 	if lang, ok := lastExplicitResponseLanguage(prompt); ok {
 		return lang
@@ -256,9 +247,6 @@ func synthesisLanguageInstruction(lang responseLanguage) string {
 	return replyLanguageInstruction(lang)
 }
 
-// replyLanguageInstruction is the engine-wide user-facing language policy.
-// Appended to host single-agent prompts and worker briefs so Claude Code /
-// Codex / Kin all reply in the live user turn's language by default.
 func replyLanguageInstruction(lang responseLanguage) string {
 	if lang == responseLanguageChinese {
 		return "Respond directly to the user in Chinese. Keep the final user-facing summary in Chinese unless they explicitly requested a different reply language. Tool output, source code, and docs may stay as-is."
@@ -266,9 +254,6 @@ func replyLanguageInstruction(lang responseLanguage) string {
 	return "Respond directly to the user in English. Keep the final user-facing summary in English unless they explicitly requested a different reply language. Tool output, source code, and docs may stay as-is."
 }
 
-// withReplyLanguage appends the language policy once. Detection uses only the
-// live user turn (UserTurnPrompt) so handoff wrappers and prior context do not
-// flip the language. Safe to call on already-wrapped prompts.
 func withReplyLanguage(prompt, liveUserTurn string) string {
 	prompt = strings.TrimRight(prompt, " \t\r\n")
 	if prompt == "" {
@@ -301,9 +286,6 @@ func withReplyLanguage(prompt, liveUserTurn string) string {
 	return prompt + "\n\n" + instr
 }
 
-// cleanUserFacingSynthesis removes control-plane labels and recoverability
-// pointers before a controller response reaches the user. It returns false
-// when the response contains no usable user-facing content.
 func cleanUserFacingSynthesis(raw string, lang responseLanguage) (string, bool) {
 	text := strings.TrimSpace(raw)
 	if text == "" {
@@ -355,9 +337,6 @@ func cleanUserFacingSynthesis(raw string, lang responseLanguage) (string, bool) 
 	if text == "" {
 		return "", false
 	}
-	// A marker that survives line cleanup means the controller is still
-	// speaking in orchestration terms; reject it so the deterministic fallback
-	// can provide a safe answer in the user's language.
 	lower := strings.ToLower(text)
 	for _, marker := range []string{
 		"multi-agent", "multi agent", "orchestration", "orchestrator",
@@ -384,9 +363,6 @@ func isLanguageAppropriate(text string, lang responseLanguage) bool {
 			latin++
 		}
 	}
-	// Code-only or punctuation-only answers carry no language signal and are
-	// safe to preserve. Otherwise reject a response written in the other
-	// supported language so fallback remains language-appropriate.
 	if han == 0 && latin == 0 {
 		return true
 	}

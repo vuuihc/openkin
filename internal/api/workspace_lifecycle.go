@@ -14,33 +14,33 @@ import (
 func (s *Server) handleRequestWorkspace(w http.ResponseWriter, r *http.Request) {
 	taskID := r.PathValue("taskID")
 	if taskID == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "task_id is required"})
+		writeError(w, http.StatusBadRequest, "task_id is required")
 		return
 	}
 
 	var req task.WorkspaceIntentRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
 	req.TaskID = taskID
 
 	if req.ExecutionID == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "execution_id is required"})
+		writeError(w, http.StatusBadRequest, "execution_id is required")
 		return
 	}
 
 	ws, err := s.Engine.RequestWorkspace(r.Context(), req)
 	if err != nil {
 		if isNotFound(err) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			writeError(w, http.StatusNotFound, err.Error())
 			return
 		}
 		if strings.Contains(err.Error(), "state") {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 
@@ -55,33 +55,33 @@ func (s *Server) handleRequestWorkspace(w http.ResponseWriter, r *http.Request) 
 func (s *Server) handleCompleteWorkspace(w http.ResponseWriter, r *http.Request) {
 	taskID := r.PathValue("taskID")
 	if taskID == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "task_id is required"})
+		writeError(w, http.StatusBadRequest, "task_id is required")
 		return
 	}
 
 	var req task.WorkspaceIntentRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
 	req.TaskID = taskID
 
 	if req.ExecutionID == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "execution_id is required"})
+		writeError(w, http.StatusBadRequest, "execution_id is required")
 		return
 	}
 
 	ws, err := s.Engine.CompleteWorkspace(r.Context(), req)
 	if err != nil {
 		if isNotFound(err) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			writeError(w, http.StatusNotFound, err.Error())
 			return
 		}
 		if strings.Contains(err.Error(), "state") {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 

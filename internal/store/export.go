@@ -16,30 +16,17 @@ import (
 var excludedExportTables = map[string]bool{
 	"device_credentials": true,
 	"pairing_sessions":   true,
-	// A push token is a capability: whoever holds it can deliver a banner to
-	// that phone. The API never returns it and the app re-registers when it
-	// opens, so a backup has no reason to carry it.
-	"push_devices":    true,
-	"sqlite_sequence": true,
-	// Every row below is a live credential or a proof that unlocks one. Hashes
-	// at rest are not armor for an export: an auth_sessions hash replays into
-	// the same session it came from, a login link's or login code's hash spends
-	// exactly once without the origin, and identity secret hashes let an
-	// attacker confirm guesses offline. Devices re-authenticate; sessions and
-	// one-time tokens are re-issued; identities stay with the account they
-	// belong to. A restored backup therefore signs everyone out — the honest
-	// price of a backup that cannot authenticate anybody.
-	"auth_sessions":    true,
-	"user_identities":  true,
-	"login_tokens":     true,
-	"login_codes":      true,
-	"bootstrap_tokens": true,
-	"invite_tokens":    true,
+	"push_devices":       true,
+	"sqlite_sequence":    true,
+	"auth_sessions":      true,
+	"user_identities":    true,
+	"login_tokens":       true,
+	"login_codes":        true,
+	"bootstrap_tokens":   true,
+	"invite_tokens":      true,
 }
 
-// ExportDirectory writes a consistent, secret-free database snapshot as JSONL
-// files below dir. Files are copied by the caller so the store remains
-// independent of daemon layout.
+// ExportDirectory writes a consistent, secret-free database snapshot as JSONL files below dir.
 func (s *Store) ExportDirectory(ctx context.Context, dir string) error {
 	if s == nil || s.db == nil {
 		return errors.New("store is closed")
@@ -184,8 +171,7 @@ func exportTable(ctx context.Context, tx *sql.Tx, table, path string) error {
 	return file.Sync()
 }
 
-// CopyOwnedTree copies regular files below root while rejecting symlinks and
-// paths that escape the root. It is used by the CLI export boundary.
+// CopyOwnedTree copies regular files below root while rejecting symlinks and paths that escape the root.
 func CopyOwnedTree(root, destination string, maxBytes int64) error {
 	if strings.TrimSpace(root) == "" {
 		return nil

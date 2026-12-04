@@ -17,42 +17,27 @@ import (
 // Path is where a Node connects on the Hub.
 const Path = "/api/node"
 
-// FrameHandler handles a frame the Hub sent down. Returning an error only
-// abandons that frame: the connection is the transport's business, and one bad
-// dispatch should not cost the Node every other turn it is running.
+// FrameHandler handles a frame the Hub sent down.
 type FrameHandler func(ctx context.Context, frame worker.Frame) error
 
-// WriteFunc writes one frame to the Hub. A Node has exactly one peer, so
-// unlike the Hub's SendFunc it takes no device.
+// WriteFunc writes one frame to the Hub.
 type WriteFunc func(ctx context.Context, frame worker.Frame) error
 
 // ClientConfig describes one Node's connection to its Hub.
 type ClientConfig struct {
-	// HubURL is the Hub's origin, e.g. https://kin.example.com or
-	// http://192.168.1.20:7777. ws/wss is derived from it.
+	// HubURL is the Hub's origin, e.g. https://kin.example.com or http://192.168.1.20:7777.
 	HubURL string
-	// Token is the device credential from pairing. It is the same credential a
-	// browser or phone uses; a Node is a device like any other.
+	// Token is the device credential from pairing.
 	Token string
-	// Hello describes this machine. It is called for every connection attempt,
-	// so a setting that changes while the daemon is running is announced on
-	// the next dial instead of waiting for a restart.
+	// Hello describes this machine.
 	Hello func() worker.Hello
-	// Refresh, when it fires, drops the current connection so Run dials again
-	// and asks Hello for a fresh description. It is a signal, never closed: a
-	// closed channel would read as an endless stream of refreshes. Nil never
-	// refreshes.
+	// Refresh, when it fires, drops the current connection so Run dials again and asks Hello for a fresh description.
 	Refresh <-chan struct{}
-	// OnFrame receives every frame that is not part of the handshake or the
-	// heartbeat.
+	// OnFrame receives every frame that is not part of the handshake or the heartbeat.
 	OnFrame FrameHandler
-	// OnReady receives this connection's write path once the handshake
-	// completes, and nil when the connection ends. Turns running on this machine
-	// use it to talk back; without it they can only be started and never heard.
+	// OnReady receives this connection's write path once the handshake completes, and nil when the connection ends.
 	OnReady func(send WriteFunc)
-	// OnHelloAck receives the Hub's handshake answer before OnReady. It is how
-	// optional capabilities (such as routine.notify) reach the parts of this
-	// machine that must not use them until the Hub has said it understands them.
+	// OnHelloAck receives the Hub's handshake answer before OnReady.
 	OnHelloAck func(ack worker.HelloAck)
 	// Warn receives connection lifecycle problems. Nil means stay quiet.
 	Warn func(format string, args ...any)
@@ -66,9 +51,7 @@ func (cfg ClientConfig) warn(format string, args ...any) {
 	}
 }
 
-// RunOnce connects, serves the connection until it drops or ctx ends, and
-// returns. Reconnection belongs to Run, so one dropped socket does not turn
-// into a reconnect storm here.
+// RunOnce connects, serves the connection until it drops or ctx ends, and returns.
 func RunOnce(ctx context.Context, cfg ClientConfig) error {
 	if cfg.Hello == nil {
 		return errors.New("node hello is not configured")
@@ -141,16 +124,10 @@ func RunOnce(ctx context.Context, cfg ClientConfig) error {
 	}
 }
 
-// Run keeps a Node connected for as long as ctx lives, reconnecting with a
-// bounded backoff. A Node that cannot reach its Hub is not broken — the Hub may
-// be restarting, the laptop may be off the network — so this returns only when
-// ctx ends.
+// Run keeps a Node connected for as long as ctx lives, reconnecting with a bounded backoff.
 func Run(ctx context.Context, cfg ClientConfig) error {
 	attempt := 0
 	for ctx.Err() == nil {
-		// A refresh asks this machine to re-announce itself: it tears down the
-		// current connection and skips the backoff, because it is a request to
-		// redial rather than a failure to recover from.
 		attemptCtx, cancel := context.WithCancel(ctx)
 		refreshed := make(chan struct{})
 		if cfg.Refresh != nil {
@@ -170,10 +147,6 @@ func Run(ctx context.Context, cfg ClientConfig) error {
 		}
 		err := RunOnce(attemptCtx, cfg)
 		cancel()
-		// The watcher may not have run yet when the connection ended: closing
-		// refreshed and cancelling happen together, so a signal that raced the
-		// disconnection is still sitting in cfg.Refresh. Drain it before
-		// deciding this was a failure, or the reconnect pays a needless backoff.
 		didRefresh := false
 		select {
 		case <-refreshed:

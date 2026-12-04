@@ -23,51 +23,14 @@ import (
 	"github.com/yuin/goldmark/util"
 )
 
-// A share link is a public, revocable, read-only view of one conversation.
-//
-// The shape is deliberately small. The owner mints one link per task (minting
-// again replaces it), hands the URL to whoever should read the thread, and can
-// take it back at any moment. Nothing else about the daemon becomes public: the
-// link resolves to one task's messages and nothing else in the database is
-// reachable through it.
 const (
-	// shareMessageLimit bounds how much of a conversation one link renders. A
-	// public page is not a mirror of the database, and an unbounded page is a
-	// page a stranger can make expensive.
 	shareMessageLimit = 800
-	// shareEventLimit bounds the rows read to build that page: message events
-	// only, but a very long session still has many of them. Reading one more
-	// than the page can use is how the page knows its window was cut.
-	shareEventLimit = 2000
-	// shareMessageBytes bounds one line. A session that pipes a file through the
-	// agent can produce a single message of any size, and the cap above counts
-	// messages, not bytes.
+	shareEventLimit   = 2000
 	shareMessageBytes = 12 * 1024
-	// shareTotalBytes bounds the whole page. The two caps above bound the count
-	// and each line, so 800 messages of 12KB can still mean 9.6MB — enough for
-	// an unauthenticated route to spend hundreds of milliseconds of CPU per
-	// request rendering a conversation nobody reads to the end. A reader who
-	// follows a link wants the recent turns: the budget is spent from the
-	// newest message backwards.
-	shareTotalBytes = 512 * 1024
-	// shareRenderBytes bounds what one message may render to. Markdown grows —
-	// a row of a compact GFM table is six bytes in and thirty-five out, a
-	// checklist item about seven — and nesting grows quadratically: a message
-	// of nothing but `>` renders to about thirty bytes per source byte. A
-	// message past this is shown as its escaped source instead.
-	//
-	// This is a size bound, not a cost bound: goldmark's renderers discard
-	// write errors and the walk only reports them at flush, so the conversion
-	// runs to completion either way. What bounds the CPU is the source budget
-	// above — the parser sees 512KB, whatever that renders to. Sixteen times
-	// the per-line cap leaves room for the densest ordinary content measured
-	// (a checklist expands ~7.3×) and fires only on nesting built to explode.
-	shareRenderBytes = 16 * shareMessageBytes
+	shareTotalBytes   = 512 * 1024
+	shareRenderBytes  = 16 * shareMessageBytes
 )
 
-// shareVisibility is the audience metadata the daemon stamps on an event: which
-// columns it was meant for. A message that is task-only is the machine talking
-// to itself.
 type shareVisibility struct {
 	User *bool `json:"user"`
 	Task *bool `json:"task"`
@@ -78,14 +41,9 @@ type shareMessage struct {
 	Role string `json:"role"`
 	Text string `json:"text"`
 	TS   int64  `json:"ts,omitempty"`
-	// Speaker names who answered, when it was not the task's own agent — a
-	// worker in a team session. Empty means the agent named in the header.
+	// Speaker names who answered, when it was not the task's own agent — a worker in a team session.
 	Speaker string `json:"speaker,omitempty"`
-	// HTML is Text rendered for the page, filled by the page handler only — the
-	// JSON endpoint publishes the source a caller can render however it likes.
-	// It is trusted markup in the template sense: goldmark renders recognised
-	// markdown, and everything else — raw HTML, images, destinations it refuses
-	// — is written back as text by the renderers below.
+	// HTML is Text rendered for the page, filled by the page handler only — the JSON endpoint publishes the source a caller can render however it likes.
 	HTML template.HTML `json:"-"`
 }
 
@@ -100,25 +58,18 @@ type shareView struct {
 	Truncated bool           `json:"truncated,omitempty"`
 }
 
-// shareState is what the owner's console sees: whether a link exists, never the
-// link itself. The token is returned once, when it is minted, and only its
-// digest is kept — so a page reload cannot show the URL again.
 type shareState struct {
 	Active    bool  `json:"active"`
 	CreatedAt int64 `json:"created_at,omitempty"`
 	ExpiresAt int64 `json:"expires_at,omitempty"`
 }
 
-// shareTaskExists reports whether the task a share route names is real, writing
-// the 404 itself when it is not. An unknown task and a task with no link are
-// different answers: the first is a mistake in the URL, the second is a normal
-// state.
 func (s *Server) shareTaskExists(w http.ResponseWriter, r *http.Request, id string) bool {
 	if _, err := s.Store.GetTask(r.Context(), id); errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeError(w, http.StatusNotFound, "not found")
 		return false
 	} else if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return false
 	}
 	return true
@@ -132,7 +83,7 @@ func (s *Server) handleGetSessionShare(w http.ResponseWriter, r *http.Request) {
 	}
 	share, ok, err := s.Store.ActiveSessionShare(r.Context(), id, time.Now().UnixMilli())
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if !ok {
@@ -158,7 +109,7 @@ func (s *Server) handleCreateSessionShare(w http.ResponseWriter, r *http.Request
 	now := time.Now().UnixMilli()
 	token, err := remote.NewSecret()
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "generate share token"})
+		writeError(w, http.StatusInternalServerError, "generate share token")
 		return
 	}
 	hash := remote.HashToken(token)
@@ -168,7 +119,7 @@ func (s *Server) handleCreateSessionShare(w http.ResponseWriter, r *http.Request
 		TokenHash: hash,
 		CreatedAt: now,
 	}); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
@@ -187,7 +138,7 @@ func (s *Server) handleRevokeSessionShare(w http.ResponseWriter, r *http.Request
 	}
 	revoked, err := s.Store.RevokeSessionShares(r.Context(), id, time.Now().UnixMilli())
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"revoked": revoked})
@@ -224,11 +175,6 @@ func (s *Server) buildShareView(ctx context.Context, taskID string) (shareView, 
 		truncated = true
 	}
 	if len(messages) == 0 && strings.TrimSpace(task.Prompt) != "" {
-		// Sessions written before message events were recorded still have the
-		// prompt that created them, and a link that renders an empty page says
-		// nothing at all. A prompt is unbounded — nothing on the create path
-		// caps it — so it passes the same line clamp as a message, and it goes
-		// through the budget below like any other line.
 		messages = []shareMessage{{Role: "user", Text: clampShareText(strings.TrimSpace(task.Prompt))}}
 	}
 	messages, budgetCut := shareBudget(messages)
@@ -249,13 +195,6 @@ func (s *Server) buildShareView(ctx context.Context, taskID string) (shareView, 
 	}, nil
 }
 
-// shareWindow trims a read of `shareEventLimit+1` rows back to the window, and
-// reports whether the window was cut.
-//
-// One row over the limit is how the page knows it is missing the front of the
-// conversation: without it, a long session would render its newest turns and
-// claim to be complete. The extra row is dropped here so nothing older than the
-// window is ever rendered.
 func shareWindow(events []store.Event) ([]store.Event, bool) {
 	if len(events) <= shareEventLimit {
 		return events, false
@@ -263,12 +202,6 @@ func shareWindow(events []store.Event) ([]store.Event, bool) {
 	return events[len(events)-shareEventLimit:], true
 }
 
-// shareBudget keeps the newest messages that fit in shareTotalBytes.
-//
-// It is the third side of the same box as the message and line caps: without
-// it, a long session is a long page, and this page is rendered for whoever
-// holds the link. The newest message is always kept, even if it alone is over
-// budget — an empty page would answer the reader with nothing.
 func shareBudget(messages []shareMessage) ([]shareMessage, bool) {
 	total := 0
 	keep := len(messages)
@@ -286,19 +219,6 @@ func shareBudget(messages []shareMessage) ([]shareMessage, bool) {
 	return messages[keep:], true
 }
 
-// shareTranscript reduces raw events to what a reader came for: what the person
-// said, and what the agent answered.
-//
-// The audience rule is the console's own, and it is the reason this function is
-// not simply "everything with text": a task log also carries the work of
-// subagents and workers, which the console keeps out of the conversation (see
-// `isUserFacingEvent` in ui/src/components/chat/transcriptProjection.ts).
-// Publishing that would show a reader the inside of the machine, and show it
-// under the main agent's name. Streamed partials are skipped because they
-// repeat the final text, and only text blocks are kept, which is what drops the
-// tool calls and tool results that travel on the same channel. Anything not
-// recognised is left out rather than guessed at: publishing less than the owner
-// sees is the safe direction for a page anyone with the URL can open.
 func shareTranscript(events []store.Event, hostAgent string) ([]shareMessage, bool) {
 	out := make([]shareMessage, 0, len(events))
 	for _, ev := range events {
@@ -355,10 +275,6 @@ func shareMessageOf(ev store.Event, hostAgent string) (shareMessage, bool) {
 	return msg, true
 }
 
-// shareSpeaker resolves who said a message, in the console's order: an explicit
-// speaker or agent, then the role, then a `source` that is not a control-plane
-// label. The last fallback is the host agent, because an unlabelled message in
-// a task is the host's.
 func shareSpeaker(speaker, agent, source, role, hostAgent string) string {
 	for _, raw := range []string{speaker, agent} {
 		if s := strings.TrimSpace(raw); s != "" {
@@ -377,11 +293,6 @@ func shareSpeaker(speaker, agent, source, role, hostAgent string) string {
 	return "assistant"
 }
 
-// shareUserFacing is the console's audience decision, in its order: the
-// orchestrator's own words are always for the reader; then an explicit
-// `visibility.user` decides; then the speaker does, with historical worker rows
-// (a speaker that is neither the person, the host, nor the generic "assistant")
-// treated as task-only.
 func shareUserFacing(source string, visibility *shareVisibility, speaker, hostAgent string) bool {
 	switch source {
 	case "orchestrator", "delegate":
@@ -398,9 +309,6 @@ func shareUserFacing(source string, visibility *shareVisibility, speaker, hostAg
 	return speaker == "" || speaker == "assistant"
 }
 
-// isHostSpeaker reports whether a speaker is the host column's own voice: the
-// product name (legacy rows), the host agent, or the orchestrator speaking for
-// it. The console's `isHostVoice`.
 func isHostSpeaker(speaker, hostAgent string) bool {
 	return speaker == "kin" || (hostAgent != "" && speaker == hostAgent) || speaker == "orchestrator"
 }
@@ -440,9 +348,6 @@ func clampShareText(text string) string {
 	return strings.TrimSpace(b.String()) + ellipsis
 }
 
-// shareBlockText joins the text blocks of one message. Blocks of any other kind
-// are dropped: a tool call has no text, and a tool echo carries its payload in
-// `content`, not `text`.
 func shareBlockText(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
@@ -504,16 +409,16 @@ func (s *Server) handlePublicShareJSON(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	share, ok := s.resolveShare(r.Context(), chi.URLParam(r, "token"))
 	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
 	view, err := s.buildShareView(r.Context(), share.TaskID)
 	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "share unavailable"})
+		writeError(w, http.StatusInternalServerError, "share unavailable")
 		return
 	}
 	writeJSON(w, http.StatusOK, view)
@@ -525,9 +430,6 @@ func (s *Server) handlePublicSharePage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
-	// The page is one inline stylesheet and nothing else. `default-src 'none'`
-	// says so out loud: whatever an agent managed to write into a message, the
-	// document cannot fetch, frame, submit or execute anything.
 	w.Header().Set("Content-Security-Policy",
 		"default-src 'none'; style-src 'unsafe-inline'; img-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	share, ok := s.resolveShare(r.Context(), chi.URLParam(r, "token"))
@@ -555,24 +457,11 @@ func (s *Server) handlePublicSharePage(w http.ResponseWriter, r *http.Request) {
 	_ = sharePageTemplate.Execute(w, sharePageData{S: words, View: view, When: shareWhen(view.CreatedAt)})
 }
 
-// shareMarkdown renders a message the way the console showed it. Without it a
-// shared link reads as source: `**done**`, a wall of triple backticks, and
-// tables as pipe characters — the reader sees the markup, not the answer.
 var shareMarkdown = goldmark.New(
 	goldmark.WithExtensions(extension.GFM, shareRawHTML{}),
-	// A shared transcript is prose someone typed, not a document: one newline
-	// is a line break. This matches the console, whose paragraphs keep their
-	// newlines, so the link reads the way the conversation did.
 	goldmark.WithRendererOptions(gmhtml.WithHardWraps()),
 )
 
-// shareRawHTML shows raw HTML as text instead of dropping it.
-//
-// goldmark's default is to leave a `<!-- raw HTML omitted -->` comment, which
-// is safe but silently eats content — and a coding agent writes `<div>` and
-// `<script>` for a living, so the reader would see a sentence with a hole in
-// it. The console escapes these too: what the agent wrote is what the reader
-// reads, drawn as characters and never as markup.
 type shareRawHTML struct{}
 
 func (shareRawHTML) Extend(m goldmark.Markdown) {
@@ -587,13 +476,6 @@ func (shareRawHTML) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 	reg.Register(ast.KindImage, shareLiteralImage)
 }
 
-// shareLiteralImage shows an image as the markdown that asked for it.
-//
-// The console renders no images — an `![…](…)` in a message stays text there —
-// and a page that fetched every image an agent printed would make each reader's
-// browser call a host the agent chose: a read receipt at worst, a blind GET
-// into the reader's own network at best. The alt text and the URL stay
-// readable; nothing is requested.
 func shareLiteralImage(w util.BufWriter, source []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
 	if entering {
 		n := node.(*ast.Image)
@@ -632,21 +514,8 @@ func shareEscapeRawHTML(w util.BufWriter, source []byte, node ast.Node, entering
 	return ast.WalkContinue, nil
 }
 
-// shareHTML renders one message for the public page.
-//
-// The trust boundary is goldmark's parser plus the renderers above: every byte
-// of agent output either becomes recognised markdown, gets written back as
-// text, or is a destination goldmark refuses to link. Nothing a message
-// contains can make the page fetch, frame or execute anything — the renderers
-// remove the fetches, and the page's own CSP says the rest.
 func shareHTML(text string) template.HTML {
 	var buf bytes.Buffer
-	// The size is checked after the fact rather than during: goldmark's own
-	// renderers swallow write errors and report them together at flush, so a
-	// writer that refused would still pay for the whole walk. Rendering is
-	// best-effort — an empty, failed or oversized conversion must not eat the
-	// message the owner meant to publish, so the reader gets the text the
-	// renderer would have started from.
 	if err := shareMarkdown.Convert([]byte(text), &buf); err != nil ||
 		buf.Len() == 0 || buf.Len() > shareRenderBytes {
 		return template.HTML(template.HTMLEscapeString(text))
@@ -654,10 +523,6 @@ func shareHTML(text string) template.HTML {
 	return template.HTML(buf.String())
 }
 
-// shareStrings are the words around a shared conversation. The conversation is
-// published as written; only the page's own chrome follows the reader's
-// language, guessed from `Accept-Language` because a reader who follows a link
-// has no other way to say who they are.
 type shareStrings struct {
 	Lang         string
 	You          string
@@ -692,9 +557,6 @@ var (
 	}
 )
 
-// shareStringsFor picks the page's language from one `Accept-Language` header.
-// Only the first usability-ranked entry decides: the page is one language, and
-// a half-translated page is worse than a page in the wrong language.
 func shareStringsFor(header string) shareStrings {
 	for _, part := range strings.Split(header, ",") {
 		tag := strings.TrimSpace(part)

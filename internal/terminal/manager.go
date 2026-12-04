@@ -191,9 +191,7 @@ func (m *Manager) Create(req CreateRequest) (SessionInfo, error) {
 }
 
 func (m *Manager) Attach(id string) (*Attachment, error) {
-	// Keep the manager read lock until the session attachment is reserved. This
-	// makes attachment atomic with Remove/reaping: once a session ID disappears
-	// from the manager, a racing request cannot attach through a stale pointer.
+	// Keep the manager read lock until the session attachment is reserved.
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if m.closed {

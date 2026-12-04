@@ -1,5 +1,4 @@
-// Package connectors provides a bounded MCP connector host for local and
-// user-owned remote tools.
+// Package connectors provides a bounded MCP connector host for local and user-owned remote tools.
 package connectors
 
 import (
@@ -78,8 +77,7 @@ func (f AuditFunc) RecordConnectorAudit(ctx context.Context, audit Audit) error 
 	return f(ctx, audit)
 }
 
-// StoreAuditSink persists connector calls as task events. It deliberately
-// reuses the event stream instead of introducing a connector-specific table.
+// StoreAuditSink persists connector calls as task events.
 type StoreAuditSink struct {
 	Store     *store.Store
 	Publisher interface{ PublishEvent(store.Event) }

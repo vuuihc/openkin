@@ -73,16 +73,6 @@ func zipDirectory(root, output string) error {
 }
 
 // RunHubBackup implements `kin hub backup --output PATH.zip` (G17).
-//
-// The archive is the database snapshot ExportDirectory writes — session text,
-// projects, accounts, settings, minus every credential — plus the artifacts
-// and project trees. It is written 0600 and verified by reading the manifest
-// back before the command reports success: a backup that cannot be opened is
-// worse than none, because it looks like safety.
-//
-// The daemon does not have to be stopped. The snapshot is a read transaction,
-// so it is consistent with some moment while the Hub keeps serving; the
-// operator runs this on the machine, the same place `kin hub init` runs.
 func RunHubBackup(output string) error {
 	output = strings.TrimSpace(output)
 	if output == "" {
@@ -138,12 +128,6 @@ func RunHubBackup(output string) error {
 }
 
 // RunHubRestore implements `kin hub restore --input PATH.zip --yes`.
-//
-// It replaces this machine's user data with the archive's. The `--yes` flag is
-// the confirmation: there is no undo below this point short of a fresh backup.
-// The restore deliberately runs against a closed database and reopens nothing
-// — a running daemon holds the old snapshot in memory, so the operator stops
-// the Hub first; the message says so rather than silently racing it.
 func RunHubRestore(input string, yes bool) error {
 	input = strings.TrimSpace(input)
 	if input == "" {
@@ -170,9 +154,6 @@ func RunHubRestore(input string, yes bool) error {
 		return fmt.Errorf("archive does not verify: %w", err)
 	}
 
-	// The database this process is about to replace must not be open behind
-	// the restore's back. Opening, restoring, and closing in one command is
-	// the whole of the safety here; a running Hub has to be stopped first.
 	st, err := store.Open(dbPath)
 	if err != nil {
 		return err
@@ -212,9 +193,6 @@ func RunHubRestore(input string, yes bool) error {
 
 const backupFileLimit = 64 << 20
 
-// backupManifest is written into the archive and checked on restore. Files
-// maps each member's slash path to its SHA-256; the restore refuses a member
-// that is missing, extra, or altered.
 type backupManifest struct {
 	Version   int               `json:"version"`
 	CreatedAt int64             `json:"created_at"`
@@ -251,9 +229,6 @@ func writeBackupManifest(tmp string) error {
 	return os.WriteFile(filepath.Join(tmp, "manifest.json"), append(data, '\n'), 0o600)
 }
 
-// verifyBackup opens the finished archive and checks its manifest, so a
-// backup command that ended with a truncated file reports failure instead of
-// printing success over an unusable archive.
 func verifyBackup(archive string) error {
 	tmp, err := os.MkdirTemp("", "kin-verify-*")
 	if err != nil {

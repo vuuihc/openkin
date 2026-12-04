@@ -21,8 +21,6 @@ const (
 const DefaultUserQuestionTTL = time.Hour
 
 // UserQuestion is a row in the user_questions table, optionally joined with task fields.
-// Execution* fields attribute the request to one concrete adapter run under
-// the parent task. Historical rows leave them null.
 type UserQuestion struct {
 	ID          string          `json:"id"`
 	TaskID      string          `json:"task_id"`
@@ -44,9 +42,7 @@ type UserQuestion struct {
 
 const userQuestionColumns = `id, task_id, payload, status, response, answered_via, created_at, answered_at, execution_id, execution_agent, execution_step, execution_model`
 
-func scanUserQuestion(scanner interface {
-	Scan(dest ...any) error
-}) (UserQuestion, error) {
+func scanUserQuestion(scanner rowScanner) (UserQuestion, error) {
 	var q UserQuestion
 	var payload string
 	var response sql.NullString
@@ -156,8 +152,7 @@ func (s *Store) GetUserQuestion(ctx context.Context, id string) (UserQuestion, e
 type ListUserQuestionsOpts struct {
 	Status string // empty = all; typically "pending"
 	Limit  int
-	// Scope narrows the result to the tasks one caller may see. A question is
-	// asked on behalf of a task, so it inherits the task's scope.
+	// Scope narrows the result to the tasks one caller may see.
 	Scope TaskScope
 }
 
@@ -258,7 +253,6 @@ func (s *Store) CountUserQuestions(ctx context.Context, status string) (int, err
 var ErrAlreadyAnswered = errors.New("user question already answered")
 
 // AnswerUserQuestion sets status/response/answered_at/answered_via only if still pending.
-// Returns ErrNotFound if the row is missing; ErrAlreadyAnswered if no longer pending.
 func (s *Store) AnswerUserQuestion(ctx context.Context, id string, response json.RawMessage, via string, answeredAt int64) (UserQuestion, error) {
 	resp := string(response)
 	if resp == "" {
@@ -284,7 +278,6 @@ func (s *Store) AnswerUserQuestion(ctx context.Context, id string, response json
 }
 
 // ExpireUserQuestion flips a still-pending question to expired.
-// Returns ErrNotFound if missing; ErrAlreadyAnswered if no longer pending.
 func (s *Store) ExpireUserQuestion(ctx context.Context, id string, via string, answeredAt int64) (UserQuestion, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE user_questions
@@ -307,57 +300,21 @@ func (s *Store) ExpireUserQuestion(ctx context.Context, id string, via string, a
 
 // ListPendingUserQuestionsOlderThan returns pending questions with created_at < cutoffMs.
 func (s *Store) ListPendingUserQuestionsOlderThan(ctx context.Context, cutoffMs int64) ([]UserQuestion, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return queryAll(ctx, s.db, "list pending user questions older", scanUserQuestion, `
 		SELECT `+userQuestionColumns+`
 		FROM user_questions
 		WHERE status = ? AND created_at < ?
 		ORDER BY created_at ASC`, UQStatusPending, cutoffMs)
-	if err != nil {
-		return nil, fmt.Errorf("list pending user questions older: %w", err)
-	}
-	defer rows.Close()
-
-	out := make([]UserQuestion, 0)
-	for rows.Next() {
-		q, err := scanUserQuestion(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, q)
-	}
-	return out, rows.Err()
 }
 
-// settleUserQuestionsTx answers the questions still pending for a task that is
-// ending, inside the caller's transaction. It is the question half of
-// settleApprovalsTx and shares its rule: only pending rows are touched, and the
-// empty answer is the one an interrupted question already takes (the MCP tool
-// fails open with a note), so nothing learns a new response shape.
-func settleUserQuestionsTx(
-	ctx context.Context, tx *sql.Tx, taskID string, settledAt int64,
-) ([]UserQuestion, error) {
-	rows, err := tx.QueryContext(ctx, `
+// settleUserQuestionsTx answers the questions still pending for a task that is ending, inside the caller's transaction.
+func settleUserQuestionsTx(ctx context.Context, tx *sql.Tx, taskID string, settledAt int64) ([]UserQuestion, error) {
+	pending, err := queryAll(ctx, tx, "list pending user questions for ended task", scanUserQuestion, `
 		SELECT `+userQuestionColumns+`
 		FROM user_questions
 		WHERE task_id = ? AND status = ?
 		ORDER BY created_at ASC`, taskID, UQStatusPending)
 	if err != nil {
-		return nil, fmt.Errorf("list pending user questions for ended task: %w", err)
-	}
-	pending := make([]UserQuestion, 0)
-	for rows.Next() {
-		q, err := scanUserQuestion(rows)
-		if err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		pending = append(pending, q)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, err
-	}
-	if err := rows.Close(); err != nil {
 		return nil, err
 	}
 	const emptyAnswer = `{"selected":[]}`
@@ -382,22 +339,9 @@ func settleUserQuestionsTx(
 
 // ListPendingUserQuestionsForTask returns pending user questions for a task.
 func (s *Store) ListPendingUserQuestionsForTask(ctx context.Context, taskID string) ([]UserQuestion, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return queryAll(ctx, s.db, "list pending user questions", scanUserQuestion, `
 		SELECT `+userQuestionColumns+`
 		FROM user_questions
 		WHERE task_id = ? AND status = ?
 		ORDER BY created_at ASC`, taskID, UQStatusPending)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]UserQuestion, 0)
-	for rows.Next() {
-		q, err := scanUserQuestion(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, q)
-	}
-	return out, rows.Err()
 }

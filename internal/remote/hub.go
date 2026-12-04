@@ -26,8 +26,7 @@ const (
 type HubConfig struct {
 	// Domain is the only hostname this Hub will obtain a certificate for.
 	Domain string
-	// Email is the ACME account contact. Optional, but without it Let's Encrypt
-	// cannot warn about expiring certificates.
+	// Email is the ACME account contact.
 	Email string
 	// StateDir holds the certificate cache.
 	StateDir string
@@ -60,10 +59,6 @@ func (c HubConfig) validated() (HubConfig, error) {
 }
 
 // Hub terminates TLS for one public hostname using Let's Encrypt.
-//
-// It runs two listeners: HTTPS for the console, and HTTP which serves ACME
-// HTTP-01 challenges and redirects everything else. Both are required — the
-// challenge port is how a certificate is obtained in the first place.
 type Hub struct {
 	cfg     HubConfig
 	manager *autocert.Manager
@@ -72,9 +67,7 @@ type Hub struct {
 	challengeSrv *http.Server
 }
 
-// NewHub prepares the certificate manager. It does not bind anything yet and
-// does not contact the ACME directory; the first certificate is requested
-// lazily on the first TLS handshake.
+// NewHub prepares the certificate manager.
 func NewHub(cfg HubConfig) (*Hub, error) {
 	cfg, err := cfg.validated()
 	if err != nil {
@@ -85,12 +78,9 @@ func NewHub(cfg HubConfig) (*Hub, error) {
 		return nil, fmt.Errorf("hub: certificate cache dir: %w", err)
 	}
 	manager := &autocert.Manager{
-		Prompt: autocert.AcceptTOS,
-		Cache:  autocert.DirCache(cacheDir),
-		Email:  strings.TrimSpace(cfg.Email),
-		// Pinning the host policy matters: without it, any hostname whose DNS
-		// points at this IP could obtain a certificate through this Hub, and
-		// burn Let's Encrypt's per-account rate limit doing it.
+		Prompt:     autocert.AcceptTOS,
+		Cache:      autocert.DirCache(cacheDir),
+		Email:      strings.TrimSpace(cfg.Email),
 		HostPolicy: autocert.HostWhitelist(cfg.Domain),
 	}
 	return &Hub{cfg: cfg, manager: manager}, nil
@@ -110,8 +100,7 @@ func (h *Hub) URL() string {
 	return fmt.Sprintf("https://%s:%d", h.cfg.Domain, h.cfg.HTTPSPort)
 }
 
-// TLSConfig returns the server TLS configuration. It is what enables HTTP/2:
-// a plain listener wrapped by hand would negotiate HTTP/1.1 only.
+// TLSConfig returns the server TLS configuration.
 func (h *Hub) TLSConfig() *tls.Config {
 	cfg := h.manager.TLSConfig()
 	// autocert's config already sets GetCertificate and NextProtos; the
@@ -130,12 +119,7 @@ func (h *Hub) Listen(_ context.Context, _ Config) (net.Listener, error) {
 	return ln, nil
 }
 
-// StartChallengeServer binds the HTTP port and serves ACME challenges,
-// redirecting every other request to HTTPS.
-//
-// A failure here is reported but not fatal to the caller's judgement: with a
-// certificate already cached, a Hub can serve HTTPS without ever using this
-// port, and refusing to start would turn a missing port forward into an outage.
+// StartChallengeServer binds the HTTP port and serves ACME challenges, redirecting every other request to HTTPS.
 func (h *Hub) StartChallengeServer() error {
 	addr := fmt.Sprintf(":%d", h.cfg.HTTPPort)
 	ln, err := net.Listen("tcp", addr)

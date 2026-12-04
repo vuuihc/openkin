@@ -9,20 +9,6 @@ import (
 	"github.com/vuuihc/openkin/internal/workspace"
 )
 
-// The questions about the files of a session that runs on this machine.
-//
-// The Hub asks them for the same reason it asks where a directory is: the task's
-// workspace is this machine's checkout, and the Hub holding a checkout of the
-// same repository at the same address is not the same thing as holding this one.
-// Answering from its own copy would put one session's files under another
-// session's name.
-//
-// Every one of them goes through r.own, the same boundary a dispatched turn is
-// held to, and then through the workspace layer the Hub uses on its own
-// shared workspaces — so a machine's answer and the Hub's answer to the same
-// question are the same computation over different filesystems, not two
-// implementations that have to be kept in step.
-
 func (r *Responder) workspaceChanges(ctx context.Context, asked worker.WorkspaceChangesParams) (worker.WorkspaceChangesResult, error) {
 	// This is the one of the three that needs git: a change list is git's
 	// answer, not the filesystem's.
@@ -38,9 +24,6 @@ func (r *Responder) workspaceChanges(ctx context.Context, asked worker.Workspace
 	if err != nil {
 		return worker.WorkspaceChangesResult{}, err
 	}
-	// Bounded where the answer is built rather than where git is read: how many
-	// files a session touched is not this machine's to decide, but how many fit
-	// in one answer is.
 	truncated := false
 	if len(changes) > worker.MaxWorkspaceChanges {
 		changes = changes[:worker.MaxWorkspaceChanges]
@@ -85,19 +68,6 @@ func (r *Responder) workspaceTree(ctx context.Context, asked worker.WorkspaceTre
 	return worker.WorkspaceTreeResult{Path: path, Dir: dir, Entries: wire, Truncated: truncated}, nil
 }
 
-// workspaceGit answers what repository and branch one of this machine's own
-// directories is in.
-//
-// It is the question the Hub cannot answer for a session that runs here: the
-// Hub's copy of the same repository at the same address says nothing about which
-// branch this machine's checkout is on, and the panel that shows a session's
-// pull request is drawn from this answer. Every read behind it is local, so a
-// phone is not waiting on this machine's network or its credential helper.
-//
-// A machine that cannot read git answers that instead of refusing, on the same
-// reasoning the workspace layer uses for a missing git binary: "there is no
-// checkout here" and "this machine cannot tell" are two different facts, and
-// Reason is where the second one is said.
 func (r *Responder) workspaceGit(ctx context.Context, asked worker.WorkspaceGitParams) (worker.WorkspaceGitResult, error) {
 	path, err := r.own(asked.Path)
 	if err != nil {
@@ -125,12 +95,6 @@ func (r *Responder) workspaceGit(ctx context.Context, asked worker.WorkspaceGitP
 	}, nil
 }
 
-// workspaceFiles answers which files in one of this machine's own workspaces
-// match a few characters, for the console's @ menu.
-//
-// It needs git, and says which absence it hit: no git on this machine is not the
-// same answer as a directory that is not a checkout, and a menu that cannot tell
-// them apart shows the same nothing for both.
 func (r *Responder) workspaceFiles(ctx context.Context, asked worker.WorkspaceFilesParams) (worker.WorkspaceFilesResult, error) {
 	path, err := r.own(asked.Path)
 	if err != nil {
@@ -164,9 +128,6 @@ func (r *Responder) workspaceFile(_ context.Context, asked worker.WorkspaceFileP
 	if err != nil {
 		return worker.WorkspaceFileResult{}, err
 	}
-	// The workspace layer refuses anything over 1 MiB and anything that is not
-	// text, so what is here is the whole file. The bound below is the answer's,
-	// and it is smaller: a frame is 1 MiB in total (see MaxWorkspaceFile).
 	size := len(data)
 	truncated := false
 	if size > worker.MaxWorkspaceFile {

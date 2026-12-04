@@ -1,6 +1,4 @@
-// Package approvemcp implements the stdio MCP server for Claude Code's
-// --permission-prompt-tool (spec §4.2). No MCP SDK: JSON-RPC 2.0 over
-// newline-delimited JSON on stdin/stdout.
+// Package approvemcp implements the stdio MCP server for Claude Code's --permission-prompt-tool (spec §4.2).
 package approvemcp
 
 import (
@@ -304,9 +302,6 @@ func (s *server) callApprove(ctx context.Context, id json.RawMessage, arguments 
 	approvalID, err := s.postApproval(ctx, arguments)
 	if err != nil {
 		s.logf("post approval: %v", err)
-		// Fail closed: deny so the agent does not hang forever.
-		// Distinct message from a human deny so operators can tell
-		// "bridge/task_id broken" from "user tapped Deny".
 		return toolResult(id, denyJSONMsg("approval request failed: "+err.Error()))
 	}
 
@@ -568,11 +563,6 @@ func extractUpdatedInput(arguments json.RawMessage) any {
 	if err := json.Unmarshal(arguments, &m); err != nil {
 		return json.RawMessage(arguments)
 	}
-	// Claude Code permission tool shapes observed:
-	//   {tool_name, input, tool_use_id}
-	//   {tool_name, tool_input}
-	//   {input: {...}}
-	// updatedInput must be the tool's own input object.
 	for _, key := range []string{"input", "tool_input", "toolInput", "arguments"} {
 		if inp, ok := m[key]; ok {
 			return inp

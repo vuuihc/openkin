@@ -22,9 +22,7 @@ type UsagePayload struct {
 	CostUSD      *float64 `json:"cost_usd,omitempty"`
 }
 
-// UsageSemantics is the normalized accounting view for usage and legacy
-// result events. Pointer fields preserve the distinction between zero and an
-// omitted value.
+// UsageSemantics is the normalized accounting view for usage and legacy result events.
 type UsageSemantics struct {
 	Source                string
 	Agent                 string
@@ -43,8 +41,7 @@ type UsageSemantics struct {
 	CostSource            string
 }
 
-// HasAccountingValues reports whether the payload contains any billable usage
-// measurement. Zero-valued pointers still count as explicitly reported values.
+// HasAccountingValues reports whether the payload contains any billable usage measurement.
 func (u UsageSemantics) HasAccountingValues() bool {
 	return u.InputTokens != nil ||
 		u.OutputTokens != nil ||
@@ -76,16 +73,14 @@ type Visibility struct {
 	Task bool
 }
 
-// ErrorPayload is the semantic error view shared by error events and failed
-// result events.
+// ErrorPayload is the semantic error view shared by error events and failed result events.
 type ErrorPayload struct {
 	Message  string
 	Kind     string
 	Canceled bool
 }
 
-// SemanticEvent is a typed interpretation of Event.Payload. Raw Event payloads
-// remain the archival and wire representation; this view is decoded on read.
+// SemanticEvent is a typed interpretation of Event.Payload.
 type SemanticEvent struct {
 	Type       string
 	SessionRef string
@@ -141,8 +136,7 @@ type eventWire struct {
 	CostSource            string   `json:"cost_source"`
 }
 
-// DecodeEvent normalizes canonical and historical adapter payload shapes
-// without changing the raw event that is persisted.
+// DecodeEvent normalizes canonical and historical adapter payload shapes without changing the raw event that is persisted.
 func DecodeEvent(ev Event) (SemanticEvent, error) {
 	wire, err := decodeEventWire(ev.Payload)
 	if err != nil {
@@ -200,7 +194,6 @@ func DecodeUsage(raw json.RawMessage) (UsageSemantics, error) {
 }
 
 // ParseStarted extracts a StartedPayload from canonical or legacy fields.
-// Legacy: session_id, sessionId.
 func ParseStarted(raw json.RawMessage) (StartedPayload, bool) {
 	semantic, err := DecodeEvent(Event{Type: "task_started", Payload: raw})
 	if err != nil {
@@ -210,7 +203,6 @@ func ParseStarted(raw json.RawMessage) (StartedPayload, bool) {
 }
 
 // ParseResult extracts a ResultPayload from canonical or legacy fields.
-// Legacy: session_id, result, total_cost_usd, top-level tokens_in/tokens_out/cost_usd.
 func ParseResult(raw json.RawMessage) (ResultPayload, bool) {
 	semantic, err := DecodeEvent(Event{Type: "result", Payload: raw})
 	if err != nil || semantic.Result == nil {

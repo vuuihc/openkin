@@ -12,7 +12,6 @@ import (
 )
 
 // ManagementInfo is best-effort install/auth/version metadata for the Agents tab.
-// It is display-only and never used for dispatch / Registry decisions.
 type ManagementInfo struct {
 	ID         string `json:"id"`
 	Version    string `json:"version,omitempty"`
@@ -50,7 +49,6 @@ var authFiles = map[string][]string{
 }
 
 // CheckAuth stats configured credential paths for id.
-// Returns "signed_in" | "not_signed_in" | "unknown".
 func CheckAuth(id string) (status, detail string) {
 	id = strings.TrimSpace(id)
 	paths, ok := authFiles[id]
@@ -97,8 +95,7 @@ func resolveAuthPath(rel, home, cfg string) string {
 	return filepath.Join(home, rel)
 }
 
-// CheckVersion runs `<binary> <flag>` with a short timeout and returns the
-// first non-empty trimmed output line (stdout, else stderr).
+// CheckVersion runs `<binary> <flag>` with a short timeout and returns the first non-empty trimmed output line (stdout, else stderr).
 func CheckVersion(ctx context.Context, binary, flag string) (string, error) {
 	binary = strings.TrimSpace(binary)
 	if binary == "" {
@@ -155,7 +152,6 @@ func versionFlagFor(id string) string {
 }
 
 // ScanManagement builds management rows for the given agents.
-// Installed agents get version + auth probes; others only install/update cmds.
 func ScanManagement(agents []Info) []ManagementInfo {
 	out := make([]ManagementInfo, 0, len(agents))
 	for _, a := range agents {
@@ -207,7 +203,6 @@ func NewManagementCache(ttl time.Duration) *ManagementCache {
 }
 
 // Get returns cached or fresh management rows for agents.
-// key should identify the agent set (e.g. joined ids + installed flags).
 func (c *ManagementCache) Get(key string, agents []Info) []ManagementInfo {
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -12,10 +12,7 @@ import (
 	"github.com/vuuihc/openkin/internal/task"
 )
 
-// CreateParams is one Routine as a client asks for it, before defaults,
-// validation and scheduling are applied. It is the wire shape the REST console
-// sends; the MCP tool reads the same fields, so both paths create the same
-// record from the same words.
+// CreateParams is one Routine as a client asks for it, before defaults, validation and scheduling are applied.
 type CreateParams struct {
 	Title     string `json:"title"`
 	ProjectID string `json:"project_id"`
@@ -35,10 +32,7 @@ type CreateParams struct {
 	NextDueAt *int64 `json:"next_due_at"`
 }
 
-// ValidationError reports a Routine a client asked for that cannot be stored:
-// missing fields, an unfireable rule, an unusable agent or permission mode.
-// Every path that creates a Routine treats it as the caller's mistake (HTTP
-// 400, MCP invalid-params) rather than a machine failure.
+// ValidationError reports a Routine a client asked for that cannot be stored: missing fields, an unfireable rule, an unusable agent or permission mode.
 type ValidationError struct {
 	Message string
 }
@@ -49,14 +43,10 @@ func invalidRoutine(format string, args ...any) error {
 	return &ValidationError{Message: fmt.Sprintf(format, args...)}
 }
 
-// ValidateCreateFunc is the machine's own check that an agent exists and the
-// permission mode is one it accepts. The API and MCP supply the same rule, so a
-// Routine cannot be created through one door and refused through the other.
+// ValidateCreateFunc is the machine's own check that an agent exists and the permission mode is one it accepts.
 type ValidateCreateFunc func(context.Context, task.CreateRequest) error
 
-// Create validates a Routine and stores it. It is the one place defaults are
-// applied, because a Routine created from the console and one created through
-// MCP must mean the same thing.
+// Create validates a Routine and stores it.
 func Create(ctx context.Context, st *store.Store, validate ValidateCreateFunc, p CreateParams) (store.Routine, error) {
 	p.Cwd = strings.TrimSpace(p.Cwd)
 	p.Prompt = strings.TrimSpace(p.Prompt)
@@ -85,9 +75,6 @@ func Create(ctx context.Context, st *store.Store, validate ValidateCreateFunc, p
 	if p.NextDueAt != nil && *p.NextDueAt > 0 {
 		next = *p.NextDueAt
 	} else if recurrence != nil {
-		// The first run is the rule's next occurrence, not "as soon as the
-		// scheduler looks": creating a weekday-morning routine on a Tuesday
-		// afternoon must not run it on Tuesday afternoon.
 		at, ok := FirstRun(recurrence, time.UnixMilli(now))
 		if !ok {
 			return store.Routine{}, invalidRoutine("recurrence has no future occurrence")
@@ -159,8 +146,6 @@ func Create(ctx context.Context, st *store.Store, validate ValidateCreateFunc, p
 }
 
 // FirstRun is the instant a wall-clock rule's next run lands on, in unix ms.
-// Create, patch and the console's preview all read a rule through this, so the
-// form cannot promise a time the daemon would not use.
 func FirstRun(rule *Recurrence, now time.Time) (int64, bool) {
 	at, ok := rule.Next(now)
 	if !ok {

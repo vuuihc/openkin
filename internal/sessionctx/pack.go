@@ -1,7 +1,4 @@
-// Package sessionctx builds budget-aware conversation packs for Kin follow-ups
-// and agent prompts. Full history stays in the event store; models only see a pack.
-//
-// See docs/adr/0002-context-management.md.
+// Package sessionctx builds budget-aware conversation packs for Kin follow-ups and agent prompts.
 package sessionctx
 
 import (
@@ -21,8 +18,7 @@ const (
 type Line struct {
 	// Text is the full line including role prefix when present.
 	Text string
-	// Seq is optional event order (higher = newer). Zero means unknown;
-	// callers should pass lines oldest→newest so slice order is chronological.
+	// Seq is optional event order (higher = newer).
 	Seq int
 }
 
@@ -50,10 +46,7 @@ func (o PackOptions) Normalize() PackOptions {
 	return o
 }
 
-// BuildPack selects the newest lines that fit the budget and returns them in
-// chronological order (oldest → newest) for prompt injection.
-//
-// Critical: packing is newest-first so adjacent recent turns survive overflow.
+// BuildPack selects the newest lines that fit the budget and returns them in chronological order (oldest → newest) for prompt injection.
 func BuildPack(lines []Line, opt PackOptions) string {
 	opt = opt.Normalize()
 	if len(lines) == 0 {

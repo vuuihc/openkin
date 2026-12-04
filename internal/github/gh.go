@@ -1,10 +1,4 @@
-// Package github reads pull-request state for a repository Kin already knows
-// about, using credentials that are already on the machine.
-//
-// The package holds no token and never asks the user for one. It runs the
-// user's own GitHub CLI when one it is willing to run exists, and otherwise
-// falls back to unauthenticated reads of the public API. Both paths are
-// read-only, and nothing here is reachable from a write path.
+// Package github reads pull-request state for a repository Kin already knows about, using credentials that are already on the machine.
 package github
 
 import (
@@ -32,9 +26,7 @@ var (
 	ErrGHUnavailable = errors.New("no usable gh CLI found")
 	// ErrNotAuthenticated means gh exists but has no working credential.
 	ErrNotAuthenticated = errors.New("gh is not authenticated")
-	// ErrNotFound means the repository or pull request is not visible to the
-	// credentials in use. For anonymous reads this also covers private repos,
-	// which is why it must not be read as "does not exist".
+	// ErrNotFound means the repository or pull request is not visible to the credentials in use.
 	ErrNotFound = errors.New("not found or not visible")
 	// ErrRateLimited means the forge refused the request for quota reasons.
 	ErrRateLimited = errors.New("github rate limit reached")
@@ -46,10 +38,6 @@ type GHBinary struct {
 }
 
 // ResolveGH locates a gh binary Kin is willing to run.
-//
-// The search order and the refusals live in internal/toolpath, which git uses
-// too: the wrapper that has to be avoided here installs the whole `git-*`
-// family, so resolving one tool and not the other would only move the problem.
 func ResolveGH() (GHBinary, error) {
 	path, err := toolpath.Resolve(toolpath.Spec{
 		Name:   "gh",
@@ -57,9 +45,6 @@ func ResolveGH() (GHBinary, error) {
 		Known:  knownGHLocations(),
 	})
 	if err != nil {
-		// Both sentinels are kept: ErrGHUnavailable is what a caller asks about,
-		// and the resolver's own error says whether the problem was a refusal, a
-		// missing binary, or an override pointing somewhere unusable.
 		return GHBinary{}, fmt.Errorf("%w: %w", ErrGHUnavailable, err)
 	}
 	return GHBinary{Path: path}, nil
@@ -94,11 +79,6 @@ type GHClient struct {
 }
 
 // Run executes `gh args...` with argv only, never a shell.
-//
-// The child environment keeps the user's own gh configuration and credentials —
-// that is the point of using their CLI — but the session-shim directories are
-// stripped from PATH so that anything gh itself shells out to cannot pick the
-// wrapper up either.
 func (c GHClient) Run(ctx context.Context, args ...string) ([]byte, error) {
 	if c.Bin.Path == "" {
 		return nil, ErrGHUnavailable
@@ -112,11 +92,6 @@ func (c GHClient) Run(ctx context.Context, args ...string) ([]byte, error) {
 
 	cmd := exec.CommandContext(ctx, c.Bin.Path, args...)
 	cmd.Env = ghEnv()
-	// The context kills gh, but gh is not always the only process holding the
-	// output pipe: a helper it spawned inherits it, and Wait would sit on that
-	// pipe until the helper exits on its own. A short grace period bounds the
-	// wait — the timeout a caller set is a promise about when this returns, not
-	// about when the first process in the tree dies.
 	cmd.WaitDelay = ghPipeGrace
 
 	var stdout, stderr bytes.Buffer
@@ -135,17 +110,6 @@ func (c GHClient) Run(ctx context.Context, args ...string) ([]byte, error) {
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return nil, fmt.Errorf("gh %s: %w", strings.Join(args, " "), context.Canceled)
 		}
-		// A lingering pipe is not a failed command. os/exec returns ErrWaitDelay
-		// — and nothing else — when the process itself exited 0 and only the
-		// pipes stayed open: "returned by Cmd.Wait if the process exits with a
-		// successful status code but its output pipes are not closed before the
-		// command's WaitDelay expires". Reporting that as a failure would turn a
-		// read that succeeded into an error, and the caller wants the bytes.
-		//
-		// The bytes are all there: the copier drains what gh wrote before it
-		// blocks on the pipe, so a helper holding it open costs latency, not
-		// output. Anything the cap did drop is reported by the length check
-		// above, which runs first.
 		if errors.Is(err, exec.ErrWaitDelay) {
 			return out, nil
 		}
@@ -158,12 +122,6 @@ func (c GHClient) Run(ctx context.Context, args ...string) ([]byte, error) {
 	return out, nil
 }
 
-// ghEnv builds the child environment: the user's, minus wrapper directories,
-// plus the settings that keep gh non-interactive and machine-readable.
-//
-// gh runs helpers of its own — git among them — so the PATH it is handed is
-// filtered rather than inherited: resolving gh to a clean absolute path while
-// leaving the wrapper on the child's PATH would let it back in one level down.
 func ghEnv() []string {
 	return append(toolpath.SanitizeEnv(os.Environ()),
 		"GH_PROMPT_DISABLED=1",
@@ -179,13 +137,6 @@ func ghEnv() []string {
 // number is the part worth trusting; the message around it is not stable.
 var httpStatusRe = regexp.MustCompile(`\(HTTP (\d{3})\)`)
 
-// classifyGHError turns gh's stderr into one of the sentinel errors.
-//
-// gh does not expose a machine-readable failure code, so this reads its text:
-// the HTTP status when it printed one, and otherwise the few messages that mean
-// "you are not logged in". Anything unrecognized stays a plain error, so a new
-// gh release degrades to "we could not read this" rather than being misfiled as
-// an empty answer.
 func classifyGHError(stderr string) error {
 	if m := httpStatusRe.FindStringSubmatch(stderr); m != nil {
 		if code, err := strconv.Atoi(m[1]); err == nil {
@@ -221,14 +172,7 @@ type limitWriter struct {
 	written int64
 }
 
-// Write keeps at most n bytes and discards the rest, but always reports the
-// whole slice as accepted.
-//
-// os/exec copies gh's output through this writer, and it treats a short write
-// as ErrShortWrite: returning the truncated count would turn a successful gh
-// call into a failed query the moment gh printed more than the cap — which a
-// talkative gh does on stderr as a matter of course. The caller detects the
-// truncation from the buffer length, which is the half that can be trusted.
+// Write keeps at most n bytes and discards the rest, but always reports the whole slice as accepted.
 func (l *limitWriter) Write(p []byte) (int, error) {
 	if l.written >= l.n {
 		return len(p), nil

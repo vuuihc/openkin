@@ -19,7 +19,6 @@ Return ONLY a short title for the user message (3–8 words, max ~48 characters)
 Match the user language. No quotes, no trailing punctuation, no explanation.`
 
 // TruncateTitle returns a one-line fallback title from the raw prompt.
-// Prefer this when the provider is unavailable or the user supplied no title.
 func TruncateTitle(prompt string, maxRunes int) string {
 	if maxRunes <= 0 {
 		maxRunes = TitleMaxRunes
@@ -57,7 +56,6 @@ func TruncateTitle(prompt string, maxRunes int) string {
 }
 
 // SummarizeTitle asks the cognition provider for a short session name.
-// On any failure the caller should keep the fallback title.
 func SummarizeTitle(ctx context.Context, client provider.Client, model, prompt string) (string, error) {
 	if client == nil {
 		return "", fmt.Errorf("no provider client")

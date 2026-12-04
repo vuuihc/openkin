@@ -69,8 +69,7 @@ type genFileResponse struct {
 type genFilesResponse struct {
 	View  string   `json:"view"`
 	Files []string `json:"files"`
-	// Truncated reports that more files matched than the answer carries; a
-	// caller shows the matches it has and lets the query get longer.
+	// Truncated reports that more files matched than the answer carries; a caller shows the matches it has and lets the query get longer.
 	Truncated bool `json:"truncated,omitempty"`
 }
 
@@ -80,28 +79,19 @@ type genDiffResponse struct {
 	Generation  int                `json:"generation"`
 	View        string             `json:"view"`
 	Changes     []workspace.Change `json:"changes"`
-	// Truncated reports that Changes is the beginning of a longer list, which a
-	// machine answering about its own filesystem decides (see
-	// worker.MaxWorkspaceChanges).
+	// Truncated reports that Changes is the beginning of a longer list, which a machine answering about its own filesystem decides (see...
 	Truncated bool `json:"truncated,omitempty"`
 }
 
 // handleListTaskWorkspaces lists all workspace generations for a task.
 func (s *Server) handleListTaskWorkspaces(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-	_, err := s.Engine.Get(r.Context(), id)
-	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+	t, ok := s.sourceTask(w, r)
+	if !ok {
 		return
 	}
+	wss, err := s.Store.ListTaskWorkspaces(r.Context(), t.ID)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-
-	wss, err := s.Store.ListTaskWorkspaces(r.Context(), id)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
@@ -130,15 +120,6 @@ func (s *Server) handleListTaskWorkspaces(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, entries)
 }
 
-// workspaceIDParam is the generation id from the route, percent-decoded.
-//
-// The router matches on the escaped path, so a client that encodes the id —
-// the console's URL builders encode every segment, and an id is
-// `<task>:g<N>` — hands the handler `%3A` where the store expects `:`. Without
-// this, every workspace route answers "workspace not found" for a workspace
-// that exists. An id that arrives still encoded twice (`%253A`) decodes twice
-// and names the same row; ids are generated and never contain a literal `%`,
-// so the leniency cannot reach a row the client did not mean.
 func workspaceIDParam(r *http.Request) string {
 	id := chi.URLParam(r, "workspace_id")
 	if decoded, err := url.PathUnescape(id); err == nil {
@@ -147,156 +128,107 @@ func workspaceIDParam(r *http.Request) string {
 	return id
 }
 
-// handleListWorkspaceTree lists entries in a workspace generation tree.
-func (s *Server) handleListWorkspaceTree(w http.ResponseWriter, r *http.Request) {
+func (s *Server) workspaceGenForTask(w http.ResponseWriter, r *http.Request) (store.WorkspaceGeneration, bool) {
 	taskID := chi.URLParam(r, "id")
-	wsID := workspaceIDParam(r)
-
-	ws, err := s.Store.GetWorkspace(r.Context(), wsID)
-	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "workspace not found"})
-		return
+	ws, err := s.Store.GetWorkspace(r.Context(), workspaceIDParam(r))
+	if errors.Is(err, store.ErrNotFound) || (err == nil && ws.TaskID != taskID) {
+		writeError(w, http.StatusNotFound, "workspace not found")
+		return store.WorkspaceGeneration{}, false
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return store.WorkspaceGeneration{}, false
 	}
-	if ws.TaskID != taskID {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "workspace not found"})
-		return
-	}
+	return ws, true
+}
 
-	reqPath := r.URL.Query().Get("path")
+func resolveSidePath(r *http.Request, ws store.WorkspaceGeneration) (side, reqPath string) {
+	reqPath = r.URL.Query().Get("path")
 	if reqPath == "" {
 		reqPath = ws.Scope
-		if reqPath == "" || reqPath == "." {
+		if reqPath == "" {
 			reqPath = "."
 		}
 	}
-	side := r.URL.Query().Get("side")
+	side = r.URL.Query().Get("side")
 	if side == "" {
 		side = defaultSide(ws.State)
 	}
-
-	// Validate path is within scope
-	if err := validateScopePath(ws.Scope, reqPath); err != nil {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
-		return
-	}
-
-	meta := generationMetadata(ws)
-
-	switch side {
-	case "live":
-		if s.Workspace == nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "workspace manager unavailable"})
-			return
-		}
-		entries, truncated, err := s.Workspace.ListLiveTree(r.Context(), meta, reqPath)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, genTreeResponse{
-			WorkspaceID: ws.ID,
-			Generation:  ws.Generation,
-			View:        "live",
-			Path:        reqPath,
-			Entries:     entries,
-			Truncated:   truncated,
-		})
-	case "base":
-		if ws.BaseOID == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "base OID not recorded"})
-			return
-		}
-		if s.Workspace == nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "workspace manager unavailable"})
-			return
-		}
-		entries, err := s.Workspace.ListSnapshotTree(r.Context(), taskID, meta, ws.BaseOID+"^{tree}", reqPath)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, genTreeResponse{
-			WorkspaceID: ws.ID,
-			Generation:  ws.Generation,
-			View:        "base",
-			Path:        reqPath,
-			Entries:     entries,
-		})
-	case "final":
-		if ws.FinalTreeOID == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "final tree OID not recorded"})
-			return
-		}
-		if s.Workspace == nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "workspace manager unavailable"})
-			return
-		}
-		entries, err := s.Workspace.ListSnapshotTree(r.Context(), taskID, meta, ws.FinalTreeOID, reqPath)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, genTreeResponse{
-			WorkspaceID: ws.ID,
-			Generation:  ws.Generation,
-			View:        "final",
-			Path:        reqPath,
-			Entries:     entries,
-		})
-	default:
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "side must be live, base, or final"})
-	}
+	return side, reqPath
 }
 
-// handleReadWorkspaceFile reads a file from a workspace generation.
-func (s *Server) handleReadWorkspaceFile(w http.ResponseWriter, r *http.Request) {
-	taskID := chi.URLParam(r, "id")
-	wsID := workspaceIDParam(r)
-
-	ws, err := s.Store.GetWorkspace(r.Context(), wsID)
-	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "workspace not found"})
-		return
-	}
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	if ws.TaskID != taskID {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "workspace not found"})
-		return
-	}
-
-	reqPath := strings.TrimSpace(r.URL.Query().Get("path"))
-	if reqPath == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "path is required"})
-		return
-	}
-	raw := r.URL.Query().Get("raw") == "1"
-	download := r.URL.Query().Get("download") == "1"
-	side := r.URL.Query().Get("side")
-	if side == "" {
-		side = defaultSide(ws.State)
-	}
-
-	// Validate path is within scope
+func (s *Server) serveWorkspaceTree(w http.ResponseWriter, r *http.Request, ws store.WorkspaceGeneration, side, reqPath, treeOverride string) {
 	if err := validateScopePath(ws.Scope, reqPath); err != nil {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusForbidden, err.Error())
 		return
 	}
-
+	if s.Workspace == nil {
+		writeError(w, http.StatusServiceUnavailable, "workspace manager unavailable")
+		return
+	}
 	meta := generationMetadata(ws)
-
-	switch side {
-	case "live":
-		if s.Workspace == nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "workspace manager unavailable"})
+	if side == "live" {
+		entries, truncated, err := s.Workspace.ListLiveTree(r.Context(), meta, reqPath)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		writeJSON(w, http.StatusOK, genTreeResponse{
+			WorkspaceID: ws.ID, Generation: ws.Generation, View: "live",
+			Path: reqPath, Entries: entries, Truncated: truncated,
+		})
+		return
+	}
+	treeOID := treeOverride
+	if treeOID == "" {
+		switch side {
+		case "base":
+			if ws.BaseOID == "" {
+				writeError(w, http.StatusBadRequest, "base OID not recorded")
+				return
+			}
+			treeOID = ws.BaseOID + "^{tree}"
+		case "final":
+			if ws.FinalTreeOID == "" {
+				writeError(w, http.StatusBadRequest, "final tree OID not recorded")
+				return
+			}
+			treeOID = ws.FinalTreeOID
+		default:
+			writeError(w, http.StatusBadRequest, "side must be live, base, or final")
+			return
+		}
+	}
+	entries, err := s.Workspace.ListSnapshotTree(r.Context(), ws.TaskID, meta, treeOID, reqPath)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, genTreeResponse{
+		WorkspaceID: ws.ID, Generation: ws.Generation, View: side, Path: reqPath, Entries: entries,
+	})
+}
+
+func (s *Server) handleListWorkspaceTree(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.workspaceGenForTask(w, r)
+	if !ok {
+		return
+	}
+	side, reqPath := resolveSidePath(r, ws)
+	s.serveWorkspaceTree(w, r, ws, side, reqPath, "")
+}
+
+func (s *Server) serveWorkspaceFile(w http.ResponseWriter, r *http.Request, ws store.WorkspaceGeneration, side, reqPath string, raw, download bool, treeOverride string) {
+	if err := validateScopePath(ws.Scope, reqPath); err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
+		return
+	}
+	if s.Workspace == nil {
+		writeError(w, http.StatusServiceUnavailable, "workspace manager unavailable")
+		return
+	}
+	meta := generationMetadata(ws)
+	if side == "live" {
 		if download {
 			s.serveLiveFileDownload(w, r, meta, reqPath)
 			return
@@ -304,7 +236,7 @@ func (s *Server) handleReadWorkspaceFile(w http.ResponseWriter, r *http.Request)
 		if raw {
 			data, err := s.Workspace.ReadLiveFileRaw(r.Context(), meta, reqPath)
 			if err != nil {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
 			writeFileBytes(w, reqPath, data, true)
@@ -312,85 +244,66 @@ func (s *Server) handleReadWorkspaceFile(w http.ResponseWriter, r *http.Request)
 		}
 		content, err := s.Workspace.ReadLiveFile(r.Context(), meta, reqPath)
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, genFileResponse{
-			WorkspaceID: ws.ID,
-			Generation:  ws.Generation,
-			View:        "live",
-			Path:        reqPath,
-			Size:        int64(len(content)),
-			Content:     string(content),
+			WorkspaceID: ws.ID, Generation: ws.Generation, View: "live",
+			Path: reqPath, Size: int64(len(content)), Content: string(content),
 		})
-	case "base":
-		if ws.BaseOID == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "base OID not recorded"})
-			return
-		}
-		if s.Workspace == nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "workspace manager unavailable"})
-			return
-		}
-		if raw || download {
-			data, err := s.Workspace.ReadSnapshotFile(r.Context(), taskID, meta, ws.BaseOID+"^{tree}", reqPath)
-			if err != nil {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-				return
-			}
-			// A snapshot is read out of git into memory, so its download keeps
-			// the preview cap; only a live file can stream past it. A download
-			// asks for an attachment even when raw was also named.
-			writeFileBytes(w, reqPath, data, raw && !download)
-			return
-		}
-		content, err := s.Workspace.ReadSnapshotFile(r.Context(), taskID, meta, ws.BaseOID+"^{tree}", reqPath)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, genFileResponse{
-			WorkspaceID: ws.ID,
-			Generation:  ws.Generation,
-			View:        "base",
-			Path:        reqPath,
-			Size:        int64(len(content)),
-			Content:     string(content),
-		})
-	case "final":
-		if ws.FinalTreeOID == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "final tree OID not recorded"})
-			return
-		}
-		if s.Workspace == nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "workspace manager unavailable"})
-			return
-		}
-		if raw || download {
-			data, err := s.Workspace.ReadSnapshotFile(r.Context(), taskID, meta, ws.FinalTreeOID, reqPath)
-			if err != nil {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-				return
-			}
-			writeFileBytes(w, reqPath, data, raw && !download)
-			return
-		}
-		content, err := s.Workspace.ReadSnapshotFile(r.Context(), taskID, meta, ws.FinalTreeOID, reqPath)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, genFileResponse{
-			WorkspaceID: ws.ID,
-			Generation:  ws.Generation,
-			View:        "final",
-			Path:        reqPath,
-			Size:        int64(len(content)),
-			Content:     string(content),
-		})
-	default:
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "side must be live, base, or final"})
+		return
 	}
+	treeOID := treeOverride
+	if treeOID == "" {
+		switch side {
+		case "base":
+			if ws.BaseOID == "" {
+				writeError(w, http.StatusBadRequest, "base OID not recorded")
+				return
+			}
+			treeOID = ws.BaseOID + "^{tree}"
+		case "final":
+			if ws.FinalTreeOID == "" {
+				writeError(w, http.StatusBadRequest, "final tree OID not recorded")
+				return
+			}
+			treeOID = ws.FinalTreeOID
+		default:
+			writeError(w, http.StatusBadRequest, "side must be live, base, or final")
+			return
+		}
+	}
+	data, err := s.Workspace.ReadSnapshotFile(r.Context(), ws.TaskID, meta, treeOID, reqPath)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if raw || download {
+		writeFileBytes(w, reqPath, data, raw && !download)
+		return
+	}
+	writeJSON(w, http.StatusOK, genFileResponse{
+		WorkspaceID: ws.ID, Generation: ws.Generation, View: side,
+		Path: reqPath, Size: int64(len(data)), Content: string(data),
+	})
+}
+
+func (s *Server) handleReadWorkspaceFile(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.workspaceGenForTask(w, r)
+	if !ok {
+		return
+	}
+	reqPath := strings.TrimSpace(r.URL.Query().Get("path"))
+	if reqPath == "" {
+		writeError(w, http.StatusBadRequest, "path is required")
+		return
+	}
+	side := r.URL.Query().Get("side")
+	if side == "" {
+		side = defaultSide(ws.State)
+	}
+	s.serveWorkspaceFile(w, r, ws, side, reqPath,
+		r.URL.Query().Get("raw") == "1", r.URL.Query().Get("download") == "1", "")
 }
 
 func (s *Server) handleWriteWorkspaceFile(w http.ResponseWriter, r *http.Request) {
@@ -400,17 +313,17 @@ func (s *Server) handleWriteWorkspaceFile(w http.ResponseWriter, r *http.Request
 func (s *Server) writeWorkspaceFile(w http.ResponseWriter, r *http.Request, taskID, wsID string) {
 	ws, err := s.Store.GetWorkspace(r.Context(), wsID)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && ws.TaskID != taskID) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "workspace not found"})
+		writeError(w, http.StatusNotFound, "workspace not found")
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	switch ws.State {
 	case store.WorkspaceActive, store.WorkspaceMergeBlocked, store.WorkspaceFinalizeBlocked:
 	default:
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "workspace is not writable"})
+		writeError(w, http.StatusConflict, "workspace is not writable")
 		return
 	}
 	var body struct {
@@ -425,23 +338,23 @@ func (s *Server) writeWorkspaceFile(w http.ResponseWriter, r *http.Request, task
 	}
 	if decodeErr != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](decodeErr); ok {
-			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
+			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
 			return
 		}
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	body.Path = strings.TrimSpace(body.Path)
 	if body.Path == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "path is required"})
+		writeError(w, http.StatusBadRequest, "path is required")
 		return
 	}
 	if err := validateScopePath(ws.Scope, body.Path); err != nil {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusForbidden, err.Error())
 		return
 	}
 	if s.Workspace == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "workspace manager unavailable"})
+		writeError(w, http.StatusServiceUnavailable, "workspace manager unavailable")
 		return
 	}
 	meta := generationMetadata(ws)
@@ -449,13 +362,13 @@ func (s *Server) writeWorkspaceFile(w http.ResponseWriter, r *http.Request, task
 	defer unlock()
 	ws, err = s.Store.GetWorkspace(r.Context(), wsID)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	switch ws.State {
 	case store.WorkspaceActive, store.WorkspaceMergeBlocked, store.WorkspaceFinalizeBlocked:
 	default:
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "workspace is not writable"})
+		writeError(w, http.StatusConflict, "workspace is not writable")
 		return
 	}
 	content, err := s.Workspace.WriteLiveFile(r.Context(), meta, body.Path, body.Content)
@@ -464,7 +377,7 @@ func (s *Server) writeWorkspaceFile(w http.ResponseWriter, r *http.Request, task
 		if errors.Is(err, workspace.ErrOutputTooLarge) {
 			status = http.StatusRequestEntityTooLarge
 		}
-		writeJSON(w, status, map[string]string{"error": err.Error()})
+		writeError(w, status, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, genFileResponse{
@@ -479,85 +392,49 @@ func (s *Server) writeWorkspaceFile(w http.ResponseWriter, r *http.Request, task
 
 // handleGetWorkspaceDiff returns the diff for a workspace generation.
 func (s *Server) handleGetWorkspaceDiff(w http.ResponseWriter, r *http.Request) {
-	taskID := chi.URLParam(r, "id")
-	wsID := workspaceIDParam(r)
-
-	ws, err := s.Store.GetWorkspace(r.Context(), wsID)
-	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "workspace not found"})
+	ws, ok := s.workspaceGenForTask(w, r)
+	if !ok {
 		return
 	}
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	if s.Workspace == nil {
+		writeError(w, http.StatusServiceUnavailable, "workspace manager unavailable")
 		return
 	}
-	if ws.TaskID != taskID {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "workspace not found"})
-		return
-	}
-
 	meta := generationMetadata(ws)
-
-	// Determine view based on state
 	view := defaultSide(ws.State)
 	if view == "live" {
-		// Active generation: show everything the round has, committed and
-		// uncommitted. The branch answer measures from the fork point the
-		// generation recorded, so an agent's commit does not empty the panel;
-		// `git diff HEAD` would, because committing moves HEAD onto the work.
-		if s.Workspace == nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "workspace manager unavailable"})
-			return
-		}
 		changes, err := s.Workspace.ListBranchChanges(r.Context(), meta)
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, genDiffResponse{
-			WorkspaceID: ws.ID,
-			Generation:  ws.Generation,
-			View:        "live",
-			Changes:     changes,
+			WorkspaceID: ws.ID, Generation: ws.Generation, View: "live", Changes: changes,
 		})
-	} else {
-		// Released/integrated: show snapshot diff
-		if ws.ReviewBaseOID == "" || ws.FinalTreeOID == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "snapshot OIDs not recorded"})
-			return
-		}
-		if s.Workspace == nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "workspace manager unavailable"})
-			return
-		}
-		changes, err := s.Workspace.ListSnapshotChanges(r.Context(), taskID, meta, ws.ReviewBaseOID, ws.FinalTreeOID)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, genDiffResponse{
-			WorkspaceID: ws.ID,
-			Generation:  ws.Generation,
-			View:        "final",
-			Changes:     changes,
-		})
+		return
 	}
+	if ws.ReviewBaseOID == "" || ws.FinalTreeOID == "" {
+		writeError(w, http.StatusBadRequest, "snapshot OIDs not recorded")
+		return
+	}
+	changes, err := s.Workspace.ListSnapshotChanges(r.Context(), ws.TaskID, meta, ws.ReviewBaseOID, ws.FinalTreeOID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, genDiffResponse{
+		WorkspaceID: ws.ID, Generation: ws.Generation, View: "final", Changes: changes,
+	})
 }
 
-// sourceTask reads the task behind one of the source routes.
-//
-// It reports the two failures that are about the task itself and nothing else: a
-// task that runs on another machine is not one of them any more. Its files are
-// still not here, but the machine that has them answers — see
-// workspace_remote.go, and the handlers below, which ask it.
 func (s *Server) sourceTask(w http.ResponseWriter, r *http.Request) (store.Task, bool) {
 	t, err := s.Engine.Get(r.Context(), chi.URLParam(r, "id"))
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeError(w, http.StatusNotFound, "not found")
 		return store.Task{}, false
 	case err != nil:
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return store.Task{}, false
 	}
 	return t, true
@@ -584,13 +461,13 @@ func (s *Server) handleListSourceTree(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.Workspace == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "workspace manager unavailable"})
+		writeError(w, http.StatusServiceUnavailable, "workspace manager unavailable")
 		return
 	}
 
 	meta, err := sourceWorkspaceMetadata(r.Context(), s.Workspace, t)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	reqPath := r.URL.Query().Get("path")
@@ -601,12 +478,12 @@ func (s *Server) handleListSourceTree(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := validateScopePath(meta.Scope, reqPath); err != nil {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusForbidden, err.Error())
 		return
 	}
 	entries, truncated, err := s.Workspace.ListLiveTree(r.Context(), meta, reqPath)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -627,7 +504,7 @@ func (s *Server) handleReadSourceFile(w http.ResponseWriter, r *http.Request) {
 
 	reqPath := strings.TrimSpace(r.URL.Query().Get("path"))
 	if reqPath == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "path is required"})
+		writeError(w, http.StatusBadRequest, "path is required")
 		return
 	}
 
@@ -635,10 +512,7 @@ func (s *Server) handleReadSourceFile(w http.ResponseWriter, r *http.Request) {
 	download := r.URL.Query().Get("download") == "1"
 	if s.Engine.RunsElsewhere(t) {
 		if raw || download {
-			// The bytes live on another machine and the worker protocol carries
-			// text, not arbitrary data. The text reader still answers; only the
-			// previews and downloads that need raw bytes are unavailable.
-			writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "raw preview and download are not available for a remote workspace"})
+			writeError(w, http.StatusNotImplemented, "raw preview and download are not available for a remote workspace")
 			return
 		}
 		s.askRemoteFile(w, r, t, reqPath, func(found worker.WorkspaceFileResult) any {
@@ -654,17 +528,17 @@ func (s *Server) handleReadSourceFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.Workspace == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "workspace manager unavailable"})
+		writeError(w, http.StatusServiceUnavailable, "workspace manager unavailable")
 		return
 	}
 
 	meta, err := sourceWorkspaceMetadata(r.Context(), s.Workspace, t)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if err := validateScopePath(meta.Scope, reqPath); err != nil {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusForbidden, err.Error())
 		return
 	}
 	if download {
@@ -674,7 +548,7 @@ func (s *Server) handleReadSourceFile(w http.ResponseWriter, r *http.Request) {
 	if raw {
 		data, err := s.Workspace.ReadLiveFileRaw(r.Context(), meta, reqPath)
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		writeFileBytes(w, reqPath, data, true)
@@ -682,7 +556,7 @@ func (s *Server) handleReadSourceFile(w http.ResponseWriter, r *http.Request) {
 	}
 	content, err := s.Workspace.ReadLiveFile(r.Context(), meta, reqPath)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -694,13 +568,6 @@ func (s *Server) handleReadSourceFile(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleListSourceFiles answers which files in a task's workspace match a few
-// characters, for the composer's @ menu.
-//
-// It is a search, not a listing: the query is required and short, and the answer
-// is bounded, because the menu that consumes it is read at a glance. A task that
-// runs on another machine is answered by that machine — the files are there, and
-// so is the git that knows which of them are worth naming.
 func (s *Server) handleListSourceFiles(w http.ResponseWriter, r *http.Request) {
 	t, ok := s.sourceTask(w, r)
 	if !ok {
@@ -724,19 +591,19 @@ func (s *Server) handleListSourceFiles(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.Workspace == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "workspace manager unavailable"})
+		writeError(w, http.StatusServiceUnavailable, "workspace manager unavailable")
 		return
 	}
 	meta, err := sourceWorkspaceMetadata(r.Context(), s.Workspace, t)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	files, truncated, err := s.Workspace.ListLiveFiles(r.Context(), meta, query, workspace.LiveFilesLimit)
 	if err != nil {
 		// A directory that is not a checkout has no file list; the console
 		// offers no file section rather than an empty one.
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if files == nil {
@@ -749,43 +616,27 @@ func (s *Server) handleListSourceFiles(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// sourceFileQuery reads the @ menu's query, or writes the refusal.
-//
-// Both answers to this route are held to one set of rules — the machine that
-// runs a task parses the same field with `WorkspaceFilesParams.Validate`, and a
-// local read must not be more permissive than a remote one, or what a task
-// answers would depend on where it happened to run.
 func sourceFileQuery(w http.ResponseWriter, r *http.Request) (string, bool) {
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
 	if query == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "q is required"})
+		writeError(w, http.StatusBadRequest, "q is required")
 		return "", false
 	}
 	if len(query) > worker.MaxFileQuery {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": fmt.Sprintf("q exceeds %d bytes", worker.MaxFileQuery),
-		})
+		writeError(w, http.StatusBadRequest,
+			fmt.Sprintf("q exceeds %d bytes", worker.MaxFileQuery))
+
 		return "", false
 	}
 	if strings.ContainsAny(query, "\x00\n\r") {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "q contains a control character",
-		})
+		writeError(w, http.StatusBadRequest,
+			"q contains a control character")
+
 		return "", false
 	}
 	return query, true
 }
 
-// handleListSourceChanges answers what a task's workspace has that its base
-// branch does not, as it stands right now.
-//
-// The other change route is a generation's diff, which exists once a task has an
-// isolated workspace and is what the console draws for one. A task whose files
-// are the person's own checkout has no generation, so this is the same question
-// answered from the checkout: committed and uncommitted work against the merge
-// base of HEAD and the checkout's base ref, because a session that commits a
-// round must not leave the panel empty. On a machine that runs the task, git is
-// asked there — the answer is about its filesystem, not this one's.
 func (s *Server) handleListSourceChanges(w http.ResponseWriter, r *http.Request) {
 	t, ok := s.sourceTask(w, r)
 	if !ok {
@@ -800,17 +651,17 @@ func (s *Server) handleListSourceChanges(w http.ResponseWriter, r *http.Request)
 	}
 
 	if s.Workspace == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "workspace manager unavailable"})
+		writeError(w, http.StatusServiceUnavailable, "workspace manager unavailable")
 		return
 	}
 	meta, err := sourceWorkspaceMetadata(r.Context(), s.Workspace, t)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	changes, err := s.Workspace.ListBranchChanges(r.Context(), meta)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if changes == nil {
@@ -865,13 +716,6 @@ func sourceWorkspaceMetadata(ctx context.Context, manager *workspace.Manager, ta
 	}, nil
 }
 
-// fileResponseHeaders sets the headers a file's bytes are served with.
-//
-// The type comes from the extension and nothing else. Sniffing would let a
-// workspace file call itself text/html and run as a page on the daemon's
-// origin; only the image types the viewer draws in an <img> may be inline, and
-// everything else is a download. The bytes are file content, so no cache may
-// outlive the file they came from.
 func fileResponseHeaders(w http.ResponseWriter, name string, inline bool) {
 	contentType, drawable := rawFileType(name)
 	w.Header().Set("Content-Type", contentType)
@@ -897,16 +741,10 @@ func writeFileBytes(w http.ResponseWriter, name string, data []byte, inline bool
 	_, _ = w.Write(data)
 }
 
-// serveLiveFileDownload streams a live file as an attachment.
-//
-// A download is not a preview: the preview cap keeps a mislabeled archive out
-// of the daemon's memory, and applying it here would refuse the recording the
-// person asked to save. The bytes are streamed from disk instead, under the
-// same extension-only type and an always-attachment disposition.
 func (s *Server) serveLiveFileDownload(w http.ResponseWriter, r *http.Request, meta workspace.Metadata, name string) {
 	file, info, err := s.Workspace.OpenLiveFile(r.Context(), meta, name)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	defer file.Close()
@@ -914,12 +752,6 @@ func (s *Server) serveLiveFileDownload(w http.ResponseWriter, r *http.Request, m
 	http.ServeContent(w, r, filepath.Base(name), info.ModTime(), file)
 }
 
-// rawFileType is the type a raw read may be drawn as, and whether the browser
-// may draw it in place.
-//
-// SVG is deliberately absent: it is text, the code viewer already shows it,
-// and as a document it can carry script. A viewer that never asks for it keeps
-// that decision in one place.
 func rawFileType(name string) (string, bool) {
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".png":
@@ -976,69 +808,19 @@ func validateScopePath(scope, reqPath string) error {
 // handleLegacyListWorkspace delegates to the current generation or original handler.
 func (s *Server) handleLegacyListWorkspace(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-
-	// Try current workspace first (only if workspace manager is available)
 	if s.Workspace != nil {
-		ws, err := s.Store.GetCurrentWorkspace(r.Context(), id)
-		if err == nil {
+		if ws, err := s.Store.GetCurrentWorkspace(r.Context(), id); err == nil {
 			reqPath := r.URL.Query().Get("path")
-			side := defaultSide(ws.State)
-			meta := generationMetadata(ws)
-
 			if reqPath == "" {
 				reqPath = ws.Scope
 				if reqPath == "" || reqPath == "." {
 					reqPath = "."
 				}
 			}
-
-			if err := validateScopePath(ws.Scope, reqPath); err != nil {
-				writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
-				return
-			}
-
-			if side == "live" {
-				entries, truncated, err := s.Workspace.ListLiveTree(r.Context(), meta, reqPath)
-				if err != nil {
-					writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-					return
-				}
-				writeJSON(w, http.StatusOK, genTreeResponse{
-					WorkspaceID: ws.ID,
-					Generation:  ws.Generation,
-					View:        side,
-					Path:        reqPath,
-					Entries:     entries,
-					Truncated:   truncated,
-				})
-				return
-			}
-			treeOID := "HEAD^{tree}"
-			if side == "final" {
-				if ws.FinalTreeOID == "" {
-					writeJSON(w, http.StatusBadRequest, map[string]string{"error": "final tree OID not recorded"})
-					return
-				}
-				treeOID = ws.FinalTreeOID
-			}
-
-			entries, err := s.Workspace.ListSnapshotTree(r.Context(), id, meta, treeOID, reqPath)
-			if err != nil {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-				return
-			}
-			writeJSON(w, http.StatusOK, genTreeResponse{
-				WorkspaceID: ws.ID,
-				Generation:  ws.Generation,
-				View:        side,
-				Path:        reqPath,
-				Entries:     entries,
-			})
+			s.serveWorkspaceTree(w, r, ws, defaultSide(ws.State), reqPath, "")
 			return
 		}
 	}
-
-	// Fall back to original filesystem-based handler
 	s.handleListTaskWorkspace(w, r)
 }
 
@@ -1047,65 +829,15 @@ func (s *Server) handleLegacyReadWorkspaceFile(w http.ResponseWriter, r *http.Re
 	id := chi.URLParam(r, "id")
 	reqPath := strings.TrimSpace(r.URL.Query().Get("path"))
 	if reqPath == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "path is required"})
+		writeError(w, http.StatusBadRequest, "path is required")
 		return
 	}
-
-	// Try current workspace first (only if workspace manager is available)
 	if s.Workspace != nil {
-		ws, err := s.Store.GetCurrentWorkspace(r.Context(), id)
-		if err == nil {
-			side := defaultSide(ws.State)
-			meta := generationMetadata(ws)
-
-			if err := validateScopePath(ws.Scope, reqPath); err != nil {
-				writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
-				return
-			}
-
-			if side == "live" {
-				content, err := s.Workspace.ReadLiveFile(r.Context(), meta, reqPath)
-				if err != nil {
-					writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-					return
-				}
-				writeJSON(w, http.StatusOK, genFileResponse{
-					WorkspaceID: ws.ID,
-					Generation:  ws.Generation,
-					View:        side,
-					Path:        reqPath,
-					Size:        int64(len(content)),
-					Content:     string(content),
-				})
-				return
-			}
-			treeOID := "HEAD^{tree}"
-			if side == "final" {
-				if ws.FinalTreeOID == "" {
-					writeJSON(w, http.StatusBadRequest, map[string]string{"error": "final tree OID not recorded"})
-					return
-				}
-				treeOID = ws.FinalTreeOID
-			}
-
-			content, err := s.Workspace.ReadSnapshotFile(r.Context(), id, meta, treeOID, reqPath)
-			if err != nil {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-				return
-			}
-			writeJSON(w, http.StatusOK, genFileResponse{
-				WorkspaceID: ws.ID,
-				Generation:  ws.Generation,
-				View:        side,
-				Path:        reqPath,
-				Size:        int64(len(content)),
-				Content:     string(content),
-			})
+		if ws, err := s.Store.GetCurrentWorkspace(r.Context(), id); err == nil {
+			s.serveWorkspaceFile(w, r, ws, defaultSide(ws.State), reqPath, false, false, "")
 			return
 		}
 	}
-
-	// Fall back to original filesystem-based handler
 	s.handleReadTaskWorkspaceFile(w, r)
 }
 
@@ -1128,7 +860,7 @@ func (s *Server) handleLegacyWriteWorkspaceFile(w http.ResponseWriter, r *http.R
 				return
 			}
 		}
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "no active writable workspace generation"})
+		writeError(w, http.StatusConflict, "no active writable workspace generation")
 		return
 	}
 	s.writeWorkspaceFile(w, r, id, ws.ID)

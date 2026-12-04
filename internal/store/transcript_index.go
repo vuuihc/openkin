@@ -14,28 +14,7 @@ import (
 	"github.com/vuuihc/openkin/internal/attach"
 )
 
-// TranscriptMessagesDDL holds the transcript as a reader sees it, one row per
-// message, so a search can ask about sentences instead of about the event log.
-//
-// It is derived data: `events` stays the source of truth, and a missing or
-// partial index can always be rebuilt from it. That is why the write path
-// tolerates a payload it cannot decode — the event is still served, it is only
-// not searchable.
-//
-// Three columns describe where a row sits in the conversation:
-//   - `open` marks the stream buffer: the row the next delta continues. A step
-//     the console draws — a tool call, a notice, the result — ends it.
-//   - `partial` marks a preview: a row the console may still replace or remove
-//     when the authoritative message arrives. Tool events flush a preview into
-//     an item without settling it, so `open` and `partial` are not the same
-//     question.
-//   - `progress` marks a row the console draws in the process box rather than
-//     the chat column. Both are readable, but they are separate items on
-//     screen, and a search row may not span the two.
-//
-// `message_key` is the identity the console supersedes by (`message_id` plus
-// block index). It repeats when a flush splits one message in two, so the row
-// key and the console's key are kept apart.
+// TranscriptMessagesDDL holds the transcript as a reader sees it, one row per message, so a search can ask about sentences instead of about...
 const TranscriptMessagesDDL = `
 CREATE TABLE IF NOT EXISTS transcript_messages (
   task_id     TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -63,13 +42,6 @@ CREATE TABLE IF NOT EXISTS transcript_index_state (
 );
 `
 
-// transcriptIndexEventTypes are the events the index reads: the ones that carry
-// prose, plus the ones that settle the streamed prose before them.
-//
-// The console flushes its buffer at exactly these points. A boundary the index
-// does not copy would glue two bubbles into one searchable row that the find
-// bar can never match as a whole, and a hit the reader cannot land on is worse
-// than an omitted one.
 var transcriptIndexEventTypes = []string{
 	"message",
 	"tool_use", "tool_result",
@@ -99,18 +71,11 @@ func transcriptIndexedEventType(typ string) bool {
 	return false
 }
 
-// transcriptEnvelope is the payload shape the adapters write and the console
-// renders (`transcriptProjection.ts`). Unknown fields are ignored on purpose:
-// adapters add fields over time and a search index must not reject a message
-// because someone stamped a new key on it.
 type transcriptEnvelope struct {
 	Role    string `json:"role"`
 	Speaker string `json:"speaker"`
 	Agent   string `json:"agent"`
-	// The canonical envelope stores the origin under `source`
-	// (`task.EventMeta.Source`), and the console reads it there
-	// (`decodeCanonicalEventMeta`). Reading `origin` would leave every legacy
-	// orchestrator row classified as chat.
+	// The canonical envelope stores the origin under `source` (`task.EventMeta.Source`), and the console reads it there (`decodeCanonicalEventMeta`).
 	Source     string          `json:"source"`
 	Phase      string          `json:"phase"`
 	Code       string          `json:"code"`
@@ -127,9 +92,6 @@ type transcriptEnvelope struct {
 	} `json:"visibility"`
 }
 
-// ensureTranscriptIndexSchema creates the derived tables on any database that
-// lacks them. The DDL is idempotent, so this runs on every open rather than
-// only on a version bump; the backfill in Open fills it from `events`.
 func (s *Store) ensureTranscriptIndexSchema() error {
 	if _, err := s.db.Exec(TranscriptMessagesDDL); err != nil {
 		return fmt.Errorf("ensure transcript index: %w", err)
@@ -137,12 +99,6 @@ func (s *Store) ensureTranscriptIndexSchema() error {
 	return nil
 }
 
-// prepareTranscriptIndex creates the supporting index and folds any indexed
-// event written before this index existed into it.
-//
-// A database can be missing `events` entirely — an old, hand-built fixture in a
-// migration test is the one that exists — and there is nothing to derive there.
-// The check is cheap and keeps Open honest on every shape it is handed.
 func (s *Store) prepareTranscriptIndex(ctx context.Context) error {
 	exists, err := s.hasTable(ctx, "events")
 	if err != nil {
@@ -173,29 +129,12 @@ func (s *Store) hasTable(ctx context.Context, name string) (bool, error) {
 // ensureTranscriptIndexEventIndex is separate from the DDL above because it
 // touches `events`, the one table a partial-schema fixture may not have yet.
 func (s *Store) ensureTranscriptIndexEventIndex() error {
-	// The backfill asks "which tasks have indexable events past their
-	// watermark" on every start. Without this index that question scans the
-	// whole event log; with it, it walks only the rows the index reads.
 	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_events_type_task_seq ON events(type, task_id, seq)`); err != nil {
 		return fmt.Errorf("ensure transcript index event index: %w", err)
 	}
 	return nil
 }
 
-// indexTranscriptMessageTx folds one event into the derived transcript inside
-// the caller's transaction, so the index can never be behind an event that
-// committed.
-//
-// Streaming adapters persist every delta as a message with `partial: true`
-// (`claudecode`, `droid`, the Kin agent), and the console concatenates those
-// deltas into one bubble. Searching the event log would answer with one row per
-// fragment — `ploy the release` for an answer that says `deploy the release` —
-// so this mirrors the console's projection: consecutive deltas of the same
-// message become one row, the authoritative message replaces the preview it
-// closes, and the steps the console draws end the stream.
-//
-// A payload it cannot decode is not an error: the event is still valid history,
-// it just cannot be searched.
 func indexTranscriptMessageTx(
 	ctx context.Context, tx *sql.Tx, taskID string, epoch, seq, ts int64, eventType string, payload []byte,
 ) error {
@@ -207,10 +146,6 @@ func indexTranscriptMessageTx(
 		return err
 	}
 	if stateEpoch != epoch {
-		// A retry or a truncation started a new timeline without pruning the
-		// index — an older build, or any path that bumps the epoch directly. The
-		// events that are left are what the console re-projects, so rebuild from
-		// them rather than trusting rows folded before the change.
 		if _, err := tx.ExecContext(ctx,
 			`DELETE FROM transcript_messages WHERE task_id = ?`, taskID); err != nil {
 			return fmt.Errorf("reset transcript index: %w", err)
@@ -230,12 +165,6 @@ func indexTranscriptMessageTx(
 	return setTranscriptWatermarkTx(ctx, tx, taskID, epoch, seq)
 }
 
-// resetTranscriptIndexFromTx rebuilds the index from the events that are left
-// after a truncation or a retry.
-//
-// The old rows cannot simply be kept: a preview that straddled the cut, or one
-// that a deleted message had superseded, no longer describes what the console
-// re-projects from the kept events.
 func resetTranscriptIndexFromTx(ctx context.Context, tx *sql.Tx, taskID string, epoch int64) error {
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM transcript_messages WHERE task_id = ?`, taskID); err != nil {
@@ -263,14 +192,6 @@ func applyTranscriptEventTx(
 	return flushTranscriptStreamTx(ctx, tx, taskID, eventType, env, host)
 }
 
-// applyTranscriptMessageTx decides whether a message continues the row being
-// streamed, replaces what it supersedes, or starts a new one.
-//
-// The rules come from the console's projection, which is the authority on what
-// a reader sees. Every non-blank message it draws is indexed — in the chat
-// column or in the process box, both are readable and the find bar reaches
-// both. What is not indexed is the text it never draws as prose: old kinagent
-// tool dumps become a step, not a message.
 func applyTranscriptMessageTx(ctx context.Context, tx *sql.Tx, taskID string, seq, ts int64, env *transcriptEnvelope) error {
 	host, err := transcriptHostSpeakerTx(ctx, tx, taskID, env)
 	if err != nil {
@@ -279,17 +200,10 @@ func applyTranscriptMessageTx(ctx context.Context, tx *sql.Tx, taskID string, se
 	speaker := env.resolvedSpeaker(host)
 	role := env.Role
 	text := env.text()
-	// The text is kept exactly as streamed: trimming each delta would glue the
-	// last word of one chunk to the first word of the next ("release" +
-	// " carefully" -> "releasecarefully"). Only a wholly blank message is
-	// dropped, which is what the console does with it.
 	blank := strings.TrimSpace(text) == ""
 	identity := env.identity(speaker, role)
 	progress := env.asProgress(host)
 
-	// Old kinagent builds dumped tool calls into message prose. The console
-	// turns those into a progress step: the words never reach the transcript as
-	// text, so they close the stream and are not indexed.
 	if transcriptIsLegacyToolDump(text) {
 		return closeTranscriptStreamsTx(ctx, tx, taskID)
 	}
@@ -299,10 +213,6 @@ func applyTranscriptMessageTx(ctx context.Context, tx *sql.Tx, taskID string, se
 		if err != nil {
 			return err
 		}
-		// A delta continues the open row when it is the same speaker, the same
-		// side of the process box, and — when it names its block — the same
-		// message. The role is deliberately not compared: the console does not
-		// split a stream over it either.
 		joinable := last != nil && last.open && last.speaker == speaker &&
 			last.progress == progress &&
 			(identity == "" || last.messageKey == identity)
@@ -341,9 +251,6 @@ func applyTranscriptMessageTx(ctx context.Context, tx *sql.Tx, taskID string, se
 		}, seq, ts)
 	}
 
-	// A complete message closes the previews it supersedes, whether or not it
-	// has words to put in their place: the console removes them before it
-	// decides not to draw anything.
 	if speaker != "user" {
 		if err := supersedeTranscriptPreviewsTx(ctx, tx, taskID, speaker, identity); err != nil {
 			return err
@@ -367,15 +274,6 @@ func applyTranscriptMessageTx(ctx context.Context, tx *sql.Tx, taskID string, se
 
 const transcriptRunPrefix = "run-"
 
-// supersedeTranscriptPreviewsTx removes the finished previews a complete
-// message supersedes, the way the console's backward scan does. Notes are
-// excluded: the console's scan only removes message items, and a note is
-// replaced through its own key instead.
-//
-// The scan stops at the last user message. It does not stop at notices, plans
-// or errors the way the console's does — the index keeps no rows for them — so
-// it can remove a preview the console would have kept. That direction loses a
-// hit; the other would answer with text nobody can land on.
 func supersedeTranscriptPreviewsTx(ctx context.Context, tx *sql.Tx, taskID, speaker, identity string) error {
 	if identity != "" {
 		if _, err := tx.ExecContext(ctx, `
@@ -451,9 +349,6 @@ type transcriptRow struct {
 	partial    bool
 }
 
-// freeTranscriptKeyTx keeps a streamed message's key unique when a flush split
-// it in two: both halves carry the same console identity, and the row key
-// cannot.
 func freeTranscriptKeyTx(ctx context.Context, tx *sql.Tx, taskID, key string, seq int64) (string, error) {
 	var taken int
 	if err := tx.QueryRowContext(ctx,
@@ -522,9 +417,6 @@ func lastTranscriptMessageTx(ctx context.Context, tx *sql.Tx, taskID string) (*t
 	return &row, nil
 }
 
-// flushTranscriptStreamTx mirrors the console's flush points. A false positive
-// splits a message the reader sees whole (a missed hit); a false negative glues
-// two they see apart (a dead hit), so the list follows the projection exactly.
 func flushTranscriptStreamTx(
 	ctx context.Context, tx *sql.Tx, taskID, eventType string, env *transcriptEnvelope, host string,
 ) error {
@@ -602,11 +494,6 @@ func setTranscriptWatermarkTx(ctx context.Context, tx *sql.Tx, taskID string, ep
 	return nil
 }
 
-// transcriptHostSpeakerTx names the speaker the console gives the task's own
-// column: `task.agent || "kin"` (`TaskDetailPage`). The console passes that name
-// to `resolveSpeaker` for every row, so even a row that stamps a visibility and
-// no speaker resolves to the host — not to the bare "assistant" a missing name
-// would produce. Rows that already name their speaker never consult it.
 func transcriptHostSpeakerTx(ctx context.Context, tx *sql.Tx, taskID string, env *transcriptEnvelope) (string, error) {
 	switch env.speakerName() {
 	case "kin", "orchestrator", "user":
@@ -625,9 +512,6 @@ func transcriptHostSpeakerTx(ctx context.Context, tx *sql.Tx, taskID string, env
 	return agent, nil
 }
 
-// speakerName resolves who said this, with the same precedence the console
-// uses: explicit speaker, then agent, then a user turn, then a source that is a
-// real agent name rather than a control label.
 func (e *transcriptEnvelope) speakerName() string {
 	if s := strings.TrimSpace(e.Speaker); s != "" {
 		return s
@@ -672,10 +556,6 @@ func (e *transcriptEnvelope) stamped() bool {
 	return e.Visibility != nil && (e.Visibility.User != nil || e.Visibility.Task != nil)
 }
 
-// userFlag is the explicit `visibility.user` the console trusts first.
-//
-// `readVisibility` fills a missing `user` with false, so a stamp that names
-// only `task` is still an explicit answer: it says this row is not the user's.
 func (e *transcriptEnvelope) userFlag() (bool, bool) {
 	if !e.stamped() {
 		return false, false
@@ -683,9 +563,6 @@ func (e *transcriptEnvelope) userFlag() (bool, bool) {
 	return e.Visibility.User != nil && *e.Visibility.User, true
 }
 
-// taskOnly mirrors `isTaskOnlyMeta`: the row belongs to the process box, not
-// the chat column. It is still drawn, so it is still searchable — it only
-// marks which side of a flush boundary the row sits on.
 func (e *transcriptEnvelope) taskOnly(hostAgent string) bool {
 	if e.speakerName() == "user" {
 		return false
@@ -751,9 +628,6 @@ func (e *transcriptEnvelope) asProgress(hostAgent string) bool {
 	return false
 }
 
-// userFacing mirrors `isUserFacingEvent`: whether a tool step belongs to the
-// chat column. A task-only worker tool is not the host's own step and does not
-// end the stream — the console keeps drawing the same card across it.
 func (e *transcriptEnvelope) userFacing(hostAgent string) bool {
 	if e.Source == "orchestrator" || e.Source == "delegate" {
 		return true
@@ -765,9 +639,6 @@ func (e *transcriptEnvelope) userFacing(hostAgent string) bool {
 	return speaker == "user" || transcriptHostVoice(speaker, hostAgent)
 }
 
-// transcriptLegacySummaryWording mirrors `isLegacyOrchestratorSummaryWording`:
-// phases were stamped after the first orchestrator summaries shipped, so stored
-// history says it in the text instead.
 func transcriptLegacySummaryWording(text string) bool {
 	s := strings.TrimSpace(text)
 	prefixes := []string{"完成：", "完成:", "完成（有失败）：", "完成（有失败）:"}
@@ -794,9 +665,6 @@ func transcriptLegacySummaryWording(text string) bool {
 	return false
 }
 
-// transcriptLegacyToolDump mirrors `isLegacyToolDumpMessage`, including its
-// multi-line flag: the console tests the trimmed text with `/m`, so a dump line
-// after prose still makes the message a step.
 var transcriptLegacyToolDump = regexp.MustCompile(
 	"(?m)^\\*\\*(bash|read_file|write_file|edit_file|list_dir|glob)\\*\\*\\s*\\n```")
 
@@ -823,10 +691,6 @@ func transcriptCancelNoise(message string) bool {
 		strings.Contains(s, "cancel") && strings.Contains(s, "received from peer")
 }
 
-// identity is the message key the console supersedes previews by. It carries
-// the speaker, the role, the message id and the block index, because any one of
-// them alone repeats: two agents can stream a block 0, and one agent can stream
-// several blocks of one message.
 func (e *transcriptEnvelope) identity(speaker, role string) string {
 	id := strings.TrimSpace(e.MessageID)
 	index := normalizeTranscriptIndex(e.Index)
@@ -836,18 +700,12 @@ func (e *transcriptEnvelope) identity(speaker, role string) string {
 	return speaker + "\x1f" + role + "\x1f" + id + "#" + index
 }
 
-// text is the prose the console draws, extracted the way `extractText` does:
-// a string body, or the `text` of every content block, falling back to a flat
-// `text` field.
 func (e *transcriptEnvelope) text() string {
 	text := e.Text
 	if extracted := extractTranscriptText(e.Content); extracted != "" {
 		text = extracted
 	}
 	if e.speakerName() == "user" {
-		// The composer appends the files' local paths to the prompt, and the
-		// console hides them behind a name-only summary. An index that kept the
-		// paths would answer with text nobody can read on screen.
 		text = transcriptDisplayUserPrompt(text)
 	}
 	return text
@@ -925,9 +783,6 @@ func normalizeTranscriptIndex(raw json.RawMessage) string {
 	return ""
 }
 
-// backfillTranscriptIndex folds indexed events written before this index
-// existed into it. It is resumable — the watermark advances per batch — so a
-// crash mid-backfill costs the work since the last batch, not the whole pass.
 func (s *Store) backfillTranscriptIndex(ctx context.Context) error {
 	tasks, err := s.transcriptTasksNeedingIndex(ctx)
 	if err != nil {
@@ -989,10 +844,6 @@ func (s *Store) replayTranscriptTask(ctx context.Context, taskID string) error {
 			return err
 		}
 		if len(events) == 0 {
-			// Only reachable if another process truncated the events between the
-			// selector and this batch. Earlier batches have already committed
-			// their rows with their watermark, so the pair stays consistent and
-			// the next open asks again.
 			return nil
 		}
 		tx, err := s.db.BeginTx(ctx, nil)
@@ -1006,10 +857,6 @@ func (s *Store) replayTranscriptTask(ctx context.Context, taskID string) error {
 			}
 		}
 		watermark = events[len(events)-1].seq
-		// The watermark is written with the rows it describes. Without it the task
-		// keeps looking unindexed — the selector looks for a state row, not for
-		// rows — so every Open replays over rows the last replay wrote, and a
-		// streaming tail joins its own copy and doubles the text.
 		if err := setTranscriptWatermarkTx(ctx, tx, taskID, epoch, watermark); err != nil {
 			_ = tx.Rollback()
 			return err
@@ -1020,9 +867,7 @@ func (s *Store) replayTranscriptTask(ctx context.Context, taskID string) error {
 	}
 }
 
-// replayTranscriptEventsTx rebuilds a task's index from the events still in the
-// log, inside the caller's transaction. It is used when the timeline changed
-// underneath the index: retry, truncation, or an epoch bump.
+// replayTranscriptEventsTx rebuilds a task's index from the events still in the log, inside the caller's transaction.
 func replayTranscriptEventsTx(ctx context.Context, tx *sql.Tx, taskID string, epoch int64) error {
 	watermark := int64(0)
 	for {

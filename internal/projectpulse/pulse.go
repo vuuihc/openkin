@@ -1,5 +1,4 @@
-// Package projectpulse builds deterministic project cover signals
-// (session activity + optional git commit activity) for the One-Pager UI.
+// Package projectpulse builds deterministic project cover signals (session activity + optional git commit activity) for the One-Pager UI.
 package projectpulse
 
 import (

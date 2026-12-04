@@ -161,8 +161,7 @@ func insertWorkspace(ctx context.Context, execer workspaceExecer, ws WorkspaceGe
 	return nil
 }
 
-// InsertWorkspaceAsCurrent atomically inserts a generation, points the task at
-// it, and appends the committed lifecycle event.
+// InsertWorkspaceAsCurrent atomically inserts a generation, points the task at it, and appends the committed lifecycle event.
 func (s *Store) InsertWorkspaceAsCurrent(ctx context.Context, ws WorkspaceGeneration) (Event, error) {
 	if ws.ID == "" || ws.TaskID == "" {
 		return Event{}, fmt.Errorf("workspace id and task_id required")
@@ -229,34 +228,32 @@ func getWorkspace(ctx context.Context, queryer workspaceQueryer, id string) (Wor
 	return ws, nil
 }
 
-// RepairCurrentWorkspacePointers restores the authoritative task pointer for a
-// unique open generation left behind by a pre-atomic write or interrupted upgrade.
+// RepairCurrentWorkspacePointers restores the authoritative task pointer for a unique open generation left behind by a pre-atomic write or...
 func (s *Store) RepairCurrentWorkspacePointers(ctx context.Context) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin workspace pointer repair: %w", err)
 	}
 	defer tx.Rollback()
-	// Both repairs are set-based, so the rows they touch are found by comparing
-	// the pointer before and after rather than by repeating their predicates.
-	before := map[string]string{}
-	rows, err := tx.QueryContext(ctx, `SELECT id, current_workspace_id FROM tasks`)
-	if err != nil {
-		return fmt.Errorf("snapshot workspace pointers: %w", err)
-	}
-	for rows.Next() {
-		var id, current string
-		if err := rows.Scan(&id, &current); err != nil {
-			rows.Close()
-			return fmt.Errorf("scan workspace pointer: %w", err)
+	readPtrs := func(op string) (map[string]string, error) {
+		type pair struct{ id, current string }
+		items, err := queryAll(ctx, tx, op, func(r rowScanner) (pair, error) {
+			var p pair
+			return p, r.Scan(&p.id, &p.current)
+		}, `SELECT id, current_workspace_id FROM tasks`)
+		if err != nil {
+			return nil, err
 		}
-		before[id] = current
+		out := make(map[string]string, len(items))
+		for _, p := range items {
+			out[p.id] = p.current
+		}
+		return out, nil
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return fmt.Errorf("iterate workspace pointers: %w", err)
+	before, err := readPtrs("snapshot workspace pointers")
+	if err != nil {
+		return err
 	}
-	rows.Close()
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE tasks
 		SET current_workspace_id = ''
@@ -293,30 +290,15 @@ func (s *Store) RepairCurrentWorkspacePointers(ctx context.Context) error {
 		  )`); err != nil {
 		return fmt.Errorf("restore workspace pointers: %w", err)
 	}
-	rows, err = tx.QueryContext(ctx, `SELECT id, current_workspace_id FROM tasks`)
+	after, err := readPtrs("re-read workspace pointers")
 	if err != nil {
-		return fmt.Errorf("re-read workspace pointers: %w", err)
+		return err
 	}
-	type changed struct{ id string }
-	var touched []changed
-	for rows.Next() {
-		var id, current string
-		if err := rows.Scan(&id, &current); err != nil {
-			rows.Close()
-			return fmt.Errorf("scan repaired workspace pointer: %w", err)
-		}
+	for id, current := range after {
 		if previous, ok := before[id]; ok && previous != current {
-			touched = append(touched, changed{id: id})
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return fmt.Errorf("iterate repaired workspace pointers: %w", err)
-	}
-	rows.Close()
-	for _, row := range touched {
-		if err := touchTaskHubSeq(ctx, tx, row.id); err != nil {
-			return err
+			if err := touchTaskHubSeq(ctx, tx, id); err != nil {
+				return err
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -351,7 +333,7 @@ func (s *Store) GetCurrentWorkspace(ctx context.Context, taskID string) (Workspa
 
 // ListTaskWorkspaces lists all workspaces for a task, ordered by generation.
 func (s *Store) ListTaskWorkspaces(ctx context.Context, taskID string) ([]WorkspaceGeneration, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return queryAll(ctx, s.db, "list task workspaces", scanWorkspace, `
 		SELECT id, task_id, generation, state, source_root, scope,
 			target_branch, workspace_branch, physical_root, execution_cwd,
 			base_oid, review_base_oid, final_head_oid, final_tree_oid,
@@ -360,30 +342,10 @@ func (s *Store) ListTaskWorkspaces(ctx context.Context, taskID string) ([]Worksp
 			integrated_at, released_at
 		FROM task_workspaces
 		WHERE task_id = ?
-		ORDER BY generation ASC
-	`, taskID)
-
-	if err != nil {
-		return nil, fmt.Errorf("list task workspaces: %w", err)
-	}
-	defer rows.Close()
-
-	var workspaces []WorkspaceGeneration
-	for rows.Next() {
-		ws, err := scanWorkspace(rows)
-		if err != nil {
-			return nil, fmt.Errorf("scan workspace: %w", err)
-		}
-		workspaces = append(workspaces, ws)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return workspaces, nil
+		ORDER BY generation ASC`, taskID)
 }
 
 // TransitionWorkspace atomically transitions a workspace state.
-// Returns ErrConflict-like error if current state does not match 'from'.
 func (s *Store) TransitionWorkspace(
 	ctx context.Context, id string, from []WorkspaceState, toState WorkspaceState,
 ) (WorkspaceGeneration, error) {
@@ -462,8 +424,7 @@ func (s *Store) ClearCurrentWorkspace(ctx context.Context, taskID, workspaceID s
 	return nil
 }
 
-// ClaimWorkspaceExecution records the execution currently authorized to
-// complete an open generation.
+// ClaimWorkspaceExecution records the execution currently authorized to complete an open generation.
 func (s *Store) ClaimWorkspaceExecution(
 	ctx context.Context, workspaceID, taskID, executionID string,
 ) error {
@@ -551,8 +512,7 @@ func (s *Store) GetTurnWorkspace(ctx context.Context, taskID string, userEventSe
 	return t, nil
 }
 
-// CompleteWorkspaceProvisioning atomically persists the initial checkpoint,
-// binds the requesting turn to the generation, and marks the workspace ready.
+// CompleteWorkspaceProvisioning atomically persists the initial checkpoint, binds the requesting turn to the generation, and marks the...
 func (s *Store) CompleteWorkspaceProvisioning(
 	ctx context.Context, ready WorkspaceReadyTransition, cp TaskCheckpoint,
 ) (WorkspaceGeneration, Event, error) {
@@ -785,11 +745,7 @@ func appendWorkspaceEvent(ctx context.Context, tx *sql.Tx, taskID, eventType, wo
 	return appendEventTx(ctx, tx, taskID, eventType, payload)
 }
 
-// appendEventTx appends one event to a task inside the caller's transaction and
-// advances the task's sync cursor with it, so a client following the cursor
-// sees every change the events endpoint would serve. In-transaction writers use
-// this instead of inserting into events directly; AppendEvent is the same thing
-// wrapped in a transaction of its own.
+// appendEventTx appends one event to a task inside the caller's transaction and advances the task's sync cursor with it, so a client following the cursor sees every change the events endpoint would serve.
 func appendEventTx(ctx context.Context, tx *sql.Tx, taskID, eventType string, payload []byte) (Event, error) {
 	var nextSeq int
 	if err := tx.QueryRowContext(ctx, `
@@ -821,9 +777,7 @@ func appendEventTx(ctx context.Context, tx *sql.Tx, taskID, eventType string, pa
 
 // Helper functions
 
-func scanWorkspace(scanner interface {
-	Scan(dest ...any) error
-}) (WorkspaceGeneration, error) {
+func scanWorkspace(scanner rowScanner) (WorkspaceGeneration, error) {
 	var ws WorkspaceGeneration
 	var intAt, relAt sql.NullInt64
 

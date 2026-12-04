@@ -1,5 +1,4 @@
-// Package cloudflare contains the narrow Cloudflare API integration used to
-// deploy the user-owned Kin Relay Worker from Desktop settings.
+// Package cloudflare contains the narrow Cloudflare API integration used to deploy the user-owned Kin Relay Worker from Desktop settings.
 package cloudflare
 
 import (

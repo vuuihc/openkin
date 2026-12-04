@@ -15,52 +15,24 @@ import (
 // Sender is the Hub's write end of one live Node connection.
 type Sender interface {
 	DeviceID() string
-	// Generation tells one connection of a device from the next. A machine that
-	// reconnects gets a new one, so work bound to a connection that has ended
-	// can never be confused with work on the connection that replaced it.
+	// Generation tells one connection of a device from the next.
 	Generation() uint64
 	Send(ctx context.Context, frame worker.Frame) error
 	// Close ends the connection. Used when a newer connection replaces this one.
 	Close(status websocket.StatusCode, reason string)
 }
 
-// connGenerations numbers connections for the life of the process. Only
-// uniqueness matters, not the value — and it is process-local on purpose: a Hub
-// restart loses every turn anyway, which is the same thing a new generation
-// says.
 var connGenerations atomic.Uint64
 
-// conn is the Hub's handle on one live Node connection.
-//
-// Writes are serialized because a WebSocket permits one writer at a time and
-// this connection has several: heartbeats, dispatches, cancellations, approval
-// decisions. Reads happen on the handler's goroutine only.
 type conn struct {
 	deviceID string
 	gen      uint64
 	ws       *websocket.Conn
 
-	// write is the turn-taking for the socket. It is a channel rather than a
-	// mutex because waiting for the turn has to be interruptible: the frame
-	// reader writes too (it answers a turn the Hub is not running with a
-	// cancel), and a reader parked on an un-interruptible lock would stop
-	// reading for as long as the peer refuses to drain — which is how a
-	// connection that is merely slow stops being detached, and therefore stops
-	// failing the turns it was carrying.
+	// write is the turn-taking for the socket.
 	write chan struct{}
 }
 
-// sendTimeout bounds one write when the caller sets no deadline of its own.
-//
-// A peer that stops reading its socket would otherwise hold the write turn
-// forever, and every later frame — a dispatch, a cancel, a heartbeat — would
-// queue behind it. Expiring the write closes the socket (nhooyr tears the
-// connection down when a write's context ends), and a closed socket is a state
-// the rest of this package already converges from: the reader returns, the
-// connection is detached, and Turns.Abandon fails that machine's turns with a
-// reason.
-//
-// It is a variable so a test can shorten it.
 var sendTimeout = 10 * time.Second
 
 // NewSender wraps an accepted WebSocket as the Hub's side of one device.
@@ -96,8 +68,7 @@ func (c *conn) Close(status websocket.StatusCode, reason string) {
 	_ = c.ws.Close(status, reason)
 }
 
-// ReadFrame reads one frame and validates its envelope, so callers only ever
-// see frames that speak the protocol.
+// ReadFrame reads one frame and validates its envelope, so callers only ever see frames that speak the protocol.
 func ReadFrame(ctx context.Context, ws *websocket.Conn) (worker.Frame, error) {
 	_, data, err := ws.Read(ctx)
 	if err != nil {
@@ -139,11 +110,7 @@ func Decode[T any](frame worker.Frame) (T, error) {
 	return out, nil
 }
 
-// Capabilities is the half of a hello that is not the agent inventory: where
-// this machine keeps its work, and how much of it the Hub may use at once.
-//
-// It is stored as JSON in devices.capabilities. Nothing here is secret — it is
-// the same short list of paths the machine would show a user who asked.
+// Capabilities is the half of a hello that is not the agent inventory: where this machine keeps its work, and how much of it the Hub may use...
 type Capabilities struct {
 	WorkspaceRoots []worker.WorkspaceRoot `json:"workspace_roots,omitempty"`
 	MaxConcurrent  int                    `json:"max_concurrent,omitempty"`
@@ -161,9 +128,7 @@ func EncodeCapabilities(hello worker.Hello) (string, error) {
 	return string(data), nil
 }
 
-// DecodeCapabilities reads back what EncodeCapabilities wrote. An unreadable or
-// absent value is not an error: that is simply a device which has never
-// reported, the normal state for one that was paired but never connected.
+// DecodeCapabilities reads back what EncodeCapabilities wrote.
 func DecodeCapabilities(raw string) Capabilities {
 	if raw == "" {
 		return Capabilities{}

@@ -1,8 +1,4 @@
 // Package mcp exposes the public OpenKin control-plane MCP surface.
-//
-// The internal approvemcp package is intentionally separate: it is a
-// task-scoped lifecycle bridge for managed workers, while this package is an
-// authenticated, bounded control-plane adapter over the daemon services.
 package mcp
 
 import (
@@ -95,19 +91,11 @@ type authContext struct {
 	ClientID  string
 	SessionID string
 	Scopes    map[string]bool
-	// Scope is what this caller may see of the task list. It is resolved once,
-	// here, from the authenticated principal rather than from anything the
-	// client sent. The zero value matches nothing, so a tool that forgets to
-	// apply it returns an empty list rather than every task on the daemon.
+	// Scope is what this caller may see of the task list.
 	Scope store.TaskScope
-	// OwnerUserID is the account behind this caller, and is what a task created
-	// through this session records. Empty for a master token or a paired device,
-	// neither of which is an account.
+	// OwnerUserID is the account behind this caller, and is what a task created through this session records.
 	OwnerUserID string
-	// Holder reports that this caller acts for whoever holds the machine, rather
-	// than as a guest on it. It decides the tools that describe the machine
-	// itself — its projects, routines, artifacts, and usage — and it is resolved
-	// here, once, from the same store rule the REST routes use.
+	// Holder reports that this caller acts for whoever holds the machine, rather than as a guest on it.
 	Holder bool
 }
 
@@ -144,62 +132,42 @@ func (s *Server) Handler() http.Handler {
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
 		var req request
+		writeErr := func(status, code int, msg string) {
+			writeHTTPJSON(w, status, response{JSONRPC: defaultString(req.JSONRPC, "2.0"), ID: req.ID, Error: &rpcError{Code: code, Message: msg}})
+		}
 		decoder := json.NewDecoder(r.Body)
 		if err := decoder.Decode(&req); err != nil {
-			writeHTTPJSON(w, http.StatusBadRequest, response{
-				JSONRPC: "2.0",
-				Error:   &rpcError{Code: -32700, Message: "invalid JSON"},
-			})
+			writeErr(http.StatusBadRequest, -32700, "invalid JSON")
 			return
 		}
 		var trailing any
 		if err := decoder.Decode(&trailing); err != io.EOF {
-			writeHTTPJSON(w, http.StatusBadRequest, response{
-				JSONRPC: "2.0",
-				Error:   &rpcError{Code: -32600, Message: "one JSON-RPC request per HTTP body is required"},
-			})
+			req.ID = nil
+			req.JSONRPC = "2.0"
+			writeErr(http.StatusBadRequest, -32600, "one JSON-RPC request per HTTP body is required")
 			return
 		}
 		if req.JSONRPC != "2.0" {
-			writeHTTPJSON(w, http.StatusBadRequest, response{
-				JSONRPC: "2.0",
-				ID:      req.ID,
-				Error:   &rpcError{Code: -32600, Message: "jsonrpc must be 2.0"},
-			})
+			req.JSONRPC = "2.0"
+			writeErr(http.StatusBadRequest, -32600, "jsonrpc must be 2.0")
 			return
 		}
 		if !validRequestID(req.ID) || (strings.HasPrefix(req.Method, "notifications/") && len(req.ID) > 0) {
-			writeHTTPJSON(w, http.StatusBadRequest, response{
-				JSONRPC: req.JSONRPC,
-				ID:      req.ID,
-				Error:   &rpcError{Code: -32600, Message: "invalid JSON-RPC request id"},
-			})
+			writeErr(http.StatusBadRequest, -32600, "invalid JSON-RPC request id")
 			return
 		}
 		methodHeader := strings.TrimSpace(r.Header.Get("Mcp-Method"))
 		nameHeader := strings.TrimSpace(r.Header.Get("Mcp-Name"))
 		if methodHeader != "" && methodHeader != req.Method {
-			writeHTTPJSON(w, http.StatusBadRequest, response{
-				JSONRPC: req.JSONRPC,
-				ID:      req.ID,
-				Error:   &rpcError{Code: -32602, Message: "MCP method header does not match request"},
-			})
+			writeErr(http.StatusBadRequest, -32602, "MCP method header does not match request")
 			return
 		}
 		if nameHeader != "" && nameHeader != toolName(req) {
-			writeHTTPJSON(w, http.StatusBadRequest, response{
-				JSONRPC: req.JSONRPC,
-				ID:      req.ID,
-				Error:   &rpcError{Code: -32602, Message: "MCP tool header does not match request"},
-			})
+			writeErr(http.StatusBadRequest, -32602, "MCP tool header does not match request")
 			return
 		}
 		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && !allowedOrigin(origin, r.Host) {
-			writeHTTPJSON(w, http.StatusForbidden, response{
-				JSONRPC: req.JSONRPC,
-				ID:      req.ID,
-				Error:   &rpcError{Code: -32001, Message: "origin is not allowed"},
-			})
+			writeErr(http.StatusForbidden, -32001, "origin is not allowed")
 			return
 		}
 		sessionID := strings.TrimSpace(r.Header.Get("MCP-Session-Id"))
@@ -207,40 +175,24 @@ func (s *Server) Handler() http.Handler {
 		if protocolHeader == "2026-07-28" && req.Method != "initialize" &&
 			bodyProtocolVersion(req.Params) != "" &&
 			bodyProtocolVersion(req.Params) != protocolHeader {
-			writeHTTPJSON(w, http.StatusBadRequest, response{
-				JSONRPC: req.JSONRPC,
-				ID:      req.ID,
-				Error:   &rpcError{Code: -32602, Message: "body _meta protocol version does not match header"},
-			})
+			writeErr(http.StatusBadRequest, -32602, "body _meta protocol version does not match header")
 			return
 		}
 		stateless := req.Method != "initialize" && sessionID == "" && protocolHeader == "2026-07-28"
 		if req.Method != "initialize" && !stateless && !s.validSession(sessionID) {
-			writeHTTPJSON(w, http.StatusBadRequest, response{
-				JSONRPC: req.JSONRPC,
-				ID:      req.ID,
-				Error:   &rpcError{Code: -32002, Message: "MCP session is not initialized"},
-			})
+			writeErr(http.StatusBadRequest, -32002, "MCP session is not initialized")
 			return
 		}
 		if req.Method != "initialize" && !stateless {
 			state := s.session(sessionID)
 			if protocolHeader == "" || protocolHeader != state.ProtocolVersion {
-				writeHTTPJSON(w, http.StatusBadRequest, response{
-					JSONRPC: req.JSONRPC,
-					ID:      req.ID,
-					Error:   &rpcError{Code: -32602, Message: "MCP protocol version does not match session"},
-				})
+				writeErr(http.StatusBadRequest, -32602, "MCP protocol version does not match session")
 				return
 			}
 		}
 		principal, ok := remote.PrincipalFromContext(r.Context())
 		if !ok {
-			writeHTTPJSON(w, http.StatusUnauthorized, response{
-				JSONRPC: req.JSONRPC,
-				ID:      req.ID,
-				Error:   &rpcError{Code: -32001, Message: "authentication required"},
-			})
+			writeErr(http.StatusUnauthorized, -32001, "authentication required")
 			return
 		}
 		clientID := strings.TrimSpace(r.Header.Get("X-Kin-MCP-Client"))
@@ -494,14 +446,6 @@ func (s *Server) lockIdempotency(key string) func() {
 	}
 }
 
-// toolReach says what a tool needs before it may run at all.
-//
-// The gate is a property of the tool, declared in one table and enforced in one
-// place, because the failure mode of doing it per handler is exactly what
-// happened here: list_tasks got a scope and the other fourteen tools that name
-// a task did not, so the MCP surface stayed a way around the REST guards while
-// looking fixed. A new tool added without an entry here fails the table's own
-// test rather than shipping unguarded.
 type toolReach int
 
 const (
@@ -514,54 +458,68 @@ const (
 	reachHolder
 )
 
-var toolReaches = map[string]toolReach{
-	"list_tasks":           reachOpen, // scoped by its own argument, not by id
-	"create_task":          reachOpen, // creates into the caller's own scope
-	"approve_task_action":  reachOpen, // gated on the approval's task
-	"answer_task_question": reachOpen, // gated on the question's task
-	"resolve_idempotency":  reachOpen,
+type toolSpec struct {
+	reach       toolReach
+	scope       string
+	idempotent  bool
+	description string
+	inputSchema map[string]any
+}
 
-	"get_task":          reachTask,
-	"list_task_events":  reachTask,
-	"list_worker_steps": reachTask,
-	"send_task_message": reachTask,
-	"cancel_task":       reachTask,
-	"retry_task":        reachTask,
-	"continue_task":     reachTask,
+var toolSpecs = func() map[string]toolSpec {
+	read := map[string]any{"type": "object", "additionalProperties": true}
+	write := map[string]any{"type": "object", "additionalProperties": true}
+	boolProp := map[string]any{"type": "boolean"}
+	return map[string]toolSpec{
+		"list_tasks":           {reachOpen, ScopeRead, false, "List bounded Kin tasks.", read},
+		"get_task":             {reachTask, ScopeRead, false, "Read one Kin task.", schema([]string{"task_id"}, map[string]any{"task_id": stringProp()})},
+		"list_task_events":     {reachTask, ScopeRead, false, "List bounded task events.", schema([]string{"task_id"}, map[string]any{"task_id": stringProp(), "since_seq": intProp(), "limit": intProp()})},
+		"list_worker_steps":    {reachTask, ScopeRead, false, "List persisted multi-worker plan steps for a task.", schema([]string{"task_id"}, map[string]any{"task_id": stringProp(), "execution_id": stringProp()})},
+		"list_projects":        {reachHolder, ScopeRead, false, "List bounded projects.", read},
+		"list_artifacts":       {reachHolder, ScopeRead, false, "List bounded artifacts.", read},
+		"read_artifact":        {reachHolder, ScopeRead, false, "Read an indexed artifact with a bounded response.", schema([]string{"artifact_id"}, map[string]any{"artifact_id": stringProp(), "max_bytes": intProp()})},
+		"list_routines":        {reachHolder, ScopeRead, false, "List cursor-paginated Routines.", read},
+		"create_routine":       {reachHolder, ScopeWrite, true, "Create a saved Routine on this machine.", schema([]string{"cwd", "prompt", "idempotency_key"}, map[string]any{"title": stringProp(), "project_id": stringProp(), "cwd": stringProp(), "agent": stringProp(), "model": stringProp(), "permission_mode": stringProp(), "prompt": stringProp(), "interval_secs": intProp(), "enabled": boolProp, "missed_run_policy": stringProp(), "lane": stringProp(), "recurrence": stringProp(), "next_due_at": intProp(), "idempotency_key": stringProp()})},
+		"get_usage":            {reachHolder, ScopeRead, false, "Read bounded local usage summaries.", read},
+		"create_task":          {reachOpen, ScopeWrite, true, "Create a Kin task under normal workspace and routing policy.", schema([]string{"cwd", "prompt", "idempotency_key"}, map[string]any{"cwd": stringProp(), "prompt": stringProp(), "agent": stringProp(), "model": stringProp(), "permission_mode": stringProp(), "workspace_mode": stringProp(), "project_id": stringProp(), "executing_device_id": stringProp(), "dispatch": map[string]any{"type": "object"}, "idempotency_key": stringProp()})},
+		"send_task_message":    {reachTask, ScopeWrite, true, "Send a follow-up to a Kin task. Queues if busy, or kills and replaces active turn if interrupt is true.", schema([]string{"task_id", "prompt", "idempotency_key"}, map[string]any{"task_id": stringProp(), "prompt": stringProp(), "agent": stringProp(), "model": stringProp(), "permission_mode": stringProp(), "interrupt": boolProp, "idempotency_key": stringProp()})},
+		"cancel_task":          {reachTask, ScopeWrite, false, "Cancel a Kin task.", write},
+		"retry_task":           {reachTask, ScopeWrite, true, "Retry a terminal Kin task.", schema([]string{"task_id", "idempotency_key"}, map[string]any{"task_id": stringProp(), "from_seq": intProp(), "restore_files": boolProp, "idempotency_key": stringProp()})},
+		"continue_task":        {reachTask, ScopeWrite, true, "Continue a quota-limited task.", schema([]string{"task_id", "idempotency_key"}, map[string]any{"task_id": stringProp(), "action": stringProp(), "agent": stringProp(), "provider": stringProp(), "model": stringProp(), "idempotency_key": stringProp()})},
+		"approve_task_action":  {reachOpen, ScopeAdmin, false, "Approve or deny a pending action through the normal human gate.", schema([]string{"approval_id", "decision"}, map[string]any{"approval_id": stringProp(), "decision": stringProp()})},
+		"answer_task_question": {reachOpen, ScopeAdmin, false, "Answer a pending task question.", schema([]string{"question_id"}, map[string]any{"question_id": stringProp(), "selected": map[string]any{"type": "array", "items": stringProp()}, "other_text": stringProp()})},
+		"resolve_idempotency":  {reachOpen, ScopeAdmin, false, "Admin-only explicit discard of a stuck pending idempotency operation; inspect task state before using.", schema([]string{"idempotency_key", "action"}, map[string]any{"idempotency_key": stringProp(), "action": stringProp()})},
+		"run_routine":          {reachHolder, ScopeWrite, true, "Run one saved Routine now.", schema([]string{"routine_id", "idempotency_key"}, map[string]any{"routine_id": stringProp(), "idempotency_key": stringProp()})},
+	}
+}()
 
-	"list_projects":  reachHolder,
-	"list_artifacts": reachHolder,
-	"read_artifact":  reachHolder,
-	"list_routines":  reachHolder,
-	"create_routine": reachHolder,
-	"run_routine":    reachHolder,
-	"get_usage":      reachHolder,
+var toolOrder = []string{
+	"list_tasks", "get_task", "list_task_events", "list_worker_steps",
+	"list_projects", "list_artifacts", "read_artifact",
+	"list_routines", "create_routine", "get_usage",
+	"create_task", "send_task_message", "cancel_task", "retry_task", "continue_task",
+	"approve_task_action", "answer_task_question", "resolve_idempotency", "run_routine",
 }
 
 func (s *Server) executeTool(ctx context.Context, req request, auth authContext, params toolCallParams) response {
 	args := params.Arguments
-	var result any
-	var err error
-
-	reach, known := toolReaches[params.Name]
+	spec, known := toolSpecs[params.Name]
 	if !known {
-		// Not the unknown-tool error: the switch below owns that message, and a
-		// tool listed there but missing here is a programming error, not a bad
-		// request. Refusing is the safe reading of both.
 		return errorResponse(req, -32602, "unknown tool: "+params.Name)
 	}
-	switch reach {
+	switch spec.reach {
 	case reachHolder:
 		if !auth.Holder {
 			return errorResponse(req, -32004, params.Name+" not found")
 		}
 	case reachTask:
-		id := requiredString(args, "task_id")
-		if !s.ownsTask(auth.Scope, id) {
+		if !s.ownsTask(auth.Scope, requiredString(args, "task_id")) {
 			return errorResponse(req, -32004, "task not found")
 		}
 	}
 
+	var result any
+	var err error
 	switch params.Name {
 	case "list_tasks":
 		result, err = s.listTasks(ctx, auth, args)
@@ -601,8 +559,6 @@ func (s *Server) executeTool(ctx context.Context, req request, auth authContext,
 		result, err = s.resolveIdempotency(ctx, auth, args)
 	case "run_routine":
 		result, err = s.runRoutine(ctx, auth, args)
-	default:
-		return errorResponse(req, -32602, "unknown tool: "+params.Name)
 	}
 	if err != nil {
 		code := -32000
@@ -671,9 +627,6 @@ func mcpErrorMessage(err error) string {
 	return message
 }
 
-// ownsTask reports whether a task falls inside the caller's scope. It is the
-// per-row check for tools that reach a task through something else — an
-// approval id, a question id — where the scope cannot be pushed into the query.
 func (s *Server) ownsTask(scope store.TaskScope, taskID string) bool {
 	if scope.All {
 		return true
@@ -764,6 +717,26 @@ func (s *Server) listWorkerSteps(ctx context.Context, args map[string]any) (any,
 	return map[string]any{"steps": steps}, err
 }
 
+func decodeToolArgs[T any](tool string, args map[string]any, drop ...string) (T, error) {
+	var out T
+	raw, err := json.Marshal(mapWithout(args, drop...))
+	if err != nil {
+		return out, err
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return out, fmt.Errorf("invalid %s arguments: %w", tool, err)
+	}
+	return out, nil
+}
+
+func mapPublic[T any](items []T, fn func(T) map[string]any) []map[string]any {
+	out := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		out = append(out, fn(item))
+	}
+	return out
+}
+
 func (s *Server) listProjects(ctx context.Context, args map[string]any) (any, error) {
 	if s.Store == nil {
 		return nil, errors.New("store unavailable")
@@ -772,11 +745,7 @@ func (s *Server) listProjects(ctx context.Context, args map[string]any) (any, er
 		Status: stringArg(args, "status"),
 		Limit:  boundedInt(args, "limit", maxPageSize),
 	})
-	public := make([]map[string]any, 0, len(items))
-	for _, item := range items {
-		public = append(public, publicProject(item))
-	}
-	return map[string]any{"projects": public}, err
+	return map[string]any{"projects": mapPublic(items, publicProject)}, err
 }
 
 func (s *Server) listArtifacts(ctx context.Context, args map[string]any) (any, error) {
@@ -852,31 +821,20 @@ func (s *Server) listRoutines(ctx context.Context, args map[string]any) (any, er
 		Before: stringArg(args, "cursor"),
 		Query:  stringArg(args, "query"),
 	})
-	public := make([]map[string]any, 0, len(page.Routines))
-	for _, item := range page.Routines {
-		public = append(public, publicRoutine(item))
-	}
 	return map[string]any{
-		"routines":    public,
+		"routines":    mapPublic(page.Routines, publicRoutine),
 		"next_cursor": page.NextCursor,
 		"has_more":    page.HasMore,
 	}, err
 }
 
-// createRoutine stores a Routine on this machine through the same validation
-// and defaults the console's REST handler uses, so an agent-created routine and
-// a person-created one cannot drift apart.
 func (s *Server) createRoutine(ctx context.Context, args map[string]any) (any, error) {
 	if s.Store == nil {
 		return nil, errors.New("store unavailable")
 	}
-	raw, err := json.Marshal(mapWithout(args, "idempotency_key"))
+	params, err := decodeToolArgs[routines.CreateParams]("create_routine", args, "idempotency_key")
 	if err != nil {
 		return nil, err
-	}
-	var params routines.CreateParams
-	if err := json.Unmarshal(raw, &params); err != nil {
-		return nil, fmt.Errorf("invalid create_routine arguments: %w", err)
 	}
 	var validate routines.ValidateCreateFunc
 	if s.ValidateCreate != nil {
@@ -936,13 +894,9 @@ func (s *Server) createTask(ctx context.Context, auth authContext, args map[stri
 	if s.Engine == nil {
 		return nil, errors.New("task engine unavailable")
 	}
-	raw, err := json.Marshal(mapWithout(args, "idempotency_key"))
+	req, err := decodeToolArgs[task.CreateRequest]("create_task", args, "idempotency_key")
 	if err != nil {
 		return nil, err
-	}
-	var req task.CreateRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
-		return nil, fmt.Errorf("invalid create_task arguments: %w", err)
 	}
 	return s.createMCPTask(ctx, auth, req)
 }
@@ -993,13 +947,9 @@ func (s *Server) sendTaskMessage(ctx context.Context, args map[string]any) (any,
 	if s.Engine == nil {
 		return nil, errors.New("task engine unavailable")
 	}
-	raw, err := json.Marshal(mapWithout(args, "idempotency_key", "task_id"))
+	req, err := decodeToolArgs[task.FollowUpRequest]("send_task_message", args, "idempotency_key", "task_id")
 	if err != nil {
 		return nil, err
-	}
-	var req task.FollowUpRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
-		return nil, fmt.Errorf("invalid send_task_message arguments: %w", err)
 	}
 	if s.ValidateFollowUp != nil {
 		if err := s.ValidateFollowUp(ctx, requiredString(args, "task_id"), &req); err != nil {
@@ -1020,13 +970,9 @@ func (s *Server) retryTask(ctx context.Context, args map[string]any) (any, error
 	if s.Engine == nil {
 		return nil, errors.New("task engine unavailable")
 	}
-	raw, err := json.Marshal(mapWithout(args, "idempotency_key", "task_id"))
+	req, err := decodeToolArgs[task.RetryRequest]("retry_task", args, "idempotency_key", "task_id")
 	if err != nil {
 		return nil, err
-	}
-	var req task.RetryRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
-		return nil, fmt.Errorf("invalid retry_task arguments: %w", err)
 	}
 	return s.Engine.Retry(ctx, requiredString(args, "task_id"), req)
 }
@@ -1035,13 +981,9 @@ func (s *Server) continueTask(ctx context.Context, args map[string]any) (any, er
 	if s.Engine == nil {
 		return nil, errors.New("task engine unavailable")
 	}
-	raw, err := json.Marshal(mapWithout(args, "idempotency_key", "task_id"))
+	req, err := decodeToolArgs[task.LimitContinueRequest]("continue_task", args, "idempotency_key", "task_id")
 	if err != nil {
 		return nil, err
-	}
-	var req task.LimitContinueRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
-		return nil, fmt.Errorf("invalid continue_task arguments: %w", err)
 	}
 	return s.Engine.LimitContinue(ctx, requiredString(args, "task_id"), req)
 }
@@ -1055,14 +997,7 @@ func (s *Server) approveTaskAction(ctx context.Context, auth authContext, args m
 	if err != nil {
 		return nil, err
 	}
-	// An approval is authority over the task behind it, so the same scope that
-	// decides which tasks this caller may see decides which approvals it may
-	// answer. Without this, the MCP surface would be the way around the REST
-	// check on the same row.
 	if !s.ownsTask(auth.Scope, a.TaskID) {
-		// Wrapped, not formatted: the code a client sees has to be the same one a
-		// genuinely absent approval gets, or "not yours" and "not there" are
-		// distinguishable from outside.
 		return nil, fmt.Errorf("approval %s: %w", id, store.ErrNotFound)
 	}
 	if s.Store != nil && auth.SessionID != "" {
@@ -1144,50 +1079,26 @@ func (s *Server) resolveIdempotency(ctx context.Context, auth authContext, args 
 }
 
 func toolDefinitions() []map[string]any {
-	read := map[string]any{"type": "object", "additionalProperties": true}
-	write := map[string]any{"type": "object", "additionalProperties": true}
-	return []map[string]any{
-		{"name": "list_tasks", "description": "List bounded Kin tasks.", "inputSchema": read},
-		{"name": "get_task", "description": "Read one Kin task.", "inputSchema": schema([]string{"task_id"}, map[string]any{"task_id": stringProp()})},
-		{"name": "list_task_events", "description": "List bounded task events.", "inputSchema": schema([]string{"task_id"}, map[string]any{"task_id": stringProp(), "since_seq": intProp(), "limit": intProp()})},
-		{"name": "list_worker_steps", "description": "List persisted multi-worker plan steps for a task.", "inputSchema": schema([]string{"task_id"}, map[string]any{"task_id": stringProp(), "execution_id": stringProp()})},
-		{"name": "list_projects", "description": "List bounded projects.", "inputSchema": read},
-		{"name": "list_artifacts", "description": "List bounded artifacts.", "inputSchema": read},
-		{"name": "read_artifact", "description": "Read an indexed artifact with a bounded response.", "inputSchema": schema([]string{"artifact_id"}, map[string]any{"artifact_id": stringProp(), "max_bytes": intProp()})},
-		{"name": "list_routines", "description": "List cursor-paginated Routines.", "inputSchema": read},
-		{"name": "create_routine", "description": "Create a saved Routine on this machine.", "inputSchema": schema([]string{"cwd", "prompt", "idempotency_key"}, map[string]any{"title": stringProp(), "project_id": stringProp(), "cwd": stringProp(), "agent": stringProp(), "model": stringProp(), "permission_mode": stringProp(), "prompt": stringProp(), "interval_secs": intProp(), "enabled": map[string]any{"type": "boolean"}, "missed_run_policy": stringProp(), "lane": stringProp(), "recurrence": stringProp(), "next_due_at": intProp(), "idempotency_key": stringProp()})},
-		{"name": "get_usage", "description": "Read bounded local usage summaries.", "inputSchema": read},
-		{"name": "create_task", "description": "Create a Kin task under normal workspace and routing policy.", "inputSchema": schema([]string{"cwd", "prompt", "idempotency_key"}, map[string]any{"cwd": stringProp(), "prompt": stringProp(), "agent": stringProp(), "model": stringProp(), "permission_mode": stringProp(), "workspace_mode": stringProp(), "project_id": stringProp(), "executing_device_id": stringProp(), "dispatch": map[string]any{"type": "object"}, "idempotency_key": stringProp()})},
-		{"name": "send_task_message", "description": "Send a follow-up to a Kin task. A task that is still working keeps the message in its queue and answers it at the next turn boundary, oldest first; set interrupt to cut the running turn short and have this message answered next instead (that path also denies the task's pending approvals and answers its pending questions, because the process it is talking to is about to be killed).", "inputSchema": schema([]string{"task_id", "prompt", "idempotency_key"}, map[string]any{"task_id": stringProp(), "prompt": stringProp(), "agent": stringProp(), "model": stringProp(), "permission_mode": stringProp(), "interrupt": map[string]any{"type": "boolean"}, "idempotency_key": stringProp()})},
-		{"name": "cancel_task", "description": "Cancel a Kin task.", "inputSchema": write},
-		{"name": "retry_task", "description": "Retry a terminal Kin task.", "inputSchema": schema([]string{"task_id", "idempotency_key"}, map[string]any{"task_id": stringProp(), "from_seq": intProp(), "restore_files": map[string]any{"type": "boolean"}, "idempotency_key": stringProp()})},
-		{"name": "continue_task", "description": "Continue a quota-limited task.", "inputSchema": schema([]string{"task_id", "idempotency_key"}, map[string]any{"task_id": stringProp(), "action": stringProp(), "agent": stringProp(), "provider": stringProp(), "model": stringProp(), "idempotency_key": stringProp()})},
-		{"name": "approve_task_action", "description": "Approve or deny a pending action through the normal human gate.", "inputSchema": schema([]string{"approval_id", "decision"}, map[string]any{"approval_id": stringProp(), "decision": stringProp()})},
-		{"name": "answer_task_question", "description": "Answer a pending task question.", "inputSchema": schema([]string{"question_id"}, map[string]any{"question_id": stringProp(), "selected": map[string]any{"type": "array", "items": stringProp()}, "other_text": stringProp()})},
-		{"name": "resolve_idempotency", "description": "Admin-only explicit discard of a stuck pending idempotency operation; inspect task state before using.", "inputSchema": schema([]string{"idempotency_key", "action"}, map[string]any{"idempotency_key": stringProp(), "action": stringProp()})},
-		{"name": "run_routine", "description": "Run one saved Routine now.", "inputSchema": schema([]string{"routine_id", "idempotency_key"}, map[string]any{"routine_id": stringProp(), "idempotency_key": stringProp()})},
+	out := make([]map[string]any, 0, len(toolOrder))
+	for _, name := range toolOrder {
+		spec := toolSpecs[name]
+		out = append(out, map[string]any{
+			"name":        name,
+			"description": spec.description,
+			"inputSchema": spec.inputSchema,
+		})
 	}
+	return out
 }
 
 func requiredScope(tool string) string {
-	switch tool {
-	case "approve_task_action", "answer_task_question", "resolve_idempotency":
-		return ScopeAdmin
-	case "create_task", "send_task_message", "cancel_task", "retry_task", "continue_task", "create_routine", "run_routine":
-		return ScopeWrite
-	default:
-		return ScopeRead
+	if spec, ok := toolSpecs[tool]; ok {
+		return spec.scope
 	}
+	return ScopeRead
 }
 
-func requiresIdempotency(tool string) bool {
-	switch tool {
-	case "create_task", "send_task_message", "retry_task", "continue_task", "create_routine", "run_routine":
-		return true
-	default:
-		return false
-	}
-}
+func requiresIdempotency(tool string) bool { return toolSpecs[tool].idempotent }
 
 func scopesForPrincipal(p remote.Principal, requested string) map[string]bool {
 	requested = strings.TrimSpace(requested)
@@ -1486,9 +1397,7 @@ func writeHTTPJSON(w http.ResponseWriter, status int, value any) {
 	_, _ = w.Write(raw)
 }
 
-// RunStdio proxies a local MCP host to the daemon's authenticated Streamable
-// HTTP endpoint. The master token remains in this process and is never placed
-// in an MCP result or tool description.
+// RunStdio proxies a local MCP host to the daemon's authenticated Streamable HTTP endpoint.
 func RunStdio(ctx context.Context, daemonURL, token, clientID, scopes string, in io.Reader, out io.Writer, errOut io.Writer) error {
 	daemonURL = strings.TrimRight(strings.TrimSpace(daemonURL), "/")
 	if daemonURL == "" || token == "" {

@@ -18,19 +18,12 @@ import (
 )
 
 // Source names where an observation came from.
-//
-// It is recorded because the two are not interchangeable: an anonymous read sees
-// only public repositories and only public detail, so a later authenticated read
-// is an upgrade and the reverse is a downgrade. Keeping them in one cache with
-// the source attached — rather than in two caches — means a given pair has one
-// answer at a time, and the console can say which kind it is.
 const (
 	SourceGH        = "gh"
 	SourceAnonymous = "anonymous"
 )
 
-// CI states, in the vocabulary the console renders. The values are owned by the
-// store, which is where they are persisted.
+// CI states, in the vocabulary the console renders.
 const (
 	CINone    = store.CINone
 	CIPending = store.CIPending
@@ -49,10 +42,6 @@ type CIStatus struct {
 }
 
 // PullRequest is what a successful query learned about one branch.
-//
-// Number is a pointer because "there is no pull request for this branch" and
-// "there is one, number 42" are different answers to the same question, and the
-// first one is not an absence of information.
 type PullRequest struct {
 	Number     *int
 	URL        string
@@ -62,11 +51,7 @@ type PullRequest struct {
 	BaseBranch string
 	HeadOID    string
 	CI         CIStatus
-	// Reviews is the JSON array of {author, state, body} the last reviews read
-	// returned, oldest first. It is an answer only when ReviewsRead is set:
-	// empty with ReviewsRead false means the read failed, or was never asked,
-	// which is a different fact from an empty array. A failed read leaves the
-	// observation's previous array in place rather than reporting "none".
+	// Reviews is the JSON array of {author, state, body} the last reviews read returned, oldest first.
 	Reviews string
 	// ReviewsRead reports that Reviews holds an answer from the forge.
 	ReviewsRead bool
@@ -74,20 +59,11 @@ type PullRequest struct {
 
 // reader answers the one question this package asks.
 type reader interface {
-	// Lookup returns the pull request whose head is branch, nil if there
-	// genuinely is none, and an error if the question could not be answered.
+	// Lookup returns the pull request whose head is branch, nil if there genuinely is none, and an error if the question could not be answered.
 	Lookup(ctx context.Context, repo Repo, branch string) (*PullRequest, error)
 	Name() string
 }
 
-// ---------------------------------------------------------------------------
-// gh-backed reader
-// ---------------------------------------------------------------------------
-
-// apiPull mirrors the fields this package reads from GitHub's pull request
-// payload. gh's own `--json` projection is deliberately not used: it is gh's
-// schema and moves between gh releases, while the REST payload is the documented
-// contract.
 type apiPull struct {
 	Number   int     `json:"number"`
 	HTMLURL  string  `json:"html_url"`
@@ -119,20 +95,11 @@ type apiCombinedStatus struct {
 	} `json:"statuses"`
 }
 
-// apiRunner is the one thing the readers need from a transport: run a request
-// and give back a JSON body. Both the gh CLI and the anonymous HTTP client
-// implement it, so the query logic is written once.
 type apiRunner interface {
 	apiGet(ctx context.Context, path string, query [][2]string) ([]byte, error)
 	Name() string
 }
 
-// headerRunner is a transport that can also report a response's Link header.
-//
-// Everything that reads a single object is happy with a body, so the extra
-// capability is a second interface rather than a change to apiRunner: a
-// transport that cannot report the header still answers the reviews read, one
-// page deep. Both real transports can.
 type headerRunner interface {
 	apiGetWithHeaders(ctx context.Context, path string, query [][2]string) ([]byte, string, error)
 }
@@ -234,9 +201,6 @@ func (r ghReader) apiGet(ctx context.Context, path string, query [][2]string) ([
 	return r.client.Run(ctx, args...)
 }
 
-// apiGetWithHeaders asks gh to print the response headers too. That is the only
-// way this transport can see the Link header, because gh's JSON output is the
-// body alone.
 func (r ghReader) apiGetWithHeaders(ctx context.Context, path string, query [][2]string) ([]byte, string, error) {
 	args := []string{"api", "--method", "GET", "--include", strings.TrimPrefix(path, "/")}
 	for _, kv := range query {
@@ -250,14 +214,6 @@ func (r ghReader) apiGetWithHeaders(ctx context.Context, path string, query [][2
 	return body, link, nil
 }
 
-// splitGHHeaders separates the header block `gh api --include` prints from the
-// body and returns the Link header, if any.
-//
-// gh prints what the HTTP response carried, so the separator is CRLF; a version
-// that printed LF would be a formatting change, not a different answer, and
-// both are accepted. Output that does not start with a status line is body only
-// — the command answered, and losing the body over a missing header block would
-// turn a readable answer into a failed read.
 func splitGHHeaders(out []byte) (body []byte, link string) {
 	if !bytes.HasPrefix(out, []byte("HTTP/")) {
 		return out, ""
@@ -279,10 +235,6 @@ func splitGHHeaders(out []byte) (body []byte, link string) {
 	return out, ""
 }
 
-// ---------------------------------------------------------------------------
-// Shared query logic
-// ---------------------------------------------------------------------------
-
 // LookupResult is one reader's answer, before it is written to the cache.
 type LookupResult struct {
 	// PR is nil when the query succeeded and there is no pull request.
@@ -290,13 +242,6 @@ type LookupResult struct {
 	Source string
 }
 
-// lookup runs the three-request sequence against one transport: find the pull
-// request for the branch, then read its checks.
-//
-// The first call is what establishes read access. A 404 there is not "no pull
-// request" — GitHub answers 404 for a repository the caller cannot see, which is
-// also what a private repository looks like to an anonymous reader — so it is
-// reported as an error and never as an empty answer.
 func lookup(ctx context.Context, runner apiRunner, repo Repo, branch string) (LookupResult, error) {
 	var pulls []apiPull
 	body, err := runner.apiGet(ctx, fmt.Sprintf("/repos/%s/%s/pulls", repo.Owner, repo.Name), [][2]string{
@@ -314,9 +259,6 @@ func lookup(ctx context.Context, runner apiRunner, repo Repo, branch string) (Lo
 		return LookupResult{Source: runner.Name()}, nil
 	}
 
-	// The list payload omits nothing that matters here, but a merged pull
-	// request reports state "closed" plus a merge timestamp, so the two are
-	// folded into the single word the console shows.
 	pr := pulls[0]
 	state := pr.State
 	if pr.MergedAt != nil {
@@ -331,23 +273,12 @@ func lookup(ctx context.Context, runner apiRunner, repo Repo, branch string) (Lo
 		IsDraft:    pr.Draft,
 		BaseBranch: pr.Base.Ref,
 		HeadOID:    pr.Head.SHA,
-		// "No checks are known" until some are read, never the zero value: an
-		// empty state string would reach the console as an unrenderable third
-		// thing alongside none/pending/success/failure.
-		CI: CIStatus{State: CINone},
+		CI:         CIStatus{State: CINone},
 	}
 
-	// The pull request itself was read successfully; only its checks may not
-	// have been. Reporting it with an unknown CI state is more useful than
-	// discarding a good answer, and the console renders "none" as "not
-	// reported" rather than as success.
 	if ci, err := readCI(ctx, runner, repo, pr.Head.SHA); err == nil {
 		out.CI = ci
 	}
-	// The reviews are a second question about a thing that exists, and one a
-	// failed check read does not make unreadable. A reviews read that fails is
-	// not a reviews answer: ReviewsRead stays false, and the writer leaves the
-	// previous array in place rather than reporting "none".
 	if reviews, err := readReviews(ctx, runner, repo, pr.Number); err == nil {
 		out.Reviews = reviews
 		out.ReviewsRead = true
@@ -355,18 +286,6 @@ func lookup(ctx context.Context, runner apiRunner, repo Repo, branch string) (Lo
 	return LookupResult{PR: out, Source: runner.Name()}, nil
 }
 
-// readCI merges the two places a commit's CI state lives.
-//
-// Check runs are the newer API and most integrations report there, but the
-// combined status API is not a legacy subset of it: it carries the results of the
-// integrations that never adopted checks, so a commit can have passing check runs
-// and a failing status from its external CI at the same time. Reading check runs
-// and stopping when there are any reports "all passed" for exactly that commit,
-// which is the one answer this must never give.
-//
-// Both are read, and both have to be: a source that cannot be read is not a
-// source that reported nothing, so a failure on either leaves the state unknown —
-// CINone, which the console renders as "not reported" — rather than half-read.
 func readCI(ctx context.Context, runner apiRunner, repo Repo, sha string) (CIStatus, error) {
 	if sha == "" {
 		return CIStatus{State: CINone}, nil
@@ -404,9 +323,6 @@ func readCheckRuns(ctx context.Context, runner apiRunner, base string) ([]checkR
 	return checks, nil
 }
 
-// Bounds on one snapshot of reviews. The payload is untrusted input — anyone
-// who can review the pull request controls its text — so the boundary is where
-// it is cut down, not the renderer.
 const (
 	maxReviews      = 20
 	maxReviewAuthor = 100
@@ -422,25 +338,12 @@ type apiReview struct {
 	Body  string `json:"body"`
 }
 
-// review is one review as the observation stores it. The state is the forge's
-// word, not a Kin verdict; a word this build does not know is stored as
-// UNKNOWN, which the panel renders as a neutral review.
 type review struct {
 	Author string `json:"author"`
 	State  string `json:"state"`
 	Body   string `json:"body"`
 }
 
-// readReviews reads a pull request's reviews into the JSON array the
-// observation stores, or returns an error that leaves the previous array (or
-// ”) in place.
-//
-// GitHub returns reviews oldest first, so the first page of a long history is
-// the oldest one. per_page=100 asks for as much as one page holds, and the
-// response's rel="last" link names the newest page, which is where "the newest
-// twenty" lives. A transport that cannot report the Link header answers with
-// the page it was given; that page is stored as it is and never relabelled
-// "newest".
 func readReviews(ctx context.Context, runner apiRunner, repo Repo, number int) (string, error) {
 	path := fmt.Sprintf("/repos/%s/%s/pulls/%d/reviews", repo.Owner, repo.Name, number)
 	body, link, err := getWithHeaders(ctx, runner, path, [][2]string{{"per_page", "100"}})
@@ -458,9 +361,6 @@ func readReviews(ctx context.Context, runner apiRunner, repo Repo, number int) (
 			query := [][2]string{{"per_page", "100"}, {"page", strconv.Itoa(page)}}
 			pageBody, _, pageErr := getWithHeaders(ctx, runner, path, query)
 			if pageErr != nil {
-				// The newest page was named and could not be read. Answering
-				// with the first page would store the oldest reviews as the
-				// newest, so the read fails and the previous array stands.
 				return "", pageErr
 			}
 			if err := json.Unmarshal(pageBody, &raw); err != nil {
@@ -516,11 +416,6 @@ func boundRunes(s string, max int) string {
 	return s
 }
 
-// linkRel returns the URL a Link header gives for one relation, or "".
-//
-// The header is a comma-separated list of <url>; rel="name" pairs. Parsing it
-// rather than searching for the relation name keeps a URL that happens to
-// contain `rel="last"` from being taken for the relation itself.
 func linkRel(header, rel string) string {
 	for _, part := range strings.Split(header, ",") {
 		fields := strings.Split(part, ";")
@@ -576,11 +471,6 @@ func readCommitStatuses(ctx context.Context, runner apiRunner, base string) ([]c
 	return checks, nil
 }
 
-// mergeChecks appends the statuses to the check runs, dropping one whose name a
-// check run already carries. One name is one check: an integration that reports
-// through both APIs is one job, and counting it twice would show it as two, in
-// the totals and in the list of what is failing. The check run is the copy kept,
-// because that is the API being maintained.
 func mergeChecks(runs, statuses []checkResult) []checkResult {
 	named := make(map[string]bool, len(runs))
 	for _, c := range runs {
@@ -597,18 +487,6 @@ func mergeChecks(runs, statuses []checkResult) []checkResult {
 	return runs
 }
 
-// commitStatusAsCheck translates the commit-status vocabulary into the check-run
-// one, so both feed the same derivation.
-//
-// They are not the same vocabulary, and the differences are both handled here
-// rather than in deriveCI, which is written against check runs:
-//
-//   - "pending" is how a commit status says "still running", where a check run
-//     has a status of its own.
-//   - "error" is how a commit status says a check broke. Check runs have no such
-//     conclusion, so left untranslated it would reach deriveCI as an unknown
-//     conclusion, be counted as pending, and report "still running" for a check
-//     that will never run again.
 func commitStatusAsCheck(state string) (status, conclusion string) {
 	switch state {
 	case "pending":
@@ -626,11 +504,6 @@ type checkResult struct {
 	conclusion string
 }
 
-// deriveCI collapses a set of checks into one word.
-//
-// Order matters: anything still running means the answer is not in yet, and an
-// unfinished check must not be read as a passing one. A set with nothing to say
-// is "none", which the console shows as "not reported" — never as success.
 func deriveCI(checks []checkResult) CIStatus {
 	out := CIStatus{State: CINone, Total: len(checks)}
 	for _, c := range checks {
@@ -662,13 +535,6 @@ func deriveCI(checks []checkResult) CIStatus {
 	return out
 }
 
-// escapeQuery percent-encodes a query value. It walks bytes rather than runes so
-// that a multi-byte character becomes its UTF-8 encoding, which is what a
-// percent-encoded query parameter means; encoding the rune's code point instead
-// would produce a value that decodes to something else.
-//
-// ":" and "/" are legal unescaped in a query, and leaving them alone keeps the
-// `head=owner:kin/task/1/g1` filter readable in logs.
 func escapeQuery(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {

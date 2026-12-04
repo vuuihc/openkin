@@ -1,5 +1,4 @@
 // Package provider is Kin's cognition layer: pluggable LLM backends.
-// Distinct from agent adapters (CLI executors). "kin" agent uses a Provider.
 package provider
 
 import (
@@ -16,7 +15,6 @@ const (
 )
 
 // ContentPart is one piece of multimodal message content (OpenAI-compatible).
-// Text parts carry plain text; image_url parts carry a remote URL or data URI.
 type ContentPart struct {
 	Type     string    `json:"type"` // "text" | "image_url"
 	Text     string    `json:"text,omitempty"`
@@ -32,9 +30,6 @@ type ImageURL struct {
 }
 
 // Message is one chat turn (optionally with tool calls / tool results).
-// For text-only turns set Content. For vision/multimodal user turns set Parts
-// (preferred by the OpenAI-compat transport when non-empty); Content remains a
-// text fallback used for persistence and non-vision providers.
 type Message struct {
 	Role       string        `json:"role"`
 	Content    string        `json:"content,omitempty"`
@@ -45,8 +40,6 @@ type Message struct {
 }
 
 // ChatRequest is a chat completion request.
-// Streaming is a transport concern controlled by Config.Stream (or Stream override);
-// Chat still returns the fully aggregated assistant turn.
 type ChatRequest struct {
 	Model       string
 	Messages    []Message
@@ -56,13 +49,9 @@ type ChatRequest struct {
 	MaxTokens   *int
 	// Stream overrides Config.Stream when non-nil. nil = use provider config.
 	Stream *bool
-	// OnContentDelta receives each non-empty assistant text fragment while the
-	// transport is streaming. It is never called for non-stream Chat calls.
-	// Callers must treat fragments as deltas (append), not full snapshots.
-	// The callback runs on the Chat caller's goroutine; keep it cheap.
+	// OnContentDelta receives each non-empty assistant text fragment while the transport is streaming.
 	OnContentDelta func(delta string)
 	// OnReasoningDelta receives provider-supplied reasoning_content fragments.
-	// It follows the same streaming and callback semantics as OnContentDelta.
 	OnReasoningDelta func(delta string)
 }
 
@@ -71,11 +60,9 @@ type Usage struct {
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
 	TotalTokens      int `json:"total_tokens"`
-	// CachedTokens is prompt-cache hits when the provider reports them
-	// (OpenAI prompt_tokens_details.cached_tokens, Anthropic cache_read, etc.).
+	// CachedTokens is prompt-cache hits when the provider reports them (OpenAI prompt_tokens_details.cached_tokens, Anthropic cache_read, etc.).
 	CachedTokens int `json:"cached_tokens,omitempty"`
-	// CacheReadReported distinguishes a reported zero from a provider that did
-	// not include cache usage in its response.
+	// CacheReadReported distinguishes a reported zero from a provider that did not include cache usage in its response.
 	CacheReadReported bool `json:"cache_read_reported"`
 }
 
@@ -93,8 +80,6 @@ type ChatResponse struct {
 // Client talks to one configured backend.
 type Client interface {
 	// Chat runs a chat completion and returns the fully aggregated assistant turn.
-	// When the provider is configured with Stream=true (or req.Stream forces it),
-	// the transport may use SSE under the hood; callers still see one ChatResponse.
 	Chat(ctx context.Context, req ChatRequest) (*ChatResponse, error)
 	// Kind returns the provider kind (e.g. "openai-compatible").
 	Kind() string
@@ -112,9 +97,7 @@ type Config struct {
 	APIKey string `json:"api_key"`
 	// Model default chat model id.
 	Model string `json:"model"`
-	// Stream requests SSE token streaming from the provider and aggregates the
-	// result before returning from Chat. Helps with gateway idle timeouts and
-	// future partial-progress UX; agent tool loops still wait for a full turn.
+	// Stream requests SSE token streaming from the provider and aggregates the result before returning from Chat.
 	Stream bool `json:"stream,omitempty"`
 }
 
@@ -129,8 +112,6 @@ const (
 )
 
 // Normalize fills defaults and trims.
-// For openai-compatible hosts that omit the API root, appends "/v1"
-// (e.g. https://aipool.example.com → https://aipool.example.com/v1).
 func (c Config) Normalize() Config {
 	c.Kind = strings.TrimSpace(c.Kind)
 	if c.Kind == "" {
@@ -161,7 +142,6 @@ func ensureOpenAIRoot(base string) string {
 }
 
 // Configured reports whether enough is set to attempt calls.
-// Local proxies may omit API key; require base_url + model.
 func (c Config) Configured() bool {
 	c = c.Normalize()
 	return c.BaseURL != "" && c.Model != ""

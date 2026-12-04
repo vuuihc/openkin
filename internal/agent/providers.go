@@ -3,8 +3,6 @@ package agent
 import "time"
 
 // ProviderState describes the observed state of a local Agent integration.
-// It is intentionally separate from runnable/installed booleans: a detected
-// binary does not imply that session APIs are available.
 type ProviderState string
 
 const (

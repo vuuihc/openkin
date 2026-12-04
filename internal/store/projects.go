@@ -59,9 +59,7 @@ type ProjectPatch struct {
 
 const projectColumns = "id, name, mode, status, one_pager_rel, soft_progress, created_at, updated_at, last_active_at"
 
-func scanProject(scanner interface {
-	Scan(dest ...any) error
-}) (Project, error) {
+func scanProject(scanner rowScanner) (Project, error) {
 	var p Project
 	var soft sql.NullString
 	if err := scanner.Scan(
@@ -153,50 +151,14 @@ func (s *Store) GetProject(ctx context.Context, id string) (Project, error) {
 }
 
 func (s *Store) listProjectRoots(ctx context.Context, projectID string) ([]string, error) {
-	// The list is an ordered answer, not a set: the first folder is where a
-	// new chat starts. SetProjectRoots rewrites a project's rows in submitted
-	// order (DELETE, then INSERT one by one), and project_roots has an
-	// implicit rowid, so rowid *is* the saved order. Do not "tidy" this back
-	// to ORDER BY path — that silently re-sorts the user's default away.
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT path FROM project_roots WHERE project_id = ? ORDER BY rowid
-	`, projectID)
-	if err != nil {
-		return nil, fmt.Errorf("list project roots: %w", err)
-	}
-	defer rows.Close()
-	out := make([]string, 0)
-	for rows.Next() {
-		var path string
-		if err := rows.Scan(&path); err != nil {
-			return nil, err
-		}
-		out = append(out, path)
-	}
-	return out, rows.Err()
+	return queryAll(ctx, s.db, "list project roots", scanString,
+		`SELECT path FROM project_roots WHERE project_id = ? ORDER BY rowid`, projectID)
 }
 
-// ProjectRoots returns every directory registered on this machine, across all
-// projects.
-//
-// This is the machine's own answer to "where do I work": the directories its
-// user has set up here, which is exactly the set a Hub may ask it to run
-// something in. A machine with no projects accepts no dispatched work.
+// ProjectRoots returns every directory registered on this machine, across all projects.
 func (s *Store) ProjectRoots(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT path FROM project_roots ORDER BY path`)
-	if err != nil {
-		return nil, fmt.Errorf("list project roots: %w", err)
-	}
-	defer rows.Close()
-	out := make([]string, 0)
-	for rows.Next() {
-		var path string
-		if err := rows.Scan(&path); err != nil {
-			return nil, err
-		}
-		out = append(out, path)
-	}
-	return out, rows.Err()
+	return queryAll(ctx, s.db, "list project roots", scanString,
+		`SELECT DISTINCT path FROM project_roots ORDER BY path`)
 }
 
 // ListProjectsOpts filters for ListProjects.
@@ -224,21 +186,8 @@ func (s *Store) ListProjects(ctx context.Context, opts ListProjectsOpts) ([]Proj
 	b.WriteString(` ORDER BY last_active_at DESC LIMIT ?`)
 	args = append(args, limit)
 
-	rows, err := s.db.QueryContext(ctx, b.String(), args...)
+	out, err := queryAll(ctx, s.db, "list projects", scanProject, b.String(), args...)
 	if err != nil {
-		return nil, fmt.Errorf("list projects: %w", err)
-	}
-	defer rows.Close()
-
-	out := make([]Project, 0)
-	for rows.Next() {
-		p, err := scanProject(rows)
-		if err != nil {
-			return nil, fmt.Errorf("scan project: %w", err)
-		}
-		out = append(out, p)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	// Load roots after closing the project rows (single-conn SQLite).
@@ -376,26 +325,11 @@ func (s *Store) AttachTasksByCwd(ctx context.Context, projectID, cwd string) err
 		return fmt.Errorf("begin attach tasks by cwd: %w", err)
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `
-		SELECT id FROM tasks WHERE project_id IS NULL AND cwd = ?
-	`, cwd)
+	ids, err := queryAll(ctx, tx, "select tasks by cwd", scanString,
+		`SELECT id FROM tasks WHERE project_id IS NULL AND cwd = ?`, cwd)
 	if err != nil {
-		return fmt.Errorf("select tasks by cwd: %w", err)
+		return err
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return fmt.Errorf("scan task by cwd: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return fmt.Errorf("iterate tasks by cwd: %w", err)
-	}
-	rows.Close()
 	for _, id := range ids {
 		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET project_id = ? WHERE id = ?`, projectID, id); err != nil {
 			return fmt.Errorf("attach task by cwd: %w", err)
@@ -451,18 +385,5 @@ func (s *Store) ListTasksForProject(ctx context.Context, projectID string, roots
 	}
 	b.WriteString(`) ORDER BY id DESC LIMIT ?`)
 	args = append(args, limit)
-	rows, err := s.db.QueryContext(ctx, b.String(), args...)
-	if err != nil {
-		return nil, fmt.Errorf("list tasks for project: %w", err)
-	}
-	defer rows.Close()
-	out := make([]Task, 0)
-	for rows.Next() {
-		t, err := scanTask(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
+	return queryAll(ctx, s.db, "list tasks for project", scanTask, b.String(), args...)
 }

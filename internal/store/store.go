@@ -18,10 +18,7 @@ import (
 // ErrNotFound is returned when a row does not exist.
 var ErrNotFound = errors.New("not found")
 
-// ErrTaskCanceled is returned by a guarded write that refused to touch a task
-// because the user had canceled it. It says the write did not happen, not that
-// it failed: the state that made it refuse is the state the caller has to
-// respect.
+// ErrTaskCanceled is returned by a guarded write that refused to touch a task because the user had canceled it.
 var ErrTaskCanceled = errors.New("task is canceled")
 
 // canceledStatus is the task status a guarded write refuses. It is spelled out
@@ -46,14 +43,6 @@ func Open(path string) (*Store, error) {
 	// SQLite allows one writer; serialize via a single connection.
 	db.SetMaxOpenConns(1)
 	// Single-writer friendly settings for a local daemon.
-	//
-	// `busy_timeout` is what makes a second *process* viable: the operator
-	// commands (`kin hub reset-password`, `kin hub invite`) open this same file
-	// while the daemon is running and writing. Without a timeout the loser of
-	// every collision fails immediately with "database is locked" -- on the
-	// commands whose whole job is to work when the normal path does not. The
-	// writes here are small, so waiting is short; five seconds is far past the
-	// longest one and still ends a genuine deadlock instead of hanging.
 	if _, err := db.Exec(`PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;`); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("pragma: %w", err)
@@ -64,9 +53,6 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	// The transcript index is derived, so a database written before it existed
-	// can be brought up to date from `events`. It is resumable and cheap when
-	// there is nothing to do — one indexed question, no scan.
 	if err := s.prepareTranscriptIndex(context.Background()); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -94,11 +80,7 @@ type Task struct {
 	Prompt     string  `json:"prompt"`
 	Model      *string `json:"model,omitempty"`
 	SessionRef *string `json:"session_ref,omitempty"`
-	// SessionRefDeviceID names the machine whose agent produced SessionRef. A
-	// native session id is only resumable on the machine that made it, so a ref
-	// without its provenance is a ref the resume path cannot check — see
-	// ensureSessionRefProvenanceSchema and ADR 0022 D6. Empty means the row
-	// predates the column, which is read as local.
+	// SessionRefDeviceID names the machine whose agent produced SessionRef.
 	SessionRefDeviceID *string  `json:"session_ref_device_id,omitempty"`
 	PermissionMode     string   `json:"permission_mode,omitempty"`
 	Status             string   `json:"status"`
@@ -118,20 +100,8 @@ type Task struct {
 	WorkspaceScope      string `json:"workspace_scope,omitempty"`
 	WorkspaceBaseOID    string `json:"workspace_base_oid,omitempty"`
 	// WorkspaceBranch is the git branch this task's work is on.
-	//
-	// For an isolated workspace that is the branch of the generation, and the
-	// workspace lifecycle owns it. For a task that runs on another machine there
-	// is no generation: the branch is a fact about that machine's checkout,
-	// recorded by asking it (workspace.git) and refreshed when someone asks for a
-	// fresh answer. One field because it is one question — which branch is this
-	// session's work on — and the readers of it (the PR panel's target, the
-	// console's branch chip) do not care which machine answered.
 	WorkspaceBranch string `json:"workspace_branch,omitempty"`
-	// WorkspaceRepo is the repository this task's work is in, canonical and
-	// without credentials ("github.com/owner/name"), as the machine that has the
-	// files reported it. Empty when nobody has asked yet, which is every task
-	// created before this was recorded and every directory that is not a GitHub
-	// checkout.
+	// WorkspaceRepo is the repository this task's work is in, canonical and without credentials ("github.com/owner/name"), as the machine that has the files reported it.
 	WorkspaceRepo      string `json:"workspace_repo,omitempty"`
 	WorkspacePolicy    string `json:"workspace_policy,omitempty"`
 	CurrentWorkspaceID string `json:"current_workspace_id,omitempty"`
@@ -146,35 +116,22 @@ type Task struct {
 	RoutineTLDR       string `json:"routine_tldr,omitempty"`
 	RoutineUnread     bool   `json:"routine_unread"`
 
-	// ArchivedAt is when this conversation was put away; 0 means it is in the
-	// list. Archiving is per conversation — it hides this row and leaves every
-	// other chat filed under the same project alone — which is why it lives on
-	// the task rather than in the sidebar's project preferences.
+	// ArchivedAt is when this conversation was put away; 0 means it is in the list.
 	ArchivedAt int64 `json:"archived_at,omitempty"`
 
 	// Optional dispatch selection for auto model routing.
 	Dispatch json.RawMessage `json:"dispatch,omitempty"`
 
-	// ExecutingDeviceID is the machine that runs this task's turns. Empty means
-	// the daemon serving the request, which is what every task was before a Hub
-	// could hand work to another machine (ADR 0022).
+	// ExecutingDeviceID is the machine that runs this task's turns.
 	ExecutingDeviceID string `json:"executing_device_id,omitempty"`
 
-	// WorkspaceAnchorID is the portable identity of this task's workspace: which
-	// repository, and where inside it. Empty means the cwd is only an address on
-	// one machine, which is what every task was before anchors existed.
+	// WorkspaceAnchorID is the portable identity of this task's workspace: which repository, and where inside it.
 	WorkspaceAnchorID string `json:"workspace_anchor_id,omitempty"`
 
-	// HubSeq is the task's position in the global sync cursor. A client stores
-	// the highest value it has seen and asks for everything after it. Null only
-	// for rows written before the cursor existed.
+	// HubSeq is the task's position in the global sync cursor.
 	HubSeq *int64 `json:"hub_seq,omitempty"`
 
-	// OwnerUserID is the account that created this task, and the key account
-	// isolation reads. Empty means no account was behind it: a standalone
-	// daemon, a routine firing on a timer, an eval run, or a row written before
-	// accounts existed. Only the owner of the machine sees those, which is why
-	// TaskScope has an All case rather than treating empty as a match.
+	// OwnerUserID is the account that created this task, and the key account isolation reads.
 	OwnerUserID string `json:"owner_user_id,omitempty"`
 }
 
@@ -226,7 +183,6 @@ const (
 )
 
 // UsageRecord is one provider or agent usage observation keyed to its task event.
-// Nil token and cost fields represent values the source did not report.
 type UsageRecord struct {
 	TaskID                string   `json:"task_id"`
 	EventEpoch            int64    `json:"event_epoch"`
@@ -303,30 +259,19 @@ type ListTasksOpts struct {
 	Limit     int    // 0 = default 50
 	Before    string // ULID cursor: only tasks with id < before
 	ProjectID string // empty = all; filter by project
-	// OrderByActivity sorts by the newest finished_at, started_at, or created_at
-	// value first. The default preserves id-desc order for existing paged callers.
+	// OrderByActivity sorts by the newest finished_at, started_at, or created_at value first.
 	OrderByActivity bool
 	// Query is a case-insensitive substring match on title, prompt, cwd, agent, id.
-	// Empty = no text filter. LIKE metacharacters are escaped.
 	Query string
-	// RoutineID filters tasks spawned by a routine. Special values:
-	//   ""  = no filter
-	//   "*" = any non-null routine_id (routine runs feed)
-	//   id  = that routine only
+	// RoutineID filters tasks spawned by a routine.
 	RoutineID string
 	// RoutineUnreadOnly keeps only unread routine runs (implies routine runs).
 	RoutineUnreadOnly bool
-	// Summary is only for a routine-run feed. Prompt, dispatch and workspace
-	// snapshots stay in the detail; agent / cwd / model / session_ref remain
-	// available for the editor's session-continuation comparison.
+	// Summary is only for a routine-run feed.
 	Summary bool
-	// Scope is what the caller is allowed to see. The zero value matches
-	// nothing, so every request-facing caller must set it; see TaskScope.
+	// Scope is what the caller is allowed to see.
 	Scope TaskScope
-	// Archived selects which side of the archive the list is asking for. The
-	// zero value keeps both, so a caller that reconciles state rather than
-	// showing a list — a workspace still held by a task somebody put away — is
-	// not silently narrowed by a filter it never asked for.
+	// Archived selects which side of the archive the list is asking for.
 	Archived ArchivedFilter
 }
 
@@ -334,19 +279,15 @@ type ListTasksOpts struct {
 type ArchivedFilter int
 
 const (
-	// ArchivedAny keeps archived and live rows; the zero value, for callers
-	// that reconcile state rather than show a list.
+	// ArchivedAny keeps archived and live rows; the zero value, for callers that reconcile state rather than show a list.
 	ArchivedAny ArchivedFilter = iota
 	// ArchivedExclude is the conversation list: what is still filed.
 	ArchivedExclude
-	// ArchivedOnly is the archive view: what was put away, so it can be
-	// restored.
+	// ArchivedOnly is the archive view: what was put away, so it can be restored.
 	ArchivedOnly
 )
 
-// HasActiveTasks reports whether any task requires the daemon to remain
-// available. It is used by process-level guards during startup and after
-// dropped event subscriptions.
+// HasActiveTasks reports whether any task requires the daemon to remain available.
 func (s *Store) HasActiveTasks(ctx context.Context) (bool, error) {
 	var found int
 	err := s.db.QueryRowContext(ctx, `
@@ -359,9 +300,7 @@ func (s *Store) HasActiveTasks(ctx context.Context) (bool, error) {
 	return found == 1, err
 }
 
-func scanTask(scanner interface {
-	Scan(dest ...any) error
-}) (Task, error) {
+func scanTask(scanner rowScanner) (Task, error) {
 	var t Task
 	var model, sessionRef, sessionRefDevice sql.NullString
 	var exitCode sql.NullInt64
@@ -487,8 +426,7 @@ func escapeLike(s string) string {
 	return s
 }
 
-// ListTasks returns tasks ordered by id descending (ULID ≈ time), or by recent
-// activity when requested.
+// ListTasks returns tasks ordered by id descending (ULID ≈ time), or by recent activity when requested.
 func (s *Store) ListTasks(ctx context.Context, opts ListTasksOpts) ([]Task, error) {
 	limit := opts.Limit
 	if limit <= 0 {
@@ -555,56 +493,21 @@ func (s *Store) ListTasks(ctx context.Context, opts ListTasksOpts) ([]Task, erro
 		b.WriteString(` ORDER BY id DESC LIMIT ?`)
 	}
 	args = append(args, limit)
-
-	rows, err := s.db.QueryContext(ctx, b.String(), args...)
-	if err != nil {
-		return nil, fmt.Errorf("list tasks: %w", err)
-	}
-	defer rows.Close()
-
-	out := make([]Task, 0)
-	for rows.Next() {
-		t, err := scanTask(rows)
-		if err != nil {
-			return nil, fmt.Errorf("scan task: %w", err)
-		}
-		out = append(out, t)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return queryAll(ctx, s.db, "list tasks", scanTask, b.String(), args...)
 }
 
-// TaskChangePage is one page of the global change feed: what a client asks for
-// when it reconnects and wants everything it missed.
+// TaskChangePage is one page of the global change feed: what a client asks for when it reconnects and wants everything it missed.
 type TaskChangePage struct {
-	// Tasks are the tasks whose rows changed after the cursor, oldest change
-	// first. Deleted holds the ids of tasks that no longer exist.
+	// Tasks are the tasks whose rows changed after the cursor, oldest change first.
 	Tasks   []Task   `json:"sessions"`
 	Deleted []string `json:"deleted"`
-	// NextCursor is the cursor to send back next time. With no changes it is the
-	// cursor that came in, so a client that polls an idle Hub never moves.
+	// NextCursor is the cursor to send back next time.
 	NextCursor int64 `json:"next_cursor"`
 	// HasMore reports that the page was cut short and the client should ask again.
 	HasMore bool `json:"has_more"`
 }
 
-// ListTaskChangesSince returns every task change after the cursor, tasks and
-// deletions merged into one chronological order so the cursor can never step
-// over a change in either stream.
-//
-// Deletions are part of the feed because a client cannot notice an absent row.
-// Tasks and tombstones are numbered by the same sequence, so ordering them
-// together is what makes a single integer cursor sufficient.
-//
-// The scope filters the feed, and the cursor it returns is the position of the
-// last change the caller could actually see — not the last change that exists.
-// That is sound because the scope's condition is stable: a task's owner is set
-// when the row is inserted and never rewritten, so "everything after my cursor
-// that I can see" can never miss a row that later enters the scope. The index on
-// (owner_user_id, hub_seq) is what keeps the seek honest, so a member does not
-// rescan another account's changes on every poll.
+// ListTaskChangesSince returns every task change after the cursor, tasks and deletions merged into one chronological order so the cursor can...
 func (s *Store) ListTaskChangesSince(ctx context.Context, since int64, limit int, scope TaskScope) (TaskChangePage, error) {
 	if limit <= 0 {
 		limit = 200
@@ -617,12 +520,6 @@ func (s *Store) ListTaskChangesSince(ctx context.Context, since int64, limit int
 	}
 	taskCond, taskArgs := scope.predicate("tasks")
 	tombCond, tombArgs := scope.predicate("task_tombstones")
-	// The cursor test sits inside each branch, next to that branch's scope, so
-	// SQLite can serve both from (owner_user_id, hub_seq) instead of building the
-	// account's whole history and filtering it afterwards. Moving it out here is
-	// otherwise free: a NULL hub_seq fails `hub_seq > ?` instead of comparing as
-	// 0, and 0 is not above any cursor this can be called with, so the same rows
-	// come back either way.
 	args := append([]any{}, taskArgs...)
 	args = append(args, since)
 	args = append(args, tombArgs...)
@@ -695,11 +592,6 @@ func (s *Store) ListTaskChangesSince(ctx context.Context, since int64, limit int
 }
 
 // CurrentHubSeq returns the end of the change feed.
-//
-// A client takes this before it builds a snapshot from the ordinary list
-// endpoints, then follows the cursor from there. Reading it first is what makes
-// the pair safe: a change that lands between the two calls is delivered twice,
-// which costs nothing, rather than being delivered by neither.
 func (s *Store) CurrentHubSeq(ctx context.Context) (int64, error) {
 	var maxSeq sql.NullInt64
 	if err := s.db.QueryRowContext(ctx, `
@@ -751,20 +643,10 @@ func placeholders(n int) string {
 
 // GetTask returns a single task by id.
 func (s *Store) GetTask(ctx context.Context, id string) (Task, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM tasks WHERE id = ?`, id)
-	t, err := scanTask(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Task{}, ErrNotFound
-	}
-	if err != nil {
-		return Task{}, fmt.Errorf("get task: %w", err)
-	}
-	return t, nil
+	return queryOne(ctx, s.db, "get task", scanTask, `SELECT `+taskColumns+` FROM tasks WHERE id = ?`, id)
 }
 
-// DeleteTask removes a task and all task-scoped rows (events, approvals,
-// kin_messages, usage, checkpoints). Artifacts keep their files; source_task_id
-// is nulled so library entries remain readable.
+// DeleteTask removes a task and all task-scoped rows (events, approvals, kin_messages, usage, checkpoints).
 func (s *Store) DeleteTask(ctx context.Context, id string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -772,9 +654,6 @@ func (s *Store) DeleteTask(ctx context.Context, id string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// Read the owner before the row goes: the tombstone has to carry it, because
-	// after the delete there is nothing left to ask. A deletion that reached
-	// every client would hand a member the id of a task they were never shown.
 	var owner sql.NullString
 	if err := tx.QueryRowContext(ctx, `SELECT owner_user_id FROM tasks WHERE id = ?`, id).Scan(&owner); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -796,9 +675,6 @@ func (s *Store) DeleteTask(ctx context.Context, id string) error {
 		`DELETE FROM a2a_idempotency WHERE task_id = ?`,
 		`DELETE FROM a2a_operations WHERE task_id = ?`,
 		`DELETE FROM session_shares WHERE task_id = ?`,
-		// A deleted task's pull-request rows would otherwise stay in the watch
-		// set Reconcile polls, spending queries on a pull request nobody can
-		// reach any more — the task that named it is gone from every screen.
 		`DELETE FROM pr_observations WHERE task_id = ?`,
 	} {
 		if _, err := tx.ExecContext(ctx, q, id); err != nil {
@@ -808,12 +684,6 @@ func (s *Store) DeleteTask(ctx context.Context, id string) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE artifacts SET source_task_id = NULL WHERE source_task_id = ?`, id); err != nil {
 		return fmt.Errorf("detach artifacts: %w", err)
 	}
-	// Allocate the tombstone's number while the row is still here. nextHubSeq is
-	// MAX(hub_seq)+1 over tasks and tombstones, and the row being deleted is part
-	// of that MAX — so asking afterwards lets the tombstone land on the deleted
-	// row's own number, and the one client that most needs the news, the one that
-	// already synced up to that number, is the one that never hears it. Deleting
-	// the most recently changed task is the common case, not a corner.
 	hubSeq, err := nextHubSeq(ctx, tx)
 	if err != nil {
 		return err
@@ -848,12 +718,6 @@ func (s *Store) InsertTask(ctx context.Context, t Task) error {
 	if t.SessionRef != nil {
 		sessionRef = *t.SessionRef
 	}
-	// Written together with the ref, never apart: a ref whose provenance is
-	// missing reads as "local", which is a claim about a machine and not
-	// something to leave to a caller's memory. The rule runs in the other
-	// direction too, so a provenance with no ref is dropped rather than stored --
-	// it would name a machine for a session that is not there. updateTask holds
-	// the same line; see the comment there.
 	if t.SessionRef != nil && strings.TrimSpace(*t.SessionRef) != "" && t.SessionRefDeviceID != nil {
 		sessionRefDevice = *t.SessionRefDeviceID
 	}
@@ -885,9 +749,6 @@ func (s *Store) InsertTask(ctx context.Context, t Task) error {
 	if t.ExecutingDeviceID != "" {
 		executingDevice = t.ExecutingDeviceID
 	}
-	// NULL, not '', when no account asked for this task. The scope predicate
-	// compares owner_user_id for equality, so an empty string would read as an
-	// account whose id is empty instead of as "nobody".
 	var ownerUserID any
 	if t.OwnerUserID != "" {
 		ownerUserID = t.OwnerUserID
@@ -957,10 +818,7 @@ type TaskPatch struct {
 	Title      *string
 	Agent      *string
 	SessionRef *string
-	// SessionRefDeviceID is written in the same patch as SessionRef. Setting it
-	// alone describes a machine for a ref that is not there, which is why
-	// ClearSessionRef clears both and why a patch that sets it alone is refused
-	// rather than stored.
+	// SessionRefDeviceID is written in the same patch as SessionRef.
 	SessionRefDeviceID *string
 	ClearSessionRef    bool // sets session_ref and its provenance NULL (handoff across agents or devices)
 	Prompt             *string
@@ -980,17 +838,12 @@ type TaskPatch struct {
 	RoutineNoteworthy  *bool
 	RoutineTLDR        *string
 	RoutineUnread      *bool
-	// ExecutingDeviceID moves the task to another machine. Empty means this
-	// daemon; a task cannot be moved while a turn is in flight.
+	// ExecutingDeviceID moves the task to another machine.
 	ExecutingDeviceID *string
-	// WorkspaceRepo and WorkspaceBranch record where this task's work is, as the
-	// machine holding the files reported it (workspace.git). Nil leaves them
-	// alone, because a machine that cannot answer must not erase the last answer
-	// it gave — an offline machine is not a repository-less one.
+	// WorkspaceRepo and WorkspaceBranch record where this task's work is, as the machine holding the files reported it (workspace.git).
 	WorkspaceRepo   *string
 	WorkspaceBranch *string
-	// ArchivedAt sets when the conversation was put away; 0 puts it back. Nil
-	// leaves it alone, which is every patch that is not an archive request.
+	// ArchivedAt sets when the conversation was put away; 0 puts it back.
 	ArchivedAt *int64
 }
 
@@ -999,22 +852,12 @@ func (s *Store) UpdateTask(ctx context.Context, id string, p TaskPatch) error {
 	return s.updateTask(ctx, id, p, "")
 }
 
-// UpdateTaskUnlessCanceled is UpdateTask for a write the user's cancel has to be
-// able to refuse: the patch lands only while the row is not `canceled`, and
-// ErrTaskCanceled comes back when it is. The predicate is in the statement
-// rather than in a read before it, because the cancel it guards against is
-// written by another goroutine -- a read here would leave open the very window
-// it is meant to close.
+// UpdateTaskUnlessCanceled is UpdateTask for a write the user's cancel has to be able to refuse: the patch lands only while the row is not `canceled`, and ErrTaskCanceled comes back when it is.
 func (s *Store) UpdateTaskUnlessCanceled(ctx context.Context, id string, p TaskPatch) error {
 	return s.updateTask(ctx, id, p, canceledStatus)
 }
 
-// ResumeTaskFromWait moves a task out of a wait state in one statement. The
-// caller has just decided the approval or answered the question that put it
-// there, and the run may end in the same moment: a read-then-write would let a
-// decision land on a row that has already finished and drag it back to running
-// for good. ErrConflict means the row has moved on, which is not an error for
-// this caller.
+// ResumeTaskFromWait moves a task out of a wait state in one statement.
 func (s *Store) ResumeTaskFromWait(ctx context.Context, id, to string, from ...string) error {
 	if id == "" || to == "" || len(from) == 0 {
 		return fmt.Errorf("resume task: id, status and at least one wait state are required")
@@ -1039,166 +882,65 @@ func (s *Store) ResumeTaskFromWait(ctx context.Context, id, to string, from ...s
 	return nil
 }
 
-// updateTask applies a patch, refusing to touch a row whose status is
-// refuseStatus. Empty refuseStatus applies the patch to any row that exists.
+// updateTask applies a patch, refusing to touch a row whose status is refuseStatus.
 func (s *Store) updateTask(ctx context.Context, id string, p TaskPatch, refuseStatus string) error {
-	// Build dynamic SET; always require at least one field.
-	sets := make([]string, 0, 12)
-	args := make([]any, 0, 13)
-	if p.Status != nil {
-		sets = append(sets, "status = ?")
-		args = append(args, *p.Status)
-	}
-	if p.Title != nil {
-		sets = append(sets, "title = ?")
-		args = append(args, *p.Title)
-	}
-	if p.Agent != nil {
-		sets = append(sets, "agent = ?")
-		args = append(args, *p.Agent)
-	}
+	var pb patchBuilder
+	pb.str("status", p.Status, false)
+	pb.str("title", p.Title, false)
+	pb.str("agent", p.Agent, false)
 	if p.ClearSessionRef {
-		// Both together. A row with a provenance and no ref reads as "the ref is
-		// still over on that machine", which is a worse answer than "there is no
-		// ref" -- the resume path would go looking for one.
-		sets = append(sets, "session_ref = NULL", "session_ref_device_id = NULL")
+		pb.addNull("session_ref")
+		pb.addNull("session_ref_device_id")
 	} else if p.SessionRef != nil {
-		// The provenance is written on every ref replacement, including when the
-		// caller has none to give. Leaving the old one in place would attach the
-		// previous machine's name to a ref it never produced, which is worse than
-		// having no provenance at all: "unknown" reads as local, "another
-		// machine" sends the resume path down the handoff branch.
-		//
-		// A blank ref is no ref, so it clears the provenance the same way
-		// ClearSessionRef does. Storing a machine beside a blank ref is the state
-		// the branch below refuses, and it should not be reachable by arriving
-		// from this side instead.
-		sets = append(sets, "session_ref = ?", "session_ref_device_id = ?")
-		args = append(args, *p.SessionRef)
+		pb.add("session_ref", *p.SessionRef)
 		if strings.TrimSpace(*p.SessionRef) == "" || p.SessionRefDeviceID == nil {
-			args = append(args, nil)
+			pb.add("session_ref_device_id", nil)
 		} else {
-			args = append(args, *p.SessionRefDeviceID)
+			pb.add("session_ref_device_id", *p.SessionRefDeviceID)
 		}
 	} else if p.SessionRefDeviceID != nil {
-		// A patch that names a machine and no ref asks for a row reading "the ref
-		// is over on that machine" while holding no ref at all, which is a state
-		// the resume path has no answer for. Refused rather than dropped: every
-		// caller that has provenance to record has the ref to record with it (see
-		// InsertTask), so reaching here is a bug in the caller, and a provenance
-		// that quietly never lands is the kind of bug that costs an afternoon.
 		return fmt.Errorf("update task %s: a session ref device was given with no session ref", id)
 	}
-	if p.Prompt != nil {
-		sets = append(sets, "prompt = ?")
-		args = append(args, *p.Prompt)
-	}
+	pb.str("prompt", p.Prompt, false)
 	if p.ClearModel {
-		sets = append(sets, "model = NULL")
-	} else if p.Model != nil {
-		sets = append(sets, "model = ?")
-		args = append(args, *p.Model)
+		pb.addNull("model")
+	} else {
+		pb.str("model", p.Model, false)
 	}
-	if p.PermissionMode != nil {
-		sets = append(sets, "permission_mode = ?")
-		args = append(args, *p.PermissionMode)
-	}
+	pb.str("permission_mode", p.PermissionMode, false)
 	if p.ClearExitCode {
-		sets = append(sets, "exit_code = NULL")
-	} else if p.ExitCode != nil {
-		sets = append(sets, "exit_code = ?")
-		args = append(args, *p.ExitCode)
+		pb.addNull("exit_code")
+	} else {
+		pb.intVal("exit_code", p.ExitCode)
 	}
-	if p.TokensIn != nil {
-		sets = append(sets, "tokens_in = ?")
-		args = append(args, *p.TokensIn)
-	}
-	if p.TokensOut != nil {
-		sets = append(sets, "tokens_out = ?")
-		args = append(args, *p.TokensOut)
-	}
-	if p.CostUSD != nil {
-		sets = append(sets, "cost_usd = ?")
-		args = append(args, *p.CostUSD)
-	}
-	if p.StartedAt != nil {
-		sets = append(sets, "started_at = ?")
-		args = append(args, *p.StartedAt)
-	}
+	pb.intVal("tokens_in", p.TokensIn)
+	pb.intVal("tokens_out", p.TokensOut)
+	pb.float64Val("cost_usd", p.CostUSD)
+	pb.int64Val("started_at", p.StartedAt)
 	if p.ClearFinishedAt {
-		sets = append(sets, "finished_at = NULL")
-	} else if p.FinishedAt != nil {
-		sets = append(sets, "finished_at = ?")
-		args = append(args, *p.FinishedAt)
+		pb.addNull("finished_at")
+	} else {
+		pb.int64Val("finished_at", p.FinishedAt)
 	}
-	if p.ProjectID != nil {
-		if *p.ProjectID == "" {
-			sets = append(sets, "project_id = NULL")
-		} else {
-			sets = append(sets, "project_id = ?")
-			args = append(args, *p.ProjectID)
-		}
-	}
-	if p.RoutineID != nil {
-		if *p.RoutineID == "" {
-			sets = append(sets, "routine_id = NULL")
-		} else {
-			sets = append(sets, "routine_id = ?")
-			args = append(args, *p.RoutineID)
-		}
-	}
-	if p.RoutineNoteworthy != nil {
-		v := 0
-		if *p.RoutineNoteworthy {
-			v = 1
-		}
-		sets = append(sets, "routine_noteworthy = ?")
-		args = append(args, v)
-	}
-	if p.RoutineTLDR != nil {
-		sets = append(sets, "routine_tldr = ?")
-		args = append(args, *p.RoutineTLDR)
-	}
-	if p.RoutineUnread != nil {
-		v := 0
-		if *p.RoutineUnread {
-			v = 1
-		}
-		sets = append(sets, "routine_unread = ?")
-		args = append(args, v)
-	}
-	if p.ExecutingDeviceID != nil {
-		// Empty means this daemon, which is SQL NULL: the same absence the
-		// column has for every row written before a task could run elsewhere.
-		var device any
-		if *p.ExecutingDeviceID != "" {
-			device = *p.ExecutingDeviceID
-		}
-		sets = append(sets, "executing_device_id = ?")
-		args = append(args, device)
-	}
-	if p.WorkspaceRepo != nil {
-		sets = append(sets, "workspace_repo = ?")
-		args = append(args, *p.WorkspaceRepo)
-	}
-	if p.WorkspaceBranch != nil {
-		sets = append(sets, "workspace_branch = ?")
-		args = append(args, *p.WorkspaceBranch)
-	}
-	if p.ArchivedAt != nil {
-		sets = append(sets, "archived_at = ?")
-		args = append(args, *p.ArchivedAt)
-	}
-	if len(sets) == 0 {
+	pb.str("project_id", p.ProjectID, true)
+	pb.str("routine_id", p.RoutineID, true)
+	pb.boolVal("routine_noteworthy", p.RoutineNoteworthy)
+	pb.str("routine_tldr", p.RoutineTLDR, false)
+	pb.boolVal("routine_unread", p.RoutineUnread)
+	pb.nullableEmptyStr("executing_device_id", p.ExecutingDeviceID)
+	pb.str("workspace_repo", p.WorkspaceRepo, false)
+	pb.str("workspace_branch", p.WorkspaceBranch, false)
+	pb.int64Val("archived_at", p.ArchivedAt)
+	if len(pb.sets) == 0 {
 		return nil
 	}
-	args = append(args, id)
+	args := append(pb.args, id)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin update task: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	q := `UPDATE tasks SET ` + strings.Join(sets, ", ") + ` WHERE id = ?`
+	q := `UPDATE tasks SET ` + strings.Join(pb.sets, ", ") + ` WHERE id = ?`
 	queryArgs := args
 	if refuseStatus != "" {
 		q += ` AND status <> ?`
@@ -1211,9 +953,6 @@ func (s *Store) updateTask(ctx context.Context, id string, p TaskPatch, refuseSt
 	n, _ := res.RowsAffected()
 	if n == 0 {
 		if refuseStatus != "" {
-			// Either the write was refused or the row is gone, and only the row can
-			// say which. The caller needs them apart: one means the user stopped
-			// this task, the other means there is no such task.
 			var status string
 			switch err := tx.QueryRowContext(ctx,
 				`SELECT status FROM tasks WHERE id = ?`, id).Scan(&status); {
@@ -1236,28 +975,7 @@ func (s *Store) updateTask(ctx context.Context, id string, p TaskPatch, refuseSt
 	return nil
 }
 
-// FinishTask atomically persists a terminal task state and consumes any retry
-// resume marker that belonged to the attempt being terminated.
-//
-// The set below deliberately includes the terminal statuses. Reconciliation
-// after a restart finishes a task that a crash already marked ended — a
-// `failed` row whose work turned out to have landed becomes `succeeded` — so a
-// terminal-to-terminal write is a thing this must keep doing. What follows is
-// that the store cannot be the gate on "a task ends once"; a plain update
-// guarded by the row's own status would have to refuse exactly the write
-// reconciliation exists to make.
-//
-// The gate is the engine's active-run entry instead, and it holds because the
-// two sides that can meet while a delivery for one task is in flight both go
-// through it: `finishRun` and `finishQueuedRun` refuse to write unless the
-// entry still names their execution and retire it under the same lock, while
-// `cancelTask` and `cancelUnstarted` retire it in the critical section that
-// carries their own write. Those four are the protocol. The other writers of a
-// terminal status are not part of it — the restart reconciliation in
-// workspace_lifecycle.go, `failStart`'s no-execution branch, and the patches
-// that move a row *out* of a terminal state when a follow-up revives it — and
-// each is safe only for where it runs, not because of anything this function
-// enforces.
+// FinishTask atomically persists a terminal task state and consumes any retry resume marker that belonged to the attempt being terminated.
 func (s *Store) FinishTask(
 	ctx context.Context,
 	id, status string,
@@ -1282,12 +1000,7 @@ func (s *Store) FinishTask(
 	return settled, nil
 }
 
-// finishTaskTx applies the terminal update FinishTask exists for, inside the
-// caller's transaction. It is the shared body of every write that ends a task:
-// the status, the consumed retry intent, the hub_seq bump, and the pending
-// decisions the ending resolves are one change, so a caller that must write
-// something else with the ending (a report naming the messages it could not
-// deliver) gets both or neither.
+// finishTaskTx applies the terminal update FinishTask exists for, inside the caller's transaction.
 func finishTaskTx(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -1347,10 +1060,7 @@ func finishTaskTx(
 	if err := touchTaskHubSeq(ctx, tx, id); err != nil {
 		return SettledDecisions{}, err
 	}
-	// What was waiting on this task ends with it, in the same transaction: a
-	// reader that can observe the terminal status can never read a decision the
-	// task is no longer there to answer. Only pending rows are touched, so a
-	// person who decided first keeps their answer.
+	// What was waiting on this task ends with it, in the same transaction: a reader that can observe the terminal status can never read a decision the task is no longer there to answer.
 	settled := SettledDecisions{}
 	if settled.Approvals, err = settleApprovalsTx(ctx, tx, id, finishedAt); err != nil {
 		return SettledDecisions{}, err
@@ -1361,36 +1071,19 @@ func finishTaskTx(
 	return settled, nil
 }
 
-// PendingPromptReport is what a terminal transition wrote about the messages it
-// could not deliver. Count is the number of queued messages the report event
-// names; it is zero when the queue was empty, and then Event is the zero value
-// and nothing was written. AfterID is the highest queue row id the report
-// counted: queue ids only grow, so a message with a larger id was accepted
-// after this transition and was not named here.
+// PendingPromptReport is what a terminal transition wrote about the messages it could not deliver.
 type PendingPromptReport struct {
 	Event   Event
 	Count   int
 	AfterID int64
-	// Settled are the decisions the same transition resolved. The engine
-	// announces them after the commit; they were written with the status.
+	// Settled are the decisions the same transition resolved.
 	Settled SettledDecisions
 }
 
 // Written reports whether the transition appended a report event.
 func (r PendingPromptReport) Written() bool { return r.Count > 0 }
 
-// FinishTaskReportingPending ends the task exactly as FinishTask does and, in
-// the same transaction, appends one `error` event naming the messages still
-// queued for it. The status and the sentence explaining what it stranded are
-// therefore one committed transition: a reader that can observe the terminal
-// row -- a terminal notification, a ws task message, a client that reads the
-// events once -- can already read the reason.
-//
-// The queue count is taken inside the transaction, so a message accepted
-// concurrently is either named by this report or still in the queue for the
-// caller to settle; it cannot fall between the two. Nothing is removed from the
-// queue: the messages stay for the user to resend, exactly as they did when the
-// report was a separate write.
+// FinishTaskReportingPending ends the task exactly as FinishTask does and, in the same transaction, appends one `error` event naming the messages still queued for it.
 func (s *Store) FinishTaskReportingPending(
 	ctx context.Context,
 	id, status string,
@@ -1436,7 +1129,6 @@ func (s *Store) FinishTaskReportingPending(
 }
 
 // AppendEvent inserts the next event for a task (monotonically increasing seq).
-// Returns the stored event. Must be called before any WS broadcast (spec §3).
 func (s *Store) AppendEvent(ctx context.Context, taskID, typ string, payload json.RawMessage) (Event, error) {
 	if payload == nil {
 		payload = json.RawMessage(`{}`)
@@ -1493,8 +1185,7 @@ func (s *Store) AppendEvent(ctx context.Context, taskID, typ string, payload jso
 	}, nil
 }
 
-// AppendUsageEvent persists a usage event, its normalized ledger row, and the
-// compatible task token/cost summary in one transaction.
+// AppendUsageEvent persists a usage event, its normalized ledger row, and the compatible task token/cost summary in one transaction.
 func (s *Store) AppendUsageEvent(ctx context.Context, taskID, typ string, payload json.RawMessage, record UsageRecord) (Event, Task, error) {
 	if payload == nil {
 		payload = json.RawMessage(`{}`)
@@ -1587,21 +1278,7 @@ func nextEventSeq(ctx context.Context, tx *sql.Tx, taskID string) (int, error) {
 	return int(maxSeq.Int64) + 1, nil
 }
 
-// hub_seq is what a client stores so it can ask "what changed since I was last
-// here" without refetching the world. It is advanced by the writer of the task
-// row, in the same transaction as the change that caused it, so a reader that
-// has seen hub_seq = N can never observe a task whose row changed but whose
-// cursor did not (ADR 0022: only a Hub allocates it, and a standalone daemon is
-// a Hub with an in-process Node).
-//
-// The maximum is taken over tombstones as well as live tasks. A deleted task
-// takes its cursor with it, and without the tombstone the next allocation would
-// reuse a number that had already been handed out, leaving every synced client
-// blind to whatever got stamped with the reused value.
-//
-// MAX+1 needs no counter row and no lock because the store is single-writer by
-// construction: MaxOpenConns(1) serializes every write in the process, which is
-// exactly the guarantee events.seq already relies on.
+// hub_seq is what a client stores so it can ask "what changed since I was last here" without refetching the world.
 func nextHubSeq(ctx context.Context, tx *sql.Tx) (int64, error) {
 	var maxSeq sql.NullInt64
 	if err := tx.QueryRowContext(ctx, `
@@ -1618,11 +1295,7 @@ func nextHubSeq(ctx context.Context, tx *sql.Tx) (int64, error) {
 	return maxSeq.Int64 + 1, nil
 }
 
-// touchTaskHubSeq marks a task row as changed for cursor-driven readers. Call it
-// inside the transaction that made the change, including for changes that
-// append no event: a status flip or a renamed workspace is still something a
-// client has to hear about, and an update that skips this is an update that
-// only reaches clients who happen to refetch.
+// touchTaskHubSeq marks a task row as changed for cursor-driven readers.
 func touchTaskHubSeq(ctx context.Context, tx *sql.Tx, taskID string) error {
 	hubSeq, err := nextHubSeq(ctx, tx)
 	if err != nil {
@@ -1649,8 +1322,7 @@ func intValueOrZero(value *int) int {
 	return *value
 }
 
-// InsertUsageRecord persists one normalized usage observation. The task event
-// identified by (task_id, event_epoch, event_seq) is its stable idempotency key.
+// InsertUsageRecord persists one normalized usage observation.
 func (s *Store) InsertUsageRecord(ctx context.Context, r UsageRecord) error {
 	if err := r.validate(); err != nil {
 		return err
@@ -1683,53 +1355,14 @@ func insertUsageRecord(ctx context.Context, exec usageRecordExecer, r UsageRecor
 
 // ListUsageRecords returns task usage observations in event order.
 func (s *Store) ListUsageRecords(ctx context.Context, taskID string) ([]UsageRecord, error) {
-	rows, err := s.db.QueryContext(ctx, `
-			SELECT task_id, event_epoch, event_seq, occurred_at, agent, provider, model,
+	return queryAll(ctx, s.db, "list usage records", scanUsageRecord, `
+		SELECT task_id, event_epoch, event_seq, occurred_at, agent, provider, model,
 		       input_tokens, output_tokens, reasoning_output_tokens,
 		       cache_read_tokens, cache_write_tokens, cost_usd,
 		       cost_source, cache_status, input_semantics
 		FROM usage_records
 		WHERE task_id = ?
-			ORDER BY event_epoch ASC, event_seq ASC`, taskID)
-	if err != nil {
-		return nil, fmt.Errorf("list usage records: %w", err)
-	}
-	defer rows.Close()
-
-	records := make([]UsageRecord, 0)
-	for rows.Next() {
-		var r UsageRecord
-		var provider, model sql.NullString
-		var input, output, reasoning, cacheRead, cacheWrite sql.NullInt64
-		var cost sql.NullFloat64
-		if err := rows.Scan(
-			&r.TaskID, &r.EventEpoch, &r.EventSeq, &r.OccurredAt, &r.Agent, &provider, &model,
-			&input, &output, &reasoning, &cacheRead, &cacheWrite, &cost,
-			&r.CostSource, &r.CacheStatus, &r.InputSemantics,
-		); err != nil {
-			return nil, fmt.Errorf("scan usage record: %w", err)
-		}
-		if provider.Valid {
-			r.Provider = &provider.String
-		}
-		if model.Valid {
-			r.Model = &model.String
-		}
-		r.InputTokens = nullableInt(input)
-		r.OutputTokens = nullableInt(output)
-		r.ReasoningOutputTokens = nullableInt(reasoning)
-		r.CacheReadTokens = nullableInt(cacheRead)
-		r.CacheWriteTokens = nullableInt(cacheWrite)
-		if cost.Valid {
-			v := cost.Float64
-			r.CostUSD = &v
-		}
-		records = append(records, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return records, nil
+		ORDER BY event_epoch ASC, event_seq ASC`, taskID)
 }
 
 func nullableInt(v sql.NullInt64) *int {
@@ -1745,8 +1378,7 @@ func (s *Store) ListEvents(ctx context.Context, taskID string, sinceSeq int) ([]
 	return s.ListEventsLimit(ctx, taskID, sinceSeq, 0)
 }
 
-// ListEventsLimit returns at most limit events. A non-positive limit preserves
-// the historical unbounded behavior for internal callers.
+// ListEventsLimit returns at most limit events.
 func (s *Store) ListEventsLimit(ctx context.Context, taskID string, sinceSeq, limit int) ([]Event, error) {
 	query := `
 			SELECT e.task_id, t.event_epoch, e.seq, e.ts, e.type, e.payload
@@ -1762,31 +1394,18 @@ func (s *Store) ListEventsLimit(ctx context.Context, taskID string, sinceSeq, li
 		query += ` LIMIT ?`
 		args = append(args, limit)
 	}
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list events: %w", err)
-	}
-	defer rows.Close()
-
-	out := make([]Event, 0)
-	for rows.Next() {
+	return queryAll(ctx, s.db, "list events", func(r rowScanner) (Event, error) {
 		var e Event
 		var payload string
-		if err := rows.Scan(&e.TaskID, &e.EventEpoch, &e.Seq, &e.TS, &e.Type, &payload); err != nil {
-			return nil, fmt.Errorf("scan event: %w", err)
+		if err := r.Scan(&e.TaskID, &e.EventEpoch, &e.Seq, &e.TS, &e.Type, &payload); err != nil {
+			return Event{}, err
 		}
 		e.Payload = json.RawMessage(payload)
-		out = append(out, e)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
+		return e, nil
+	}, query, args...)
 }
 
-// TruncateEventsFrom atomically starts a new event epoch and deletes events
-// with seq >= fromSeq. Usage remains immutable across retries and is keyed by
-// epoch so actual spend is never erased.
+// TruncateEventsFrom atomically starts a new event epoch and deletes events with seq >= fromSeq.
 func (s *Store) TruncateEventsFrom(ctx context.Context, taskID string, fromSeq int) error {
 	if fromSeq < 1 {
 		return fmt.Errorf("fromSeq must be >= 1")
@@ -1830,7 +1449,6 @@ func (s *Store) TruncateEventsFrom(ctx context.Context, taskID string, fromSeq i
 }
 
 // CopyEventsToTask copies events with seq <= maxSeq from src to dst, renumbering from 1.
-// Returns the number of events copied.
 func (s *Store) CopyEventsToTask(ctx context.Context, srcID, dstID string, maxSeq int) (int, error) {
 	if maxSeq < 1 {
 		return 0, fmt.Errorf("maxSeq must be >= 1")
@@ -1896,9 +1514,7 @@ func (s *Store) CopyEventsToTask(ctx context.Context, srcID, dstID string, maxSe
 	return len(batch), nil
 }
 
-// StartQueuedTask atomically claims a queued task and consumes any durable
-// retry-resume marker. A retry intent remains until this transition so a crash
-// after retry completion can reconstruct the in-memory queue.
+// StartQueuedTask atomically claims a queued task and consumes any durable retry-resume marker.
 func (s *Store) StartQueuedTask(ctx context.Context, taskID string, startedAt int64) (Task, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -1934,35 +1550,16 @@ func (s *Store) StartQueuedTask(ctx context.Context, taskID string, startedAt in
 }
 
 // FailOrphaned marks queued/running tasks as failed after a daemon restart.
-// Queued retries with a durable restore intent are excluded so recovery can
-// reconstruct their in-memory queue.
-// Returns the IDs that were failed so the caller can append error events.
 func (s *Store) FailOrphaned(ctx context.Context) ([]string, error) {
 	now := time.Now().UnixMilli()
-	rows, err := s.db.QueryContext(ctx, `
+	ids, err := queryAll(ctx, s.db, "select orphans", scanString, `
 		SELECT id FROM tasks
 		WHERE status IN ('queued', 'running', 'waiting_approval')
 		  AND NOT EXISTS (
 			SELECT 1 FROM retry_restore_intents r WHERE r.task_id = tasks.id
 		  )`)
-	if err != nil {
-		return nil, fmt.Errorf("select orphans: %w", err)
-	}
-	defer rows.Close()
-
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
+	if err != nil || len(ids) == 0 {
 		return nil, err
-	}
-	if len(ids) == 0 {
-		return nil, nil
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -1992,16 +1589,11 @@ func (s *Store) FailOrphaned(ctx context.Context) ([]string, error) {
 }
 
 // RecentCwds returns distinct cwd values from recent tasks (most recent first).
-//
-// Only tasks that ran here count. A task executed by another device stores a
-// path in that device's filesystem, and this machine usually holds a different
-// checkout of the same repository at the same address; offering it as a
-// suggestion is how a new task silently starts work in the wrong one.
 func (s *Store) RecentCwds(ctx context.Context, limit int) ([]string, error) {
 	if limit <= 0 {
 		limit = 10
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	return queryAll(ctx, s.db, "recent cwds", scanString, `
 		SELECT cwd FROM (
 			SELECT cwd, MAX(created_at) AS last_used
 			FROM tasks
@@ -2010,19 +1602,6 @@ func (s *Store) RecentCwds(ctx context.Context, limit int) ([]string, error) {
 			ORDER BY last_used DESC
 			LIMIT ?
 		)`, limit)
-	if err != nil {
-		return nil, fmt.Errorf("recent cwds: %w", err)
-	}
-	defer rows.Close()
-	out := make([]string, 0)
-	for rows.Next() {
-		var cwd string
-		if err := rows.Scan(&cwd); err != nil {
-			return nil, err
-		}
-		out = append(out, cwd)
-	}
-	return out, rows.Err()
 }
 
 // GetSetting reads a settings key.
@@ -2069,8 +1648,7 @@ func (s *Store) SetSettings(ctx context.Context, values map[string]string) error
 	return tx.Commit()
 }
 
-// DeleteSettings removes settings keys. Missing keys are not an error, so a
-// clear command is idempotent.
+// DeleteSettings removes settings keys.
 func (s *Store) DeleteSettings(ctx context.Context, keys ...string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -2112,8 +1690,7 @@ type UsageCostSourceSubtotal struct {
 	UsageTotals
 }
 
-// UsageTotals is the shared token, cache, cost, and coverage shape used by
-// task subtotals and task-level usage responses.
+// UsageTotals is the shared token, cache, cost, and coverage shape used by task subtotals and task-level usage responses.
 type UsageTotals struct {
 	TokensIn                 int64    `json:"tokens_in"`
 	TokensOut                int64    `json:"tokens_out"`
@@ -2128,14 +1705,9 @@ type UsageTotals struct {
 	CacheStatus              string   `json:"cache_status"`
 }
 
-// UsageContext is how full the model's context was on the task's most recent
-// request, which is the only moment the number means anything: a sum over a
-// session grows without bound, while the prompt of one request is what the
-// window has to hold.
+// UsageContext is how full the model's context was on the task's most recent request, which is the only moment the number means anything: a...
 type UsageContext struct {
-	// Tokens is the input side of that request — prompt, cache reads and cache
-	// writes included, since all three occupy the window. Zero when no record
-	// reported an input count.
+	// Tokens is the input side of that request — prompt, cache reads and cache writes included, since all three occupy the window.
 	Tokens int64 `json:"tokens"`
 	// Model is the model that request ran on, for choosing a window.
 	Model string `json:"model"`
@@ -2151,7 +1723,6 @@ type TaskUsage struct {
 }
 
 // UsageSummary returns per-day, per-agent aggregates over the last `days` days (UTC).
-// days defaults to 30 when <= 0; capped at 366.
 func (s *Store) UsageSummary(ctx context.Context, days int) ([]UsageRow, error) {
 	if days <= 0 {
 		days = 30
@@ -2306,31 +1877,13 @@ type usageAccumulator struct {
 	statuses                                               map[string]struct{}
 }
 
-// UsageSourceController is the provider stamp the engine puts on Kin's own
-// control calls (plan refinement, synthesis). They are billed to the task but
-// are not part of the conversation, so their prompt is not its context.
-//
-// Exported because the engine writes the stamp and this package reads it, and
-// a string contract between two packages that only one of them tests is a
-// rename away from silently counting the plan brief as the session's context.
+// UsageSourceController is the provider stamp the engine puts on Kin's own control calls (plan refinement, synthesis).
 const UsageSourceController = "controller"
 
-// latestContext reports the prompt size of the most recent request the task's
-// own agent made. Records in event order, so the last match wins.
-//
-// Two kinds of record are skipped. A record from another agent belongs to a
-// different session — in a dispatched task the workers each run their own
-// conversation, and the one the user is reading is the host's. A controller
-// call is the host's own short request with a prompt built for it, and taking
-// one for the session's context would report a nearly empty window.
 func latestContext(records []UsageRecord, task Task) UsageContext {
 	agent := strings.TrimSpace(task.Agent)
 	for i := len(records) - 1; i >= 0; i-- {
 		r := records[i]
-		// A record with no input count is not a request: an adapter's cost-only
-		// result, or a legacy row, reports spend without a prompt size. Skipping
-		// it does not make the answer older than the newest request, and
-		// stopping on it would blank the meter for every turn that ends with one.
 		if r.InputTokens == nil {
 			continue
 		}
@@ -2424,7 +1977,7 @@ func aggregateCacheStatus(statuses map[string]struct{}) string {
 	return CacheStatusUnknown
 }
 
-func scanUsageRecord(scanner interface{ Scan(...any) error }) (UsageRecord, error) {
+func scanUsageRecord(scanner rowScanner) (UsageRecord, error) {
 	var r UsageRecord
 	var provider, model sql.NullString
 	var input, output, reasoning, cacheRead, cacheWrite sql.NullInt64

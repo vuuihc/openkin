@@ -19,7 +19,6 @@ type OnePagerSummary struct {
 }
 
 // DefaultOnePagerMarkdown returns a mode-sensitive cover template.
-// User-owned sections stay above the optional kin:auto block (filled by refresh).
 func DefaultOnePagerMarkdown(name, mode string) string {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -41,9 +40,6 @@ func DefaultOnePagerMarkdown(name, mode string) string {
 	b.WriteString("## Current Focus\n")
 	b.WriteString("当下唯一主线（越短越好）。\n\n")
 
-	// KIN-PROJECT-003: a bounded place for how work happens here. It starts
-	// empty on purpose: a hint sentence would be read as content by the digest
-	// and by the cover, and this section belongs to the user.
 	b.WriteString("## 工作方式\n\n")
 
 	switch mode {
@@ -293,8 +289,7 @@ func OnePagerDigest(md string, maxRunes int) string {
 	return trimRunes(s, maxRunes)
 }
 
-// ModeStrategyLine is a single light inject hint. Detailed coaching belongs in
-// the One-Pager / recipes (ADR 0013), not hard-coded mode taxonomies.
+// ModeStrategyLine is a single light inject hint.
 func ModeStrategyLine(mode string) string {
 	mode = strings.TrimSpace(mode)
 	if mode == "" {
@@ -319,9 +314,6 @@ func BuildContinuePrompt(projectName, mode, onePagerMarkdown, userPrompt string)
 	if summary.Focus != "" {
 		fmt.Fprintf(&b, "Current Focus: %s\n", summary.Focus)
 	}
-	// Keep the section's own line breaks: a build command, a generated-file
-	// warning and a reading list are not one sentence. The outer 1200-rune
-	// budget below still bounds the whole context.
 	if w := sectionPick(ParseOnePagerSections(onePagerMarkdown), "工作方式", "How to work here", "Instructions"); w != "" && !isPlaceholderText(w) {
 		fmt.Fprintf(&b, "How to work here:\n%s\n", trimRunes(w, 400))
 	}

@@ -17,9 +17,7 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// ProviderOIDCPrefix namespaces federated identities in user_identities. The
-// issuer is part of the provider key so that two different IdPs can never
-// produce a colliding subject.
+// ProviderOIDCPrefix namespaces federated identities in user_identities.
 const ProviderOIDCPrefix = "oidc:"
 
 // authRequestTTL bounds how long a started authorization flow stays valid.
@@ -29,13 +27,9 @@ const authRequestTTL = 10 * time.Minute
 // cannot grow memory by repeatedly hitting the start endpoint.
 const maxPendingAuthRequests = 512
 
-// OIDCConfig describes one configured identity provider. Kin implements exactly
-// one federation protocol; adding Google, GitLab, or GitHub is a configuration
-// change on the provider side, not new code here.
+// OIDCConfig describes one configured identity provider.
 type OIDCConfig struct {
-	// Issuer is the provider's issuer URL. It is used verbatim as the OIDC
-	// `issuer` and must match discovery exactly, so it is the public URL even
-	// when BackchannelAddr points somewhere else.
+	// Issuer is the provider's issuer URL.
 	Issuer       string
 	ClientID     string
 	ClientSecret string
@@ -43,17 +37,7 @@ type OIDCConfig struct {
 	Scopes       []string
 	// DisplayName is shown on the login button. Falls back to the issuer host.
 	DisplayName string
-	// BackchannelAddr, when set, is a host:port that outbound discovery and
-	// token requests are sent to over plain HTTP instead of the public issuer
-	// URL. This exists because a Hub in a container usually cannot resolve its
-	// own public hostname back to itself: OIDC requires the issuer string to
-	// match, but the network path may not.
-	//
-	// The hop is unencrypted by design — a sidecar provider on the Compose
-	// network serves HTTP on an internal port while the public issuer is HTTPS.
-	// The client secret and authorization codes cross it, so it must only name
-	// an address on a network the operator trusts (the Compose bridge, not a
-	// public host).
+	// BackchannelAddr, when set, is a host:port that outbound discovery and token requests are sent to over plain HTTP instead of the public issuer URL.
 	BackchannelAddr string
 }
 
@@ -80,10 +64,6 @@ func (c OIDCConfig) validate() error {
 	if strings.TrimSpace(c.RedirectURL) == "" {
 		return fmt.Errorf("auth: oidc redirect url is required")
 	}
-	// The backchannel address is a dial target, not a URL. A scheme or a path
-	// here produces an opaque request error during discovery, which reads as a
-	// provider outage; reject the shape while the operator can still see the
-	// value they typed.
 	if addr := strings.TrimSpace(c.BackchannelAddr); addr != "" {
 		if strings.Contains(addr, "://") || strings.ContainsAny(addr, "/?#") {
 			return fmt.Errorf("auth: oidc backchannel address must be host:port, got %q", addr)
@@ -92,9 +72,6 @@ func (c OIDCConfig) validate() error {
 		if err != nil || host == "" {
 			return fmt.Errorf("auth: oidc backchannel address must be host:port, got %q", addr)
 		}
-		// A service name would depend on the container's /etc/services; the
-		// address is a dial target the operator writes, so require the number
-		// they will also see in the Compose file.
 		if _, err := strconv.Atoi(port); err != nil {
 			return fmt.Errorf("auth: oidc backchannel address must be host:port, got %q", addr)
 		}
@@ -118,13 +95,8 @@ type pendingAuth struct {
 	verifier   string
 	returnTo   string
 	bindUserID string
-	// deviceKey, when non-empty, marks a flow started by the native app (G9).
-	// It is recorded here rather than carried on the provider URL: the browser
-	// hop is untrusted middle ground, and a key that merely travels through it
-	// says nothing about who started the flow. The app proves possession of the
-	// key later, when it spends the code the callback minted.
-	deviceKey string
-	expiresAt time.Time
+	deviceKey  string
+	expiresAt  time.Time
 }
 
 // NewOIDCProvider performs discovery and returns a ready provider.
@@ -162,11 +134,7 @@ func NewOIDCProvider(ctx context.Context, cfg OIDCConfig) (*OIDCProvider, error)
 // Config returns the provider's configuration.
 func (p *OIDCProvider) Config() OIDCConfig { return p.cfg }
 
-// Begin starts an authorization flow and returns the URL to send the browser
-// to. bindUserID is non-empty for a link flow started from a live session; the
-// callback then attaches the identity instead of opening a new session.
-// deviceKey is non-empty for a flow started by the native app (G9): the
-// callback then routes back to the app instead of opening a browser session.
+// Begin starts an authorization flow and returns the URL to send the browser to.
 func (p *OIDCProvider) Begin(bindUserID, returnTo, deviceKey string) (string, error) {
 	state, err := randomURLSafe(32)
 	if err != nil {
@@ -201,11 +169,7 @@ func (p *OIDCProvider) Begin(bindUserID, returnTo, deviceKey string) (string, er
 	), nil
 }
 
-// Complete exchanges the callback code, verifies the ID token, and returns the
-// asserted identity along with the flow metadata recorded at Begin. On failure
-// it still returns the flow metadata when the state was known, so the caller
-// can route the failure to the surface (app or browser) that started the flow;
-// with an unknown, expired, or replayed state the returned pendingAuth is zero.
+// Complete exchanges the callback code, verifies the ID token, and returns the asserted identity along with the flow metadata recorded at Begin.
 func (p *OIDCProvider) Complete(ctx context.Context, state, code string) (ExternalIdentity, pendingAuth, error) {
 	req, ok := p.take(state)
 	if !ok {
@@ -246,12 +210,9 @@ func (p *OIDCProvider) Complete(ctx context.Context, state, code string) (Extern
 		displayName = strings.TrimSpace(claims.PreferredUsername)
 	}
 	return ExternalIdentity{
-		Provider: p.cfg.ProviderKey(),
-		Subject:  idToken.Subject,
-		Email:    NormalizeEmail(claims.Email),
-		// Only the exact JSON boolean true counts. Providers differ on whether
-		// they omit, null, or stringify this claim, and treating "present" as
-		// "verified" is how an unverified address gets trusted.
+		Provider:      p.cfg.ProviderKey(),
+		Subject:       idToken.Subject,
+		Email:         NormalizeEmail(claims.Email),
 		EmailVerified: isTrue(claims.EmailVerified),
 		DisplayName:   displayName,
 		Label:         p.cfg.ProviderLabel(),
@@ -286,24 +247,12 @@ func (r pendingAuth) ReturnTo() string   { return r.returnTo }
 func (r pendingAuth) BindUserID() string { return r.bindUserID }
 func (r pendingAuth) DeviceKey() string  { return r.deviceKey }
 
-// Abort takes a pending flow out of play without completing it — the callback's
-// provider-error branch. It returns the recorded flow metadata so the caller can
-// still route the failure to whichever surface (app or browser) started it;
-// after a mismatched or replayed state it returns an empty pendingAuth, and the
-// caller treats the failure as coming from nowhere.
+// Abort takes a pending flow out of play without completing it — the callback's provider-error branch.
 func (p *OIDCProvider) Abort(state string) pendingAuth {
 	req, _ := p.take(state)
 	return req
 }
 
-// backchannelClient returns an HTTP client that sends every request for the
-// issuer's origin to addr over plain HTTP.
-//
-// A sidecar provider on the Compose network serves HTTP on an internal port
-// while the public issuer is HTTPS. Discovery and token requests are built from
-// the issuer string, so the URL has to stay public for the protocol's own
-// checks; rewriting the scheme and host is what lets one URL be true for the
-// browser and reachable for Kin.
 func backchannelClient(issuer, addr string) *http.Client {
 	issuerURL, err := url.Parse(strings.TrimSpace(issuer))
 	if err != nil || issuerURL.Host == "" {

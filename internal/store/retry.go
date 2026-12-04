@@ -27,14 +27,7 @@ type RetryMutationResult struct {
 	Task           Task
 	UserEvent      Event
 	WorkspaceEvent *Event
-	// DiscardEvent is the report that queued prompts were dropped because this
-	// retry deleted the user message they were anchored to, written in the same
-	// transaction as the drop. Nil when nothing was dropped.
-	//
-	// It is written here, and not by the caller after the commit, because the
-	// count exists only inside this transaction: a report written afterwards is
-	// one the process can die before making, and the user then finds a message
-	// they sent gone with nothing in the transcript to explain it.
+	// DiscardEvent is the report that queued prompts were dropped because this retry deleted the user message they were anchored to, written in the same transaction as the drop.
 	DiscardEvent *Event
 }
 
@@ -55,8 +48,7 @@ type RetryRestoreIntent struct {
 	CreatedAt          int64
 }
 
-// BeginRetryRestore reserves the task and, for a file-restoring retry with a
-// new target, registers the generation before any filesystem mutation.
+// BeginRetryRestore reserves the task and, for a file-restoring retry with a new target, registers the generation before any filesystem...
 func (s *Store) BeginRetryRestore(ctx context.Context, in RetryRestoreIntent) error {
 	if in.TaskID == "" || in.FromSeq < 1 {
 		return fmt.Errorf("invalid retry restore intent")
@@ -367,12 +359,6 @@ func applyRetryMutationTx(
 		`DELETE FROM events WHERE task_id = ? AND seq >= ?`, m.TaskID, m.FromSeq); err != nil {
 		return RetryMutationResult{}, err
 	}
-	// A queued prompt whose own user message this retry just deleted has lost the
-	// only thing that ties it to the conversation: delivering it later would ask the
-	// agent to answer a message that is not in the transcript, anchored to a seq
-	// that no longer exists. Rows anchored before the retry point keep their event
-	// and stay queued; rows with no anchor at all (user_seq = 0, the event write
-	// failed when the message was accepted) write a fresh one on delivery.
 	cleared, err := tx.ExecContext(ctx,
 		`DELETE FROM task_pending_prompts WHERE task_id = ? AND user_seq >= ?`,
 		m.TaskID, m.FromSeq)
@@ -410,9 +396,6 @@ func applyRetryMutationTx(
 	if err := resetTranscriptIndexFromTx(ctx, tx, m.TaskID, m.ExpectedEventEpoch+1); err != nil {
 		return RetryMutationResult{}, err
 	}
-	// One touch covers the whole mutation: the workspace rebinding and the user
-	// event that follow are part of the same change to the same row, and the
-	// task read at the end has to carry the cursor this write produced.
 	if err := touchTaskHubSeq(ctx, tx, m.TaskID); err != nil {
 		return RetryMutationResult{}, err
 	}

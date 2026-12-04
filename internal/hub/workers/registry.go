@@ -1,10 +1,4 @@
 // Package workers is the Hub's registry of Node worker leases (ADR 0020).
-//
-// Only a Hub keeps this table: a Node announces itself and renews a lease, but
-// it never tracks anyone else. The frames it exchanges are the protocol's
-// business (internal/remote/worker), which is why this package sits above that
-// one rather than inside it — the protocol is a specification both sides share,
-// and a Hub-only registry is not part of it.
 package workers
 
 import (
@@ -72,8 +66,7 @@ func (r *Registry) Register(h worker.Hello) (Record, error) {
 	return r.RegisterForOwner(h, "")
 }
 
-// RegisterForOwner registers a worker and binds its lease to a device
-// credential. An empty owner is reserved for tests and local composition.
+// RegisterForOwner registers a worker and binds its lease to a device credential.
 func (r *Registry) RegisterForOwner(h worker.Hello, ownerDeviceID string) (Record, error) {
 	if err := h.Validate(); err != nil {
 		return Record{}, err
@@ -124,7 +117,6 @@ func (r *Registry) Heartbeat(h worker.Heartbeat) (Record, error) {
 }
 
 // HeartbeatForOwner renews a lease only when it belongs to ownerDeviceID.
-// Empty owner preserves the local/test registry API.
 func (r *Registry) HeartbeatForOwner(h worker.Heartbeat, ownerDeviceID string) (Record, error) {
 	if err := h.Validate(); err != nil {
 		return Record{}, err
@@ -185,8 +177,7 @@ func (r *Registry) Revoke(workerID string, now time.Time) (Record, error) {
 	return record, nil
 }
 
-// RevokeOwner revokes every active lease created by ownerDeviceID. It is used
-// when a device credential is revoked so unrelated devices remain connected.
+// RevokeOwner revokes every active lease created by ownerDeviceID.
 func (r *Registry) RevokeOwner(ownerDeviceID string, now time.Time) []Record {
 	ownerDeviceID = strings.TrimSpace(ownerDeviceID)
 	if ownerDeviceID == "" {
@@ -228,8 +219,7 @@ func (r *Registry) List() []Record {
 	return out
 }
 
-// Sweep marks expired online leases offline and invokes the hook outside the
-// lock. Calling Sweep repeatedly is idempotent.
+// Sweep marks expired online leases offline and invokes the hook outside the lock.
 func (r *Registry) Sweep() []Record {
 	now := r.nowMillis()
 	r.mu.Lock()

@@ -1,7 +1,6 @@
 package detect
 
-// InstallURL returns the official install/homepage URL for a discovery
-// catalog id, or "" when unknown.
+// InstallURL returns the official install/homepage URL for a discovery catalog id, or "" when unknown.
 func InstallURL(id string) string {
 	return installURLs[id]
 }

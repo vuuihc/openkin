@@ -40,7 +40,7 @@ func (s *Server) projectToJSON(p store.Project) projectJSON {
 
 func (s *Server) projectsConfigured(w http.ResponseWriter) bool {
 	if s.ProjectsDir == "" {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "projects not configured"})
+		writeError(w, http.StatusServiceUnavailable, "projects not configured")
 		return false
 	}
 	return true
@@ -83,7 +83,7 @@ func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := s.Store.ListProjects(r.Context(), opt)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if list == nil {
@@ -106,7 +106,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		Roots []string `json:"roots"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	name := strings.TrimSpace(body.Name)
@@ -115,7 +115,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		mode = store.ProjectModeShip
 	}
 	if !store.ValidProjectMode(mode) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid mode"})
+		writeError(w, http.StatusBadRequest, "invalid mode")
 		return
 	}
 	// Default name from first root basename.
@@ -134,53 +134,51 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		name = filepath.Base(roots[0])
 	}
 	if name == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name or roots required"})
+		writeError(w, http.StatusBadRequest, "name or roots required")
 		return
 	}
-
-	id := ulid.Make().String()
-	rel := filepath.Join(id, "ONE_PAGER.md")
-	abs, err := s.onePagerAbs(rel)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(abs), 0o700); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	md := store.DefaultOnePagerMarkdown(name, mode)
-	if err := os.WriteFile(abs, []byte(md), 0o600); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-
-	now := time.Now().UnixMilli()
-	p := store.Project{
-		ID:           id,
-		Name:         name,
-		Mode:         mode,
-		Status:       store.ProjectActive,
-		OnePagerRel:  rel,
-		CreatedAt:    now,
-		UpdatedAt:    now,
-		LastActiveAt: now,
-	}
-	if err := s.Store.InsertProject(r.Context(), p, roots); err != nil {
-		_ = os.Remove(abs)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	got, err := s.Store.GetProject(r.Context(), id)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	got, ok := s.createProjectRecord(w, r, name, mode, roots)
+	if !ok {
 		return
 	}
 	writeJSON(w, http.StatusCreated, s.projectToJSON(got))
 }
 
+func (s *Server) createProjectRecord(w http.ResponseWriter, r *http.Request, name, mode string, roots []string) (store.Project, bool) {
+	id := ulid.Make().String()
+	rel := filepath.Join(id, "ONE_PAGER.md")
+	abs, err := s.onePagerAbs(rel)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return store.Project{}, false
+	}
+	if err := os.MkdirAll(filepath.Dir(abs), 0o700); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return store.Project{}, false
+	}
+	if err := os.WriteFile(abs, []byte(store.DefaultOnePagerMarkdown(name, mode)), 0o600); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return store.Project{}, false
+	}
+	now := time.Now().UnixMilli()
+	p := store.Project{
+		ID: id, Name: name, Mode: mode, Status: store.ProjectActive,
+		OnePagerRel: rel, CreatedAt: now, UpdatedAt: now, LastActiveAt: now,
+	}
+	if err := s.Store.InsertProject(r.Context(), p, roots); err != nil {
+		_ = os.Remove(abs)
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return store.Project{}, false
+	}
+	got, err := s.Store.GetProject(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return store.Project{}, false
+	}
+	return got, true
+}
+
 // handleEnsureProject finds or creates a project for a working directory (lazy materialize).
-// Body: { "path": "/abs/cwd", "name"?: "...", "mode"?: "ship|learn|..." }
 func (s *Server) handleEnsureProject(w http.ResponseWriter, r *http.Request) {
 	if !s.projectsConfigured(w) {
 		return
@@ -191,26 +189,24 @@ func (s *Server) handleEnsureProject(w http.ResponseWriter, r *http.Request) {
 		Mode string `json:"mode"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	path := strings.TrimSpace(body.Path)
 	if path == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "path required"})
+		writeError(w, http.StatusBadRequest, "path required")
 		return
 	}
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
 	}
-	// Prefer existing by exact root match.
 	if p, err := s.Store.FindProjectByRoot(r.Context(), path); err == nil {
 		writeJSON(w, http.StatusOK, s.projectToJSON(p))
 		return
 	} else if !errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-
 	name := strings.TrimSpace(body.Name)
 	if name == "" {
 		name = filepath.Base(path)
@@ -220,50 +216,14 @@ func (s *Server) handleEnsureProject(w http.ResponseWriter, r *http.Request) {
 		mode = store.ProjectModeShip
 	}
 	if !store.ValidProjectMode(mode) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid mode"})
+		writeError(w, http.StatusBadRequest, "invalid mode")
 		return
 	}
-
-	id := ulid.Make().String()
-	rel := filepath.Join(id, "ONE_PAGER.md")
-	abs, err := s.onePagerAbs(rel)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	got, ok := s.createProjectRecord(w, r, name, mode, []string{path})
+	if !ok {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(abs), 0o700); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	md := store.DefaultOnePagerMarkdown(name, mode)
-	if err := os.WriteFile(abs, []byte(md), 0o600); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	now := time.Now().UnixMilli()
-	proj := store.Project{
-		ID:           id,
-		Name:         name,
-		Mode:         mode,
-		Status:       store.ProjectActive,
-		OnePagerRel:  rel,
-		CreatedAt:    now,
-		UpdatedAt:    now,
-		LastActiveAt: now,
-	}
-	if err := s.Store.InsertProject(r.Context(), proj, []string{path}); err != nil {
-		_ = os.Remove(abs)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	// Best-effort: attach existing tasks with this cwd that have no project yet.
-	_ = s.Store.AttachTasksByCwd(r.Context(), id, path)
-
-	got, err := s.Store.GetProject(r.Context(), id)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
+	_ = s.Store.AttachTasksByCwd(r.Context(), got.ID, path)
 	writeJSON(w, http.StatusCreated, s.projectToJSON(got))
 }
 
@@ -274,11 +234,11 @@ func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	p, err := s.Store.GetProject(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, s.projectToJSON(p))
@@ -297,7 +257,7 @@ func (s *Server) handlePatchProject(w http.ResponseWriter, r *http.Request) {
 		Roots        []string `json:"roots"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	patch := store.ProjectPatch{
@@ -308,11 +268,11 @@ func (s *Server) handlePatchProject(w http.ResponseWriter, r *http.Request) {
 	}
 	p, err := s.Store.UpdateProject(r.Context(), id, patch)
 	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if body.Roots != nil {
@@ -328,12 +288,12 @@ func (s *Server) handlePatchProject(w http.ResponseWriter, r *http.Request) {
 			roots = append(roots, root)
 		}
 		if err := s.Store.SetProjectRoots(r.Context(), id, roots); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		p, err = s.Store.GetProject(r.Context(), id)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 	}
@@ -347,25 +307,25 @@ func (s *Server) handleGetOnePager(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	p, err := s.Store.GetProject(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	abs, err := s.onePagerAbs(p.OnePagerRel)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	data, err := os.ReadFile(abs)
 	if err != nil {
 		if os.IsNotExist(err) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "one-pager file missing"})
+			writeError(w, http.StatusNotFound, "one-pager file missing")
 			return
 		}
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	// File mtime as optimistic concurrency token (ms).
@@ -391,25 +351,25 @@ func (s *Server) handlePutOnePager(w http.ResponseWriter, r *http.Request) {
 		UpdatedAt *int64 `json:"updated_at"` // optimistic lock; optional
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if len(body.Markdown) > maxOnePagerBytes {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "one-pager too large"})
+		writeError(w, http.StatusBadRequest, "one-pager too large")
 		return
 	}
 	p, err := s.Store.GetProject(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	abs, err := s.onePagerAbs(p.OnePagerRel)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if body.UpdatedAt != nil {
@@ -425,11 +385,11 @@ func (s *Server) handlePutOnePager(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(abs), 0o700); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if err := os.WriteFile(abs, []byte(body.Markdown), 0o600); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	// Bump project updated_at
@@ -457,10 +417,10 @@ func (s *Server) handleListProjectTasks(w http.ResponseWriter, r *http.Request) 
 	id := chi.URLParam(r, "id")
 	p, err := s.Store.GetProject(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeError(w, http.StatusNotFound, "not found")
 		return
 	} else if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	limit := 50
@@ -472,7 +432,7 @@ func (s *Server) handleListProjectTasks(w http.ResponseWriter, r *http.Request) 
 	// Linked by project_id, plus same-cwd tasks (sidebar project == cwd group).
 	list, err := s.Store.ListTasksForProject(r.Context(), id, p.Roots, limit)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if list == nil {
@@ -488,10 +448,10 @@ func (s *Server) handleListProjectArtifacts(w http.ResponseWriter, r *http.Reque
 	id := chi.URLParam(r, "id")
 	if _, err := s.Store.GetProject(r.Context(), id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+			writeError(w, http.StatusNotFound, "not found")
 			return
 		}
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	q := r.URL.Query()
@@ -507,7 +467,7 @@ func (s *Server) handleListProjectArtifacts(w http.ResponseWriter, r *http.Reque
 		Limit:     limit,
 	})
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if list == nil {
@@ -522,7 +482,7 @@ func (s *Server) handleFindProjectByRoot(w http.ResponseWriter, r *http.Request)
 	}
 	path := strings.TrimSpace(r.URL.Query().Get("path"))
 	if path == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "path required"})
+		writeError(w, http.StatusBadRequest, "path required")
 		return
 	}
 	if abs, err := filepath.Abs(path); err == nil {
@@ -530,11 +490,11 @@ func (s *Server) handleFindProjectByRoot(w http.ResponseWriter, r *http.Request)
 	}
 	p, err := s.Store.FindProjectByRoot(r.Context(), path)
 	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := map[string]any{
@@ -578,11 +538,11 @@ func (s *Server) handleGetProjectPulse(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	p, err := s.Store.GetProject(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	window := 90
@@ -593,7 +553,7 @@ func (s *Server) handleGetProjectPulse(w http.ResponseWriter, r *http.Request) {
 	}
 	pulse, err := projectpulse.Build(r.Context(), s.Store, p, window)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, pulse)
@@ -608,11 +568,11 @@ func (s *Server) handleRefreshProjectPulse(w http.ResponseWriter, r *http.Reques
 	id := chi.URLParam(r, "id")
 	p, err := s.Store.GetProject(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	window := 90
@@ -622,7 +582,7 @@ func (s *Server) handleRefreshProjectPulse(w http.ResponseWriter, r *http.Reques
 	}
 	if r.Body != nil && r.ContentLength != 0 {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+			writeError(w, http.StatusBadRequest, "invalid json")
 			return
 		}
 	}
@@ -636,18 +596,18 @@ func (s *Server) handleRefreshProjectPulse(w http.ResponseWriter, r *http.Reques
 
 	pulse, err := projectpulse.Build(r.Context(), s.Store, p, window)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
 	abs, err := s.onePagerAbs(p.OnePagerRel)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	cur, err := os.ReadFile(abs)
 	if err != nil && !os.IsNotExist(err) {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	md := string(cur)
@@ -657,11 +617,11 @@ func (s *Server) handleRefreshProjectPulse(w http.ResponseWriter, r *http.Reques
 	merged := projectpulse.MergeAutoSection(md, pulse.AutoMarkdown)
 	if writeFile {
 		if err := os.MkdirAll(filepath.Dir(abs), 0o700); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		if err := os.WriteFile(abs, []byte(merged), 0o600); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		_, _ = s.Store.UpdateProject(r.Context(), id, store.ProjectPatch{TouchLastActive: true})
@@ -678,21 +638,10 @@ func (s *Server) handleRefreshProjectPulse(w http.ResponseWriter, r *http.Reques
 	})
 }
 
-// maybeInjectProjectContext prepends a bounded One-Pager digest when the task
-// is (or will be) linked to a project. Never fails the create path.
-//
-// It injects nothing for a caller that does not act for the machine's holder.
-// The digest is the holder's project document, and a member creating a task in
-// a directory that happens to resolve to one of the holder's projects would
-// otherwise have that document copied into their own prompt — a leak that never
-// passes through a project endpoint and so would survive every guard on them.
 func (s *Server) maybeInjectProjectContext(ctx context.Context, req *task.CreateRequest) {
 	if req == nil || s.ProjectsDir == "" || s.Store == nil {
 		return
 	}
-	// No principal means no proof of holding the machine, and this path's failure
-	// mode is copying the holder's document into someone else's prompt. So it
-	// takes the same direction as every other scope check here: absent, deny.
 	caller, ok := remote.PrincipalFromContext(ctx)
 	if !ok || !store.ActsForHolder(caller) {
 		return
@@ -730,8 +679,7 @@ func (s *Server) maybeInjectProjectContext(ctx context.Context, req *task.Create
 	req.Prompt = store.BuildContinuePrompt(p.Name, p.Mode, string(data), req.UserPrompt)
 }
 
-// PrepareTaskCreate is the transport-neutral project-context preparation used
-// by REST and public MCP task creation.
+// PrepareTaskCreate is the transport-neutral project-context preparation used by REST and public MCP task creation.
 func PrepareTaskCreate(ctx context.Context, st *store.Store, projectsDir string, req *task.CreateRequest) {
 	(&Server{Store: st, ProjectsDir: projectsDir}).maybeInjectProjectContext(ctx, req)
 }

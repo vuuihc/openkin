@@ -22,12 +22,12 @@ func (s *Server) handleListConnectors(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleRegisterConnector(w http.ResponseWriter, r *http.Request) {
 	if s.Connectors == nil {
-		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "connector host unavailable"})
+		writeError(w, http.StatusNotImplemented, "connector host unavailable")
 		return
 	}
 	var cfg connectors.Config
 	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if err := s.Connectors.Register(cfg); err != nil {
@@ -39,12 +39,12 @@ func (s *Server) handleRegisterConnector(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
 	if s.Connectors == nil {
-		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "connector host unavailable"})
+		writeError(w, http.StatusNotImplemented, "connector host unavailable")
 		return
 	}
 	var cfg connectors.Config
 	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	cfg.ID = chi.URLParam(r, "id")
@@ -57,7 +57,7 @@ func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDisableConnector(w http.ResponseWriter, r *http.Request) {
 	if s.Connectors == nil {
-		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "connector host unavailable"})
+		writeError(w, http.StatusNotImplemented, "connector host unavailable")
 		return
 	}
 	if err := s.Connectors.Disable(chi.URLParam(r, "id"), true); err != nil {
@@ -69,7 +69,7 @@ func (s *Server) handleDisableConnector(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleListConnectorTools(w http.ResponseWriter, r *http.Request) {
 	if s.Connectors == nil {
-		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "connector host unavailable"})
+		writeError(w, http.StatusNotImplemented, "connector host unavailable")
 		return
 	}
 	tools, err := s.Connectors.Tools(r.Context(), chi.URLParam(r, "id"))
@@ -88,17 +88,14 @@ type connectorCallBody struct {
 
 func (s *Server) handleCallConnector(w http.ResponseWriter, r *http.Request) {
 	if s.Connectors == nil {
-		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "connector host unavailable"})
+		writeError(w, http.StatusNotImplemented, "connector host unavailable")
 		return
 	}
 	var body connectorCallBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	// Attribute the call to whoever actually made it. A browser session was
-	// falling through to "master", recording the owner as the daemon's own
-	// token — the one principal they demonstrably are not.
 	principal := "master"
 	if p, ok := remote.PrincipalFromContext(r.Context()); ok {
 		switch {
@@ -128,12 +125,12 @@ type connectorCredentialBody struct {
 
 func (s *Server) handleSetConnectorCredential(w http.ResponseWriter, r *http.Request) {
 	if s.Connectors == nil {
-		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "connector host unavailable"})
+		writeError(w, http.StatusNotImplemented, "connector host unavailable")
 		return
 	}
 	var body connectorCredentialBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Value == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "credential value is required"})
+		writeError(w, http.StatusBadRequest, "credential value is required")
 		return
 	}
 	if err := s.Connectors.SetCredential(chi.URLParam(r, "ref"), body.Value); err != nil {
@@ -145,7 +142,7 @@ func (s *Server) handleSetConnectorCredential(w http.ResponseWriter, r *http.Req
 
 func (s *Server) handleDeleteConnectorCredential(w http.ResponseWriter, r *http.Request) {
 	if s.Connectors == nil {
-		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "connector host unavailable"})
+		writeError(w, http.StatusNotImplemented, "connector host unavailable")
 		return
 	}
 	if err := s.Connectors.DeleteCredential(chi.URLParam(r, "ref")); err != nil {
@@ -175,5 +172,5 @@ func writeConnectorError(w http.ResponseWriter, err error) {
 	case errors.Is(err, connectors.ErrInvalidConfig):
 		message = "invalid connector configuration"
 	}
-	writeJSON(w, status, map[string]string{"error": message})
+	writeError(w, status, message)
 }

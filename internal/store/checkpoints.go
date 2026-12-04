@@ -122,7 +122,6 @@ func (s *Store) DeleteCheckpointsFrom(ctx context.Context, taskID string, eventS
 }
 
 // ListCheckpoints returns all checkpoints for a task ordered by event_seq ascending.
-// The slice is never nil.
 func (s *Store) ListCheckpoints(ctx context.Context, taskID string) ([]TaskCheckpoint, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT `+checkpointColumns+`

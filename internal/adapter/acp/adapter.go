@@ -20,57 +20,31 @@ import (
 )
 
 const (
-	// defaultCancelGrace is how long the agent has to honour `session/cancel`
-	// before it is asked to stop with a signal. The protocol has no cancellation
-	// timeout and admits that an agent may ignore the notification entirely, so
-	// the deadline is Kin's own.
 	defaultCancelGrace = 3 * time.Second
 	// defaultKillGrace is how long after SIGTERM the process group gets SIGKILL.
-	defaultKillGrace = 5 * time.Second
-	// defaultEventBuffer is how far the reader may fall behind before the agent
-	// blocks on its own output. The console's reader is the engine's run loop,
-	// which does store writes; this is what keeps a slow disk from looking like a
-	// slow agent.
+	defaultKillGrace   = 5 * time.Second
 	defaultEventBuffer = 128
 )
 
-// Adapter runs an ACP agent as a subprocess and speaks the Agent Client
-// Protocol to it over stdin/stdout.
-//
-// One Adapter is one agent (one binary), configured once at registration: the
-// protocol is per-process, so the "which agent" question is answered by which
-// adapter is started, not by a field on the request.
+// Adapter runs an ACP agent as a subprocess and speaks the Agent Client Protocol to it over stdin/stdout.
 type Adapter struct {
 	Binary   string
 	Args     []string
 	LookPath func(file string) (string, error)
-	// DaemonURL and Token are this machine's own daemon, where the approval
-	// inbox lives. They are the same two values every other adapter bridges
-	// through (internal/approvalbridge).
+	// DaemonURL and Token are this machine's own daemon, where the approval inbox lives.
 	DaemonURL  string
 	Token      string
 	TokenFunc  func() string
 	HTTPClient *http.Client
 	// Version is this daemon's version, reported to the agent as clientInfo.
 	Version string
-	// Modes maps Kin's permission modes to this agent's own mode ids, in the
-	// agent's vocabulary: the agent names its ladder in `session/new`, and this
-	// table says which rung means what Kin means. It is one table per agent,
-	// next to the binary, because a mode id is only meaningful to the agent that
-	// published it. A mode that is missing here is not applied, and the turn says
-	// so rather than pretending.
+	// Modes maps Kin's permission modes to this agent's own mode ids, in the agent's vocabulary: the agent names its ladder in `session/new`, and this table says which rung means what Kin means.
 	Modes map[string]string
-	// Unattended marks an agent with no approval channel: it runs tool calls
-	// without asking anyone, so no mode can gate it and every turn says so.
+	// Unattended marks an agent with no approval channel: it runs tool calls without asking anyone, so no mode can gate it and every turn says so.
 	Unattended bool
-	// AcceptEditsBypasses marks an agent whose graded rung, in practice, approves
-	// every action measured rather than only edits. Droid's `auto-low` is that
-	// rung: it auto-approved an out-of-workspace write and a shell command,
-	// both rated low by droid itself, so calling its accept_edits turn "gated"
-	// would be a name without a gate behind it. The ceiling says bypass.
+	// AcceptEditsBypasses marks an agent whose graded rung, in practice, approves every action measured rather than only edits.
 	AcceptEditsBypasses bool
-	// CancelGrace and KillGrace bound the two stages of stopping a turn that
-	// will not stop itself. Zero means the defaults above.
+	// CancelGrace and KillGrace bound the two stages of stopping a turn that will not stop itself.
 	CancelGrace time.Duration
 	KillGrace   time.Duration
 }
@@ -80,32 +54,9 @@ func New(binary string) *Adapter {
 	return &Adapter{Binary: binary}
 }
 
-// errCanceled is what a send returns once the turn has been stopped. Callers
-// treat it as "nothing was written", which is what it means: the failure paths
-// that report a write error already stay quiet for a cancelled run.
 var errCanceled = errors.New("the turn was cancelled")
 
 // AutoApprovesAll reports whether a mode leaves every tool call unattended.
-//
-// Kin approves nothing on its own: a question the agent asks becomes a person's
-// decision or a refusal (ADR 0022 D1), and no mode changes that. But the schema
-// makes the *question* the agent's choice — an agent may run a tool call
-// without asking anybody — so a mode that selects the agent's all-bypass rung
-// can execute everything unattended, and Kin would not be in the loop to
-// notice. The ceiling exists so that the machine's operator decides whether
-// unattended execution happens on their machine (see the executor's refusal).
-//
-// `yolo` is that rung by definition. `accept_edits` is graded — the agent keeps
-// asking about the actions it always asked about — but only when this adapter
-// can actually select a graded rung. An agent whose ladder Kin has no mapping
-// for keeps whatever mode it started in, and droid's default is
-// auto-approve-all, so an unappliable graded mode is reported as bypass. So is a
-// mapping whose rung the agent measured as all-approving (AcceptEditsBypasses).
-//
-// The mapping being present is not by itself a promise that the rung exists: an
-// upgraded agent can rename it. When that happens the turn is refused at session
-// time rather than run on a mode Kin cannot place, so no unattended execution
-// slips through after this probe said "graded".
 func (a *Adapter) AutoApprovesAll(mode string) bool {
 	if a.Unattended {
 		// No ladder to select: the agent never asks, whatever mode says.
@@ -204,9 +155,6 @@ func (a *Adapter) Start(ctx context.Context, spec adapter.TaskSpec) (adapter.Run
 		ioWG.Wait()
 		waitErr := cmd.Wait()
 		cancelRun()
-		// The read loops are done, so no new reverse request can start; the ones
-		// already running are answering a question nobody is waiting for any
-		// more, and the process they would answer into is gone.
 		h.requestWG.Wait()
 		h.stateMu.Lock()
 		if cmd.ProcessState != nil {
@@ -256,27 +204,14 @@ type handle struct {
 	// eventsClosed is set once the run is over and its channel is about to close,
 	// so a late diagnostic drops itself instead of panicking on a closed channel.
 	eventsClosed bool
-	// replaying is set while `session/load` is in flight. The protocol requires
-	// an agent to replay the entire conversation as session/update
-	// notifications, which are indistinguishable from live ones; appending them
-	// would write the whole history into the transcript a second time.
-	replaying bool
+	replaying    bool
 	// replayed counts what came back during a load, so a load that replays
 	// nothing is visible in the transcript rather than silently trusted.
-	replayed  int
-	sessionID string
-	// canLoad is whether the agent advertised `session/load` in its initialize
-	// response. Asking an agent that never claimed the capability is how a resume
-	// becomes an error at the start of a turn instead of a fresh session.
-	canLoad  bool
-	exitCode *int
-	// session is what the agent answered `session/new` or `session/load` with:
-	// the mode ladder and the config options this turn chooses from. The
-	// pipeline is session → mode → model → prompt, and each step reads it.
-	session sessionResult
-	// modeConfigPending marks the one `session/set_config_option` whose response
-	// continues to the model choice, for an agent that exposes its mode as a
-	// config option instead of through `modes`.
+	replayed          int
+	sessionID         string
+	canLoad           bool
+	exitCode          *int
+	session           sessionResult
 	modeConfigPending bool
 
 	cancelOnce    sync.Once
@@ -294,13 +229,6 @@ func (h *handle) ExitCode() *int {
 }
 
 // Cancel stops the turn.
-//
-// The order matters and is the protocol's: the `session/cancel` notification
-// goes out first, and the connection stays open afterwards, because the spec
-// requires every pending `session/request_permission` to be answered with a
-// `cancelled` outcome — a client that closed the pipe here would leave the
-// agent waiting on a question forever. The deadline only starts once that has
-// had its chance to arrive.
 func (h *handle) Cancel() error {
 	h.cancelOnce.Do(func() {
 		h.stateMu.Lock()
@@ -308,19 +236,12 @@ func (h *handle) Cancel() error {
 		sessionID := h.sessionID
 		h.stateMu.Unlock()
 
-		// The notification is written before the run context is released, not
-		// after: releasing it is what makes a pending permission bridge answer
-		// itself, and that answer would otherwise overtake the cancel — leaving an
-		// agent told "cancelled" by a client that never said why.
 		if sessionID != "" {
 			if err := h.write(notificationEnvelope(methodSessionCancel,
 				map[string]any{"sessionId": sessionID})); err != nil {
 				h.warn("session/cancel: %v", err)
 			}
 		}
-		// Releasing the turn's context is what makes the pending permission
-		// bridges stop waiting and answer `cancelled` — the cascade the spec
-		// demands, done by the one thing every waiter already selects on.
 		h.cancelRun()
 		h.scheduleTermination(h.cancelGrace)
 	})
@@ -374,10 +295,6 @@ func (h *handle) scanStderr(r io.Reader) {
 // output arrives.
 func (h *handle) handleNotification(env envelope) {
 	if env.Method != methodSessionUpdate {
-		// The protocol defines no other notification from agent to client. An
-		// unknown one is recorded rather than dropped, so a newer agent's
-		// additions are visible in the transcript instead of looking like a
-		// stall.
 		h.emit(rawOutput(string(mustMarshal(env))))
 		return
 	}
@@ -418,26 +335,12 @@ func (h *handle) handleAgentRequest(ctx context.Context, env envelope) {
 			}
 			outcome, recorded := h.bridge.requestPermission(ctx, request)
 			if !recorded {
-				// No row anywhere: nobody was asked, so this is the only record
-				// that the agent asked and what it was told. A notice, not
-				// `approval_requested` — the console draws that event as
-				// "needs your approval" and would send the reader looking for a
-				// card that was never created. When the bridge did create one,
-				// the owner of that row writes the canonical event instead, and
-				// a second copy here would land after the question was already
-				// answered.
 				h.emit(permissionNotice(request, outcome))
 			}
 			response = responseEnvelope(env.ID, outcome)
 		default:
-			// Kin advertises no fs or terminal capability, so a well-behaved
-			// agent never asks. Answering "not found" is what tells a
-			// misbehaving one to stop asking.
 			response = errorEnvelope(env.ID, methodMethodNotFound, "method not found")
 		}
-		// The answer goes out even when the turn has been cancelled: a pending
-		// permission request answered with anything else, or with nothing at
-		// all, is what the protocol forbids.
 		if err := h.write(response); err != nil {
 			h.warn("%s response: %v", env.Method, err)
 		}
@@ -447,11 +350,6 @@ func (h *handle) handleAgentRequest(ctx context.Context, env envelope) {
 // handleResponse advances the turn: every step of a session is the answer to
 // the request before it.
 func (h *handle) handleResponse(env envelope, spec adapter.TaskSpec) {
-	// A cancelled turn stops advancing here. Without this, a cancel that arrives
-	// in the window before the session exists — the one window with nothing to
-	// send `session/cancel` about — would still walk the rest of the pipeline and
-	// hand the agent a full prompt: work done for a turn the user already stopped,
-	// and a cancel notification it never gets because there was no session yet.
 	if h.isCanceled() {
 		return
 	}
@@ -463,10 +361,6 @@ func (h *handle) handleResponse(env envelope, spec adapter.TaskSpec) {
 		return
 	}
 	if env.Error != nil {
-		// A refused mode is not like other setup failures: the person asked for a
-		// permission level, and the agent answered that it will not go there. The
-		// turn stops before the prompt — the mode it would run in is not the one
-		// that was asked for, and may approve everything.
 		mode := adapter.NormalizePermissionMode(spec.PermissionMode)
 		switch method {
 		case methodSessionSetMode:
@@ -535,10 +429,6 @@ func (h *handle) handleResponse(env envelope, spec adapter.TaskSpec) {
 		if method == methodSessionLoad {
 			ref = firstNonEmpty(spec.SessionRef, result.SessionID)
 			if replayed == 0 {
-				// The capability was advertised and the agent replayed nothing.
-				// The conversation Kin is continuing may not be the one the
-				// agent just loaded, and saying so is cheaper than a turn that
-				// quietly answers a question from a context nobody can see.
 				h.emit(noticeEvent("session loaded without replay",
 					"the agent did not replay the conversation it loaded; "+
 						"the next turn may not have the earlier context"))
@@ -575,9 +465,6 @@ func (h *handle) handleResponse(env envelope, spec adapter.TaskSpec) {
 // there is one and the agent can load it, a new one otherwise.
 func (h *handle) startSession(spec adapter.TaskSpec) {
 	if h.unattended {
-		// Said once per turn, before anything runs: there is no card to show and
-		// no mode to pick, and a reader who expected to approve edits deserves to
-		// know that before the edits happen.
 		h.emit(adapter.Event{Type: "notice", Payload: mustMarshal(map[string]any{
 			"severity": "warning",
 			"title":    "agent does not ask",
@@ -600,9 +487,6 @@ func (h *handle) startSession(spec adapter.TaskSpec) {
 			}
 			return
 		}
-		// This task has a session on this agent and the agent cannot reopen it, so
-		// the turn starts a fresh one. Silently swapping the session would look
-		// like an agent that forgot the work it already did.
 		h.emit(noticeEvent("session not reloaded",
 			"this agent cannot reopen an earlier session, so the turn starts a new one "+
 				"and the earlier context is not available to it"))
@@ -615,22 +499,6 @@ func (h *handle) startSession(spec adapter.TaskSpec) {
 	}
 }
 
-// applyMode selects this agent's rung for the task's permission mode.
-//
-// The ladder is the agent's own (`session/new` reports it); this only says
-// which rung Kin's three modes point at. Two shapes exist in the wild: a
-// `modes` selector switched with `session/set_mode`, and the same ladder
-// expressed as a config option whose category is "mode" — droid and codex
-// publish both, claude only the first.
-//
-// Two outcomes are warnings, one is a refusal. A mode Kin has no mapping for is
-// a warning: the node's ceiling already treats an unappliable non-default mode
-// as a bypass, and an operator who allowed that decided it. An agent that
-// publishes no ladder at all is a warning too: there is nothing to select, and
-// Kin cannot invent a rung. An agent that *does* publish a ladder but not the
-// rung Kin maps to is a refusal: its current rung may approve everything (droid
-// ships that way), so the turn stops before the prompt instead of running
-// somewhere Kin cannot name.
 func (h *handle) applyMode(spec adapter.TaskSpec, session sessionResult) {
 	if h.unattended {
 		// Already said out loud at session start; a second notice per mode would
@@ -696,9 +564,6 @@ func modeNotAppliedNotice(mode string, session sessionResult) adapter.Event {
 	})}
 }
 
-// modeNotOfferedNotice says the mapping exists but this agent publishes no
-// ladder at all, so there is no rung to select. (An agent that publishes a
-// ladder without the rung is refused, not warned about: see applyMode.)
 func modeNotOfferedNotice(mode, target string, session sessionResult) adapter.Event {
 	return adapter.Event{Type: "notice", Payload: mustMarshal(map[string]any{
 		"severity": "warning",
@@ -712,12 +577,6 @@ func modeNotOfferedNotice(mode, target string, session sessionResult) adapter.Ev
 	})}
 }
 
-// applyModel selects the model the task asked for, and refuses to run on a
-// different one.
-//
-// Running on the agent's default when the user asked for something else would
-// leave the transcript claiming a model that did no work — the same failure the
-// workspace anchors exist to prevent, one layer down.
 func (h *handle) applyModel(spec adapter.TaskSpec) {
 	h.stateMu.Lock()
 	session := h.session
@@ -761,15 +620,6 @@ func (h *handle) sendPrompt(spec adapter.TaskSpec) {
 // finishTurn records why the agent stopped. The response to `session/prompt` is
 // the end of the turn, so this is where the result event comes from.
 func (h *handle) finishTurn(result promptResult) {
-	// No `source` here: the engine stamps that field with the agent id on the way
-	// in, and a value set in the adapter would win over it — usage records read
-	// `source` as the provider, and this adapter does not know which agent it is
-	// driving.
-	//
-	// A refusal and a cancellation are both turns that did not happen. The other
-	// stop reasons (`max_tokens`, `max_turn_requests`) leave a truncated answer,
-	// which is still an answer; these two leave nothing, and a result event saying
-	// `is_error: false` would finalize the stream as if the agent had finished.
 	isError := result.StopReason == stopRefusal || result.StopReason == stopCancelled
 	payload := map[string]any{
 		"is_error":    isError,
@@ -782,25 +632,12 @@ func (h *handle) finishTurn(result promptResult) {
 		payload["error"] = "the agent stopped the turn before answering"
 	}
 	if notice := reportedUsageNotice(result.Usage); notice != nil {
-		// Reported, never billed. The schema marks this whole type UNSTABLE, and
-		// its field docs contradict its use site: `PromptResponse.usage` is "token
-		// usage for this turn", while `inputTokens` is "total input tokens across
-		// all turns" and `totalTokens` is "sum of all token types across session".
-		// Upstream has an open question about which it is (the
-		// end-turn-token-usage RFD). Kin's usage records are deltas, and the
-		// engine books whatever a result carries as this turn's tokens — so
-		// booking a number whose scope is undefined is how a ledger starts lying.
-		// The numbers are worth reading, so they are shown; they are not worth
-		// trusting, so they are not recorded.
 		h.emit(adapter.Event{Type: "notice", Payload: mustMarshal(notice)})
 	}
 	event := adapter.Event{Type: "result", Payload: mustMarshal(payload)}
 	h.noteEvent(event)
 	h.emit(event)
 
-	// The turn is over; the agent has nothing left to say. Closing its input is
-	// what ends a well-behaved session, and the deadline is only there for one
-	// that keeps running.
 	h.closeInput()
 	h.scheduleTermination(h.killGrace)
 }
@@ -814,12 +651,6 @@ func (h *handle) write(env envelope) error {
 	return h.conn.Write(data)
 }
 
-// send asks the agent something and remembers what the answer will mean.
-//
-// A cancelled run asks nothing: the cancel may have landed after the response
-// that led here was already being handled, and the pipeline's next step is a
-// question — a model, a config option, the prompt itself — that a stopped turn
-// has no business putting to an agent.
 func (h *handle) send(_ context.Context, method string, params any) (string, error) {
 	if h.isCanceled() {
 		return "", errCanceled
@@ -881,12 +712,6 @@ func (h *handle) closeInput() {
 	})
 }
 
-// scheduleTermination stops an agent that has been given its chance to stop.
-//
-// The protocol has no cancellation timeout, and its own documentation says an
-// agent that ignores `session/cancel` leaves the prompt pending forever. Kin
-// cannot wait forever: it asks politely, then signals the process group, then
-// kills it. Whatever the agent managed to say is already in the transcript.
 func (h *handle) scheduleTermination(grace time.Duration) {
 	h.terminateOnce.Do(func() {
 		go func() {
@@ -931,14 +756,6 @@ func (h *handle) noteError() {
 }
 
 func (h *handle) emit(event adapter.Event) {
-	// Three guards, because a diagnostic must never be the thing that kills the
-	// daemon: a run that has finished has closed its channel, and the writers that
-	// can still reach here afterwards are exactly the failure paths — a cancel
-	// whose notification could not be written, a stderr line from a process that
-	// is already gone. The flag covers the ordinary case, `done` covers a sender
-	// that was already blocked on a full buffer when the run ended, and the
-	// recover covers the instant between the two. An event with nowhere left to
-	// go is dropped: nobody is reading it.
 	h.stateMu.Lock()
 	closed := h.eventsClosed
 	h.stateMu.Unlock()
@@ -953,15 +770,9 @@ func (h *handle) emit(event adapter.Event) {
 }
 
 func (h *handle) warn(format string, args ...any) {
-	// A warning has nowhere to go but the transcript: the adapter has no logger,
-	// and a silent failure here would be a turn that stopped for no stated
-	// reason.
 	h.emit(noticeEvent("acp", fmt.Sprintf(format, args...)))
 }
 
-// finish closes the run. A process that exited without answering the prompt is
-// an error the transcript has to carry: the engine reads the terminal event out
-// of the stream, and a stream that just ends leaves the task hanging.
 func (h *handle) finish(waitErr error) {
 	h.stateMu.Lock()
 	canceled := h.canceled
@@ -1004,17 +815,6 @@ func noticeEvent(title, message string) adapter.Event {
 	})}
 }
 
-// permissionNotice records a permission question that never reached an inbox:
-// the agent asked, and Kin answered it out of protocol rather than out of a
-// person's decision.
-//
-// Every path that gets here has no approval row, and therefore no card: an agent
-// that offered no allow option (Kin answered with the reject it did offer), an
-// agent that offered no options at all, a bridge with no Kin to ask, a create
-// that failed. `approval_requested` is the console's "needs your approval"
-// marker, so writing one on these paths would ask the reader to approve
-// something no view can show them. What is left is the plain fact, which is also
-// what the CLI adapters leave behind when a tool call is refused before it runs.
 func permissionNotice(request permissionRequest, outcome permissionResponse) adapter.Event {
 	var call toolCall
 	_ = json.Unmarshal(request.ToolCall, &call)

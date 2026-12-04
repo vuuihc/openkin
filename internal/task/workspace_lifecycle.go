@@ -19,13 +19,7 @@ type WorkspaceIntentRequest struct {
 	Reason      string `json:"reason,omitempty"`
 }
 
-// RequestWorkspace creates a new writable workspace generation for a task: the
-// agent asks while a source-read-only turn is running, and startOne asks before
-// a yolo turn starts. It provisions the Git worktree, captures a checkpoint,
-// and transitions the generation to ready. startOne handles the ready → active
-// promotion before the adapter starts.
-//
-// Returns the created workspace generation on success.
+// RequestWorkspace creates a new writable workspace generation for a task: the agent asks while a source-read-only turn is running, and startOne asks before a yolo turn starts.
 func (e *Engine) RequestWorkspace(ctx context.Context, req WorkspaceIntentRequest) (store.WorkspaceGeneration, error) {
 	if req.TaskID == "" {
 		return store.WorkspaceGeneration{}, fmt.Errorf("task_id is required")
@@ -78,11 +72,7 @@ func (e *Engine) RequestWorkspace(ctx context.Context, req WorkspaceIntentReques
 	return ws, nil
 }
 
-// CompleteWorkspace marks the active workspace generation as finalizing,
-// indicating the agent has finished its work and Kin should finalize it.
-// Supports active, merge_blocked, and finalize_blocked states.
-// A retry with the same execution ID returns the existing result without
-// appending a duplicate event; another execution receives 409.
+// CompleteWorkspace marks the active workspace generation as finalizing, indicating the agent has finished its work and Kin should finalize it.
 func (e *Engine) CompleteWorkspace(ctx context.Context, req WorkspaceIntentRequest) (store.WorkspaceGeneration, error) {
 	if req.TaskID == "" {
 		return store.WorkspaceGeneration{}, fmt.Errorf("task_id is required")
@@ -309,9 +299,6 @@ func (e *Engine) transitionWorkspace(ctx context.Context, transition store.Works
 	return ws, nil
 }
 
-// CheckWorkspaceEventType checks if an event matches the expected workspace transition type.
-// reconcileWorkspaces checks all tasks with open workspace generations
-// after daemon restart and reconciles their physical state.
 func (e *Engine) reconcileWorkspaces(ctx context.Context) error {
 	if e.store == nil {
 		return nil
@@ -483,9 +470,6 @@ func CheckWorkspaceEventType(ev store.Event, expectedType string) bool {
 	return ev.Type == expectedType
 }
 
-// finalizeWorkspace runs the full finalization pipeline for a workspace in
-// finalizing state. It inspects, snapshots, fast-forwards, integrates, and
-// releases the workspace. Returns the final task status and any error.
 func (e *Engine) finalizeWorkspace(ctx context.Context, taskID string) (string, error) {
 	if e.workspace == nil {
 		return StatusFailed, fmt.Errorf("workspace runtime not available")
@@ -621,9 +605,6 @@ func (e *Engine) finalizeWorkspace(ctx context.Context, taskID string) (string, 
 		return StatusCanceled, nil
 	}
 
-	// Step 4: Fast-forward merge. If the source already equals the persisted
-	// final head, or contains it as an ancestor, the prior process committed
-	// the merge before it crashed.
 	integratedOID := finalHead
 	alreadyIntegrated := ws.FinalHeadOID != "" && sourceHead == finalHead
 	if ws.FinalHeadOID != "" && !alreadyIntegrated {

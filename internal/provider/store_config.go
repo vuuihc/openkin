@@ -8,9 +8,6 @@ import (
 )
 
 // SaveConfig writes the legacy single-slot provider settings.
-// Prefer SaveRegistry / UpsertEntry for multi-provider management; this remains
-// so the active entry can be mirrored and older call sites keep working.
-// API key: empty + clearAPIKey clears; masked values (from GET) are ignored; otherwise set.
 func SaveConfig(ctx context.Context, st *store.Store, cfg Config, clearAPIKey bool) error {
 	cfg = cfg.Normalize()
 	if cfg.Kind == "" {
@@ -42,8 +39,7 @@ func looksMasked(s string) bool {
 	return strings.Contains(s, "…") || strings.Contains(s, "••••")
 }
 
-// LooksMaskedAPIKey reports whether s is a masked key echoed back from
-// GET /api/providers (see MaskAPIKey), not a real secret.
+// LooksMaskedAPIKey reports whether s is a masked key echoed back from GET /api/providers (see MaskAPIKey), not a real secret.
 func LooksMaskedAPIKey(s string) bool {
 	return looksMasked(s)
 }

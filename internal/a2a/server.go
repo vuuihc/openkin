@@ -1,5 +1,4 @@
-// Package a2a exposes an opt-in, task-level Agent2Agent facade. It deliberately
-// has no tool or memory methods; delegated work is always an ordinary Kin task.
+// Package a2a exposes an opt-in, task-level Agent2Agent facade.
 package a2a
 
 import (
@@ -84,13 +83,7 @@ type followUpRequest struct {
 	ApprovalID     string   `json:"approval_id,omitempty"`
 	Decision       string   `json:"decision,omitempty"`
 	IdempotencyKey string   `json:"idempotency_key,omitempty"`
-	// Interrupt cuts the running turn short so this message is answered next
-	// instead of at the next turn boundary. Opt-in and additive: without it a
-	// follow-up to a working task is queued, which is what a peer that does not
-	// know this field exists gets. It is the same switch MCP's send_task_message
-	// exposes, and the same warning applies -- that path denies the task's pending
-	// approvals and answers its pending questions, because the process it is
-	// talking to is about to be killed.
+	// Interrupt cuts the running turn short so this message is answered next instead of at the next turn boundary.
 	Interrupt bool `json:"interrupt,omitempty"`
 }
 
@@ -105,8 +98,7 @@ type a2aTask struct {
 	Questions []store.UserQuestion `json:"questions,omitempty"`
 }
 
-// Handler returns the authenticated subrouter. Callers decide where to mount
-// it; when Enabled is false it returns 404 for every endpoint.
+// Handler returns the authenticated subrouter.
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
 	r.Get("/.well-known/agent-card.json", s.handleAgentCard)
@@ -200,9 +192,6 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		ID:  taskID,
 		Cwd: body.Cwd, Prompt: prompt, Agent: body.Agent, Model: body.Model,
 		PermissionMode: body.PermissionMode, ProjectID: body.ProjectID, Dispatch: body.Dispatch,
-		// A2A already decides who may touch a task (IsA2ATaskOwner, above). Leaving
-		// the account blank would make the task invisible to that same account on
-		// /api/tasks, so the two answers would disagree.
 		OwnerUserID: callerUserID(r),
 	})
 	if err != nil {
@@ -477,9 +466,6 @@ func (s *Server) writeTaskStatus(w http.ResponseWriter, r *http.Request, status 
 	})
 }
 
-// callerUserID is the account a request acts as, or "" when it acts as the
-// machine itself (master token, paired device). It is the same value the REST
-// layer stamps on a task it creates, so both surfaces agree on who owns what.
 func callerUserID(r *http.Request) string {
 	if principal, ok := remote.PrincipalFromContext(r.Context()); ok {
 		return principal.UserID
@@ -488,10 +474,6 @@ func callerUserID(r *http.Request) string {
 }
 
 func principalID(r *http.Request) string {
-	// The auth middleware has already authenticated the request. Device tokens
-	// are isolated from each other; the master token uses a stable namespace.
-	// A browser session is keyed by its account, since a session carries no
-	// device id and every account would otherwise share one identity.
 	if principal, ok := remote.PrincipalFromContext(r.Context()); ok {
 		return "a2a:" + principal.Kind + ":" + principal.Identity()
 	}

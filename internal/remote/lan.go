@@ -24,7 +24,6 @@ func (LAN) Listen(_ context.Context, cfg Config) (net.Listener, error) {
 }
 
 // PrimaryLANIP returns a preferred non-loopback IPv4 address for QR/deep links.
-// Falls back to the first non-loopback IP, then "127.0.0.1".
 func PrimaryLANIP() string {
 	ifaces, err := net.Interfaces()
 	if err != nil {

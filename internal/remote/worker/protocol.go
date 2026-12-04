@@ -1,10 +1,4 @@
 // Package worker defines the narrow protocol a Kin Node speaks with its Hub.
-//
-// A Node is a user-owned machine that runs turns with the agents installed on
-// it. It dials out to the Hub (the Hub never dials in), says who it is with
-// `hello`, keeps its presence fresh with `heartbeat`, and is handed work over
-// the same authenticated frames. Transport is deliberately separate: direct
-// WSS and the outbound Relay carry the same frames.
 package worker
 
 import (
@@ -24,18 +18,12 @@ const (
 	MaxFrameBytes   = 1 << 20
 )
 
-// Agent is one agent runtime as the machine that owns it sees it: what is
-// installed there, whether it can run right now, and which models it offers.
-// It mirrors a `device_agents` row. None of it is secret — provider keys and
-// agent logins never leave the device (ADR 0022 D7).
+// Agent is one agent runtime as the machine that owns it sees it: what is installed there, whether it can run right now, and which models it offers.
 type Agent struct {
 	ID   string `json:"id"`
 	Name string `json:"name,omitempty"`
 	Kind string `json:"kind,omitempty"`
-	// Family groups implementations that drive the same product, so a console
-	// can offer one "Claude Code" instead of `claude-code` and `claude-acp` as
-	// two unrelated entries. Transport says which of them the entry is
-	// (`native`, `acp`, `cli`) when the choice matters.
+	// Family groups implementations that drive the same product, so a console can offer one "Claude Code" instead of `claude-code` and `claude-acp` as two unrelated entries.
 	Family       string   `json:"family,omitempty"`
 	Transport    string   `json:"transport,omitempty"`
 	Installed    bool     `json:"installed"`
@@ -45,17 +33,11 @@ type Agent struct {
 	DefaultModel string   `json:"default_model,omitempty"`
 	Models       []string `json:"models,omitempty"`
 	IsDefault    bool     `json:"is_default,omitempty"`
-	// PermissionModes are the modes this machine will actually run a dispatched
-	// turn in for this agent. A mode that would bypass the agent's approvals is
-	// absent unless the node was started with --allow-yolo, so a console can
-	// stop offering a choice the node is going to refuse.
+	// PermissionModes are the modes this machine will actually run a dispatched turn in for this agent.
 	PermissionModes []string `json:"permission_modes,omitempty"`
 }
 
 // Hello is a Node's opening frame, and the device's own account of itself.
-//
-// WorkerID is the device id: one daemon runs one Node per machine, and the
-// Hub binds the frame to the device credential that carried it.
 type Hello struct {
 	Version        int             `json:"version"`
 	WorkerID       string          `json:"worker_id"`
@@ -68,33 +50,14 @@ type Hello struct {
 	MaxConcurrent  int             `json:"max_concurrent"`
 }
 
-// WorkspaceRoot is one directory a Node agreed to work in, and the repository
-// identity of the checkout it sits in when it has one.
-//
-// Path is the checkout root when the directory is inside a repository, and
-// RelativePath then says where inside that checkout the declared root is. When
-// RemoteURL is empty the directory is only itself: it resolves on this machine
-// and nowhere else.
-//
-// The identity travels; the path does not. That is the whole point of sending
-// these upward: the Hub stores which repository each machine has and where,
-// so it can hand a turn the address of the workspace *on the machine that will
-// run it* rather than the address someone typed while looking at another one
-// (ADR 0022 D3, D6). RemoteURL is canonical and credential-free — see
-// workspace.CanonicalRemote.
+// WorkspaceRoot is one directory a Node agreed to work in, and the repository identity of the checkout it sits in when it has one.
 type WorkspaceRoot struct {
 	Path         string `json:"path"`
 	RemoteURL    string `json:"remote_url,omitempty"`
 	RelativePath string `json:"relative_path,omitempty"`
 }
 
-// RootPath is the directory this root names on the machine that reported it:
-// the checkout, plus the path inside it when the machine works in a
-// subdirectory of the repository.
-//
-// It is what a console shows and what a user recognizes. The Hub stores the
-// checkout and the relative path separately, because that is what lets it put
-// the workspace back together on a machine with a different layout.
+// RootPath is the directory this root names on the machine that reported it: the checkout, plus the path inside it when the machine works in a...
 func (r WorkspaceRoot) RootPath() string {
 	absPath := strings.TrimRight(strings.TrimSpace(r.Path), "/\\")
 	relative := strings.Trim(strings.TrimSpace(r.RelativePath), "/\\")
@@ -109,19 +72,12 @@ func (r WorkspaceRoot) RootPath() string {
 	return absPath + sep + relative
 }
 
-// HelloAck is the Hub's answer: the protocol version it agreed to and how often
-// the Node should check in. A version the Hub does not speak is refused by
-// closing with `error` rather than by negotiating down.
+// HelloAck is the Hub's answer: the protocol version it agreed to and how often the Node should check in.
 type HelloAck struct {
 	Version          int   `json:"version"`
 	HeartbeatSeconds int   `json:"heartbeat_seconds"`
 	HubTime          int64 `json:"hub_time"`
-	// RoutineNotify advertises that this Hub understands the `routine.notify`
-	// frame: a Node may report routine results upward so the Hub can fan them
-	// out to the phones it registered. It is optional on purpose — an old Node
-	// ignores the field, and a Node must not send the frame to a Hub that did
-	// not say it understands it, because an old Hub refuses an unknown kind
-	// and closes the whole connection.
+	// RoutineNotify advertises that this Hub understands the `routine.notify` frame: a Node may report routine results upward so the Hub can fan them out to the phones it registered.
 	RoutineNotify bool `json:"routine_notify,omitempty"`
 }
 
@@ -144,17 +100,6 @@ type Frame struct {
 	Data    json.RawMessage `json:"data,omitempty"`
 }
 
-// Frame kinds. The first line is the handshake and presence; the second is
-// turn traffic (see turn.go); the third is a turn's permission question (see
-// approval.go); the fourth is a question about the machine itself, and its
-// answer (see query.go). `assignment`, `event`, the old `cancel`, and the
-// lease/ack bookkeeping nothing ever sent are gone: a kind that is registered
-// but never constructed is how `turn.started` came to be constructed but not
-// registered, and the two mistakes hid each other.
-//
-// TestEveryFrameKindRoundTrips holds this map and the sample payloads together,
-// so a kind cannot be added here without also being proved to survive the
-// envelope.
 var allowedFrameKinds = map[string]bool{
 	"hello": true, "hello_ack": true, "heartbeat": true, "error": true,
 	"turn.dispatch": true, "turn.event": true, "turn.started": true,
@@ -170,9 +115,7 @@ const (
 	RoutineEventDisabled = "disabled"
 )
 
-// Bounds for a routine.notify frame. They exist on both ends: the Node refuses
-// to build a frame the Hub would reject, and the Hub validates what it reads
-// before the title or body is ever used in a notification.
+// Bounds for a routine.notify frame.
 const (
 	MaxRoutineNotifyEventID = 128
 	MaxRoutineNotifyID      = 200
@@ -180,17 +123,11 @@ const (
 	MaxRoutineNotifyBody    = 2000
 )
 
-// RoutineNotify is a Node asking its Hub to ring the phones the Hub registered
-// about a routine result. It carries only the content of the alert — never an
-// owner, a device id, a URL, a broadcast flag, an APNs token, or a recipient.
-// The Hub derives source device and recipient from the authenticated connection
-// and its own registry.
+// RoutineNotify is a Node asking its Hub to ring the phones the Hub registered about a routine result.
 type RoutineNotify struct {
-	// Event is report (a noteworthy run finished) or disabled (the circuit
-	// breaker switched a routine off).
+	// Event is report (a noteworthy run finished) or disabled (the circuit breaker switched a routine off).
 	Event string `json:"event"`
-	// EventID is the Node's own identity for this alert. It is what the Hub
-	// dedupes on (with the device) and what the acknowledgement answers.
+	// EventID is the Node's own identity for this alert.
 	EventID string `json:"event_id"`
 	// RoutineID names the routine. Required for a disabled alert.
 	RoutineID string `json:"routine_id,omitempty"`
@@ -200,8 +137,7 @@ type RoutineNotify struct {
 	Body   string `json:"body,omitempty"`
 }
 
-// RoutineNotifyAck is the Hub's answer to one accepted routine.notify: "I have
-// it, and will ring the phones best-effort". It is not a guarantee of delivery.
+// RoutineNotifyAck is the Hub's answer to one accepted routine.notify: "I have it, and will ring the phones best-effort".
 type RoutineNotifyAck struct {
 	EventID string `json:"event_id"`
 }
@@ -319,10 +255,6 @@ func (r WorkspaceRoot) Validate() error {
 		if isAbsNodePath(rel) {
 			return fmt.Errorf("relative_path %q is absolute", rel)
 		}
-		// A path inside a checkout that names its way out of the checkout is not
-		// a path inside it. The Hub stores this and resolves it on other machines
-		// without ever seeing the directory, so the check has to be on the text:
-		// normalize the separators, then refuse any ".." segment.
 		for _, segment := range strings.Split(strings.ReplaceAll(rel, `\`, "/"), "/") {
 			if segment == ".." {
 				return fmt.Errorf("relative_path %q escapes the checkout", rel)
@@ -333,14 +265,6 @@ func (r WorkspaceRoot) Validate() error {
 		return fmt.Errorf("remote_url exceeds %d bytes", MaxRemoteURL)
 	}
 	if remote := strings.TrimSpace(r.RemoteURL); remote != "" {
-		// The Hub stores this and every other device reads it, so it has to be
-		// canonical already: a URL that still carries a credential must never
-		// reach the database (ADR 0022 D7).
-		// A query or fragment is where a credential would hide, and a canonical
-		// remote is the one string every device reads (ADR 0022 D7). The leading
-		// and trailing slash are here too: the Hub's own check refuses them, and a
-		// hello that only fails once it reaches the store gets the whole machine
-		// refused for one bad root.
 		if strings.ContainsAny(remote, "@\\ \t\n?#") || strings.Contains(remote, "://") ||
 			strings.HasPrefix(remote, "/") || strings.HasSuffix(remote, "/") {
 			return fmt.Errorf("remote_url %q is not canonical", remote)
@@ -349,11 +273,6 @@ func (r WorkspaceRoot) Validate() error {
 	return nil
 }
 
-// isAbsNodePath reports whether a path is absolute on the machine that sent it.
-//
-// The Hub is not necessarily the same operating system as the Node — a Linux
-// Hub dispatches to a macOS laptop — so this cannot be filepath.IsAbs, which
-// answers for the machine doing the asking.
 func isAbsNodePath(path string) bool {
 	switch {
 	case strings.HasPrefix(path, "/"):

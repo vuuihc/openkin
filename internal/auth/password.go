@@ -1,11 +1,4 @@
-// Package auth implements the Hub's account model: local password credentials,
-// federated OIDC logins, and browser sessions.
-//
-// Accounts and credentials are separate. An account (`users.id`) is the key
-// every other table references; a credential (`user_identities`) is one way to
-// reach it, keyed on (provider, subject). Nothing here matches or merges
-// accounts by email address, because an OIDC provider may return an address it
-// never verified. See docs/plans/2026-10-22-multi-device-session-architecture.md §8.2.
+// Package auth implements the Hub's account model: local password credentials, federated OIDC logins, and browser sessions.
 package auth
 
 import (
@@ -19,9 +12,6 @@ import (
 	"golang.org/x/crypto/argon2"
 )
 
-// Argon2id parameters. These target roughly 100ms on a low-power NAS, which is
-// the deployment this is built for; logins are rare enough that the memory cost
-// never shows up as sustained load.
 const (
 	argonMemoryKiB   = 64 * 1024
 	argonIterations  = 3
@@ -30,17 +20,13 @@ const (
 	argonKeyLen      = 32
 )
 
-// ErrInvalidCredentials is the single error every failed login returns. It
-// deliberately does not distinguish "no such account" from "wrong password" so
-// the API cannot be used to enumerate accounts.
+// ErrInvalidCredentials is the single error every failed login returns.
 var ErrInvalidCredentials = errors.New("auth: invalid credentials")
 
-// ErrInvalidHash means a stored password hash could not be parsed. It is a
-// data-integrity error, not a user error.
+// ErrInvalidHash means a stored password hash could not be parsed.
 var ErrInvalidHash = errors.New("auth: malformed password hash")
 
-// HashPassword returns an argon2id hash in PHC string format, so the cost
-// parameters travel with the hash and can be raised later without a migration.
+// HashPassword returns an argon2id hash in PHC string format, so the cost parameters travel with the hash and can be raised later without a...
 func HashPassword(password string) (string, error) {
 	if password == "" {
 		return "", fmt.Errorf("auth: empty password")
@@ -57,9 +43,6 @@ func HashPassword(password string) (string, error) {
 }
 
 // VerifyPassword reports whether password matches the PHC-encoded hash.
-// It returns ErrInvalidCredentials on mismatch and ErrInvalidHash when the
-// stored value is unparseable, so a corrupt row is distinguishable from a
-// wrong password in logs without leaking that difference to the caller.
 func VerifyPassword(encoded, password string) error {
 	parts := strings.Split(encoded, "$")
 	// ["", "argon2id", "v=19", "m=…,t=…,p=…", salt, key]
@@ -97,10 +80,6 @@ func VerifyPassword(encoded, password string) error {
 	return nil
 }
 
-// dummyHash is a valid argon2id hash of a random value, generated once at
-// startup. Login verifies against it when no credential matched, so a missing
-// account costs the same wall-clock time as a wrong password and the response
-// time cannot be used to enumerate accounts.
 var dummyHash = mustHashRandom()
 
 func mustHashRandom() string {

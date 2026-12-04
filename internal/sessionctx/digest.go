@@ -1,5 +1,4 @@
 // ToolDigest / WorkerDigest — compact-on-entry for the main agent path (ADR 0002 Policy C).
-// Full tool/worker payloads stay in SQLite events; only digests enter model messages.
 package sessionctx
 
 import (
@@ -23,11 +22,7 @@ const (
 	WorkerDigestMaxRunes = 1_800
 )
 
-// ToolDigest builds a deterministic, budgeted digest of a tool result for the
-// main agent messages path. Templates are stable so similar tools yield similar shapes.
-//
-// ok is the tool-level success flag (false when the tool returned an error).
-// argsJSON is the raw tool-call arguments (used for command/path one-liners).
+// ToolDigest builds a deterministic, budgeted digest of a tool result for the main agent messages path.
 func ToolDigest(name, argsJSON, output string, ok bool) string {
 	name = strings.TrimSpace(name)
 	out := strings.TrimRight(output, "\n")
@@ -161,9 +156,7 @@ func digestListOrGlob(name, argsJSON, out, status string, maxN int, unit string)
 	return b.String()
 }
 
-// WorkerDigest compresses a worker's full answer into key findings for the
-// main agent / main chat (Policy C). prior is typically "[Agent Label]\n<body>".
-// failed marks the worker outcome.
+// WorkerDigest compresses a worker's full answer into key findings for the main agent / main chat (Policy C).
 func WorkerDigest(prior string, failed bool) string {
 	prior = strings.TrimSpace(prior)
 	if prior == "" {
@@ -423,12 +416,7 @@ func jsonStringField(argsJSON, key string) string {
 	return ""
 }
 
-// FormatPackSections wraps packed recent turns in stable section headers
-// (Policy K: fixed template). Empty sealed/pinned/index slots are omitted so
-// cold starts stay short; headings that are present stay byte-stable.
-//
-// Kept for the recent-only path; the sealed path uses BuildSealedPack +
-// PackSections.Render (same headers, same order).
+// FormatPackSections wraps packed recent turns in stable section headers (Policy K: fixed template).
 func FormatPackSections(recent string) string {
 	return PackSections{Recent: recent}.Render()
 }

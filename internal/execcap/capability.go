@@ -1,10 +1,4 @@
 // Package execcap provides scoped execution capabilities for workspace lifecycle.
-//
-// A capability is a compact HMAC-SHA256 token that binds an execution identity
-// (task, execution, agent) to a set of scopes and an expiry. Capabilities are
-// issued by the daemon, written to a file for the adapter process, and verified
-// by the MCP bridge to authorize workspace lifecycle requests (request_workspace,
-// complete_workspace) without exposing the global bearer token.
 package execcap
 
 import (
@@ -56,7 +50,6 @@ func NewIssuer() *Issuer {
 }
 
 // Issue creates a signed capability token string for the given claims.
-// TaskID and ExecutionID are required; non-empty.
 func (iss *Issuer) Issue(taskID, executionID, agent string, step int, model string, scopes []string, ttl time.Duration) (string, error) {
 	if taskID == "" {
 		return "", fmt.Errorf("execcap: task_id is required")
@@ -103,8 +96,6 @@ func (iss *Issuer) Issue(taskID, executionID, agent string, step int, model stri
 }
 
 // Verify validates a capability token and returns the embedded claims.
-// Returns an error if the token is malformed, signature is invalid, or claims
-// are expired.
 func (iss *Issuer) Verify(token string) (Claims, error) {
 	parts := strings.SplitN(token, ".", 2)
 	if len(parts) != 2 {

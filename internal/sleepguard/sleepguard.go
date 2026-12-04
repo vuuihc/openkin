@@ -27,8 +27,7 @@ func New() *Guard {
 	return &Guard{start: defaultStarter}
 }
 
-// NewWithStarter is used by tests and embedders that provide an OS-specific
-// sleep inhibitor.
+// NewWithStarter is used by tests and embedders that provide an OS-specific sleep inhibitor.
 func NewWithStarter(start Starter) *Guard {
 	if start == nil {
 		start = defaultStarter

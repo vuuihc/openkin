@@ -181,10 +181,6 @@ func addPresenceEvidence(row *agent.ProviderInfo, p detect.Presence) {
 	}
 }
 
-// claudeKnownLocations are the places a Claude Code install lives when PATH
-// does not carry it — which is the normal shape for a daemon started by
-// launchd. A person who runs `claude` in a terminal may never have these on
-// the daemon's PATH.
 func claudeKnownLocations() []string {
 	known := make([]string, 0, 4)
 	if home, err := os.UserHomeDir(); err == nil {
@@ -199,14 +195,6 @@ func claudeKnownLocations() []string {
 	)
 }
 
-// resolveAgentBinary finds an agent's executable the way git and gh already
-// are found: an explicit override, then the known install locations, then a
-// PATH whose refused wrapper directories are filtered out.
-//
-// Detection used to be a bare exec.LookPath, so whether an agent counted as
-// installed depended on the PATH of whatever started the daemon. Bare names
-// are searched; an absolute name is already an answer (the plugin applies
-// KIN_CLAUDE_BIN before asking) and is only validated.
 func resolveAgentBinary(name, envVar string, known ...string) (string, error) {
 	if filepath.IsAbs(name) {
 		return toolpath.Resolve(toolpath.Spec{Name: filepath.Base(name), Known: []string{name}})
@@ -225,9 +213,6 @@ func buildAgentRegistry(
 		claudecode.NewPluginFactory(claudecode.PluginConfig{
 			DaemonURL: daemonURL,
 			TokenFunc: tokenFn,
-			// Status, the lazy-workspace probe and every turn resolve `claude`
-			// through this, so a daemon with launchd's PATH still finds an
-			// install the person uses from their shell.
 			LookPath: func(file string) (string, error) {
 				return resolveAgentBinary(file, "KIN_CLAUDE_BIN", claudeKnownLocations()...)
 			},
@@ -235,17 +220,9 @@ func buildAgentRegistry(
 		codex.NewPluginFactory(),
 	}
 
-	// ACP agents: one client per agent. The protocol is the contract, so the
-	// binary is what decides which agent Kin is talking to; the table in
-	// acpAgentConfigs names them, and each can be pointed elsewhere with
-	// KIN_ACP_<NAME>_BIN / KIN_ACP_<NAME>_ARGS.
 	for _, cfg := range acpAgentConfigs() {
 		cfg.DaemonURL = daemonURL
 		cfg.TokenFunc = tokenFn
-		// The handshake names this client and its version. It is this daemon's
-		// version, not the agent's: the claude adapter rejects an `initialize`
-		// whose clientInfo has no version (-32602), and the other three accept
-		// it silently, which is how a missing field stayed invisible.
 		cfg.Version = version
 		factories = append(factories, acp.NewPluginFactory(cfg))
 	}
@@ -266,34 +243,14 @@ type acpAgent struct {
 	Name   string
 	Binary string
 	Args   []string
-	// Modes maps Kin's permission modes to this agent's own mode ids, as the
-	// agent publishes them in `session/new`. The ids are the agent's vocabulary,
-	// not Kin's: this table is the only place that translation lives, and a
-	// missing entry means the turn runs on the agent's own default with a
-	// warning rather than a guess.
+	// Modes maps Kin's permission modes to this agent's own mode ids, as the agent publishes them in `session/new`.
 	Modes map[string]string
-	// Unattended marks an agent that never asks before running a tool: it has no
-	// permission ladder, and Kin cannot put a card in front of a question the
-	// agent does not ask. Every mode on such an agent is a bypass, and the turn
-	// says so once rather than pretending the default mode gates anything.
+	// Unattended marks an agent that never asks before running a tool: it has no permission ladder, and Kin cannot put a card in front of a question the agent does not ask.
 	Unattended bool
-	// AcceptEditsBypasses marks an agent whose graded rung was measured
-	// approving everything: accept_edits is then a bypass for the node's
-	// permission ceiling, even though the rung exists.
+	// AcceptEditsBypasses marks an agent whose graded rung was measured approving everything: accept_edits is then a bypass for the node's...
 	AcceptEditsBypasses bool
 }
 
-// acpAgents is the table of ACP agents every node registers.
-//
-// The ids are deliberately not the native adapters' ids (`claude-code`, `codex`,
-// `droid`): both paths can be installed at once while the ACP route proves
-// itself, and the picker has to be able to tell them apart. The commands are
-// the ones the agents (or their vendor adapters) publish, pinned to the version
-// measured in the ACP matrix: `codex-acp` moved to
-// `@agentclientprotocol/codex-acp` (the `@zed-industries` package is deprecated
-// and its 0.12 build rejects a current `~/.codex/config.toml`), and `pi-acp`
-// 0.0.34 calls a pi RPC that pi 0.80.3 does not have, while 0.0.30 on the same
-// pi opens a session. Bumping any line here is a visible decision.
 var acpAgents = []acpAgent{
 	{
 		ID:     "claude-acp",
@@ -318,15 +275,10 @@ var acpAgents = []acpAgent{
 		},
 	},
 	{
-		ID:     "pi-acp",
-		Name:   "Pi (ACP)",
-		Binary: "npx",
-		Args:   []string{"-y", "pi-acp@0.0.30"},
-		// Pi's `modes` are thinking levels (off/minimal/low/medium/high/xhigh),
-		// not a permission ladder, and it ran a file write without asking on
-		// every turn measured. Mapping Kin's modes onto those ids would turn
-		// reasoning off and call it a permission mode, so the honest statement is
-		// that this agent has no approval channel at all.
+		ID:         "pi-acp",
+		Name:       "Pi (ACP)",
+		Binary:     "npx",
+		Args:       []string{"-y", "pi-acp@0.0.30"},
 		Unattended: true,
 	},
 	{
@@ -337,10 +289,6 @@ var acpAgents = []acpAgent{
 	},
 }
 
-// acpAgentConfigs applies the per-agent overrides to the table above:
-// KIN_ACP_CODEX_BIN / KIN_ACP_CODEX_ARGS for `codex-acp`, and so on. Args are
-// split on spaces, which is all one variable can honestly carry — an argument
-// with a space in it needs a config file, not a bigger parser.
 func acpAgentConfigs() []acp.PluginConfig {
 	out := make([]acp.PluginConfig, 0, len(acpAgents))
 	for _, entry := range acpAgents {

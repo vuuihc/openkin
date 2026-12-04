@@ -14,16 +14,12 @@ import (
 // Settings keys for rate-limit continue policy.
 const (
 	// KeyLimitPolicy is the global default when a session hits provider limits.
-	// Values: wait | ask | switch. Empty / unknown → wait.
 	KeyLimitPolicy = "limit_policy"
-	// KeyLimitFallbackAgents is an optional JSON array of agent ids used when
-	// policy=switch (e.g. `["codex","kin"]`). Empty → registry order, skip current.
+	// KeyLimitFallbackAgents is an optional JSON array of agent ids used when policy=switch (e.g. `["codex","kin"]`).
 	KeyLimitFallbackAgents = "limit_policy.fallback_agents"
-	// KeyLimitWaitMaxElapsedSecs bounds automatic waiting when a provider never
-	// reports a usable reset. Empty or invalid values use the safe default.
+	// KeyLimitWaitMaxElapsedSecs bounds automatic waiting when a provider never reports a usable reset.
 	KeyLimitWaitMaxElapsedSecs = "limit_wait.max_elapsed_secs"
-	// KeyQuotaWaitNotifyAfterSecs controls when a long quota wait becomes
-	// push-worthy. Empty or invalid values use the 15-minute default.
+	// KeyQuotaWaitNotifyAfterSecs controls when a long quota wait becomes push-worthy.
 	KeyQuotaWaitNotifyAfterSecs = "notify.quota_wait_after_secs"
 )
 
@@ -44,7 +40,6 @@ const (
 )
 
 // NormalizeLimitPolicy maps free-form config to wait|ask|switch.
-// sticky is accepted as an alias of wait.
 func NormalizeLimitPolicy(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case LimitPolicyAsk:
@@ -70,10 +65,6 @@ func (e *Engine) LimitPolicy(ctx context.Context) string {
 	return NormalizeLimitPolicy(raw)
 }
 
-// applyLimitPolicy reacts to a newly opened limit_hit according to settings.
-// wait (default): arm auto-continue when reset_at is known.
-// switch: hand off to the first available fallback agent.
-// ask: leave the card open for the user.
 func (e *Engine) applyLimitPolicy(ctx context.Context, taskID, agent string, info adapter.RateLimitInfo) {
 	policy := e.LimitPolicy(ctx)
 	switch policy {
@@ -94,12 +85,6 @@ func (e *Engine) applyLimitPolicy(ctx context.Context, taskID, agent string, inf
 			return
 		}
 		if t.Status != StatusFailed && t.Status != StatusSucceeded && t.Status != StatusCanceled {
-			// Ensure failed so FollowUp accepts the handoff. Guarded rather than
-			// plain, because the read above is a read: a cancel landing between it
-			// and this write would be overwritten with `failed`, and the handoff
-			// below would then start a turn for a task the user had just canceled --
-			// which is the one thing a cancel promises will not happen. The refusal
-			// is the answer here: nothing is raised for a task the user stopped.
 			status := StatusFailed
 			now := e.nowMilli()
 			if err := e.store.UpdateTaskUnlessCanceled(ctx, taskID, store.TaskPatch{
@@ -315,9 +300,6 @@ func (e *Engine) handleNewLimitHit(ctx context.Context, taskID, agent string, in
 		}
 		return
 	}
-	// Only auto-apply policy once the task is (or will immediately be) failed.
-	// For live mid-run errors we wait until finish; scanAndEmitLimitHit / finish path
-	// call this again. For failStart, status is already failed.
 	if t, err := e.store.GetTask(ctx, taskID); err == nil {
 		if t.Status == StatusFailed || t.Status == StatusSucceeded || t.Status == StatusCanceled {
 			e.applyLimitPolicy(ctx, taskID, agent, info)

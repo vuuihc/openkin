@@ -9,8 +9,7 @@ import (
 	"time"
 )
 
-// PairingSession is a one-time secret issued to a local/master-authenticated
-// client. SecretHash is never returned to callers.
+// PairingSession is a one-time secret issued to a local/master-authenticated client.
 type PairingSession struct {
 	SecretHash string
 	Label      string
@@ -20,7 +19,6 @@ type PairingSession struct {
 }
 
 // DeviceCredential is a revocable scoped credential for a native client.
-// TokenHash is never returned to API clients.
 type DeviceCredential struct {
 	ID         string
 	TokenHash  string
@@ -45,7 +43,6 @@ func (s *Store) CreatePairingSession(ctx context.Context, session PairingSession
 }
 
 // InvalidatePairingSessions marks unused sessions for a label as consumed.
-// Issuing a replacement pairing code should make older codes unusable.
 func (s *Store) InvalidatePairingSessions(ctx context.Context, label string, now int64) error {
 	if strings.TrimSpace(label) == "" || now <= 0 {
 		return fmt.Errorf("invalid pairing invalidation")
@@ -98,9 +95,6 @@ func (s *Store) InsertDeviceCredential(ctx context.Context, credential DeviceCre
 	if credential.ID == "" || credential.TokenHash == "" || credential.CreatedAt <= 0 {
 		return fmt.Errorf("invalid device credential")
 	}
-	// The credential is the token, the registry row is the device. Writing both
-	// here is what keeps a freshly paired device from being invisible to every
-	// query that asks about devices rather than about tokens.
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("insert device credential: %w", err)
@@ -157,8 +151,7 @@ func (s *Store) AuthenticateDevice(ctx context.Context, tokenHash string, now in
 	return credential, nil
 }
 
-// DeviceActive reports whether a credential remains usable after a long-lived
-// connection has already passed the initial authentication handshake.
+// DeviceActive reports whether a credential remains usable after a long-lived connection has already passed the initial authentication...
 func (s *Store) DeviceActive(ctx context.Context, id string) (bool, error) {
 	var active int
 	err := s.db.QueryRowContext(ctx, `
@@ -224,9 +217,7 @@ func (s *Store) RevokeDeviceCredential(ctx context.Context, id string, now int64
 		WHERE id = ?`, now, ReachabilityOffline, id); err != nil {
 		return fmt.Errorf("revoke device credential: mark device: %w", err)
 	}
-	// The registration goes with the credential, in the same transaction. A
-	// phone that is no longer paired must stop ringing, and a row left behind
-	// would keep delivering task titles and approval text to it.
+	// The registration goes with the credential, in the same transaction.
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM push_devices WHERE owner_device_id = ?`, id); err != nil {
 		return fmt.Errorf("revoke device credential: delete push registration: %w", err)
@@ -262,15 +253,7 @@ func (s *Store) RevokeAllDeviceCredentials(ctx context.Context, now int64) error
 
 func UnixMillis(t time.Time) int64 { return t.UnixMilli() }
 
-// RenameDeviceCredential renames a device. The label is what the device list
-// shows and what an operator greps for when deciding what to revoke, so it is
-// the one field of a credential that stays editable after minting.
-//
-// Both rows move together: the credential's label is what minting wrote, and
-// the registry's is what the machine last reported about itself. Renaming only
-// the credential would lose the race against the next hello, which re-upserts
-// the machine's own name; renaming only the registry would not move the row a
-// fresh list of credentials shows. One name, one write.
+// RenameDeviceCredential renames a device.
 func (s *Store) RenameDeviceCredential(ctx context.Context, id, label string) error {
 	label = strings.TrimSpace(label)
 	if id == "" || label == "" {

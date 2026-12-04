@@ -9,10 +9,6 @@ import (
 )
 
 // SessionShare is a public, revocable, read-only window onto one task.
-//
-// The link's token is never stored — only its digest, the same way device
-// credentials are kept. A database read therefore cannot mint a working link,
-// and revoking is a row update rather than a hunt for copies of a secret.
 type SessionShare struct {
 	ID        string
 	TaskID    string
@@ -25,9 +21,6 @@ type SessionShare struct {
 }
 
 // SessionSharesDDL creates the share table and its lookup index.
-//
-// Exported so the migration and the every-open reconciler apply the same text:
-// one definition, two callers, no chance of the two drifting apart.
 const SessionSharesDDL = `
 CREATE TABLE IF NOT EXISTS session_shares (
   id         TEXT PRIMARY KEY,
@@ -54,13 +47,7 @@ func (s *Store) InsertSessionShare(ctx context.Context, share SessionShare) erro
 	return nil
 }
 
-// ReplaceSessionShare revokes every live link for a task and records the new
-// one, in one transaction.
-//
-// Minting a link is how an owner replaces one they have lost, so the old link
-// must stop working in the same step — otherwise "create a new link" leaves two
-// doors open. Doing it in two statements also meant a failed insert destroyed
-// the old link and returned an error with nothing to show for it.
+// ReplaceSessionShare revokes every live link for a task and records the new one, in one transaction.
 func (s *Store) ReplaceSessionShare(ctx context.Context, share SessionShare) error {
 	if share.ID == "" || share.TaskID == "" || share.TokenHash == "" || share.CreatedAt <= 0 {
 		return errors.New("replace session share: missing required field")
@@ -90,9 +77,6 @@ func (s *Store) ReplaceSessionShare(ctx context.Context, share SessionShare) err
 }
 
 // ActiveSessionShare returns the live link for a task, if there is one.
-//
-// One live link per task is the contract the API keeps (creating a new one
-// revokes the old one), so a caller can treat this as "the link".
 func (s *Store) ActiveSessionShare(ctx context.Context, taskID string, now int64) (SessionShare, bool, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, task_id, token_hash, created_at, expires_at, revoked_at
@@ -130,8 +114,7 @@ func (s *Store) SessionShareByTokenHash(ctx context.Context, tokenHash string, n
 	return share, true, nil
 }
 
-// RevokeSessionShares withdraws every live link for a task and reports how many
-// it closed. Revoking twice is not an error: the second call closes nothing.
+// RevokeSessionShares withdraws every live link for a task and reports how many it closed.
 func (s *Store) RevokeSessionShares(ctx context.Context, taskID string, now int64) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE session_shares SET revoked_at = ?
@@ -147,17 +130,6 @@ func (s *Store) RevokeSessionShares(ctx context.Context, taskID string, now int6
 }
 
 // ListMessageEvents returns a task's message events in order, oldest first.
-//
-// The public share reads the conversation through this rather than the whole
-// event log: tool calls, usage records and raw stream chunks are not what a
-// reader came for, and not what an owner meant to publish. A non-positive limit
-// returns every message row; callers serving an unauthenticated request pass
-// one.
-//
-// A limit keeps the *newest* rows and the answer is still oldest-first: a link
-// is usually shared for what just happened, and a page that stops before the
-// conclusion answers the reader's question least of all. The console pages a
-// long transcript the same way, from the end backwards.
 func (s *Store) ListMessageEvents(ctx context.Context, taskID string, limit int) ([]Event, error) {
 	query := `
 		SELECT e.task_id, t.event_epoch, e.seq, e.ts, e.type, e.payload

@@ -8,9 +8,7 @@ import (
 	"github.com/vuuihc/openkin/internal/agent"
 )
 
-// CheckConformance exercises the metadata-only contract every file-backed
-// provider catalog must satisfy. It deliberately checks bounded reads and
-// namespaced references, not provider-specific transcript details.
+// CheckConformance exercises the metadata-only contract every file-backed provider catalog must satisfy.
 func CheckConformance(ctx context.Context, catalog agent.SessionCatalog, externalRef string) error {
 	if catalog == nil {
 		return fmt.Errorf("catalog is nil")

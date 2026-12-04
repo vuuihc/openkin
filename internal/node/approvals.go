@@ -14,45 +14,26 @@ import (
 	"github.com/vuuihc/openkin/internal/task"
 )
 
-// ApprovalAuthority is the approval inbox this Hub asks its people through. It
-// is what the engine already is, narrowed to the four things a cross-device
-// approval needs, so that a Hub has exactly one approval store no matter which
-// machine the agent is running on (ADR 0022 D1).
+// ApprovalAuthority is the approval inbox this Hub asks its people through.
 type ApprovalAuthority interface {
 	// RequestApproval records a pending question and puts it in the console.
 	RequestApproval(ctx context.Context, req task.CreateApprovalRequest) (store.Approval, error)
 	// WaitApproval returns when the question is answered or expires.
 	WaitApproval(ctx context.Context, id string, timeout time.Duration) (store.Approval, error)
-	// GetApproval reads one question back, decided or not. It is how a wait that
-	// failed tells "nobody has answered yet" from "there is no such question any
-	// more".
+	// GetApproval reads one question back, decided or not.
 	GetApproval(ctx context.Context, id string) (store.Approval, error)
-	// Decide records an outcome nobody chose — used when the machine asking the
-	// question goes away, so its request cannot be left looking answerable.
+	// Decide records an outcome nobody chose.
 	Decide(ctx context.Context, id, decision, via string) (store.Approval, error)
 }
 
-// Approvals is the Hub's half of a cross-device approval: the questions a device
-// is blocked on, and the answers it is owed.
-//
-// It is the mirror of Turns. A turn is bound to the connection that dispatched
-// it and a question is bound to the turn that asked it, so a decision goes back
-// down the same socket that carried the question and nowhere else.
-//
-// Nothing here decides anything. A question becomes a pending row and waits for
-// a person; the only outcome this package produces on its own is "the machine
-// asking is gone", which settles the row as expired. That is deliberate: a Hub
-// that answered a permission question itself would be a Hub that approves
-// running things on other people's machines (ADR 0022 D1).
+// Approvals is the Hub's half of a cross-device approval: the questions a device is blocked on, and the answers it is owed.
 type Approvals struct {
-	// Turns is the registry that says which connection owns a turn. A question
-	// is only ever about one of those.
+	// Turns is the registry that says which connection owns a turn.
 	Turns  *Turns
 	Engine ApprovalAuthority
 	// Warn receives problems that have nowhere else to go. Nil means quiet.
 	Warn func(format string, args ...any)
-	// Poll is how long one wait for a decision lasts. Zero means
-	// DefaultApprovalPoll, and the engine's own ceiling applies on top of it.
+	// Poll is how long one wait for a decision lasts.
 	Poll time.Duration
 
 	mu      sync.Mutex
@@ -60,24 +41,10 @@ type Approvals struct {
 }
 
 // DefaultApprovalPoll is the length of one wait for a person to decide.
-//
-// The engine caps a single wait at 30s, so this is a loop, not a timeout: the
-// question stays open until somebody answers it or its TTL runs out.
 const DefaultApprovalPoll = 30 * time.Second
 
-// maxOpenApprovals bounds the questions one Hub holds open at a time.
-//
-// Nothing else bounds them: every question is one a device is blocked on, so a
-// machine that asks without ever being answered would otherwise grow this map
-// for as long as its connection lasts. Past the cap a question is refused with a
-// reason, which is an answer the agent can act on.
 const maxOpenApprovals = 512
 
-// approvalRetryDelay is how long a failed wait pauses before asking again.
-//
-// A wait that fails is not an answer: the question is still open and the device
-// is still blocked, so the wait is retried. The pause is what keeps a store that
-// is failing steadily from turning that retry into a spin.
 const approvalRetryDelay = time.Second
 
 // pendingApproval is one question a device is blocked on.
@@ -103,8 +70,7 @@ func (a *Approvals) poll() time.Duration {
 	return DefaultApprovalPoll
 }
 
-// Route handles one frame from a device. It is the Approvals half of what the
-// api server hands to NodeFrames.
+// Route handles one frame from a device.
 func (a *Approvals) Route(ctx context.Context, sender Sender, frame worker.Frame) error {
 	switch frame.Kind {
 	case "approval.request":
@@ -113,10 +79,6 @@ func (a *Approvals) Route(ctx context.Context, sender Sender, frame worker.Frame
 			return err
 		}
 		if err := request.Validate(); err != nil {
-			// The device is blocked until it hears about this request id, so a
-			// refusal it can read is an answer; dropping the frame would leave it
-			// waiting out its own timeout and blaming the timeout for a request the
-			// Hub turned down on sight.
 			return a.refuseIfAskable(ctx, sender, request.RequestID, err)
 		}
 		return a.ask(ctx, sender, request)
@@ -131,19 +93,6 @@ func (a *Approvals) ask(ctx context.Context, sender Sender, request worker.Appro
 	if a.Engine == nil {
 		return a.refuseIfAskable(ctx, sender, request.RequestID, errors.New("this hub has no approval inbox"))
 	}
-	// The task is looked up from the turn, never taken from the device: a machine
-	// asking for permission can only ask about the work this Hub gave it. This is
-	// also what stops a paired device from opening approval rows against tasks it
-	// has nothing to do with.
-	//
-	// The failure is returned rather than refused here: a Hub that is not running
-	// this turn answers by telling the machine to stop running it (see
-	// api.cancelUnknownTurn), which is more than this question's refusal.
-	//
-	// Every other way of not finding the turn — no turns at all, no connection, a
-	// turn this device does not own — has no such follow-up waiting for it, and a
-	// device blocked on an answer it will never get is the one outcome this whole
-	// path exists to prevent. Those are refused here, in the device's own terms.
 	item, err := a.turn(sender, request.TurnID)
 	if err != nil {
 		if errors.Is(err, ErrTurnUnknown) {
@@ -152,9 +101,6 @@ func (a *Approvals) ask(ctx context.Context, sender Sender, request worker.Appro
 		return a.refuseIfAskable(ctx, sender, request.RequestID, err)
 	}
 
-	// The request id is claimed before the row is created, not after: a device
-	// repeating an id it already used would otherwise get a second row, and the
-	// duplicate would be refused only once it was already in the console.
 	waitCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	entry := &pendingApproval{
 		requestID: request.RequestID,
@@ -192,9 +138,6 @@ func (a *Approvals) ask(ctx context.Context, sender Sender, request worker.Appro
 		ExecutionModel: request.Model,
 	})
 	if err != nil {
-		// The device is blocked on this. A refusal is an answer, not a failure:
-		// it is sent back so the agent's tool call fails with a reason instead of
-		// hanging until somebody notices.
 		a.forget(entry)
 		cancel()
 		a.refuse(ctx, sender, request.RequestID, err)
@@ -208,9 +151,6 @@ func (a *Approvals) ask(ctx context.Context, sender Sender, request worker.Appro
 	}
 	a.mu.Unlock()
 	if gone {
-		// The connection ended while the row was being created, so nobody is
-		// waiting for it and nobody was told about it. A question left pending
-		// would be one a person can answer with nothing on the other end.
 		cancel()
 		a.settle(approval.ID)
 		return nil
@@ -220,11 +160,6 @@ func (a *Approvals) ask(ctx context.Context, sender Sender, request worker.Appro
 		RequestID:  request.RequestID,
 		ApprovalID: approval.ID,
 	}); err != nil {
-		// The device never learned the id, so it is not waiting for a decision
-		// either — but the row exists, and a person answering it would be answering
-		// nobody. Abandon cannot reach it: the entry is out of the map before this
-		// returns, so settling it here is the only thing between a blink on the
-		// wire and a question that stays answerable until its TTL runs out.
 		a.forget(entry)
 		cancel()
 		a.settle(approval.ID)
@@ -234,17 +169,8 @@ func (a *Approvals) ask(ctx context.Context, sender Sender, request worker.Appro
 	return nil
 }
 
-// await waits for the decision and sends it down the connection that asked.
-//
-// Every way out of this loop either delivers an answer or refuses the question
-// to the device. There is no path that walks away from a question a machine is
-// still blocked on: a wait that fails is retried, because the row is still there
-// and a person can still answer it.
 func (a *Approvals) await(ctx context.Context, entry *pendingApproval) {
 	defer a.forget(entry)
-	// One line per distinct failure. A store that stays broken fails this loop
-	// once a second for as long as the question is open, and the same sentence a
-	// thousand times says no more than the first one did.
 	var warned string
 	warnOnce := func(format string, args ...any) {
 		message := fmt.Sprintf(format, args...)
@@ -264,11 +190,6 @@ func (a *Approvals) await(ctx context.Context, entry *pendingApproval) {
 			if ctx.Err() != nil {
 				return
 			}
-			// A failed wait is not an answer. The engine can hand back a conflict
-			// for a decision that landed in the same instant as an expiry, and a
-			// store can blink; reading the row back is what tells "nobody has
-			// answered yet" from "there is no such question any more", and what
-			// keeps a person's answer from being turned into an error.
 			read, readErr := a.Engine.GetApproval(ctx, entry.approval)
 			switch {
 			case readErr == nil:
@@ -298,9 +219,6 @@ func (a *Approvals) await(ctx context.Context, entry *pendingApproval) {
 			continue
 		}
 		if !a.stillOpen(entry) {
-			// The connection ended while this was in flight. The question has been
-			// settled on this side already, and a decision sent now would be an
-			// answer to a machine that has stopped asking.
 			return
 		}
 		if err := a.decide(ctx, entry, approval.Decision); err != nil {
@@ -358,10 +276,6 @@ func (a *Approvals) status(ctx context.Context, sender Sender, status worker.App
 	return sender.Send(writeCtx, frame)
 }
 
-// refuse answers a request the Hub will not ask anybody about.
-//
-// Best effort: a device that cannot be told is a device whose connection is
-// gone, which fails its waiters anyway.
 func (a *Approvals) refuse(ctx context.Context, sender Sender, requestID string, cause error) {
 	message := truncateRunes(strings.TrimSpace(cause.Error()), worker.MaxApprovalError)
 	if err := a.status(ctx, sender, worker.ApprovalStatus{RequestID: requestID, Error: message}); err != nil {
@@ -369,10 +283,6 @@ func (a *Approvals) refuse(ctx context.Context, sender Sender, requestID string,
 	}
 }
 
-// refuseIfAskable refuses a request when it carries an id the device can match
-// the refusal to. A request whose id is missing or unusable has nobody to tell,
-// so the problem is reported to the caller instead — there is no frame that
-// could carry it back.
 func (a *Approvals) refuseIfAskable(ctx context.Context, sender Sender, requestID string, cause error) error {
 	id := strings.TrimSpace(requestID)
 	if id == "" || len(id) > worker.MaxApprovalID {
@@ -382,9 +292,6 @@ func (a *Approvals) refuseIfAskable(ctx context.Context, sender Sender, requestI
 	return nil
 }
 
-// truncateRunes shortens a message to a byte budget without cutting a rune in
-// half. The reason is read by a person and passed on to an agent's tool call:
-// half a character is mojibake where the rest of the message was readable.
 func truncateRunes(value string, limit int) string {
 	if len(value) <= limit {
 		return value
@@ -418,17 +325,6 @@ func (a *Approvals) decide(ctx context.Context, entry *pendingApproval, decision
 }
 
 // Abandon settles every question asked on a connection that has ended.
-//
-// The answer can no longer reach the machine that asked, and the work it was
-// blocked on is being failed at the same moment, so a question left pending
-// would be a row in the console that nobody can act on: the user would approve
-// it and nothing would happen. Expiry with a stated reason is the honest end,
-// and it is what the TTL would have said an hour later.
-//
-// It must run before the turns on that connection are abandoned. Settling the
-// row can push the task out of waiting_approval and back into running; failing
-// the turn afterwards overwrites that with failed. The other order leaves a task
-// that says running with no run loop behind it.
 func (a *Approvals) Abandon(sender Sender) []string {
 	if sender == nil {
 		return nil
@@ -461,11 +357,6 @@ func (a *Approvals) Abandon(sender Sender) []string {
 	return settled
 }
 
-// settle records an outcome nobody chose, for a question whose asker is gone.
-//
-// Expired is what the TTL would have said an hour later, and "expired" is what
-// the vocabulary has for an outcome that is not a decision: nobody approved it,
-// and nothing is left running that could be approved.
 func (a *Approvals) settle(approvalID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), approvalWriteTimeout)
 	defer cancel()

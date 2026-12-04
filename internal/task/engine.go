@@ -35,26 +35,16 @@ const (
 
 var ErrEngineNotStarted = errors.New("task engine has not completed startup")
 
-// DefaultMaxConcurrent is the FIFO concurrency limit (spec §5) applied when
-// the task.max_concurrent setting is unset or invalid. It bounds concurrent
-// top-level tasks (not sub-agent fan-out within a single orchestrated task).
+// DefaultMaxConcurrent is the FIFO concurrency limit (spec §5) applied when the task.max_concurrent setting is unset or invalid.
 const DefaultMaxConcurrent = 16
 
 // CreateRequest is the body for POST /api/tasks.
-// Agent is optional: empty → engine picks default available agent.
 type CreateRequest struct {
 	// ID is reserved for durable schedulers that need crash-safe idempotency.
-	// Normal callers leave it empty and the engine generates a ULID.
 	ID string `json:"-"`
-	// SessionRef is set by the local Agent session attach flow. It is kept out
-	// of the public task-create contract so ordinary callers cannot impersonate
-	// a provider-owned session.
+	// SessionRef is set by the local Agent session attach flow.
 	SessionRef string `json:"-"`
-	// SessionRefDeviceID names the machine whose agent owns SessionRef. The
-	// attach flow reads it off the session row it is claiming, which is the only
-	// place that knows: a session imported from another machine's catalog can be
-	// attached to a task that runs here, and this is what stops this daemon
-	// handing that ref to a local adapter that cannot resolve it (ADR 0022 D6).
+	// SessionRefDeviceID names the machine whose agent owns SessionRef.
 	SessionRefDeviceID string                  `json:"-"`
 	Agent              string                  `json:"agent"`
 	Cwd                string                  `json:"cwd"`
@@ -66,39 +56,19 @@ type CreateRequest struct {
 	ProjectID          string                  `json:"project_id,omitempty"`      // optional project link (ADR 0008)
 	// RoutineID tags the task as a routine run (ADR 0011). Empty = interactive.
 	RoutineID string `json:"routine_id,omitempty"`
-	// UserPrompt is the original user text shown in the chat timeline when Prompt
-	// has been wrapped with project context. Empty → use Prompt.
+	// UserPrompt is the original user text shown in the chat timeline when Prompt has been wrapped with project context.
 	UserPrompt string `json:"-"`
 	// Dispatch is the optional dispatch selection for auto model routing.
 	Dispatch json.RawMessage `json:"dispatch,omitempty"`
-	// ExecutingDeviceID names the machine that runs this task's turns. Empty
-	// means the daemon handling the request; anything else is dispatched over
-	// the node control channel (ADR 0022).
+	// ExecutingDeviceID names the machine that runs this task's turns.
 	ExecutingDeviceID string `json:"executing_device_id,omitempty"`
-	// WorkspaceAnchorID pins the new task to a workspace identity the caller
-	// already has, instead of deriving one from Cwd. It is kept out of the
-	// public contract for the same reason SessionRef is: a client naming an
-	// anchor directly could point a task at a checkout its own cwd never
-	// mentioned. A rerun is the caller — it continues work that already had
-	// this identity, and re-deriving it would let the same work land in a
-	// different copy of the workspace.
+	// WorkspaceAnchorID pins the new task to a workspace identity the caller already has, instead of deriving one from Cwd.
 	WorkspaceAnchorID string `json:"-"`
-	// OwnerUserID is the account that asked for this task, and is what account
-	// isolation reads. It is kept out of the public contract for the same reason
-	// SessionRef is: the daemon fills it from the authenticated principal, so a
-	// client cannot create a task that appears to belong to someone else.
+	// OwnerUserID is the account that asked for this task, and is what account isolation reads.
 	OwnerUserID string `json:"-"`
 }
 
 // FollowUpRequest is the body for POST /api/tasks/{id}/prompt.
-// Agent optional: when set to a different agent, hand off (clear session, inject context).
-// Model optional: when set, updates the task model for this and subsequent turns
-// (same-agent resume uses the new model on the next adapter Start).
-// PermissionMode optional: when set, updates the task permission mode for this and
-// subsequent turns. Unlike a model switch it does not reset session continuity.
-// Interrupt optional: cut the running turn short and deliver this prompt next,
-// instead of waiting for the turn to end. It costs the work in flight, so it is
-// the caller's explicit choice and never a default.
 type FollowUpRequest struct {
 	Prompt         string  `json:"prompt"`
 	Agent          string  `json:"agent,omitempty"`
@@ -129,23 +99,17 @@ type WorkerNotifier interface {
 }
 
 // TitleResolver optionally loads the cognition provider for async session naming.
-// When unset or not configured, titles stay as the prompt truncation fallback.
 type TitleResolver func(ctx context.Context) (provider.Client, provider.Config, error)
 
-// ProviderEntryResolver resolves a routing provider ID to adapter runtime
-// configuration.
+// ProviderEntryResolver resolves a routing provider ID to adapter runtime configuration.
 type ProviderEntryResolver func(ctx context.Context, providerID string) (adapter.ProviderConfig, error)
 
 // SkillResolver loads the effective file-backed Skills for a task's project.
-// The resolver is optional so embedded/test engines keep their existing behavior.
 type SkillResolver interface {
 	Context(context.Context, string, string) (skills.Context, error)
 }
 
-// EngineConfig is the validated production construction path. Optional
-// integrations such as notifications and title resolution may be nil, but
-// execution, workspace, and routing dependencies must be complete before the
-// Engine can be started.
+// EngineConfig is the validated production construction path.
 type EngineConfig struct {
 	Store                 *store.Store
 	Agents                *agent.Registry
@@ -160,10 +124,6 @@ type EngineConfig struct {
 	ExpiryInterval        time.Duration
 }
 
-// workerStepKey identifies one delegated plan step within one task run. The
-// task alone is not enough: step indices restart at zero every turn, so a
-// follow-up's step 0 would otherwise inherit the previous turn's handle or
-// cancel flag.
 type workerStepKey struct {
 	taskID      string
 	executionID string
@@ -192,54 +152,17 @@ type Engine struct {
 	queue         []string // FIFO of task IDs waiting to run
 	handles       map[string]adapter.RunHandle
 	handleGroups  map[string][]adapter.RunHandle // parallel orchestration wave
-	// stepHandles is the live process behind one delegated plan step, so a
-	// single worker can be stopped without ending its task. Keyed by the run it
-	// belongs to as well as the task: step indices start at zero again on every
-	// follow-up turn, and a cancel must never land on the previous turn's row.
-	stepHandles map[workerStepKey]adapter.RunHandle
-	// canceledSteps remembers the steps a person stopped. The worker's own
-	// goroutine reads it after its event stream closes: the stream ending is
-	// indistinguishable from a crash, and only this flag says the difference
-	// between "killed on purpose" and "failed", which decides whether the
-	// orchestrator retries the step or the task reports a failure.
+	stepHandles   map[workerStepKey]adapter.RunHandle
 	canceledSteps map[workerStepKey]bool
 	canceled      map[string]bool
 	activeRuns    map[string]string // task id -> current top-level execution id
 	// workspaceCommitting marks tasks past the last cancellable point before
 	// an irreversible fast-forward.
-	workspaceCommitting map[string]string
-	// workspaceCommitSettles marks the commit windows whose turn end answers the
-	// messages queued during them (settlePromptsQueuedDuringFinalization). Both
-	// turn ends arm it beside the commit flag -- the adapter run loop and the
-	// orchestrated finisher -- and clearWorkspaceCompletion drops it with the
-	// flag. A window without it keeps refusing a follow-up rather than accepting
-	// one nothing there would deliver.
+	workspaceCommitting    map[string]string
 	workspaceCommitSettles map[string]bool
 	// pendingFollowUp is applied after an in-flight turn is interrupted (steer / insert prompt).
 	pendingFollowUp map[string]pendingFollowUp
-	// queuedMessage labels the message the task's not-yet-started run exists to
-	// answer, for a reader of the transcript.
-	//
-	// Two facts make it necessary. The message a person sent is not the text the
-	// run receives: a handoff, an @mention turn and an interrupted one all reach
-	// the adapter wrapped in a context pack, so the task row's prompt -- the only
-	// other place the text survives once the queue row is popped -- is not
-	// something a person would recognise as their message. And the queue row *is*
-	// popped at delivery, so a cancel that lands between the delivery and the
-	// start has nothing left to quote when it reports the message as lost.
-	//
-	// Written where a message becomes a queued run (`applyFollowUp`, in one critical
-	// section with the enqueue and with the read that refuses a row a cancel already
-	// took; the interrupt sites arrive through its `applyFollowUpPrepared` wrapper)
-	// and read where a queued run is ended
-	// before it starts (cancelUnstarted, which reports it). Cleared where that
-	// stops being true -- the adapter has been handed the prompt (startOne and
-	// registerWorkerStepHandle, one for each way a run is started), the start failed
-	// (failStartWithExecution), the cancel killed a live run instead
-	// (cancelTask's handle branch), or the task is gone (Delete). An entry
-	// therefore means exactly "a follow-up the user can see that no run has been
-	// handed yet".
-	queuedMessage map[string]string
+	queuedMessage   map[string]string
 	// criticalPersistFail forces a non-success terminal state when a final
 	// result, approval event, or user-visible message could not be stored.
 	criticalPersistFail map[string]error
@@ -255,10 +178,7 @@ type Engine struct {
 	// remoteRunner builds the adapter for a task that runs on another machine.
 	// Nil means every task runs here, which is what a standalone daemon wants.
 	remoteRunner RemoteRunner
-	// anchors derives a workspace's portable identity from a path on this
-	// machine. Only the machine that owns the filesystem can do that, which is
-	// why the engine does it here and the Node does it there.
-	anchors workspace.AnchorResolver
+	anchors      workspace.AnchorResolver
 
 	// Approval long-poll waiters (approval id → channels).
 	approvalWaiters     map[string][]chan store.Approval
@@ -294,7 +214,6 @@ type ioReader interface {
 }
 
 // NewConfiguredEngine validates and wires the complete production Engine.
-// Call Start before exposing the Engine to request handlers or routines.
 func NewConfiguredEngine(cfg EngineConfig) (*Engine, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
@@ -338,7 +257,6 @@ func (cfg EngineConfig) validate() error {
 }
 
 // NewEngine is a compatibility constructor for tests and small embedders.
-// Production assembly should use NewConfiguredEngine and Start.
 func NewEngine(st *store.Store, agents *agent.Registry, bus *Bus, maxConcurrent int) *Engine {
 	return newEngine(st, agents, bus, maxConcurrent)
 }
@@ -357,11 +275,6 @@ func newEngine(st *store.Store, agents *agent.Registry, bus *Bus, maxConcurrent 
 	var events eventWriter
 	if st != nil {
 		events = storeEventWriter{st: st}
-		// Let the bus attribute a message that names only a task id. Most
-		// messages do — an event, an approval, a question — because carrying the
-		// whole task row on every agent output line would be absurd. Without
-		// this, a scoped subscriber cannot be served at all, and SubscribeFor
-		// refuses one rather than streaming another account's work.
 		bus.SetOwnerResolver(st.TaskOwner)
 	}
 	return &Engine{
@@ -419,9 +332,6 @@ func NewEngineFromAdapters(st *store.Store, adapters map[string]adapter.Adapter,
 		}
 		entry := agent.Entry{
 			ID: id, Name: name, Priority: p, Caps: caps, Runner: ad,
-			// Controllers are optional in tests; orchestrate capability without
-			// controller is only enforced by agent.Build, not NewRegistry for kin tests.
-			// Use Status always-available for fake adapters.
 			Status: func(context.Context) agent.Status {
 				return agent.Status{Installed: true, Available: true}
 			},
@@ -485,7 +395,6 @@ func (f agentSessionResetFunc) Reset(ctx context.Context, taskID string) error {
 func (e *Engine) Agents() *agent.Registry { return e.agents }
 
 // DefaultPreference returns only the configured preferred agent id (e.g. agent.default).
-// The registry decides readiness and fallback.
 type DefaultPreference func(ctx context.Context) (string, error)
 
 type agentDefaultPreference = DefaultPreference
@@ -500,7 +409,6 @@ func (e *Engine) SetApprovalTTL(d time.Duration) { e.approvalTTL = d }
 func (e *Engine) SetNotifier(n Notifier) { e.notify = n }
 
 // WorkspaceRuntime prepares isolated task workspaces and (later) checkpoints.
-// Optional: nil preserves shared cwd behavior for tests and headless paths.
 type WorkspaceRuntime interface {
 	ResolveSource(ctx context.Context, cwd string) (workspace.SourceMetadata, error)
 	Prepare(ctx context.Context, taskID, cwd string, requested workspace.RequestedMode) (workspace.Metadata, error)
@@ -540,8 +448,7 @@ func (e *Engine) Close() {
 	e.cancel()
 }
 
-// Start performs restart recovery before enabling task creation and starting
-// background expiry work. It is idempotent after a successful startup.
+// Start performs restart recovery before enabling task creation and starting background expiry work.
 func (e *Engine) Start(ctx context.Context) error {
 	e.startMu.Lock()
 	defer e.startMu.Unlock()
@@ -557,7 +464,6 @@ func (e *Engine) Start(ctx context.Context) error {
 }
 
 // Started reports whether the validated startup sequence has completed.
-// Compatibility engines constructed with NewEngine do not require Start.
 func (e *Engine) Started() bool {
 	e.startMu.Lock()
 	defer e.startMu.Unlock()
@@ -578,12 +484,9 @@ func (e *Engine) Recover(ctx context.Context) error {
 		return err
 	}
 	for _, id := range ids {
-		payload, _ := json.Marshal(map[string]string{"message": "daemon restarted"})
-		ev, err := e.store.AppendEvent(ctx, id, "error", payload)
-		if err != nil {
+		if err := e.publishErrorEvent(ctx, id, "daemon restarted"); err != nil {
 			return err
 		}
-		e.bus.PublishEvent(ev)
 		if t, err := e.store.GetTask(ctx, id); err == nil {
 			e.bus.PublishTask(t)
 		}
@@ -592,35 +495,17 @@ func (e *Engine) Recover(ctx context.Context) error {
 		}
 	}
 
-	// Retry restore intents reserve their tasks as retrying, so they are not
-	// failed as generic orphans above. Resolve every filesystem saga before
-	// normal workspace reconciliation can observe its planned generation.
 	if err := e.recoverRetryRestores(ctx); err != nil {
 		return fmt.Errorf("recover retry restores: %w", err)
 	}
 
-	// Reconcile workspace generations after restart
 	if err := e.reconcileWorkspaces(ctx); err != nil {
-		// Log but don't fail - recovery should still proceed
-		payload, _ := json.Marshal(map[string]string{"message": "workspace reconciliation: " + err.Error()})
-		ev, _ := e.store.AppendEvent(ctx, "__system__", "error", payload)
-		if ev.Seq > 0 {
-			e.bus.PublishEvent(ev)
-		}
+		_ = e.publishErrorEvent(ctx, "__system__", "workspace reconciliation: "+err.Error())
 	}
 
 	// Re-arm Wait timers for failed tasks left in limit waiting state.
 	e.recoverLimitWaits(ctx)
 
-	// A prompt queued while a task was busy outlives the restart, and nothing else
-	// will ever deliver it: the turn it was waiting for died with the process.
-	// Delivered after the workspace and timer recovery above, because delivering
-	// one starts a run.
-	//
-	// The queue itself decides which tasks need this, not the orphan list: a task
-	// waiting on a user question is not failed by recovery, so a message queued on
-	// it would have no deliverer at all. Each task is delivered to once -- a second
-	// attempt would take the next message and start a second run.
 	queued, err := e.store.TasksWithPendingPrompts(ctx)
 	if err != nil {
 		return fmt.Errorf("list tasks with pending prompts: %w", err)
@@ -641,7 +526,6 @@ func (e *Engine) Recover(ctx context.Context) error {
 }
 
 // DefaultAgent returns the preferred ready agent id, or "".
-// Preference comes from SetDefaultPreference; readiness/fallback from the registry.
 func (e *Engine) DefaultAgent() string {
 	return e.DefaultAgentContext(context.Background())
 }
@@ -663,7 +547,6 @@ func (e *Engine) SetDefaultPreference(fn DefaultPreference) {
 }
 
 // SetDefaultAgentFn is a compatibility wrapper for tests/older callers.
-// Prefer SetDefaultPreference.
 func (e *Engine) SetDefaultAgentFn(fn func() string) {
 	if fn == nil {
 		e.defaultPreference = nil
@@ -672,8 +555,7 @@ func (e *Engine) SetDefaultAgentFn(fn func() string) {
 	e.defaultPreference = func(context.Context) (string, error) { return fn(), nil }
 }
 
-// SetProviderEntryResolver sets a function that resolves a provider
-// ID to its runtime config (API key, base URL, model).
+// SetProviderEntryResolver sets a function that resolves a provider ID to its runtime config (API key, base URL, model).
 func (e *Engine) SetProviderEntryResolver(fn func(ctx context.Context, providerID string) (adapter.ProviderConfig, error)) {
 	e.providerEntryResolver = fn
 }
@@ -788,14 +670,9 @@ func (e *Engine) runnerFor(id string) (adapter.Adapter, bool) {
 }
 
 // RemoteRunner builds the adapter for a turn that runs on another machine.
-//
-// It is a function rather than a fixed adapter because which machine runs a
-// turn is a per-task decision, and the caller is the only thing that knows how
-// to reach devices at all — the engine has no business holding a transport.
 type RemoteRunner func(task store.Task, executionID string) (adapter.Adapter, error)
 
-// SetRemoteRunner installs the runner for tasks that execute on another device,
-// and tells the engine which device it is itself.
+// SetRemoteRunner installs the runner for tasks that execute on another device, and tells the engine which device it is itself.
 func (e *Engine) SetRemoteRunner(selfDeviceID string, fn RemoteRunner) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -803,10 +680,6 @@ func (e *Engine) SetRemoteRunner(selfDeviceID string, fn RemoteRunner) {
 	e.remoteRunner = fn
 }
 
-// isRemoteDevice reports whether work aimed at deviceID runs on another
-// machine. The empty device and this machine's own id both mean "here": that is
-// every task created before a Hub could dispatch, and every task on a daemon
-// that has never heard of another machine.
 func (e *Engine) isRemoteDevice(deviceID string) bool {
 	e.mu.Lock()
 	self := e.selfDeviceID
@@ -815,27 +688,11 @@ func (e *Engine) isRemoteDevice(deviceID string) bool {
 	return deviceID != "" && deviceID != self
 }
 
-// RunsElsewhere reports whether a task executes on another machine. Callers that
-// would otherwise reach for this machine's filesystem — a file browser, a
-// terminal, a workspace check — have to ask first: the paths in the task belong
-// to the machine that runs it.
+// RunsElsewhere reports whether a task executes on another machine.
 func (e *Engine) RunsElsewhere(t store.Task) bool {
 	return e.isRemoteDevice(t.ExecutingDeviceID)
 }
 
-// sessionRefOwner names the machine whose agent produced a turn's native session
-// ref, and so the only machine that can resume it.
-//
-// It has to be recorded when the ref is stored, because it cannot be recovered
-// afterwards: `agent_sessions` only ever holds this daemon's own catalog — the
-// import endpoint stamps every row with this machine's id — so a ref produced
-// elsewhere has no row there to look up. Without this, the ref travels on
-// device-less and the resume path hands it to whatever adapter runs next, which
-// is how a machine ends up passing its own session id to another machine's CLI
-// (ADR 0022 D6).
-//
-// Empty means this daemon has no device id, which is also what `isRemoteDevice`
-// reads as "here"; the two agree on every row.
 func (e *Engine) sessionRefOwner(t store.Task) string {
 	if e.isRemoteDevice(t.ExecutingDeviceID) {
 		return strings.TrimSpace(t.ExecutingDeviceID)
@@ -843,28 +700,6 @@ func (e *Engine) sessionRefOwner(t store.Task) string {
 	return e.selfDevice()
 }
 
-// sessionRefResumable reports whether this task's stored native session ref was
-// produced by the machine about to run the turn — the only machine whose agent
-// can resolve it.
-//
-// A row with no provenance reads as resumable, and that is deliberate: those
-// rows were written before the column existed, every one of them by this daemon,
-// and refusing them would throw away the context of every existing conversation
-// on upgrade. "Unknown" has to mean local, or the fix breaks what it fixes. A
-// blank value counts as no provenance for the same reason a NULL does — it names
-// no machine, and reading it as one would make the answer depend on whether this
-// daemon happens to have a device id of its own.
-//
-// A ref that fails this is not cleared by this judgement, which is about whether
-// *this* turn on *this* machine may use it, not about the row. The row keeps it,
-// and a task that runs on the originating machine again can still resume it.
-//
-// "Can still", not "will". A turn that runs here goes on to mint its own ref, and
-// recordSessionRef replaces both columns with it -- so after one local turn the
-// row names this machine's session, and the originating machine will find a ref
-// it did not mint and rebuild. One task holds one current session and the newest
-// turn is it; the alternative is a row that means different things to different
-// machines, which is the ambiguity this column exists to remove.
 func (e *Engine) sessionRefResumable(t store.Task) bool {
 	if t.SessionRef == nil || strings.TrimSpace(*t.SessionRef) == "" {
 		return false
@@ -879,24 +714,6 @@ func (e *Engine) sessionRefResumable(t store.Task) bool {
 	return owner == e.sessionRefOwner(t)
 }
 
-// resumeUsesNativeRef reports whether this agent's continuity runs through the
-// session ref Kin stores for it at all.
-//
-// It is the distinction the follow-up path already makes when it decides whether
-// a foreign ref means "no continuity" (approvals.go: an agent with SessionHooks
-// keeps its own transcript and resumes from that, not from the native ref), said
-// once here so that the notice beside the adapter agrees with the decision made
-// where the prompt is built.
-//
-// It matters because the sentence below the adapter is a claim about this
-// machine: "this machine cannot resume it". For an agent that keeps its own
-// transcript that claim is false in both directions — nothing refused, and the
-// context does survive the move — so firing there reports a refusal that did not
-// happen, on the one kind of agent whose continuity is not in the ref.
-//
-// An agent this daemon does not know answers true. The turn fails a few lines
-// later with a sentence about the unknown agent, and hiding a refusal because
-// its agent could not be classified is the wrong way to be quiet.
 func (e *Engine) resumeUsesNativeRef(agentID string) bool {
 	if e.agents == nil {
 		return true
@@ -908,10 +725,6 @@ func (e *Engine) resumeUsesNativeRef(agentID string) bool {
 	return reg.Sessions == nil
 }
 
-// sessionRefOriginLabel names the machine that minted a task's native session
-// ref, for a sentence a person reads. The device's own label when it has one,
-// its id otherwise: an id is opaque, but it is not wrong, and a sentence that
-// cannot say which machine is a sentence that only says "somewhere else".
 func (e *Engine) sessionRefOriginLabel(ctx context.Context, t store.Task) string {
 	if t.SessionRefDeviceID == nil {
 		return ""
@@ -930,26 +743,6 @@ func (e *Engine) sessionRefOriginLabel(ctx context.Context, t store.Task) string
 	return device
 }
 
-// noteForeignSessionRef says, in the transcript, that this turn is continuing a
-// session this machine cannot resume.
-//
-// The opposite of a silent context restart is not an error, it is a sentence.
-// Using the same task from two machines is ordinary, and the second machine
-// carrying on from what it can see is the right answer; what is not right is the
-// reader finding out from a reply that has forgotten the conversation
-// (ADR 0022 D6). A notice for that reason -- nothing has gone wrong.
-//
-// Written through the same channel an adapter uses to say it could not reload
-// the agent's context, so it lands in the transcript where it happened rather
-// than in a diagnostics corner.
-//
-// The sentence names only what is true at this gate, because two different paths
-// arrive here. A follow-up continues from a context pack Kin built out of its own
-// transcript; a task created with a session attached from elsewhere has no
-// transcript at all and starts from the prompt that was just typed. A sentence
-// promising a transcript would be false for the second one, so this one reports
-// the refusal -- which is the fact the reader needs, since it is the difference
-// between an agent that forgot and an agent that never had it.
 func (e *Engine) noteForeignSessionRef(ctx context.Context, id string, t store.Task) {
 	origin := e.sessionRefOriginLabel(ctx, t)
 	if origin == "" {
@@ -968,10 +761,6 @@ func (e *Engine) noteForeignSessionRef(ctx context.Context, id string, t store.T
 	}
 	ev, err := w.AppendEvent(ctx, id, "notice", payload)
 	if err != nil {
-		// The turn is still going ahead without the ref, which is the part that
-		// matters, but a notice that vanishes is the silence it was written to
-		// break: it goes in the ledger a later write turns into a diagnostic,
-		// as a loss belonging to no run (see noteDroppedEvent).
 		e.noteDroppedEvent(id, err)
 		return
 	}
@@ -1007,18 +796,6 @@ func (e *Engine) remoteFor(t store.Task, executionID string) (adapter.Adapter, b
 	return ad, true, nil
 }
 
-// checkAgentFor rejects a task whose agent the machine that will run it does not
-// have.
-//
-// The machine matters: a Hub on a NAS has no agents installed at all, and every
-// task it accepts is for a machine that does. Asking this machine's registry
-// would refuse exactly the tasks a Hub exists to dispatch.
-//
-// A device that has never said hello has no inventory to judge against, so the
-// task is accepted and the dispatch speaks instead. A device that has one is
-// judged on it: an agent it reported missing, or reported present but
-// unavailable, is a mistake worth catching while whoever made it is still
-// looking at the screen.
 func (e *Engine) checkAgentFor(ctx context.Context, deviceID, agentID string) error {
 	e.mu.Lock()
 	self, hasRunner := e.selfDeviceID, e.remoteRunner != nil
@@ -1059,12 +836,7 @@ func (e *Engine) checkAgentFor(ctx context.Context, deviceID, agentID string) er
 // resetAgentSession clears plugin-private session state for id.
 func (e *Engine) resetAgentSession(ctx context.Context, id, taskID string) {
 	if err := e.resetAgentSessionStrict(ctx, id, taskID); err != nil {
-		payload, _ := json.Marshal(map[string]string{
-			"message": fmt.Sprintf("session reset for %s failed: %v", id, err),
-		})
-		if ev, err := e.store.AppendEvent(ctx, taskID, "error", payload); err == nil {
-			e.bus.PublishEvent(ev)
-		}
+		_ = e.publishErrorEvent(ctx, taskID, fmt.Sprintf("session reset for %s failed: %v", id, err))
 	}
 }
 
@@ -1080,12 +852,6 @@ func (e *Engine) Create(ctx context.Context, req CreateRequest) (store.Task, err
 	if req.Cwd == "" {
 		return store.Task{}, fmt.Errorf("cwd is required")
 	}
-	// A task that runs on another machine names a path on that machine, and that
-	// machine refuses a working directory outside its own roots before it runs a
-	// turn (ADR 0022, internal/node). Checking such a path against *this*
-	// machine's projects would refuse a directory that is perfectly valid where
-	// the task will actually run — so the guard defers, but only for a caller who
-	// could have chosen that machine in the first place.
 	if err := e.requireCwdForNonHolder(ctx, req.Cwd, req.OwnerUserID, req.ExecutingDeviceID); err != nil {
 		return store.Task{}, err
 	}
@@ -1127,9 +893,6 @@ func (e *Engine) Create(ctx context.Context, req CreateRequest) (store.Task, err
 	var err error
 	originalPrompt := req.Prompt
 	var skillContext skills.Context
-	// Skills are discovered from the filesystem under the cwd. For a task that
-	// runs elsewhere that path exists on the other machine, so a local
-	// SKILL.md found at the same address is not this task's context.
 	if e.skillResolver != nil && !e.isRemoteDevice(req.ExecutingDeviceID) {
 		skillContext, err = e.skillResolver.Context(ctx, req.Cwd, req.Agent)
 		if err != nil {
@@ -1168,46 +931,29 @@ func (e *Engine) Create(ctx context.Context, req CreateRequest) (store.Task, err
 	now := e.nowMilli()
 	projectID := strings.TrimSpace(req.ProjectID)
 	if projectID == "" && !e.isRemoteDevice(req.ExecutingDeviceID) {
-		// Only a task that runs here can be matched to this machine's projects by
-		// cwd. A remote task's path belongs to the other machine, and the same
-		// repository is usually checked out at the same address on both — which
-		// is exactly how the wrong One-Pager gets injected, and the wrong
-		// project marked active.
 		if resolved, err := e.store.ResolveProjectIDForCwd(ctx, req.Cwd); err == nil && resolved != "" {
 			projectID = resolved
 		}
 	}
 	t := store.Task{
-		ID:             id,
-		Title:          title,
-		Agent:          req.Agent,
-		Cwd:            req.Cwd,
-		Prompt:         req.Prompt,
-		Model:          req.Model,
-		PermissionMode: perm,
-		Status:         StatusQueued,
-		CreatedAt:      now,
-		ProjectID:      projectID,
-		RoutineID:      strings.TrimSpace(req.RoutineID),
-		Dispatch:       req.Dispatch,
-		// A device named here is the one that runs every turn of this task, for
-		// as long as it lives: a conversation cannot move between machines
-		// halfway through without losing the agent's own state.
+		ID:                id,
+		Title:             title,
+		Agent:             req.Agent,
+		Cwd:               req.Cwd,
+		Prompt:            req.Prompt,
+		Model:             req.Model,
+		PermissionMode:    perm,
+		Status:            StatusQueued,
+		CreatedAt:         now,
+		ProjectID:         projectID,
+		RoutineID:         strings.TrimSpace(req.RoutineID),
+		Dispatch:          req.Dispatch,
 		ExecutingDeviceID: strings.TrimSpace(req.ExecutingDeviceID),
-		// The cwd is an address on the machine that will run this; the anchor is
-		// the same workspace said portably, so a turn dispatched to another
-		// machine can be handed *that* machine's address instead of this one's.
 		WorkspaceAnchorID: e.newTaskAnchor(ctx, req, now),
-		// Who asked. Empty for the callers that have no principal — a routine
-		// firing on a timer, an eval run — which is why the scope predicate has
-		// an "everything" case rather than treating empty as a match.
-		OwnerUserID: strings.TrimSpace(req.OwnerUserID),
+		OwnerUserID:       strings.TrimSpace(req.OwnerUserID),
 	}
 	if sessionRef := strings.TrimSpace(req.SessionRef); sessionRef != "" {
 		t.SessionRef = &sessionRef
-		// Stored with the ref in the same breath. An attached session keeps the
-		// device it was recorded on, which is what the resume path compares
-		// against the machine about to run the turn.
 		if device := strings.TrimSpace(req.SessionRefDeviceID); device != "" {
 			t.SessionRefDeviceID = &device
 		}
@@ -1219,19 +965,8 @@ func (e *Engine) Create(ctx context.Context, req CreateRequest) (store.Task, err
 		workspaceMode = workspace.ModeAuto
 	}
 
-	// A task that runs on another machine is prepared by that machine. The Hub
-	// cannot stat the path, cannot make a worktree in it, and above all must not
-	// rewrite the cwd to one of its own: the address it hands the Node has to be
-	// the address the user meant. A cwd that exists only on the Node is the
-	// normal case here, not an error — the Hub does not own that filesystem.
-	// (Anchors, which make the address portable between machines, arrive with
-	// M2.3; until then the path travels as typed.)
 	remote := e.isRemoteDevice(req.ExecutingDeviceID)
 	if remote && workspace.RequestedMode(workspaceMode) == workspace.ModeWorktree {
-		// Asking for isolation on a machine the Hub cannot cut worktrees on is
-		// not a request this can honour, and quietly running the task in that
-		// machine's shared checkout instead is how two tasks end up editing the
-		// same files.
 		return store.Task{}, fmt.Errorf(
 			"workspace_mode %q is not available for a task that runs on another machine: "+
 				"its workspace is that machine's own checkout", workspaceMode)
@@ -1252,18 +987,6 @@ func (e *Engine) Create(ctx context.Context, req CreateRequest) (store.Task, err
 		// Lazy: resolve source metadata, no worktree, source_read_only turn.
 		src, err := e.workspace.ResolveSource(ctx, req.Cwd)
 		if errors.Is(err, workspace.ErrNoHead) {
-			// Nothing here to isolate from, so the directory itself is the
-			// workspace — exactly what `workspace_mode: shared` means when it is
-			// asked for by name. In a repository that means no commit to copy; it
-			// also covers a plain folder and a bare repository, because the
-			// sentinel answers "is there anything to isolate from" and the answer
-			// is no in all three. That width is deliberate and is what the
-			// non-lazy path has always done with mode auto (prepare.go), so a
-			// lazy turn and a non-lazy one agree about the same directory.
-			//
-			// It matters most to the caller that cannot see this filesystem: a
-			// phone picks a folder out of a listing, and a folder being an
-			// ordinary folder is not something it could have known first.
 			meta = sharedWorkspace(req.Cwd)
 			t.WorkspacePolicy = string(store.WorkspacePolicyShared)
 			turnAccess = string(adapter.AccessShared)
@@ -1410,9 +1133,6 @@ func (e *Engine) Create(ctx context.Context, req CreateRequest) (store.Task, err
 	return e.store.GetTask(ctx, id)
 }
 
-// syncNativeSessionBinding projects provider session identity into the
-// metadata-only catalog when an adapter reports a native session id. Provider
-// files remain the source of history; the fallback row contains no transcript.
 func (e *Engine) syncNativeSessionBinding(ctx context.Context, taskID, agentID, externalRef string) {
 	if e.agents == nil || strings.TrimSpace(agentID) == "" || strings.TrimSpace(externalRef) == "" {
 		return
@@ -1424,11 +1144,6 @@ func (e *Engine) syncNativeSessionBinding(ctx context.Context, taskID, agentID, 
 	if err != nil {
 		return
 	}
-	// A ref a turn reported from another machine belongs to that machine's
-	// agent. The catalog is keyed by device, so indexing it here would no longer
-	// collide with a local session — but the Hub can only read the agents on its
-	// own filesystem, so the row would be a stub nothing can fill in. The ref
-	// still travels on the task; the machine that owns the session indexes it.
 	if e.isRemoteDevice(task.ExecutingDeviceID) {
 		return
 	}
@@ -1534,9 +1249,6 @@ func planNeedsModel(plan DelegatePlan) bool {
 	return false
 }
 
-// resolveModelDirective extracts natural-language model intent from the live
-// user turn using the cognition provider. Best-effort and gated: returns ok=false
-// (no provider call) when unconfigured or the turn carries no model-ish hint.
 func (e *Engine) resolveModelDirective(ctx context.Context, t store.Task) (ModelDirective, bool) {
 	if e.titleFn == nil {
 		return ModelDirective{}, false
@@ -1582,11 +1294,7 @@ func (e *Engine) cancelTask(ctx context.Context, id string) (store.Task, error) 
 	e.mu.Unlock()
 	_ = e.store.MarkWorkerStepsTerminal(ctx, id, StatusCanceled, "task canceled", e.nowMilli())
 
-	// Queued prompts go with the task they were queued for. Cancel means stop, and
-	// a queue that outlived it would answer messages the user just walked away
-	// from. The report of the drop is written with it, in the store's transaction,
-	// so a process that dies in between cannot take the messages and leave the
-	// transcript saying nothing about where they went; this only publishes it.
+	// Queued prompts go with the task they were queued for.
 	if report, err := e.store.DiscardPendingPrompts(ctx, id); err == nil && report != nil {
 		e.bus.PublishEvent(*report)
 	}
@@ -1665,12 +1373,6 @@ func (e *Engine) cancelTask(ctx context.Context, id string) (store.Task, error) 
 	}
 	h := e.handles[id]
 	group := e.handleGroups[id]
-	// A parked follow-up is a message the interrupt already wrote into the
-	// transcript, so deleting it here is the moment it stops having a deliverer --
-	// and the delete has to happen in this critical section, or the run loop could
-	// take the parked value and deliver it after the cancel. What the cancel owes
-	// in return is the sentence saying so; taken out of the map here and reported
-	// just below, outside the lock, because a report publishes to the bus.
 	dropped, hadDropped := e.pendingFollowUp[id]
 	delete(e.pendingFollowUp, id) // pure cancel must not re-queue a steerable follow-up
 	e.mu.Unlock()
@@ -1700,10 +1402,6 @@ func (e *Engine) cancelTask(ctx context.Context, id string) (store.Task, error) 
 			delete(e.handleGroups, id)
 			delete(e.canceled, id)
 			e.clearStepRuntimeLocked(id, "")
-			// A live run is being killed, not a delivery being lost: the adapter was
-			// handed the prompt, so there is no unanswered message to report -- and
-			// the label has to go, or a later cancel that finds no run would report
-			// this turn's message as never delivered.
 			delete(e.queuedMessage, id)
 		}
 		e.mu.Unlock()
@@ -1718,63 +1416,15 @@ func (e *Engine) cancelTask(ctx context.Context, id string) (store.Task, error) 
 		return t, nil
 	}
 
-	// Not queued and no handle means startOne may be between its durable
-	// queued-to-running claim and handle registration. Keep the cancellation
-	// marker for startOne to consume once Adapter.Start returns.
 	return e.cancelUnstarted(ctx, id)
 }
 
-// cancelUnstarted writes the cancel for a task that no run has been registered
-// for, and retires the run it may have been claimed by, in one critical
-// section -- which is the entire reason this is a function.
-//
-// The two halves must not be separate steps. A delivery that the guarded write
-// refused is already on its way to `finishRun`, whose gate is "is this still the
-// task's active run" (engine.go finishRun). A window between the status write
-// and the invalidation is a window in which that gate still passes, and the
-// delivery writes the terminal status a second time: a second PublishTask, a
-// second terminal notification, and a `finished_at` rewritten for a task that
-// ended once. Holding `e.mu` across both closes it, because `finishRun` reads
-// the same map under the same lock.
-//
-// The two callers arrive with different rows. One took the task out of the
-// queue, so its row still reads `queued` and `allowQueued` is what lets the
-// write land at all. The other had no queue entry and no handle, which is
-// startOne between its durable queued-to-running claim and handle
-// registration: that row reads `running`, which the write would accept anyway,
-// and the claim is the reason there is an active-run entry here to retire. What
-// both share is the state the two halves of this function exist for: no handle
-// is registered for the task, so no delivery of its own is in flight — the
-// queue path because pump has not claimed it, the other because startOne has
-// claimed it but has not come back from Adapter.Start. Retiring the entry costs
-// nothing where there is none and is the whole point where there is one.
-//
-// Not registering a handle is not the same as the adapter never seeing the
-// prompt, though. startOne calls Adapter.Start before it registers, so the
-// second caller can land while that call is out; the turn it was starting is
-// then killed by the cancellation marker rather than by anything here.
-// The store write is inside the lock and the publish is outside it, which is the
-// split `finishRun` and the running-task branch above already use: publishing
-// fans out to subscribers, and the lock is not held across that anywhere in this
-// file.
-//
-// It is also where a follow-up that a cancel ended before its turn started gets
-// its sentence: the message is in the transcript and nothing else will explain
-// why it went unanswered (see Engine.queuedMessage). The report is written after
-// the unlock and only when the cancel actually landed, and it is the same
-// sentence the refused-delivery path writes, because it is the same loss.
 func (e *Engine) cancelUnstarted(ctx context.Context, id string) (store.Task, error) {
 	now := e.nowMilli()
 	e.mu.Lock()
 	settled, err := e.store.FinishTask(ctx, id, StatusCanceled, now, nil, nil, true /*allowQueued*/)
 	var undelivered string
 	if err == nil {
-		// The run this task was waiting for never started, so nothing answered the
-		// follow-up it was created for -- and the queue row that would have named it
-		// was popped when the message was delivered. Taken out of the map here, in
-		// the same hold as the write that makes the loss final, so a revive landing
-		// after this cannot have its own message reported as lost by a cancel that
-		// had already made up its mind.
 		undelivered = e.queuedMessage[id]
 		delete(e.queuedMessage, id)
 		delete(e.activeRuns, id)
@@ -1784,17 +1434,13 @@ func (e *Engine) cancelUnstarted(ctx context.Context, id string) (store.Task, er
 		return store.Task{}, err
 	}
 	if undelivered != "" {
-		// The same sentence a delivery that was refused writes, because it is the
-		// same loss from the reader's side: a bubble in the transcript that nothing
-		// will answer, and no other event saying why.
 		e.reportUndelivered(ctx, id, fmt.Errorf("the queued message %s could not be delivered: %w",
 			undelivered, store.ErrTaskCanceled))
 	}
 	return e.publishFinishedTask(ctx, id, StatusCanceled, settled)
 }
 
-// Delete permanently removes a task and its history after canceling any
-// in-flight work. Workspace generations are cleaned up before metadata cascade.
+// Delete permanently removes a task and its history after canceling any in-flight work.
 func (e *Engine) Delete(ctx context.Context, id string) error {
 	e.retryMu.Lock()
 	defer e.retryMu.Unlock()
@@ -1880,7 +1526,6 @@ func (e *Engine) Delete(ctx context.Context, id string) error {
 }
 
 // Get returns a task by id.
-// PublishTask re-broadcasts a task row (e.g. after out-of-band field updates).
 func (e *Engine) PublishTask(t store.Task) {
 	if e == nil || e.bus == nil {
 		return
@@ -1898,12 +1543,6 @@ func (e *Engine) List(ctx context.Context, opts store.ListTasksOpts) ([]store.Ta
 }
 
 // SetArchived puts a conversation away or brings it back.
-//
-// It is a write on one row, not a stop: a running task keeps running, its
-// approvals still arrive, and putting it back is one call. The row is
-// published like any other change so every surface — the phone list, the
-// desktop sidebar, a cached client's change cursor — learns the new state
-// without refetching the library.
 func (e *Engine) SetArchived(ctx context.Context, id string, archived bool) (store.Task, error) {
 	at := int64(0)
 	if archived {
@@ -1990,11 +1629,6 @@ func (e *Engine) resolveRunWorkspace(ctx context.Context, t *store.Task) adapter
 	return runMeta
 }
 
-// orphanProvisioningWorkspace retires a current generation that never finished
-// provisioning, so the next attempt can create a fresh one. The transition to
-// orphaned clears the task pointer in the same statement. Best effort: the turn
-// is already failing, and a daemon restart reconciles anything this could not
-// finish.
 func (e *Engine) orphanProvisioningWorkspace(ctx context.Context, taskID, reason string) {
 	ws, err := e.store.GetCurrentWorkspace(ctx, taskID)
 	if err != nil || ws.State != store.WorkspaceProvisioning {
@@ -2022,18 +1656,6 @@ func applyWorkspaceGeneration(t *store.Task, ws store.WorkspaceGeneration) {
 	t.WorkspaceBranch = ws.WorkspaceBranch
 }
 
-// enqueueLocked puts a task at the tail of the run queue unless it is already
-// there. Callers hold e.mu.
-//
-// It is idempotent because the paths that enqueue are not disjoint: on restart,
-// Recover delivers a task's waiting message and recoverRetryRestores restarts the
-// same task's retry, and both arrive here. A task runs one turn at a time -- the
-// claim is a single queued-to-running update -- so a second copy of an id is never
-// a second turn; it is one turn and one start that loses the claim. What the loser
-// leaves behind is not a no-op either: it aborts through clearActiveRun with its own
-// execution id, which can delete the active-run entry the winner is still writing
-// to, and a run with no active-run entry cannot persist its own events or its
-// terminal status.
 func (e *Engine) enqueueLocked(id string) {
 	for _, qid := range e.queue {
 		if qid == id {
@@ -2043,11 +1665,6 @@ func (e *Engine) enqueueLocked(id string) {
 	e.queue = append(e.queue, id)
 }
 
-// endStatusForDelivery is the status a turn ends with when handing its queued
-// message to the next one failed. Normally that is a failure -- the message is lost
-// -- except when the task was canceled while the handover was in flight: then the
-// cancel is what the user asked for, and writing `failed` over it would be the
-// console disagreeing with the button they pressed.
 func (e *Engine) endStatusForDelivery(err error) string {
 	if errors.Is(err, store.ErrTaskCanceled) {
 		return StatusCanceled
@@ -2140,15 +1757,6 @@ func (e *Engine) startOne(id, turnExecutionID string) {
 		return
 	}
 
-	// A turn that is going to write needs its workspace before it starts. A
-	// follow-up turn gets the generation the previous turn asked for. So does a
-	// yolo first turn: the mode has already answered the only question the
-	// read-only probe turn exists to ask, and leaving that probe in place runs
-	// Claude Code in plan mode, whose ExitPlanMode the approval bridge turns
-	// into a card — in a session whose mode promises no cards. The promotion is
-	// the same one a write request would have produced; only the empty probe
-	// turn is skipped. A run an orchestration step marks read-only still
-	// overrides yolo, and every other mode still probes.
 	needsWorkspace := t.StartedAt != nil ||
 		adapter.NormalizePermissionMode(t.PermissionMode) == adapter.PermissionYOLO
 	if needsWorkspace &&
@@ -2158,12 +1766,6 @@ func (e *Engine) startOne(id, turnExecutionID string) {
 			TaskID: id, ExecutionID: turnExecutionID, Agent: t.Agent,
 		})
 		if requestErr != nil {
-			// A promotion that failed halfway leaves a provisioning generation
-			// pointed at by the task. The next attempt would skip promotion
-			// (the pointer is set) and then refuse to claim a workspace that
-			// never became ready, so the task could not run again until a
-			// restart reconciled it. Retire the generation here instead, the
-			// same way a cancel during provisioning does.
 			e.orphanProvisioningWorkspace(ctx, id, requestErr.Error())
 			_, _ = e.failQueuedRunStart(ctx, id, turnExecutionID, fmt.Sprintf("prepare workspace: %v", requestErr))
 			return
@@ -2202,11 +1804,6 @@ func (e *Engine) startOne(id, turnExecutionID string) {
 	e.bus.PublishTask(t)
 	runMeta := e.resolveRunWorkspace(ctx, &t)
 	runMeta.WorkspaceExecutionID = turnExecutionID
-	// A workspace that exists but cannot be activated — the ready-to-active
-	// transition failed, or the generation is blocked/finalizing — must not
-	// silently fall back to the read-only probe for a yolo turn: that probe is
-	// plan mode, and its ExitPlanMode card is the thing this mode exists to
-	// avoid. Fail the turn and say how to repair it instead.
 	if adapter.NormalizePermissionMode(t.PermissionMode) == adapter.PermissionYOLO &&
 		t.CurrentWorkspaceID != "" &&
 		runMeta.WorkspaceAccess == adapter.AccessSourceReadOnly {
@@ -2223,10 +1820,6 @@ func (e *Engine) startOne(id, turnExecutionID string) {
 		return
 	}
 
-	// A turn that belongs to another machine goes straight to that machine.
-	// Plan and route resolution decide *which agent* runs a turn, and a device
-	// runs with the agents it has; deciding here would pick an agent the target
-	// may not have installed.
 	remoteAdapter, remote, err := e.remoteFor(t, turnExecutionID)
 	if err != nil {
 		_, _ = e.failRunningStart(ctx, id, turnExecutionID, err.Error())
@@ -2237,10 +1830,6 @@ func (e *Engine) startOne(id, turnExecutionID string) {
 	if !remote {
 		// Multi-@ keeps the selected session host; mentioned agents run as workers.
 		if plan, ok := e.shouldOrchestrate(t); ok {
-			// Natural-language model steering ("用 Codex 的 GPT-5.6 执行" /
-			// "计划用聪明模型，执行用便宜模型") fills any worker without an explicit
-			// @agent[model]. Gated + best-effort: no provider call unless a step
-			// actually lacks a model and the turn mentions models/cost.
 			if planNeedsModel(plan) {
 				if d, ok := e.resolveModelDirective(ctx, t); ok {
 					d.ApplyTo(&plan, BuiltinCatalog())
@@ -2250,9 +1839,6 @@ func (e *Engine) startOne(id, turnExecutionID string) {
 			return
 		}
 
-		// Bare single-agent turn with NL "smart plan / cheap exec": expand into a
-		// same-agent two-step plan (plan worker then exec worker) so models switch
-		// without requiring explicit @mentions.
 		if d, ok := e.resolveModelDirective(ctx, t); ok && d.WantsRoleSplit() {
 			if split, ok := d.BuildRoleSplitPlan(t.Agent, UserTurnPrompt(t.Prompt), BuiltinCatalog()); ok {
 				split.SessionContext = ExtractPriorContext(t.Prompt)
@@ -2284,22 +1870,6 @@ func (e *Engine) startOne(id, turnExecutionID string) {
 			model = d.ForAgent(t.Agent, BuiltinCatalog())
 		}
 	}
-	// The adapter is the last place the ref could leak: whatever the follow-up
-	// path decided, a ref produced by another machine's agent is not something
-	// this one can resolve, and handing it over blind is how a CLI ends up
-	// resuming nothing while reporting success (ADR 0022 D6).
-	//
-	// The sentence goes here rather than in the follow-up path because this is
-	// the exit every turn passes through. A task created with a ref attached
-	// from elsewhere arrives at the same gate and has no context pack to explain
-	// itself, so announcing it where the pack is built would leave that one
-	// silent. One refusal, one sentence, whichever path arrived at it.
-	//
-	// The agent is asked first, because the sentence is about this machine and
-	// is only true of an agent whose continuity is in the ref. Handing the ref
-	// over is refused for either kind (a managed-transcript agent is given it
-	// too -- it is the same field), but only the kind that reads it has been
-	// told no.
 	sessionRef := ""
 	switch {
 	case e.sessionRefResumable(t):
@@ -2314,9 +1884,6 @@ func (e *Engine) startOne(id, turnExecutionID string) {
 	}
 	cwd := t.EffectiveCwd()
 	if remote {
-		// The path in the row is an address on *this* daemon's machine, or on
-		// whichever machine created the task. The device that will run the turn
-		// gets its own address for the same workspace, or a refusal.
 		resolved, err := e.dispatchCwd(ctx, t)
 		if err != nil {
 			_, _ = e.failRunningStart(ctx, id, turnExecutionID, err.Error())
@@ -2324,10 +1891,6 @@ func (e *Engine) startOne(id, turnExecutionID string) {
 		}
 		cwd = resolved
 		if strings.TrimSpace(t.WorkspaceAnchorID) == "" {
-			// The row carries no portable identity, so the path above is the one
-			// the task was created with. That is the honest answer for a task with
-			// no anchor, and it is worth a line: everything else about this turn
-			// looks the same as one whose workspace was resolved.
 			e.noteUnanchoredRemoteTurn(ctx, t, turnExecutionID)
 		}
 	}
@@ -2345,9 +1908,6 @@ func (e *Engine) startOne(id, turnExecutionID string) {
 		Execution:      execRef,
 		RunMeta:        runMeta,
 	}
-	// Provider credentials stop at this machine (ADR 0022 D7): a remote Node
-	// runs with its own, so resolving one here would read a secret only to drop
-	// it before the frame is built.
 	if sel := parseDispatch(t.Dispatch); sel.Provider != "" && !remote {
 		if cfg, err := e.resolveProviderCfg(ctx, sel.Provider); err == nil && cfg.BaseURL != "" {
 			spec.ProviderCfg = &cfg
@@ -2378,11 +1938,6 @@ func (e *Engine) startOne(id, turnExecutionID string) {
 		return
 	}
 	e.handles[id] = h
-	// The adapter has been handed the prompt, so the message is now something a
-	// turn is answering rather than something a cancel can lose: the label's one
-	// use is over (see Engine.queuedMessage), and leaving it would let a much later
-	// cancel -- of a task this turn left in some other non-terminal state -- name
-	// this message as never delivered.
 	delete(e.queuedMessage, id)
 	// If cancel raced, signal now.
 	if e.canceled[id] {
@@ -2430,10 +1985,6 @@ func (e *Engine) failStartWithExecution(
 			e.bus.PublishEvent(ev)
 		}
 	}
-	// A start that failed is a different outcome from a message that was lost
-	// silently: the event above says the turn could not begin, and it is written
-	// for the same reader. The label goes with the run it was written for, so a
-	// later cancel does not add a second sentence about this message.
 	e.mu.Lock()
 	delete(e.queuedMessage, id)
 	e.mu.Unlock()
@@ -2474,9 +2025,6 @@ func (e *Engine) runLoop(id string, h adapter.RunHandle, speaker, model string, 
 		speaker = "assistant"
 	}
 
-	// Recording the ref and its provenance is one write, in both places a turn
-	// can report one. Storing a ref without saying which machine can resolve it
-	// is the debt this column exists to close, so the two are never set apart.
 	recordSessionRef := func(sid string) {
 		patch := store.TaskPatch{SessionRef: &sid}
 		if sessionRefDevice != "" {
@@ -2643,20 +2191,8 @@ func (e *Engine) runLoop(id string, h adapter.RunHandle, speaker, model string, 
 	// Interrupted with a steerable follow-up: re-queue instead of staying canceled.
 	if hasFollowUp {
 		if workspaceErr != nil {
-			// The follow-up is dropped here, and every other drop this round names
-			// the message it is about, so this one does too: "the follow-up could
-			// not be delivered" without saying which one is a sentence the user
-			// cannot act on when they sent several.
-			payload, _ := json.Marshal(map[string]string{
-				"message": fmt.Sprintf("the follow-up %s was not delivered: workspace finalization failed: %s",
-					messageLabel(pf.req.Prompt), workspaceErr.Error()),
-			})
-			if ev, err := e.persistRunEvent(ctx, id, exec.ID, "error", payload); err == nil {
-				e.bus.PublishEvent(ev)
-			}
-			// Messages accepted during the commit window are still in the queue. This
-			// turn cannot hand them to a new run, so the report is committed with the
-			// status rather than left for a reader to arrive too late for.
+			e.emitError(ctx, id, exec.ID, fmt.Sprintf("the follow-up %s was not delivered: workspace finalization failed: %s",
+				messageLabel(pf.req.Prompt), workspaceErr.Error()))
 			_, reported, _ := e.finishRunWithReport(ctx, id, exec.ID, StatusFailed, nil, nil,
 				"workspace finalization failed")
 			e.clearWorkspaceCompletion(id, exec.ID)
@@ -2665,13 +2201,7 @@ func (e *Engine) runLoop(id string, h adapter.RunHandle, speaker, model string, 
 			return
 		}
 		if _, err := e.applyPendingFollowUp(ctx, id, pf); err != nil {
-			payload, _ := json.Marshal(map[string]string{"message": "after the interrupt, " + err.Error()})
-			if ev, err := e.store.AppendEvent(ctx, id, "error", payload); err == nil {
-				e.bus.PublishEvent(ev)
-			}
-			// The follow-up could not be applied, so any message accepted during the
-			// commit window has no run to go to either: the report is committed with
-			// the status instead.
+			_ = e.publishErrorEvent(ctx, id, "after the interrupt, "+err.Error())
 			reason := fmt.Sprintf("the follow-up could not be applied: %s", err)
 			_, reported, _ := e.finishRunWithReport(ctx, id, exec.ID,
 				e.endStatusForDelivery(err), nil, nil, reason)
@@ -2684,30 +2214,9 @@ func (e *Engine) runLoop(id string, h adapter.RunHandle, speaker, model string, 
 		return
 	}
 
-	// A prompt queued during this turn is delivered now: the turn boundary is the
-	// promise made when it was accepted. One per turn, oldest first, so each gets
-	// an answer before the next is handed over. Skipped when the workspace failed
-	// to finalize -- the same reason an interrupted follow-up is skipped -- because
-	// the task is about to finish and the message should not be handed to an agent
-	// whose files are mid-flight.
-	// wasCanceled is the cancel that was already recorded when this turn exited, so a
-	// task the user stopped does not hand its queued message to a new run on its way
-	// out. A cancel that lands *after* this read is a different race, and it is not
-	// this flag that keeps it honest -- popping the queue row does not, either, since
-	// the cancel's transaction only takes the rows still in the queue. The delivery
-	// closes it: the write that would re-queue the task is refused when the cancel got
-	// there first (store.UpdateTaskUnlessCanceled), so the claim a new turn starts
-	// with sees `canceled` and refuses to run it.
+	// A prompt queued during this turn is delivered now: the turn boundary is the promise made when it was accepted.
 	if workspaceErr == nil && !wasCanceled {
 		if _, ok, err := e.deliverQueuedPrompt(ctx, id); err != nil {
-			// err before ok: a failed attempt is not an empty queue, and treating it
-			// as one is how a message the user can see stops being delivered without
-			// anything saying so. The report goes to the store directly rather than
-			// through persistRunEvent, because the failure it describes is a cancel
-			// that landed between the pop and the write -- and that cancel already
-			// cleared the active-run entry a run-scoped write is gated on, so the one
-			// report of a lost message would itself be dropped. The turn ends either
-			// way, so this is the last chance to say it.
 			e.reportUndelivered(ctx, id, err)
 			_, _ = e.finishRun(ctx, id, exec.ID, e.endStatusForDelivery(err), nil, nil)
 			e.pump()
@@ -2724,12 +2233,6 @@ func (e *Engine) runLoop(id string, h adapter.RunHandle, speaker, model string, 
 	if runMeta.WorkspaceAccess == adapter.AccessSourceReadOnly && !wasCanceled && !hasFollowUp {
 		ws, wsErr := e.store.GetCurrentWorkspace(ctx, id)
 		if wsErr == nil && ws.State == store.WorkspaceReady {
-			// Re-queue: set status back to queued so pump picks it up. The guarded
-			// write is what keeps a cancel that landed since `wasCanceled` was read
-			// from being overwritten by a promotion nobody asked for any more; the
-			// flag is a snapshot taken before the finalization window. A refusal falls
-			// through to the status re-read below, which ends the run the way the
-			// cancel asked.
 			status := StatusQueued
 			patch := store.TaskPatch{Status: &status, ClearExitCode: true, ClearFinishedAt: true}
 			if err := e.store.UpdateTaskUnlessCanceled(ctx, id, patch); err == nil {
@@ -2749,12 +2252,6 @@ func (e *Engine) runLoop(id string, h adapter.RunHandle, speaker, model string, 
 		return
 	}
 	if t.Status == StatusCanceled || wasCanceled {
-		// Cancel discarded the queue it found; a message sent while the workspace
-		// was still committing arrived after that, and a canceled turn does not hand
-		// it to a new run. Say so rather than parking it on a task nobody will run.
-		// When this turn writes the cancel, the sentence commits with the status, so
-		// the notification it fires can already see it; when the cancel already
-		// wrote it, the count is zero and the settle below is the report.
 		var reported int64
 		if t.Status != StatusCanceled {
 			_, reported, _ = e.finishRunWithReport(ctx, id, exec.ID, StatusCanceled, nil, nil,
@@ -2764,10 +2261,6 @@ func (e *Engine) runLoop(id string, h adapter.RunHandle, speaker, model string, 
 			_ = e.store.UpdateTask(ctx, id, store.TaskPatch{FinishedAt: &now})
 		}
 		e.clearActiveRun(id, exec.ID)
-		// Clear the flag first: anything left after the transition above was
-		// accepted in the window between it and this clear, and a message sent after
-		// it must be delivered by its own accept path, not left in a commit window
-		// that is already over. The deferred clear is idempotent.
 		e.clearWorkspaceCompletion(id, exec.ID)
 		e.settlePromptsQueuedDuringFinalization(ctx, id, "the task was canceled", reported)
 		// Ensure broadcast of final state.
@@ -2781,21 +2274,17 @@ func (e *Engine) runLoop(id string, h adapter.RunHandle, speaker, model string, 
 	final := StatusSucceeded
 	if !sawResult || resultIsError || e.hasCriticalPersistFailure(id) {
 		final = StatusFailed
-		if !sawResult && !e.hasCriticalPersistFailure(id) {
-			payload, _ := json.Marshal(map[string]string{"message": "process exited without result"})
-			if w := e.eventWriter(); w != nil {
-				if ev, err := w.AppendEvent(ctx, id, "error", payload); err == nil {
-					e.bus.PublishEvent(ev)
-				} else {
-					e.notePersistFailure(id, "error", payload, err)
-				}
+		if !sawResult {
+			msg := "process exited without result"
+			if e.hasCriticalPersistFailure(id) {
+				msg = "failed to persist critical task event"
 			}
-		} else if e.hasCriticalPersistFailure(id) && !sawResult {
-			// Result was lost at the store; surface an explicit error event if possible.
-			payload, _ := json.Marshal(map[string]string{"message": "failed to persist critical task event"})
+			payload, _ := json.Marshal(map[string]string{"message": msg})
 			if w := e.eventWriter(); w != nil {
 				if ev, err := w.AppendEvent(ctx, id, "error", payload); err == nil {
 					e.bus.PublishEvent(ev)
+				} else if !e.hasCriticalPersistFailure(id) {
+					e.notePersistFailure(id, "error", payload, err)
 				}
 			}
 		}
@@ -2818,24 +2307,13 @@ func (e *Engine) runLoop(id string, h adapter.RunHandle, speaker, model string, 
 
 	if workspaceFinalized {
 		if workspaceErr != nil {
-			payload, _ := json.Marshal(map[string]string{
-				"message": "workspace finalization failed: " + workspaceErr.Error(),
-			})
-			if ev, err := e.persistRunEvent(ctx, id, exec.ID, "error", payload); err == nil {
-				e.bus.PublishEvent(ev)
-			}
+			e.emitError(ctx, id, exec.ID, "workspace finalization failed: "+workspaceErr.Error())
 			final = StatusFailed
 		} else if workspaceStatus != StatusSucceeded {
 			final = workspaceStatus
 		}
 	}
 
-	// The flag is cleared below, so a message sent after that is delivered by its
-	// own accept path. One accepted while it was set is still in the queue: the
-	// boundary drain above ran before finalization ended, so this is the turn's
-	// last chance to answer it. A turn that failed to finalize or was canceled
-	// does not hand the queue to a new run -- the reason is committed with the
-	// status, so a reader of the status can already see what it stranded.
 	settleReason := ""
 	if wasCanceled {
 		settleReason = "the task was canceled"
@@ -2844,9 +2322,6 @@ func (e *Engine) runLoop(id string, h adapter.RunHandle, speaker, model string, 
 	}
 	_, reported, _ := e.finishRunWithReport(ctx, id, exec.ID, final, exitCode, nil, settleReason)
 	e.clearWorkspaceCompletion(id, exec.ID)
-	// Only messages accepted after the transition above (still under the commit
-	// flag) are left for this drain to report; the ones the transition named are
-	// already in its report.
 	e.settlePromptsQueuedDuringFinalization(ctx, id, settleReason, reported)
 	// After failed finish, apply default wait/switch policy on the open limit card.
 	if final == StatusFailed {
@@ -2887,39 +2362,6 @@ func (e *Engine) clearWorkspaceCompletion(taskID, executionID string) {
 	e.mu.Unlock()
 }
 
-// settlePromptsQueuedDuringFinalization answers the messages a user sent while
-// this turn was finalizing its workspace. FollowUpWith accepts those instead of
-// refusing them -- on a turn end that settles them; only an interrupt is still
-// refused, because the commit point means the turn cannot be stopped and a
-// message stops nothing -- so something must deliver them once the workspace has
-// settled.
-//
-// This is the last drain before the task goes quiet. The turn boundary drains
-// the queue before finalization ends, so a message that arrived after that drain
-// is still waiting here; without this it would sit in the queue of a terminal
-// task until the user happened to send another one. reason is empty when the
-// queue may be delivered; otherwise it names why this turn cannot hand the
-// messages to a new run, and they are reported instead of left looking
-// deliverable. Nothing leaves this function silently parked.
-//
-// The delivery is the user's own message, so it may revive the task this turn
-// just finished, exactly as a follow-up sent a moment later would
-// (deliverQueuedPromptReviving). applyFollowUp pumps the run it queues; callers
-// pump again for the turn they are ending.
-//
-// reportedThroughID is the highest queue row the turn's terminal transition
-// already named in the report it committed with the status
-// (finishRunWithReport). Queue ids only grow, so a message with a larger id was
-// accepted after the transition -- in the window between the commit and the flag
-// clearing -- and is this call's to report. Without it this drain would name the
-// messages the transition already named a second time. It is an id rather than a
-// count because a named message can be withdrawn in that window: removing it
-// from the head must not hide a later message that still needs its report.
-//
-// The accept path reads the commit flag and then writes the queue row, so a
-// message whose read happened before the flag cleared can still land after this
-// drain. That pre-existing window is why the accept path must remain able to
-// deliver from the queue of a task this turn just finished.
 func (e *Engine) settlePromptsQueuedDuringFinalization(
 	ctx context.Context, taskID, reason string, reportedThroughID int64,
 ) {
@@ -2985,9 +2427,6 @@ func (e *Engine) populateEstimatedUsageCost(ctx context.Context, record *store.U
 	return model
 }
 
-// defaultPriceModelForAgent is a last-resort model name for price-table cost
-// estimates when neither the usage event nor the host task pinned a model.
-// Only agents with a documented CLI default are listed here.
 func defaultPriceModelForAgent(agent string) string {
 	switch strings.TrimSpace(agent) {
 	case "codex":
@@ -3021,12 +2460,7 @@ func (e *Engine) finishTask(
 	return e.publishFinishedTask(ctx, id, status, settled)
 }
 
-// publishFinishedTask publishes a task whose terminal status is already
-// committed, together with the decisions that transition settled. The decision
-// rows were written in the same store transaction as the status, so a reader
-// that can observe the ended task can never read its pending row; this only
-// announces them -- unblocking the long-polls and writing the event that keeps
-// the transcript's audit trail whole.
+// publishFinishedTask publishes a task whose terminal status is already committed, together with the decisions that transition settled.
 func (e *Engine) publishFinishedTask(
 	ctx context.Context, id, status string, settled store.SettledDecisions,
 ) (store.Task, error) {
@@ -3069,20 +2503,7 @@ func (e *Engine) finishRun(
 	return e.publishFinishedTask(ctx, id, status, settled)
 }
 
-// finishRunWithReport ends the run exactly as finishRun does. When reason names
-// why this turn cannot hand its queue to a new run, the terminal status and the
-// report naming the messages still queued for the task are committed in one
-// store transaction, so a reader that can observe the status -- the terminal
-// notification, a ws task message, a client that reads the events once -- can
-// already read the reason. Publishing follows the commit in both cases; the
-// report goes out before the task so a client following the bus in order sees
-// the explanation before the status it explains.
-//
-// The id returned is the highest queue row the report named (zero when reason is
-// empty, the queue was empty, or the write lost the race for the run). Queue ids
-// only grow, so callers pass it to settlePromptsQueuedDuringFinalization, which
-// then reports only messages accepted after this transition -- even if one of
-// the named messages is withdrawn in between.
+// finishRunWithReport ends the run exactly as finishRun does.
 func (e *Engine) finishRunWithReport(
 	ctx context.Context,
 	id, executionID, status string,
@@ -3635,26 +3056,18 @@ func (e *Engine) captureCheckpoint(ctx context.Context, t store.Task, userSeq in
 	}
 }
 
-// maxRecordedRoundFiles caps the file list a round record carries. A round can
-// touch thousands of paths (a generator, a vendored dependency); the transcript
-// card lists a handful and says how many were left out, so the event carries
-// enough to say that and no more.
+func (e *Engine) publishErrorEvent(ctx context.Context, taskID, msg string) error {
+	payload, _ := json.Marshal(map[string]string{"message": msg})
+	ev, err := e.store.AppendEvent(ctx, taskID, "error", payload)
+	if err != nil {
+		return err
+	}
+	e.bus.PublishEvent(ev)
+	return nil
+}
+
 const maxRecordedRoundFiles = 200
 
-// recordRoundChanges writes down what the round that just ended changed.
-//
-// The capture that just landed is the boundary: it was taken when the newest
-// user message arrived, so the previous checkpoint and this one bracket the
-// round in between. Both sides are snapshots of the disk, which is the property
-// the transcript card needs — a `sed`, a formatter or a code generator is in
-// this diff, and a file tool that wrote something the next turn reverted is not.
-//
-// The record is an event rather than a table because it is a fact about a point
-// in the stream: it is truncated with the events it describes when a turn is
-// retried, and the console reads it with the rest of the transcript instead of
-// asking the daemon for one diff per card on screen. The very first checkpoint
-// has nothing before it and records nothing, and a round whose end has not
-// arrived yet (the newest one) has no record until the next turn starts.
 func (e *Engine) recordRoundChanges(ctx context.Context, taskID string, meta workspace.Metadata, cp store.TaskCheckpoint) {
 	if e.workspace == nil || cp.EventSeq < 2 {
 		return

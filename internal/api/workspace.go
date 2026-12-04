@@ -126,9 +126,6 @@ func pathWithinRoot(root, target string) bool {
 	return strings.HasPrefix(target, root+sep)
 }
 
-// errWorkspaceElsewhere is returned for a task whose files are on another
-// machine: the Hub can answer questions about the session, but not about a
-// directory it does not have.
 var errWorkspaceElsewhere = errors.New("this task runs on another machine, so its files are not here")
 
 // writeWorkspaceEnvError maps the two ways a task's workspace can be out of
@@ -136,28 +133,22 @@ var errWorkspaceElsewhere = errors.New("this task runs on another machine, so it
 func writeWorkspaceEnvError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeError(w, http.StatusNotFound, "not found")
 	case errors.Is(err, errWorkspaceElsewhere):
-		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusConflict, err.Error())
 	default:
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err.Error())
 	}
 }
 
-// taskForWorkspaceRead reads the task a file route is about, and stops at the
-// two failures that are about the task itself.
-//
-// It does not refuse a task that runs elsewhere: those routes now ask that
-// machine, and which of the two things to do is the calling handler's decision —
-// see workspace_remote.go for why.
 func (s *Server) taskForWorkspaceRead(w http.ResponseWriter, r *http.Request) (store.Task, bool) {
 	t, err := s.Engine.Get(r.Context(), chi.URLParam(r, "id"))
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeError(w, http.StatusNotFound, "not found")
 		return store.Task{}, false
 	case err != nil:
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return store.Task{}, false
 	}
 	return t, true
@@ -169,11 +160,6 @@ func (s *Server) workspaceEnvForTask(r *http.Request) (*workspaceEnv, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A task that runs elsewhere keeps its files on that machine. Serving the
-	// path from here would read — and, on a write, overwrite — this machine's
-	// own directory at the same address while the user believes they are
-	// looking at the other one. The two are usually different checkouts of the
-	// same repository, which is exactly why the mistake would go unnoticed.
 	if s.Engine.RunsElsewhere(t) {
 		return nil, fmt.Errorf("%w (device %s)", errWorkspaceElsewhere, t.ExecutingDeviceID)
 	}
@@ -181,9 +167,6 @@ func (s *Server) workspaceEnvForTask(r *http.Request) (*workspaceEnv, error) {
 }
 
 func (s *Server) handleListTaskWorkspace(w http.ResponseWriter, r *http.Request) {
-	// A task that runs elsewhere: its files are on that machine, and this is the
-	// route the console's file browser calls. Ask the machine, and answer in the
-	// shape this browser already reads.
 	if t, ok := s.taskForWorkspaceRead(w, r); !ok {
 		return
 	} else if s.Engine.RunsElsewhere(t) {
@@ -207,26 +190,26 @@ func (s *Server) handleListTaskWorkspace(w http.ResponseWriter, r *http.Request)
 
 	resolved, err := env.resolvePath(r.URL.Query().Get("path"))
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	fi, err := os.Stat(resolved.Abs)
 	if errors.Is(err, fs.ErrNotExist) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if !fi.IsDir() {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "path is not a directory"})
+		writeError(w, http.StatusBadRequest, "path is not a directory")
 		return
 	}
 
 	dirEntries, err := os.ReadDir(resolved.Abs)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -291,7 +274,7 @@ func (s *Server) handleListTaskWorkspace(w http.ResponseWriter, r *http.Request)
 func (s *Server) handleReadTaskWorkspaceFile(w http.ResponseWriter, r *http.Request) {
 	reqPath := strings.TrimSpace(r.URL.Query().Get("path"))
 	if reqPath == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "path is required"})
+		writeError(w, http.StatusBadRequest, "path is required")
 		return
 	}
 
@@ -318,7 +301,7 @@ func (s *Server) handleReadTaskWorkspaceFile(w http.ResponseWriter, r *http.Requ
 
 	data, err := workspace.ReadLiveFile(workspace.SharedMetadata(env.Root), reqPath)
 	if errors.Is(err, fs.ErrNotExist) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
 	if err != nil {
@@ -326,7 +309,7 @@ func (s *Server) handleReadTaskWorkspaceFile(w http.ResponseWriter, r *http.Requ
 		if errors.Is(err, workspace.ErrOutputTooLarge) {
 			status = http.StatusRequestEntityTooLarge
 		}
-		writeJSON(w, status, map[string]string{"error": err.Error()})
+		writeError(w, status, err.Error())
 		return
 	}
 
@@ -359,16 +342,16 @@ func (s *Server) handleWriteTaskWorkspaceFile(w http.ResponseWriter, r *http.Req
 	}
 	if decodeErr != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](decodeErr); ok {
-			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
+			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
 			return
 		}
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 
 	reqPath := strings.TrimSpace(body.Path)
 	if reqPath == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "path is required"})
+		writeError(w, http.StatusBadRequest, "path is required")
 		return
 	}
 	env, err := s.workspaceEnvForTask(r)
@@ -387,7 +370,7 @@ func (s *Server) handleWriteTaskWorkspaceFile(w http.ResponseWriter, r *http.Req
 		if errors.Is(err, workspace.ErrOutputTooLarge) {
 			status = http.StatusRequestEntityTooLarge
 		}
-		writeJSON(w, status, map[string]string{"error": err.Error()})
+		writeError(w, status, err.Error())
 		return
 	}
 

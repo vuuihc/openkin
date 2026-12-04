@@ -13,7 +13,6 @@ import (
 const KeyAgentLimits = "agent_limits"
 
 // AgentLimit defines the optional daily spend and/or token caps for one agent.
-// Nil fields mean unlimited for that metric.
 type AgentLimit struct {
 	SpendUSDDaily *float64 `json:"spend_usd_daily,omitempty"`
 	TokensDaily   *int64   `json:"tokens_daily,omitempty"`
@@ -31,7 +30,6 @@ func (al AgentLimit) validate(agent string) error {
 }
 
 // ParseAgentLimits parses and validates raw JSON agent-limits text.
-// Used by the API layer to validate PUT /api/settings before persisting.
 func ParseAgentLimits(raw string) (map[string]AgentLimit, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || raw == "{}" {
@@ -49,8 +47,7 @@ func ParseAgentLimits(raw string) (map[string]AgentLimit, error) {
 	return limits, nil
 }
 
-// GetAgentLimits reads the agent_limits settings key. Returns an empty map
-// (not an error) when the key is absent or empty.
+// GetAgentLimits reads the agent_limits settings key.
 func (s *Store) GetAgentLimits(ctx context.Context) (map[string]AgentLimit, error) {
 	raw, err := s.GetSetting(ctx, KeyAgentLimits)
 	if err != nil || strings.TrimSpace(raw) == "" {
@@ -97,10 +94,7 @@ type AgentLimitStatus struct {
 	PeriodStart   string   `json:"period_start"` // RFC3339, start of today (local)
 }
 
-// AgentLimitStatuses aggregates today's usage_records (natural day, server-local
-// timezone) by agent and joins against configured limits. It includes every
-// agent that either has a configured limit or has usage today.
-// Rows are sorted by agent for deterministic output.
+// AgentLimitStatuses aggregates today's usage_records (natural day, server-local timezone) by agent and joins against configured limits.
 func (s *Store) AgentLimitStatuses(ctx context.Context) ([]AgentLimitStatus, error) {
 	now := time.Now()
 	startOfDay := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)

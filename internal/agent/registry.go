@@ -86,14 +86,10 @@ type Entry struct {
 	Models        func(context.Context) ModelList
 	LazyWorkspace func(context.Context) LazyWorkspaceSupport
 	// Catalog is the provider's session catalog, for an entry that has one.
-	// It is here rather than only on Registration because a caller building a
-	// registry directly — a test standing in for a machine with recorded
-	// sessions — has no other way to give an entry a history to read.
 	Catalog SessionCatalog
 }
 
 // NewRegistry builds a registry from explicit entries (tests / migration).
-// Entries skip Factory.Open but still validate IDs and capability contracts.
 func NewRegistry(entries ...Entry) (*Registry, error) {
 	byID := make(map[string]Registration, len(entries))
 	for _, e := range entries {
@@ -302,28 +298,14 @@ func (r *Registry) GetRunnable(ctx context.Context, id string) (Registration, er
 	return reg, nil
 }
 
-// listProbeFanOut bounds how many registrations List probes at once. Each probe
-// is a PATH lookup plus, for a provider that offers them, a settings-file read;
-// the work is I/O-bound. 16 keeps a registry of a few dozen entries to a
-// handful of waves without opening a file descriptor per agent.
 const listProbeFanOut = 16
 
 // List returns API-safe info for all plugins.
-//
-// The per-agent probes run concurrently under a bounded fan-out: they are
-// independent filesystem reads, so serial probing adds their latencies
-// together. Results are written by index so the answer keeps the same stable
-// order, and nothing is memoised — List is also what answers /api/agents, so a
-// binary installed while the daemon runs must still show up on the next
-// request.
 func (r *Registry) List(ctx context.Context, configuredDefault string) []Info {
 	if r == nil {
 		return nil
 	}
 	def := func() (def string) {
-		// Status is adapter code, and one buggy probe must not take the daemon
-		// down. The concurrent probes below recover their own panics; this scan
-		// runs before them and gets the same treatment.
 		defer func() {
 			if p := recover(); p != nil {
 				def = ""
@@ -349,9 +331,6 @@ func (r *Registry) List(ctx context.Context, configuredDefault string) []Info {
 			func() {
 				defer func() {
 					if p := recover(); p != nil {
-						// An agent whose probe panics is not evidence of a usable
-						// agent: keep what was learned, mark it unavailable, and
-						// carry the panic as the reason.
 						st.Available = false
 						st.Reason = fmt.Sprintf("probe panicked: %v", p)
 						models = ModelList{Source: "none", Status: "unavailable"}
@@ -435,8 +414,6 @@ func (r *Registry) InspectSession(ctx context.Context, id, externalRef string) (
 }
 
 // LazyWorkspaceSupport checks whether an agent supports lazy workspace promotion.
-// It first checks the static descriptor capability, then invokes the runtime probe.
-// Returns an unsupported zero value when either is absent.
 func (r *Registry) LazyWorkspaceSupport(ctx context.Context, agentID string) LazyWorkspaceSupport {
 	if r == nil {
 		return LazyWorkspaceSupport{}

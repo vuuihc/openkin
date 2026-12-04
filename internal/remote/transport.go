@@ -14,7 +14,6 @@ type Config struct {
 	// StateDir is the tsnet state directory (default ~/.kin/tsnet).
 	StateDir string
 	// ControlURL is the Headscale / custom coordination server URL.
-	// Empty means the Tailscale default control plane.
 	ControlURL string
 	// Funnel enables public HTTPS via Tailscale Funnel (tsnet only).
 	Funnel bool
@@ -29,10 +28,6 @@ func (c Config) PortOrDefault() int {
 }
 
 // Transport is a network binding for the Kin daemon (spec §7.1).
-// Implementations: loopback, lan, tsnet (under internal/remote/tsnet).
-//
-// Import boundary: tailscale.com/* may only be imported under
-// internal/remote/tsnet/.
 type Transport interface {
 	Name() string
 	Listen(ctx context.Context, cfg Config) (net.Listener, error)

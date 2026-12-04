@@ -12,8 +12,7 @@ import (
 type WSMessage struct {
 	Kind string `json:"kind"` // task_update | task_deleted | event | approval_update | user_question_update | notify
 	Data any    `json:"data"`
-	// OwnerUserID is who the message is about, and is never sent: it exists so a
-	// subscriber can decide whether to deliver at all.
+	// OwnerUserID is who the message is about, and is never sent: it exists so a subscriber can decide whether to deliver at all.
 	OwnerUserID string `json:"-"`
 }
 
@@ -34,13 +33,7 @@ func (m WSMessage) TaskID() string {
 	return ""
 }
 
-// OwnerResolver answers "which account owns this task". The bus needs it for
-// every message that carries only a task id; task_update carries the whole row
-// and so needs no lookup.
-//
-// It is set by whatever built the bus. A bus with no resolver delivers
-// everything to scoped subscribers, which is the wrong direction, so a scoped
-// subscriber on a resolver-less bus is refused at SubscribeFor instead.
+// OwnerResolver answers "which account owns this task".
 type OwnerResolver func(taskID string) string
 
 type subscriber struct {
@@ -49,10 +42,6 @@ type subscriber struct {
 }
 
 // Bus is an in-process fan-out for WebSocket clients.
-//
-// Publish is non-blocking: a full subscriber is dropped (channel closed) so
-// the slow client cannot remain "connected" after losing data. Closing the
-// channel causes handleWS to exit and the browser reconnect path to run.
 type Bus struct {
 	mu       sync.Mutex
 	subs     map[*subscriber]struct{}
@@ -70,27 +59,19 @@ func NewBus() *Bus {
 	}
 }
 
-// SetOwnerResolver installs the lookup the bus uses to attribute a message that
-// names only a task id. Without it, scoped subscriptions cannot be honoured.
+// SetOwnerResolver installs the lookup the bus uses to attribute a message that names only a task id.
 func (b *Bus) SetOwnerResolver(fn OwnerResolver) {
 	b.mu.Lock()
 	b.ownerOf = fn
 	b.mu.Unlock()
 }
 
-// Subscribe returns a channel of messages. Call Unsubscribe when done.
-//
-// The subscription is unscoped: it receives every message on this daemon. Use
-// it only for consumers with no account behind them, such as the sleep guard.
+// Subscribe returns a channel of messages.
 func (b *Bus) Subscribe() chan WSMessage {
 	return b.SubscribeFor(store.Unscoped())
 }
 
 // SubscribeFor returns a channel carrying only what the scope allows.
-//
-// A scoped subscription on a bus with no owner resolver is refused (nil
-// channel) rather than silently upgraded to everything: the caller can then
-// decide to skip the connection instead of streaming another account's work.
 func (b *Bus) SubscribeFor(scope store.TaskScope) chan WSMessage {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -123,13 +104,11 @@ func (b *Bus) Unsubscribe(ch chan WSMessage) {
 }
 
 // OverflowCount reports how many times a subscriber was dropped for lag.
-// Useful for tests and diagnostics.
 func (b *Bus) OverflowCount() uint64 {
 	return b.overflow.Load()
 }
 
 // Publish sends a message to all subscribers (non-blocking).
-// A full subscriber is closed and removed so it cannot appear healthy after a hole.
 func (b *Bus) Publish(msg WSMessage) {
 	msg = b.attribute(msg)
 	b.mu.Lock()
@@ -153,11 +132,6 @@ func (b *Bus) Publish(msg WSMessage) {
 	}
 }
 
-// attribute fills in the owner for a message that names only a task id, and
-// only when some subscriber actually needs to know. The lookup happens outside
-// the lock because it may hit the database, and on a daemon whose subscribers
-// are all unscoped — a standalone one, or a Hub with a single owner — it does
-// not happen at all.
 func (b *Bus) attribute(msg WSMessage) WSMessage {
 	if msg.OwnerUserID != "" {
 		return msg
@@ -184,10 +158,6 @@ func (b *Bus) PublishTask(t store.Task) {
 }
 
 // PublishTaskDeleted broadcasts that a task row was permanently removed.
-//
-// ownerUserID is passed in rather than looked up: by the time this runs the row
-// is gone, so the resolver would answer "" and the account that owned the task
-// would be the one account not told it disappeared.
 func (b *Bus) PublishTaskDeleted(id, ownerUserID string) {
 	b.Publish(WSMessage{
 		Kind:        "task_deleted",

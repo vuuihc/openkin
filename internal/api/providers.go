@@ -20,7 +20,7 @@ type providersResponse struct {
 func (s *Server) handleListProviders(w http.ResponseWriter, r *http.Request) {
 	reg, err := provider.LoadRegistryMetadata(r.Context(), s.Store)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, providersResponse{
@@ -46,7 +46,7 @@ type providerWriteBody struct {
 func (s *Server) handleCreateProvider(w http.ResponseWriter, r *http.Request) {
 	var body providerWriteBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	entry := provider.Entry{
@@ -80,7 +80,7 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var body providerWriteBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	entry := provider.Entry{
@@ -118,7 +118,7 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDeleteProvider(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if strings.TrimSpace(id) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provider id is required"})
+		writeError(w, http.StatusBadRequest, "provider id is required")
 		return
 	}
 	reg, err := provider.DeleteRegistryEntry(r.Context(), s.Store, id)
@@ -132,9 +132,6 @@ func (s *Server) handleDeleteProvider(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// providerModelsBody is the body for POST /api/providers/models.
-// Used both for a saved entry (id set) and an in-progress add/edit form
-// (base_url/api_key set directly, before the entry is saved).
 type providerModelsBody struct {
 	ID      string `json:"id"`
 	Kind    string `json:"kind"`
@@ -149,7 +146,7 @@ type providerModelsResponse struct {
 func (s *Server) handleListProviderModels(w http.ResponseWriter, r *http.Request) {
 	var body providerModelsBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	apiKey := body.APIKey
@@ -169,7 +166,7 @@ func (s *Server) handleListProviderModels(w http.ResponseWriter, r *http.Request
 	}.Normalize()
 	models, err := provider.ListModels(r.Context(), cfg)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, providerModelsResponse{Models: models})
@@ -185,13 +182,13 @@ func (s *Server) handleActivateProvider(w http.ResponseWriter, r *http.Request) 
 	if id == "" {
 		var body activateProviderBody
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+			writeError(w, http.StatusBadRequest, "invalid json")
 			return
 		}
 		id = body.ID
 	}
 	if strings.TrimSpace(id) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provider id is required"})
+		writeError(w, http.StatusBadRequest, "provider id is required")
 		return
 	}
 	reg, err := provider.SetActiveRegistryEntry(r.Context(), s.Store, id)
@@ -224,5 +221,5 @@ func writeProviderMutationError(w http.ResponseWriter, err error) {
 	case errors.Is(err, provider.ErrInvalidConfig):
 		status = http.StatusBadRequest
 	}
-	writeJSON(w, status, map[string]string{"error": err.Error()})
+	writeError(w, status, err.Error())
 }

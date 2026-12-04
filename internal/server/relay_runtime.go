@@ -13,9 +13,6 @@ import (
 	"github.com/vuuihc/openkin/internal/store"
 )
 
-// relayRuntime owns the optional outbound Relay connection for the lifetime of
-// a daemon. Keeping it process-local lets Settings turn remote access on or
-// off without restarting the HTTP server or asking users to run a command.
 type relayRuntime struct {
 	mu       sync.Mutex
 	opMu     sync.Mutex

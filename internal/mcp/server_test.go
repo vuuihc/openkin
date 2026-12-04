@@ -464,13 +464,13 @@ func TestEveryAdvertisedToolDeclaresItsReach(t *testing.T) {
 			t.Fatalf("tool definition without a name: %v", def)
 		}
 		advertised[name] = true
-		if _, ok := toolReaches[name]; !ok {
-			t.Errorf("tool %q is advertised but declares no reach: add it to toolReaches", name)
+		if _, ok := toolSpecs[name]; !ok {
+			t.Errorf("tool %q is advertised but declares no spec: add it to toolSpecs", name)
 		}
 	}
-	for name := range toolReaches {
+	for name := range toolSpecs {
 		if !advertised[name] {
-			t.Errorf("toolReaches judges %q, which is not advertised anywhere", name)
+			t.Errorf("toolSpecs judges %q, which is not advertised anywhere", name)
 		}
 	}
 }

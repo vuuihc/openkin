@@ -96,7 +96,6 @@ func (s *Store) PutA2AIdempotency(ctx context.Context, principal, key, taskID st
 }
 
 // ReserveA2AIdempotency atomically claims a retry key before task creation.
-// It returns the existing task id and created=false when another request won.
 func (s *Store) ReserveA2AIdempotency(ctx context.Context, principal, key, taskID, requestHash string) (string, bool, error) {
 	if strings.TrimSpace(principal) == "" || strings.TrimSpace(key) == "" || strings.TrimSpace(taskID) == "" {
 		return "", false, fmt.Errorf("a2a principal, key, and task_id are required")
@@ -136,8 +135,7 @@ func (s *Store) DeleteA2AIdempotency(ctx context.Context, principal, key string)
 	return err
 }
 
-// ReclaimA2AIdempotency removes only an old reservation whose task was never
-// created. The age guard prevents a concurrent creator from being reclaimed.
+// ReclaimA2AIdempotency removes only an old reservation whose task was never created.
 func (s *Store) ReclaimA2AIdempotency(ctx context.Context, principal, key, taskID string, olderThan int64) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `
 		DELETE FROM a2a_idempotency
@@ -151,8 +149,7 @@ func (s *Store) ReclaimA2AIdempotency(ctx context.Context, principal, key, taskI
 	return n == 1, nil
 }
 
-// A2AIdempotencyReclaimable reports whether a stale orphan reservation can be
-// retried with the same task id. It does not delete or replace the reservation.
+// A2AIdempotencyReclaimable reports whether a stale orphan reservation can be retried with the same task id.
 func (s *Store) A2AIdempotencyReclaimable(ctx context.Context, principal, key, taskID string, olderThan int64) (bool, error) {
 	var one int
 	err := s.db.QueryRowContext(ctx, `

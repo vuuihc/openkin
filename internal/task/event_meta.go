@@ -45,7 +45,6 @@ func VisibilityTaskOnly() Visibility {
 }
 
 // EventAttribution is the canonical envelope stamped onto new Kin events.
-// Provider-specific payload details stay outside this struct.
 type EventAttribution struct {
 	Speaker    string
 	Agent      string
@@ -59,7 +58,6 @@ type EventAttribution struct {
 }
 
 // ApplyAttribution merges attribution into a payload map.
-// Explicit visibility already present on the map is preserved (emitters win).
 func ApplyAttribution(m map[string]any, attr EventAttribution) {
 	if m == nil {
 		return

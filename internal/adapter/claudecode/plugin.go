@@ -99,10 +99,7 @@ func (f *PluginFactory) Open(ctx context.Context) (agent.Registration, error) {
 				return agent.Status{
 					Installed: false,
 					Available: false,
-					// The resolver's sentence names every place it looked;
-					// discarding it leaves a person unable to tell a missing
-					// install from a detection bug.
-					Reason: fmt.Sprintf("claude binary not found: %v", err),
+					Reason:    fmt.Sprintf("claude binary not found: %v", err),
 				}
 			}
 			return agent.Status{Installed: true, Available: true, Binary: path}

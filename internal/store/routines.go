@@ -18,8 +18,7 @@ type Routine struct {
 	ProjectID string `json:"project_id,omitempty"`
 	Cwd       string `json:"cwd"`
 	Agent     string `json:"agent"`
-	// Model is the agent model its runs start with; empty means the agent's
-	// own default, which is what every routine used before the field existed.
+	// Model is the agent model its runs start with; empty means the agent's own default, which is what every routine used before the field...
 	Model           string `json:"model,omitempty"`
 	PermissionMode  string `json:"permission_mode"`
 	Prompt          string `json:"prompt"`
@@ -32,12 +31,9 @@ type Routine struct {
 	Title           string `json:"title"`
 	MissedRunPolicy string `json:"missed_run_policy"`
 	Lane            string `json:"lane"`
-	// Recurrence is the wall-clock rule as JSON, empty when the routine runs
-	// on IntervalSecs. Opaque here: the scheduler owns what the rule means.
+	// Recurrence is the wall-clock rule as JSON, empty when the routine runs on IntervalSecs.
 	Recurrence string `json:"recurrence,omitempty"`
-	// ConversationMode says what a run's agent session starts from. Empty is
-	// the legacy value and means "continue": a run resumes the newest run's
-	// session when it can. ConversationFresh starts a new session each run.
+	// ConversationMode says what a run's agent session starts from.
 	ConversationMode string `json:"conversation_mode,omitempty"`
 	ClaimUntilAt     int64  `json:"claim_until_at,omitempty"`
 	LastOutcome      string `json:"last_outcome,omitempty"`
@@ -76,11 +72,9 @@ type ListRoutinesOpts struct {
 	Query     string // literal substring over title, prompt, cwd, agent, id
 	// Cwd narrows the list to one exact working directory; empty = all.
 	Cwd string
-	// FailedOnly keeps routines whose most recent run failed. A routine that
-	// never ran has no outcome and is not a failure.
+	// FailedOnly keeps routines whose most recent run failed.
 	FailedOnly bool
-	// Summary omits each row's stored prompt while preserving status, schedule
-	// and last_error. Copying full text into every remote row can exceed a frame.
+	// Summary omits each row's stored prompt while preserving status, schedule and last_error.
 	Summary bool
 }
 
@@ -92,15 +86,9 @@ type RoutinePage struct {
 
 const routineColumns = `id, project_id, cwd, agent, model, permission_mode, prompt, interval_secs, enabled, last_run_at, next_due_at, consec_failures, created_at, title, missed_run_policy, lane, recurrence, conversation_mode, claim_until_at, last_outcome, last_error`
 
-// Summary reads omit the stored prompt; errors and the rest of the row stay
-// visible. Explicit aliases keep the scan order the same; GetRoutine and full
-// ListRoutines still read every durable field. Do not derive columns by
-// replacing substrings: id also occurs in project_id.
 const routineSummaryColumns = `id, project_id, cwd, agent, model, permission_mode, '' AS prompt, interval_secs, enabled, last_run_at, next_due_at, consec_failures, created_at, title, missed_run_policy, lane, recurrence, conversation_mode, claim_until_at, last_outcome, last_error`
 
-func scanRoutine(scanner interface {
-	Scan(dest ...any) error
-}) (Routine, error) {
+func scanRoutine(scanner rowScanner) (Routine, error) {
 	var r Routine
 	var projectID sql.NullString
 	var lastRun sql.NullInt64
@@ -140,19 +128,13 @@ func scanRoutine(scanner interface {
 	return r, nil
 }
 
-// The two values a routine's conversation_mode can hold. Empty is not a third
-// mode: it is what rows written before the column existed carry, and every one
-// of them ran without a carried session. Reading it as "continue" keeps that
-// history and matches the console's default for new routines; the stored value
-// is normalized on read so callers never branch on the legacy spelling.
+// The two values a routine's conversation_mode can hold.
 const (
 	ConversationContinue = "continue"
 	ConversationFresh    = "fresh"
 )
 
-// NormalizeConversationMode maps a stored or submitted value to one of the two
-// modes. Unknown values read as "continue", the safe direction: a routine never
-// silently loses the context its runs had been keeping.
+// NormalizeConversationMode maps a stored or submitted value to one of the two modes.
 func NormalizeConversationMode(mode string) string {
 	if strings.EqualFold(strings.TrimSpace(mode), ConversationFresh) {
 		return ConversationFresh
@@ -160,8 +142,7 @@ func NormalizeConversationMode(mode string) string {
 	return ConversationContinue
 }
 
-// RoutineStartsFreshConversation reports whether a run of this routine must
-// begin a new agent session instead of resuming the previous run's.
+// RoutineStartsFreshConversation reports whether a run of this routine must begin a new agent session instead of resuming the previous run's.
 func RoutineStartsFreshConversation(mode string) bool {
 	return NormalizeConversationMode(mode) == ConversationFresh
 }
@@ -251,8 +232,7 @@ func (s *Store) ListRoutines(ctx context.Context, opts ListRoutinesOpts) ([]Rout
 	return page.Routines, nil
 }
 
-// ListRoutinesPage returns one cursor page without treating the page size as
-// a product-level definition limit.
+// ListRoutinesPage returns one cursor page without treating the page size as a product-level definition limit.
 func (s *Store) ListRoutinesPage(ctx context.Context, opts ListRoutinesOpts) (RoutinePage, error) {
 	limit := opts.Limit
 	if limit <= 0 {
@@ -281,9 +261,6 @@ func (s *Store) ListRoutinesPage(ctx context.Context, opts ListRoutinesOpts) (Ro
 		args = append(args, v)
 	}
 	if cwd := strings.TrimSpace(opts.Cwd); cwd != "" {
-		// Exact match, not a prefix: a directory filter that also matched
-		// descendants would answer a question nobody asked. The path is used
-		// as given: truncating it would match no stored directory at all.
 		b.WriteString(` AND cwd = ?`)
 		args = append(args, cwd)
 	}
@@ -316,21 +293,8 @@ func (s *Store) ListRoutinesPage(ctx context.Context, opts ListRoutinesOpts) (Ro
 	b.WriteString(` ORDER BY created_at DESC, id DESC LIMIT ?`)
 	args = append(args, limit+1)
 
-	rows, err := s.db.QueryContext(ctx, b.String(), args...)
+	out, err := queryAll(ctx, s.db, "list routines", scanRoutine, b.String(), args...)
 	if err != nil {
-		return RoutinePage{}, fmt.Errorf("list routines: %w", err)
-	}
-	defer rows.Close()
-
-	out := make([]Routine, 0, limit+1)
-	for rows.Next() {
-		r, err := scanRoutine(rows)
-		if err != nil {
-			return RoutinePage{}, err
-		}
-		out = append(out, r)
-	}
-	if err := rows.Err(); err != nil {
 		return RoutinePage{}, err
 	}
 	page := RoutinePage{Routines: out}
@@ -363,25 +327,12 @@ func (s *Store) ListDueRoutines(ctx context.Context, nowMs int64, limit int) ([]
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	return queryAll(ctx, s.db, "list due routines", scanRoutine, `
 		SELECT `+routineColumns+`
 		FROM routines
 		WHERE enabled = 1 AND next_due_at <= ?
 		ORDER BY next_due_at ASC
 		LIMIT ?`, nowMs, limit)
-	if err != nil {
-		return nil, fmt.Errorf("list due routines: %w", err)
-	}
-	defer rows.Close()
-	out := make([]Routine, 0)
-	for rows.Next() {
-		r, err := scanRoutine(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
 }
 
 // ClaimDueRoutine atomically leases one due routine to a scheduler tick.
@@ -421,8 +372,7 @@ func (s *Store) CompleteRoutineClaim(ctx context.Context, r Routine, token strin
 	return nil
 }
 
-// CountRoutineInFlight returns queued/running routine tasks. It is used by the
-// scheduler to leave at least one worker slot for interactive work.
+// CountRoutineInFlight returns queued/running routine tasks.
 func (s *Store) CountRoutineInFlight(ctx context.Context) (int, error) {
 	var n int
 	if err := s.db.QueryRowContext(ctx, `
@@ -442,8 +392,7 @@ type RoutineHealth struct {
 	LastSchedulerError string `json:"last_scheduler_error,omitempty"`
 }
 
-// RoutineHealthSnapshot returns due and in-flight counts without loading all
-// routine definitions.
+// RoutineHealthSnapshot returns due and in-flight counts without loading all routine definitions.
 func (s *Store) RoutineHealthSnapshot(ctx context.Context) (RoutineHealth, error) {
 	var h RoutineHealth
 	var oldest sql.NullInt64
@@ -466,101 +415,41 @@ func (s *Store) RoutineHealthSnapshot(ctx context.Context) (RoutineHealth, error
 
 // UpdateRoutine applies a patch.
 func (s *Store) UpdateRoutine(ctx context.Context, id string, p RoutinePatch) error {
-	sets := make([]string, 0, 12)
-	args := make([]any, 0, 12)
-	if p.Title != nil {
-		sets = append(sets, "title = ?")
-		args = append(args, *p.Title)
-	}
-	if p.ProjectID != nil {
-		if *p.ProjectID == "" {
-			sets = append(sets, "project_id = NULL")
-		} else {
-			sets = append(sets, "project_id = ?")
-			args = append(args, *p.ProjectID)
-		}
-	}
-	if p.Cwd != nil {
-		sets = append(sets, "cwd = ?")
-		args = append(args, *p.Cwd)
-	}
-	if p.Agent != nil {
-		sets = append(sets, "agent = ?")
-		args = append(args, *p.Agent)
-	}
-	if p.Model != nil {
-		sets = append(sets, "model = ?")
-		args = append(args, *p.Model)
-	}
-	if p.PermissionMode != nil {
-		sets = append(sets, "permission_mode = ?")
-		args = append(args, *p.PermissionMode)
-	}
-	if p.Prompt != nil {
-		sets = append(sets, "prompt = ?")
-		args = append(args, *p.Prompt)
-	}
-	if p.IntervalSecs != nil {
-		sets = append(sets, "interval_secs = ?")
-		args = append(args, *p.IntervalSecs)
-	}
-	if p.Enabled != nil {
-		v := 0
-		if *p.Enabled {
-			v = 1
-		}
-		sets = append(sets, "enabled = ?")
-		args = append(args, v)
-	}
+	var pb patchBuilder
+	pb.str("title", p.Title, false)
+	pb.str("project_id", p.ProjectID, true)
+	pb.str("cwd", p.Cwd, false)
+	pb.str("agent", p.Agent, false)
+	pb.str("model", p.Model, false)
+	pb.str("permission_mode", p.PermissionMode, false)
+	pb.str("prompt", p.Prompt, false)
+	pb.int64Val("interval_secs", p.IntervalSecs)
+	pb.boolVal("enabled", p.Enabled)
 	if p.ClearLastRunAt {
-		sets = append(sets, "last_run_at = NULL")
-	} else if p.LastRunAt != nil {
-		sets = append(sets, "last_run_at = ?")
-		args = append(args, *p.LastRunAt)
+		pb.addNull("last_run_at")
+	} else {
+		pb.int64Val("last_run_at", p.LastRunAt)
 	}
-	if p.NextDueAt != nil {
-		sets = append(sets, "next_due_at = ?")
-		args = append(args, *p.NextDueAt)
-	}
-	if p.ConsecFailures != nil {
-		sets = append(sets, "consec_failures = ?")
-		args = append(args, *p.ConsecFailures)
-	}
-	if p.MissedRunPolicy != nil {
-		sets = append(sets, "missed_run_policy = ?")
-		args = append(args, *p.MissedRunPolicy)
-	}
-	if p.Lane != nil {
-		sets = append(sets, "lane = ?")
-		args = append(args, *p.Lane)
-	}
-	if p.Recurrence != nil {
-		sets = append(sets, "recurrence = ?")
-		args = append(args, *p.Recurrence)
-	}
+	pb.int64Val("next_due_at", p.NextDueAt)
+	pb.intVal("consec_failures", p.ConsecFailures)
+	pb.str("missed_run_policy", p.MissedRunPolicy, false)
+	pb.str("lane", p.Lane, false)
+	pb.str("recurrence", p.Recurrence, false)
 	if p.ConversationMode != nil {
-		sets = append(sets, "conversation_mode = ?")
-		args = append(args, NormalizeConversationMode(*p.ConversationMode))
+		pb.add("conversation_mode", NormalizeConversationMode(*p.ConversationMode))
 	}
-	if p.LastOutcome != nil {
-		sets = append(sets, "last_outcome = ?")
-		args = append(args, *p.LastOutcome)
-	}
-	if p.LastError != nil {
-		sets = append(sets, "last_error = ?")
-		args = append(args, *p.LastError)
-	}
-	if len(sets) == 0 {
+	pb.str("last_outcome", p.LastOutcome, false)
+	pb.str("last_error", p.LastError, false)
+	if len(pb.sets) == 0 {
 		return nil
 	}
-	args = append(args, id)
-	q := `UPDATE routines SET ` + strings.Join(sets, ", ") + ` WHERE id = ?`
+	args := append(pb.args, id)
+	q := `UPDATE routines SET ` + strings.Join(pb.sets, ", ") + ` WHERE id = ?`
 	res, err := s.db.ExecContext(ctx, q, args...)
 	if err != nil {
 		return fmt.Errorf("update routine: %w", err)
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
+	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
 	return nil

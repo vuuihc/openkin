@@ -15,8 +15,7 @@ type FinalizeInspection struct {
 	Dirty   bool
 }
 
-// InspectFinalizable checks that the workspace is committed and returns
-// the current HEAD and tree OIDs. Returns an error if the workspace is dirty.
+// InspectFinalizable checks that the workspace is committed and returns the current HEAD and tree OIDs.
 func (m *Manager) InspectFinalizable(ctx context.Context, meta Metadata) (FinalizeInspection, error) {
 	if m == nil {
 		return FinalizeInspection{}, fmt.Errorf("workspace manager is nil")
@@ -63,8 +62,7 @@ func (m *Manager) InspectFinalizable(ctx context.Context, meta Metadata) (Finali
 	}, nil
 }
 
-// InspectIntegrationTarget checks that the source repository is on the target
-// branch, is clean, and returns the current source HEAD as review_base_oid.
+// InspectIntegrationTarget checks that the source repository is on the target branch, is clean, and returns the current source HEAD as...
 func (m *Manager) InspectIntegrationTarget(ctx context.Context, meta Metadata, targetBranch string) (reviewBaseOID string, err error) {
 	if m == nil {
 		return "", fmt.Errorf("workspace manager is nil")
@@ -106,8 +104,7 @@ func (m *Manager) InspectIntegrationTarget(ctx context.Context, meta Metadata, t
 	return strings.TrimSpace(string(headOut)), nil
 }
 
-// IsAncestor reports whether ancestorOID is contained in descendantOID's
-// history in the source repository.
+// IsAncestor reports whether ancestorOID is contained in descendantOID's history in the source repository.
 func (m *Manager) IsAncestor(
 	ctx context.Context, meta Metadata, ancestorOID, descendantOID string,
 ) (bool, error) {
@@ -127,10 +124,6 @@ func (m *Manager) IsAncestor(
 }
 
 // FastForward performs a fast-forward merge of the workspace into the source.
-// targetBranch: the source branch to merge into.
-// expectedSourceOID: the source HEAD expected before merge (review_base_oid).
-// finalHeadOID: the workspace HEAD to merge (must match current workspace tip).
-// Returns the resulting merge commit OID.
 func (m *Manager) FastForward(ctx context.Context, meta Metadata, targetBranch, expectedSourceOID, finalHeadOID string) (integratedOID string, err error) {
 	if m == nil {
 		return "", fmt.Errorf("workspace manager is nil")
@@ -197,8 +190,7 @@ func (m *Manager) FastForward(ctx context.Context, meta Metadata, targetBranch, 
 	return strings.TrimSpace(string(resultOut)), nil
 }
 
-// FinalizeFastForward is a convenience wrapper that inspects the workspace
-// and performs a fast-forward merge. Kept for backward compatibility.
+// FinalizeFastForward is a convenience wrapper that inspects the workspace and performs a fast-forward merge.
 func (m *Manager) FinalizeFastForward(ctx context.Context, meta Metadata, targetBranch string) (string, error) {
 	insp, err := m.InspectFinalizable(ctx, meta)
 	if err != nil {

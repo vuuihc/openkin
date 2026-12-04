@@ -1,7 +1,4 @@
 // Package tsnet implements the Tailscale/Headscale transport for Kin.
-//
-// Import boundary (spec §7.1): this is the ONLY package allowed to import
-// tailscale.com/*. A CI test greps the rest of the module for violations.
 package tsnet
 
 import (
@@ -19,8 +16,7 @@ import (
 
 // Transport binds via an embedded Tailscale node named "kin" (spec §7).
 type Transport struct {
-	// ServerFactory builds a *tsnet.Server from config. Tests inject a stub;
-	// production uses BuildServer.
+	// ServerFactory builds a *tsnet.Server from config.
 	ServerFactory func(cfg remote.Config) Server
 
 	// OnAuthURL is called when the first-run login URL is observed (optional).
@@ -33,7 +29,6 @@ type Transport struct {
 }
 
 // Server is the subset of *tsnet.Server used by this transport.
-// Tests can implement it without network I/O.
 type Server interface {
 	// Up brings the node online and returns when connected (or ctx cancels).
 	Up(ctx context.Context) error
@@ -54,9 +49,7 @@ type Server interface {
 // Name implements remote.Transport.
 func (t *Transport) Name() string { return "tsnet" }
 
-// Listen implements remote.Transport. Does not dial if ServerFactory returns a
-// pre-configured test double; production BuildServer only contacts the network
-// when Up/Listen is invoked by the caller of this method.
+// Listen implements remote.Transport.
 func (t *Transport) Listen(ctx context.Context, cfg remote.Config) (net.Listener, error) {
 	factory := t.ServerFactory
 	if factory == nil {
@@ -97,7 +90,6 @@ func (t *Transport) Listen(ctx context.Context, cfg remote.Config) (net.Listener
 func (t *Transport) Server() Server { return t.server }
 
 // BuildServer constructs a real *tsnet.Server from cfg without connecting.
-// Safe for unit tests that only assert field plumbing (ControlURL, Dir, Hostname).
 func BuildServer(cfg remote.Config) Server {
 	hostname := cfg.Hostname
 	if hostname == "" {
@@ -195,7 +187,6 @@ func (c *closeBoth) Close() error {
 }
 
 // ValidateFlags checks funnel + control-url mutual exclusion (spec §7.2).
-// Call before starting any listener.
 func ValidateFlags(funnel bool, controlURL string) error {
 	if funnel && strings.TrimSpace(controlURL) != "" {
 		return fmt.Errorf("--funnel is a Tailscale-only feature and cannot be used with --ts-control-url (Headscale); remove one of them")

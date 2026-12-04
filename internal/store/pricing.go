@@ -23,19 +23,14 @@ const (
 //go:embed default_price_table.json
 var defaultPriceTableJSONBytes []byte
 
-// DefaultPriceTableJSON is the built-in default (USD per 1M input/output tokens,
-// plus each model's maximum input tokens). Curated subset of LiteLLM's open
-// model price list; regenerate via scripts/gen_default_price_table.py.
+// DefaultPriceTableJSON is the built-in default (USD per 1M input/output tokens, plus each model's maximum input tokens).
 var DefaultPriceTableJSON = string(defaultPriceTableJSONBytes)
 
-// PriceEntry is USD per 1M tokens for one model, plus the input ceiling the
-// same upstream file publishes for it.
+// PriceEntry is USD per 1M tokens for one model, plus the input ceiling the same upstream file publishes for it.
 type PriceEntry struct {
 	In  float64 `json:"in"`
 	Out float64 `json:"out"`
-	// Ctx is the model's maximum input tokens (its context window). Zero means
-	// unknown: a hand-written or older price_table override may omit it, and a
-	// reader must then show usage without a denominator rather than invent one.
+	// Ctx is the model's maximum input tokens (its context window).
 	Ctx int64 `json:"ctx,omitempty"`
 }
 
@@ -80,8 +75,6 @@ func DefaultPriceTable() PriceTable {
 }
 
 // ComputeCost returns USD cost for token counts using the table entry for model.
-// ok is false when the model is missing from the table.
-// Lookup is exact first, then a few common alias normalizations.
 func (t PriceTable) ComputeCost(model string, tokensIn, tokensOut int) (cost float64, ok bool) {
 	if t == nil {
 		return 0, false
@@ -94,9 +87,7 @@ func (t PriceTable) ComputeCost(model string, tokensIn, tokensOut int) (cost flo
 	return cost, true
 }
 
-// ContextWindow returns the model's maximum input tokens, using the same
-// lookup rules as ComputeCost. ok is false when the model is unknown or its
-// entry predates the field, so callers show usage without a denominator.
+// ContextWindow returns the model's maximum input tokens, using the same lookup rules as ComputeCost.
 func (t PriceTable) ContextWindow(model string) (window int64, ok bool) {
 	if t == nil {
 		return 0, false

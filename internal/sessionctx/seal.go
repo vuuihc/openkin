@@ -1,13 +1,4 @@
-// Sealed Context Pack — fixed-order slots for the cross-turn injection path
-// (ADR 0002 Layer 1 / P1b). On overflow, older turns are compressed into a
-// [Sealed summary] + [Session index] instead of being silently dropped, while
-// the newest turns stay verbatim under [Recent turns].
-//
-// Section headers are byte-stable and always emitted in the same order so a
-// follow-up that only grows [Recent turns] does not reshuffle the earlier
-// slots (Policy K). True cross-turn persistence of a sealed segment is P1.5;
-// this build re-derives the seal deterministically so identical inputs yield
-// identical output.
+// Sealed Context Pack — fixed-order slots for the cross-turn injection path (ADR 0002 Layer 1 / P1b).
 package sessionctx
 
 import (
@@ -20,7 +11,6 @@ import (
 const SealIndexMaxTokens = 12
 
 // PackSections holds the fixed-order slots of a cross-turn Context Pack.
-// Empty slots are omitted at render time; present headings stay byte-identical.
 type PackSections struct {
 	Index  string // [Session index] short keyword lines (stable once sealed)
 	Pinned string // [Pinned] goals / decisions / key paths (caller-supplied)
@@ -58,10 +48,7 @@ func (p PackSections) Empty() bool {
 		strings.TrimSpace(p.Recent) == ""
 }
 
-// BuildSealedPack selects the newest lines that fit the Recent budget (verbatim,
-// chronological) and seals any older overflow lines into a compressed summary
-// plus a keyword index. pinned is passed through as-is (goals/decisions the
-// caller wants to keep hot); pass "" when none.
+// BuildSealedPack selects the newest lines that fit the Recent budget (verbatim, chronological) and seals any older overflow lines into a compressed summary plus a keyword index.
 func BuildSealedPack(lines []Line, opt PackOptions, pinned string) PackSections {
 	opt = opt.Normalize()
 	recent, olderIdx := selectRecent(lines, opt)
@@ -77,9 +64,6 @@ func BuildSealedPack(lines []Line, opt PackOptions, pinned string) PackSections 
 	return sec
 }
 
-// selectRecent runs the newest-first budget selection used by BuildPack and
-// additionally reports olderIdx: lines[:olderIdx] are the overflow (older)
-// lines that did not fit and should be sealed. recent is returned chronological.
 func selectRecent(lines []Line, opt PackOptions) (recent []string, olderIdx int) {
 	opt = opt.Normalize()
 	if len(lines) == 0 {

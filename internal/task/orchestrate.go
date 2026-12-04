@@ -14,12 +14,6 @@ import (
 	"github.com/vuuihc/openkin/internal/store"
 )
 
-// shouldOrchestrate reports whether this run should fan out to sub-agents
-// under a user-facing main agent instead of a single adapter turn.
-//
-// Triggers: explicit @worker mentions in the *current user message only*.
-// Prior-context / handoff wrappers must not re-trigger multi-agent mode.
-// Bare programming tasks stay on Kin, which has its own tool agent loop.
 func (e *Engine) shouldOrchestrate(t store.Task) (DelegatePlan, bool) {
 	avail := AvailableSet(e.AgentIDs())
 	// Only the live user turn decides orchestration — strip any engine-injected
@@ -34,9 +28,6 @@ func (e *Engine) shouldOrchestrate(t store.Task) (DelegatePlan, bool) {
 		var steps []DelegateStep
 		planN := len(plan.Steps)
 		for _, s := range plan.SubSteps() {
-			// Bare @host (same model) is redundant routing, not a second worker.
-			// Same agent with an explicit different model is a model-switch worker.
-			// Multiple @host steps are a same-agent work split inside this task.
 			if !isDelegateWorkerStep(s, t.Agent, hostModel, planN) {
 				continue
 			}
@@ -56,9 +47,6 @@ func (e *Engine) shouldOrchestrate(t store.Task) (DelegatePlan, bool) {
 	return DelegatePlan{}, false
 }
 
-// runOrchestrated keeps a user-facing main agent, runs workers (parallel when
-// independent), and stamps events with speaker/agent for the chat UI.
-// Sub-agents only receive task briefs — they are not conversational peers.
 func (e *Engine) runOrchestrated(
 	id string,
 	t store.Task,
@@ -228,23 +216,14 @@ func (e *Engine) runOrchestrated(
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				// Once this worker's stream ends it is no longer cancellable: a
-				// reader's cancel that arrives now must not rewrite a step that has
-				// already answered. The wave's terminal write still lands below.
 				defer e.unregisterWorkerStepHandle(id, executionID, gsi)
 				text, failed := e.forwardWorkerEvents(
 					ctx, id, executionID, gagent, gmodel, gexec, gh,
 				)
-				// A person stopping this worker closes its stream just like a crash
-				// does. The mark is what tells the two apart; without it the retry
-				// paths below would start the very step they just stopped.
 				if e.workerStepCanceled(id, executionID, gsi) {
 					outs[gi] = stepOut{idx: gsi, canceled: true}
 					return
 				}
-				// Workers sometimes leak role/meta chatter and end_turn without findings.
-				// Retry once with a tighter brief; if still meta, mark failed so the
-				// orchestrator does not present it as a successful answer.
 				if !failed && isWorkerMetaOutput(text) {
 					e.mu.Lock()
 					canceled := e.canceled[id]
@@ -355,10 +334,6 @@ func (e *Engine) runOrchestrated(
 		}
 
 		for _, o := range outs {
-			// A step the reader stopped ended on purpose. Its cancel handler
-			// already wrote the canceled row, so the wave must not replace it with
-			// succeeded/failed, count a failure against the task, or hand a
-			// half-finished answer to the summary as findings.
 			if o.canceled || e.workerStepCanceled(id, executionID, o.idx) {
 				continue
 			}
@@ -389,9 +364,6 @@ func (e *Engine) runOrchestrated(
 		}
 	}
 
-	// A plan whose every step the reader stopped has nothing to summarize, and
-	// calling that a success would tell the reader -- and any automation reading
-	// the status -- that work was delivered when the reader ended it.
 	lang := responseLanguageForPrompt(UserTurnPrompt(t.Prompt))
 	stopped := e.stoppedWorkerSteps(id, executionID, len(plan.Steps))
 	if len(plan.Steps) > 0 && stopped == len(plan.Steps) {
@@ -448,9 +420,6 @@ func (e *Engine) runOrchestrated(
 			e.emitOrchestrationFallback(ctx, id, executionID, main, "synthesis unavailable or empty", "synthesis")
 		}
 	}
-	// The synthesis is told, but the note is appended here as well: a model
-	// answer that reads as complete would be the one thing the reader cannot
-	// check against a stopped worker.
 	if stopped > 0 {
 		summary = strings.TrimRight(summary, " \t\r\n") + "\n\n" + stoppedSomeNote(lang, stopped)
 	}
@@ -459,10 +428,6 @@ func (e *Engine) runOrchestrated(
 		return
 	}
 	e.emitSpeakerMessage(ctx, id, executionID, main, "assistant", summary, "orchestrator", "summary")
-	// Re-seed host durable transcript (e.g. kin_messages) so the next same-host
-	// follow-up can resume with this turn instead of only the live user line.
-	// Orchestrate clears plugin session state at follow-up entry; without a seed
-	// the host would claim "no prior context" after @worker completed.
 	e.seedHostTranscriptAfterOrchestration(ctx, id, main, UserTurnPrompt(t.Prompt), summary)
 	if !e.isActiveRun(id, executionID) {
 		e.finishOrchestrated(ctx, id, executionID, true)
@@ -532,10 +497,6 @@ func (e *Engine) updateWorkerStep(
 	patch store.WorkerStepPatch,
 ) {
 	if err := e.store.UpdateWorkerStep(ctx, taskID, executionID, stepIndex, patch, e.nowMilli()); err != nil {
-		// A step the reader stopped already has its terminal row. A retry path
-		// that was in flight when the cancel landed, or the wave's own final
-		// write, must not turn that into a persistence failure -- the store's
-		// planned/running guard is exactly what refuses the write.
 		if errors.Is(err, store.ErrNotFound) && e.workerStepCanceled(taskID, executionID, stepIndex) {
 			return
 		}
@@ -638,10 +599,6 @@ func (e *Engine) runAcceptsWorker(taskID, executionID string) bool {
 	return e.activeRuns[taskID] == executionID && !e.canceled[taskID] && !hasFollowUp
 }
 
-// registerWorkerStepHandle records a plan step's process under its run and
-// step. It runs in the same critical section as the run's handle set: a
-// per-step cancel that read the step map a moment before this call would
-// otherwise report "not running" about a worker that had just started.
 func (e *Engine) registerWorkerStepHandle(
 	taskID, executionID string,
 	stepIndex int,
@@ -663,10 +620,6 @@ func (e *Engine) registerWorkerStepHandle(
 		e.handleGroups[taskID] = append(e.handleGroups[taskID], handle)
 		e.handles[taskID] = handle
 		e.stepHandles[key] = handle
-		// Registered here means the workers have the prompt, which is the same
-		// moment startOne clears it for a single-adapter run: the label exists only
-		// while nothing has been handed the message (see Engine.queuedMessage), and
-		// an orchestrated turn registers its handles here rather than there.
 		delete(e.queuedMessage, taskID)
 	}
 	e.mu.Unlock()
@@ -697,22 +650,10 @@ func (e *Engine) clearStepHandlesLocked(taskID, executionID string) {
 	}
 }
 
-// ErrWorkerStepNotRunning reports a per-step cancel that found nothing live to
-// stop: the step already ended, never started, or belongs to an older run.
+// ErrWorkerStepNotRunning reports a per-step cancel that found nothing live to stop: the step already ended, never started, or belongs to an...
 var ErrWorkerStepNotRunning = errors.New("worker step is not running")
 
 // CancelWorkerStep stops one delegated worker without ending its task.
-//
-// The step is marked canceled before the process is killed, because the worker
-// goroutine reads that mark to tell "the reader stopped me" from "I crashed":
-// only the first suppresses the meta-retry and provider fallback that would
-// otherwise start the same step again. The status write is the durable half,
-// and the same mark makes the wave's own terminal write stand down when it
-// arrives (see updateWorkerStep).
-//
-// Once the process is killed the mark is never dropped: a second cancel, a
-// cancelled HTTP request or a failed status write must not hand the same step
-// back to the retry paths, which would resurrect work the reader ended.
 func (e *Engine) CancelWorkerStep(
 	ctx context.Context,
 	taskID, executionID string,
@@ -724,9 +665,6 @@ func (e *Engine) CancelWorkerStep(
 	key := workerStepKey{taskID: taskID, executionID: executionID, stepIndex: stepIndex}
 
 	e.mu.Lock()
-	// A cancel for this step is already in flight or already done. The second
-	// ask is not an error and must not publish a second note; the mark is also
-	// what keeps the worker's retry path from restarting it, so it stays.
 	if e.canceledSteps[key] {
 		e.mu.Unlock()
 		return nil
@@ -754,9 +692,6 @@ func (e *Engine) CancelWorkerStep(
 		Status: &status,
 	}, now); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			// The row is already terminal — a concurrent cancel wrote it, or the
-			// wave got there first. The process is dead and the step is over,
-			// which is what the caller asked for; the mark stays.
 			return nil
 		}
 		// The process is dead but its row is not. Recording the failure would
@@ -770,9 +705,6 @@ func (e *Engine) CancelWorkerStep(
 	return nil
 }
 
-// announceWorkerStepCanceled writes the one transcript line that explains why
-// a worker's output stops mid-plan. The task keeps running, so without it the
-// summary would simply be missing a step the reader deliberately ended.
 func (e *Engine) announceWorkerStepCanceled(
 	ctx context.Context,
 	taskID, executionID string,
@@ -806,16 +738,6 @@ func (e *Engine) announceWorkerStepCanceled(
 	e.emitSpeakerMessage(ctx, taskID, executionID, t.Agent, "assistant", text, "orchestrator", "progress")
 }
 
-// resolvePendingForWorkerStep answers the cards a stopped worker left behind.
-// The process that asked is gone, so an approval or question kept pending
-// would stay on screen as a decision nobody can act on and would keep the
-// task's "needs you" light on for work that no longer exists.
-//
-// Cards are matched by step number, because that is the field attributed with
-// the plan step (the execution id on the card is the adapter attempt, which
-// the engine does not map back to a turn). A card from an earlier turn with
-// the same number names a process that has already exited, so resolving it is
-// right as well.
 func (e *Engine) resolvePendingForWorkerStep(ctx context.Context, taskID string, stepIndex int) {
 	stepNumber := stepIndex + 1
 	if pending, err := e.store.ListPendingForTask(ctx, taskID); err == nil {
@@ -881,9 +803,6 @@ func stoppedEverythingNote(lang responseLanguage, n int) string {
 	return fmt.Sprintf("All %d workers were stopped, so this turn produced no result.", n)
 }
 
-// unregisterWorkerStepHandle drops a step's handle when its worker goroutine
-// returns, so a cancel that arrives after the stream closed reports "not
-// running" instead of killing a process that had already answered.
 func (e *Engine) unregisterWorkerStepHandle(taskID, executionID string, stepIndex int) {
 	e.mu.Lock()
 	delete(e.stepHandles, workerStepKey{
@@ -898,9 +817,6 @@ func (e *Engine) finishOrchestrated(ctx context.Context, id, executionID string,
 	e.finishOrchestratedAs(ctx, id, executionID, failed, false)
 }
 
-// finishOrchestratedCanceled ends a turn someone stopped on purpose. Every
-// worker in the plan is gone, so there is no result to call delivered; the
-// task ends canceled, the same way a whole-task cancel reads.
 func (e *Engine) finishOrchestratedCanceled(ctx context.Context, id, executionID string) {
 	e.finishOrchestratedAs(ctx, id, executionID, false, true)
 }
@@ -938,9 +854,6 @@ func (e *Engine) finishOrchestratedAs(ctx context.Context, id, executionID strin
 	if hasFollowUp {
 		if workspaceErr != nil {
 			e.emitError(ctx, id, executionID, "workspace finalization failed before follow-up: "+workspaceErr.Error())
-			// Messages accepted during the commit window are still in the queue.
-			// This turn cannot hand them to a new run, so the report is committed
-			// with the status rather than left for a reader to arrive too late for.
 			_, reported, _ := e.finishRunWithReport(ctx, id, executionID, StatusFailed, nil, nil,
 				"workspace finalization failed")
 			e.clearWorkspaceCompletion(id, executionID)
@@ -949,13 +862,7 @@ func (e *Engine) finishOrchestratedAs(ctx context.Context, id, executionID strin
 			return
 		}
 		if _, err := e.applyPendingFollowUp(ctx, id, pf); err != nil {
-			// Store-direct, not emitError: a cancel that refused this delivery has
-			// already cleared the active-run entry, and a run-scoped write returns
-			// ErrConflict there -- the refusal would be reported to nobody.
 			e.reportUndelivered(ctx, id, err)
-			// The follow-up could not be applied, so any message accepted during
-			// the commit window has no run to go to either: the report is committed
-			// with the status instead.
 			reason := fmt.Sprintf("the follow-up could not be applied: %s", err)
 			_, reported, _ := e.finishRunWithReport(ctx, id, executionID,
 				e.endStatusForDelivery(err), nil, nil, reason)
@@ -970,17 +877,9 @@ func (e *Engine) finishOrchestratedAs(ctx context.Context, id, executionID strin
 
 	if wasCanceled {
 		e.clearPersistTracking(id)
-		// Cancel discarded the queue it found; a message sent while the workspace
-		// was still committing arrived after that, and a canceled turn does not
-		// hand it to a new run. The sentence commits with the status, so the
-		// notification it fires can already see it.
 		_, reported, _ := e.finishRunWithReport(ctx, id, executionID, StatusCanceled, nil, nil,
 			"the task was canceled")
 		e.clearWorkspaceCompletion(id, executionID)
-		// Clear the flag first: anything left now was accepted in the window
-		// between the transition above and this clear, and a message sent after it
-		// must be delivered by its own accept path, not left in a commit window
-		// that is already over.
 		e.settlePromptsQueuedDuringFinalization(ctx, id, "the task was canceled", reported)
 		e.pump()
 		return
@@ -989,13 +888,6 @@ func (e *Engine) finishOrchestratedAs(ctx context.Context, id, executionID strin
 	// loop delivers one: an orchestrated turn ends just as much at a turn boundary.
 	if workspaceErr == nil {
 		if _, ok, err := e.deliverQueuedPrompt(ctx, id); err != nil {
-			// err before ok: a failed attempt is not an empty queue (see
-			// deliverQueuedPrompt), and this is the only place that would say so.
-			// The error already names the message it lost; a prefix here would
-			// say it twice. Store-direct for the same reason as the adapter loop's
-			// twin (engine.go): the cancel that refused the write also cleared the
-			// active-run entry, so a run-scoped report would be dropped by the one
-			// reader waiting for it.
 			e.reportUndelivered(ctx, id, err)
 			_, _ = e.finishRun(ctx, id, executionID, e.endStatusForDelivery(err), nil, nil)
 			e.pump()
@@ -1024,12 +916,6 @@ func (e *Engine) finishOrchestratedAs(ctx context.Context, id, executionID strin
 		}
 	}
 	e.clearPersistTracking(id)
-	// The flag is cleared below, so a message sent after that is delivered by its
-	// own accept path. One accepted while it was set is still in the queue: the
-	// boundary drain above ran before finalization ended, so this is the turn's
-	// last chance to answer it. A turn that failed to finalize or was canceled
-	// does not hand the queue to a new run -- the reason is committed with the
-	// status, so a reader of the status can already see what it stranded.
 	settleReason := ""
 	if canceled {
 		settleReason = "the task was canceled"
@@ -1038,17 +924,10 @@ func (e *Engine) finishOrchestratedAs(ctx context.Context, id, executionID strin
 	}
 	_, reported, _ := e.finishRunWithReport(ctx, id, executionID, final, nil, nil, settleReason)
 	e.clearWorkspaceCompletion(id, executionID)
-	// Only messages accepted after the transition above (still under the commit
-	// flag) are left for this drain to report; the ones the transition named are
-	// already in its report.
 	e.settlePromptsQueuedDuringFinalization(ctx, id, settleReason, reported)
 	e.pump()
 }
 
-// seedHostTranscriptAfterOrchestration writes a minimal host-facing transcript
-// (live user turn + orchestration summary) into the durable messages store so
-// managed-transcript hosts (Kin) can same-agent resume after multi-@ runs.
-// Best-effort: failures leave the next follow-up on the sealed-pack fallback.
 func (e *Engine) seedHostTranscriptAfterOrchestration(ctx context.Context, taskID, host, userTurn, summary string) {
 	if e == nil || e.store == nil {
 		return
@@ -1087,9 +966,6 @@ func (e *Engine) forwardWorkerEvents(
 	exec adapter.ExecutionRef,
 	h adapter.RunHandle,
 ) (string, bool) {
-	// Collect only final, user-facing findings for the orchestrator summary.
-	// Process chatter (partials / intermediate tool narration) stays on the event
-	// bus for the progress UI, but must not become the main-chat "结果".
 	var finals []string
 	var resultText string
 	sawResult := false
@@ -1184,9 +1060,6 @@ func chooseWorkerSummary(resultText string, finals []string) string {
 	return strings.TrimSpace(finals[len(finals)-1])
 }
 
-// extractFinalWorkerText returns text only from completed (non-partial)
-// assistant messages. Streaming deltas and reasoning are ignored so the
-// orchestrator summary does not replay the worker's thinking process.
 func extractFinalWorkerText(raw json.RawMessage) string {
 	semantic, err := adapter.DecodeEvent(adapter.Event{Type: "message", Payload: raw})
 	if err != nil || semantic.Message == nil {
@@ -1220,9 +1093,6 @@ func extractErrorMessage(raw json.RawMessage) string {
 	return strings.TrimSpace(semantic.Error.Message)
 }
 
-// appendEventLocked persists then publishes an event (append-first rule).
-// Critical failures are recorded so the task cannot terminate as a normal
-// success with a missing audit trail. Safe for concurrent waves (eventMu).
 func (e *Engine) appendEventLocked(ctx context.Context, taskID, typ string, payload json.RawMessage) (store.Event, error) {
 	e.eventMu.Lock()
 	defer e.eventMu.Unlock()
@@ -1292,11 +1162,6 @@ func (e *Engine) emitError(ctx context.Context, taskID, executionID, msg string)
 	_, _ = e.appendEventLockedForRun(ctx, taskID, executionID, "error", payload)
 }
 
-// stampSpeaker tags events for the user-facing main agent / single-agent runs.
-// A host adapter's role:"user" events are input echoes (prompt replay,
-// tool_result blocks, skill preambles), never the agent's own answer — mark
-// them task-only so they stay out of the main chat. The real user turn is
-// emitted separately with speaker="user" and never flows through here.
 func stampSpeaker(raw json.RawMessage, agent, model string, exec adapter.ExecutionRef) json.RawMessage {
 	return stampAgent(raw, agent, model, isUserRoleEcho(raw), exec)
 }
@@ -1309,13 +1174,6 @@ func isUserRoleEcho(raw json.RawMessage) bool {
 		strings.EqualFold(strings.TrimSpace(semantic.Message.Role), "user")
 }
 
-// stampWorker tags sub-agent events as task-only (hidden from main chat column).
-//
-// runExecutionID is the turn the step belongs to, which is the id the plan
-// table stores per step. `execution_id` alone is the concrete adapter attempt:
-// a meta-retry or provider fallback starts a new process under the same step,
-// so a plan row cannot be joined to its events (or its tokens summed across
-// attempts) by that field. The extra field makes the join exact and additive.
 func stampWorker(raw json.RawMessage, agent, model string, exec adapter.ExecutionRef, runExecutionID string) json.RawMessage {
 	return stampAgentRun(raw, agent, model, true, exec, runExecutionID)
 }
@@ -1364,8 +1222,6 @@ func stampAgentRun(raw json.RawMessage, agent, model string, taskOnly bool, exec
 			delete(m, "model")
 		}
 	}
-	// Never overwrite an explicit visibility from the emitter (e.g. kinagent tools).
-	// ApplyAttribution preserves existing visibility and only fills source when unset.
 	ApplyAttribution(m, attr)
 	stampRunExecutionID(m, runExecutionID)
 	out, err := json.Marshal(m)
@@ -1474,9 +1330,6 @@ func buildWorkerBriefMode(plan DelegatePlan, step DelegateStep, prior []string, 
 	return withReplyLanguage(b.String(), live)
 }
 
-// isWorkerMetaOutput detects when a worker "answered" with role/meta chatter
-// instead of findings (e.g. explaining system-reminder / task-worker framing).
-// Used to fail-closed or retry once rather than paste non-answers into main chat.
 func isWorkerMetaOutput(text string) bool {
 	t := strings.TrimSpace(text)
 	if t == "" {
@@ -1550,9 +1403,6 @@ func buildMainSummary(plan DelegatePlan, prior []string, priorFailed []bool, any
 	return strings.TrimSpace(b.String())
 }
 
-// buildUserFacingSummary is the deterministic fallback for the final chat
-// message. WorkerDigest remains available for internal model context, but its
-// labels and task-log pointers must never be used as user-facing output.
 func buildUserFacingSummary(userPrompt string, prior []string, priorFailed []bool, anyErr bool) string {
 	lang := responseLanguageForPrompt(userPrompt)
 	var b strings.Builder
@@ -1606,10 +1456,6 @@ func effectiveStepModel(t store.Task, step DelegateStep) string {
 		}
 		return m
 	}
-	// Same-agent only: host model may apply (model-switch workers always set
-	// step.Model explicitly; this covers residual same-agent steps).
-	// Cross-agent workers must NOT inherit the host model — Claude aliases
-	// like "opus" are invalid on Kin/provider and other backends.
 	if step.Agent == t.Agent && t.Model != nil {
 		return strings.TrimSpace(*t.Model)
 	}

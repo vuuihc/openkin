@@ -17,8 +17,7 @@ import (
 
 // Adapter launches Codex CLI processes (`codex exec --json`).
 type Adapter struct {
-	// Binary is the path or name of the codex executable. Defaults to "codex".
-	// Override via KIN_CODEX_BIN at serve time, or inject in tests.
+	// Binary is the path or name of the codex executable.
 	Binary string
 	// LookPath, if set, is used instead of exec.LookPath (tests).
 	LookPath func(file string) (string, error)
@@ -30,19 +29,6 @@ func New() *Adapter {
 }
 
 // Start implements adapter.Adapter.
-//
-// New task:
-//
-//	codex exec --json "<prompt>" [--model <model>]
-//
-// Follow-up (session_ref required):
-//
-//	codex exec resume <session_ref> --json "<prompt>"
-//
-// Workspace access modes (ADR 0014):
-//
-//	source_read_only → --sandbox read-only -c features.hooks=false
-//	writable         → existing permission-mode logic
 func (a *Adapter) Start(ctx context.Context, spec adapter.TaskSpec) (adapter.RunHandle, error) {
 	bin := a.Binary
 	if bin == "" {

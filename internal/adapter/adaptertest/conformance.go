@@ -15,8 +15,7 @@ type TestingT interface {
 	Errorf(format string, args ...any)
 }
 
-// AssertEvents checks the canonical semantic contract without constraining
-// vendor-specific fields retained in raw payloads.
+// AssertEvents checks the canonical semantic contract without constraining vendor-specific fields retained in raw payloads.
 func AssertEvents(t TestingT, events []adapter.Event) {
 	t.Helper()
 	for i, event := range events {

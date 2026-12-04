@@ -18,8 +18,7 @@ type Store interface {
 	Delete(ref string) error
 }
 
-// FileStore is the Linux/headless fallback. Its directory and files are
-// owner-only; macOS production builds can replace this boundary with Keychain.
+// FileStore is the Linux/headless fallback.
 type FileStore struct {
 	dir string
 	mu  sync.Mutex

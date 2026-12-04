@@ -1,13 +1,4 @@
 // Package detect discovers installed coding agents on the local machine.
-//
-// Two catalogs are maintained:
-//
-//   - Catalog / Scan: Kin-runnable native adapters (claude-code, codex) via PATH.
-//   - SkillsDiscoveryCatalog / ScanPresence: kept local agent discovery list
-//     via PATH and/or well-known config dirs.
-//
-// Presence is used when switching the default host (agent.default): an id may
-// only be selected when it is both registered as a Kin adapter and Available.
 package detect
 
 import (
@@ -26,7 +17,6 @@ var LookPath = exec.LookPath
 var HomeDir = os.UserHomeDir
 
 // ConfigHome returns the XDG config directory (~/.config or $XDG_CONFIG_HOME).
-// Overridable in tests.
 var ConfigHome = func() string {
 	if v := os.Getenv("XDG_CONFIG_HOME"); v != "" {
 		return v
@@ -98,8 +88,6 @@ func Catalog() []Spec {
 }
 
 // Scan returns live status for Catalog agents (PATH / env bin only).
-// defaultPref, when non-empty and available, is marked Default; otherwise the
-// lowest-priority available agent is default.
 func Scan(defaultPref string) []Info {
 	specs := Catalog()
 	out := make([]Info, 0, len(specs))
@@ -131,7 +119,6 @@ func Scan(defaultPref string) []Info {
 }
 
 // ScanPresence returns local presence for the skills discovery catalog.
-// An agent is Installed when a binary resolves and/or a known config directory exists.
 func ScanPresence(defaultPref string) []Presence {
 	specs := SkillsDiscoveryCatalog()
 	out := make([]Presence, 0, len(specs))
@@ -223,8 +210,7 @@ func AvailableIDs() []string {
 	return ids
 }
 
-// IsLocallyPresent reports whether id is present on this machine via the
-// discovery catalog (binary and/or config dir).
+// IsLocallyPresent reports whether id is present on this machine via the discovery catalog (binary and/or config dir).
 func IsLocallyPresent(id string) bool {
 	id = trimID(id)
 	if id == "" {

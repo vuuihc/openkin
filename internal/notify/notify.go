@@ -1,11 +1,4 @@
-// Package notify turns agent events into the notifications a person actually
-// receives.
-//
-// There is exactly one delivery model: the node fans an event out to macOS
-// (through the desktop shell's WebSocket) and to every registered iPhone
-// (through APNs). Bark, ntfy and Web Push were removed with KIN-NOTIFY-001;
-// there is no second channel and no compatibility switch, so the only thing
-// this package has to decide is what the event says and where it points.
+// Package notify turns agent events into the notifications a person actually receives.
 package notify
 
 import (
@@ -21,9 +14,7 @@ import (
 	"github.com/vuuihc/openkin/internal/store"
 )
 
-// KeyBaseURL is the origin the console is reached at. It is only used to build
-// absolute links for clients that need one (APNs payloads carry the path; the
-// desktop opens it in the same window).
+// KeyBaseURL is the origin the console is reached at.
 const KeyBaseURL = "ui.base_url"
 
 // SettingsReader loads notification-related settings.
@@ -37,39 +28,24 @@ type Payload struct {
 	Body  string
 	// URL is the deep link opened when the user taps the notification.
 	URL string
-	// Kind is the kind of event: approval, question, task, quota, routine,
-	// worker. ID names the thing the event is about.
+	// Kind is the kind of event: approval, question, task, quota, routine, worker.
 	Kind string
 	ID   string
-	// TaskID is the task the event belongs to, when there is one. The bus uses
-	// it to attribute the message to the account that owns the work.
+	// TaskID is the task the event belongs to, when there is one.
 	TaskID string
 	// ThreadID groups notifications about the same conversation on iOS.
 	ThreadID string
-	// CollapseID names the one thing this banner is about. Two approvals in
-	// one conversation share a ThreadID but not a CollapseID: grouping is not
-	// replacing, and the second approval must not silently eat the first.
+	// CollapseID names the one thing this banner is about.
 	CollapseID string
-	// OwnerUserID is the account this event is for. Empty is the operator's
-	// own work: it reaches ownerless rows and rows owned by the operator, not
-	// every account on the node. APNs delivery uses it so a member's phone does
-	// not ring for someone else's task; the desktop bus uses it to keep a
-	// scoped stream from dropping a taskless event.
+	// OwnerUserID is the account this event is for.
 	OwnerUserID string
-	// Broadcast overrides owner scoping and reaches every registration. Only a
-	// deliberate node-wide send (the test notification) sets it; task and
-	// approval events must stay scoped.
+	// Broadcast overrides owner scoping and reaches every registration.
 	Broadcast bool
-	// Status distinguishes successive states of one target (quota waiting,
-	// resumed, blocked). The desktop dedupe key includes it so the second
-	// state is not mistaken for a rebroadcast of the first.
+	// Status distinguishes successive states of one target (quota waiting, resumed, blocked).
 	Status string
 }
 
-// RoutineEvent is a routine report or disabled alert as the Node knows it,
-// before a destination link is built. A Node forwards it to its Hub so the Hub
-// can fan the alert out to the phones it registered; the Hub builds the link
-// from the authenticated device, never from anything the Node asserted.
+// RoutineEvent is a routine report or disabled alert as the Node knows it, before a destination link is built.
 type RoutineEvent struct {
 	// Event is "report" or "disabled".
 	Event string
@@ -81,8 +57,7 @@ type RoutineEvent struct {
 	Body   string
 }
 
-// Event is the structured payload the desktop shell receives. It is also the
-// payload APNs carries, minus the platform envelope.
+// Event is the structured payload the desktop shell receives.
 type Event struct {
 	Kind   string `json:"kind"`
 	ID     string `json:"id"`
@@ -91,13 +66,11 @@ type Event struct {
 	Body   string `json:"body"`
 	TaskID string `json:"task_id,omitempty"`
 	Status string `json:"status,omitempty"`
-	// OwnerUserID scopes the bus message. It is never part of the payload a
-	// client sees: the bus copies it into the message envelope.
+	// OwnerUserID scopes the bus message.
 	OwnerUserID string `json:"-"`
 }
 
-// Publisher is the desktop channel: the node's event bus. Implemented by an
-// adapter in the daemon so this package does not depend on the task engine.
+// Publisher is the desktop channel: the node's event bus.
 type Publisher interface {
 	PublishNotify(ev Event)
 }
@@ -133,35 +106,20 @@ type Sender struct {
 	Store SettingsReader
 	// BaseURLOverride skips the store for ui.base_url (tests).
 	BaseURLOverride string
-	// Devices and APNs are the native channel. Both are nil when the daemon
-	// has no registry or no credentials; the desktop channel still works.
+	// Devices and APNs are the native channel.
 	Devices DeviceStore
 	APNs    APNsSender
-	// APNsFor loads the credentials from settings at delivery time. It is how
-	// `kin notify apns` takes effect on a running node: the credentials are
-	// written by another process, so a snapshot taken at startup would leave
-	// the daemon silently unconfigured until the next restart. Nil keeps the
-	// static APNs field (tests and callers that already hold a client).
+	// APNsFor loads the credentials from settings at delivery time.
 	APNsFor func(ctx context.Context) (APNsSender, error)
 	// Events is the desktop channel. Nil disables it.
 	Events Publisher
-	// SessionLive reports whether the browser login a registration is bound to
-	// still exists. A registration made from a session stops receiving when
-	// that session ends, even if the account signed in again elsewhere. Nil
-	// means no session can be vouched for, so bound rows are skipped: sending
-	// to a signed-out phone is the worse failure.
+	// SessionLive reports whether the browser login a registration is bound to still exists.
 	SessionLive func(ctx context.Context, sessionID string) bool
-	// OwnerOf reports the account that owns a task, so an event can be scoped
-	// to the person whose work it is about.
+	// OwnerOf reports the account that owns a task, so an event can be scoped to the person whose work it is about.
 	OwnerOf func(taskID string) string
-	// OwnerAccount reports the node's operator account. Routine and worker
-	// events have no task to look up; the operator is who they are for.
+	// OwnerAccount reports the node's operator account.
 	OwnerAccount func(ctx context.Context) (string, error)
-	// RoutineForward, when set, hands routine events to a bridge that carries
-	// them to the Hub over the control channel. It is how a Node's routine
-	// report rings phones that are registered with the Hub rather than with the
-	// Node. Nil keeps the standalone behavior: local desktop banner and the
-	// Node's own APNs registrations, if any.
+	// RoutineForward, when set, hands routine events to a bridge that carries them to the Hub over the control channel.
 	RoutineForward func(ctx context.Context, event RoutineEvent)
 	// Now is overridable in tests.
 	Now func() time.Time
@@ -201,16 +159,6 @@ func (s *Sender) DeepLink(ctx context.Context, path string) string {
 	return base + path
 }
 
-// pendingLink points at the conversation a waiting item belongs to, naming the
-// item inside it.
-//
-// Approvals and questions are drawn in their own task's transcript, so the link
-// opens that conversation and `?focus=` tells the console which card stopped
-// the agent; a tap does not take a second hop through a list. A taskless item
-// cannot name a conversation, and the conversation list — where every row
-// carries the same waiting count — is the honest place to send it. An itemless
-// link falls back to the conversation itself: `?focus=` with nothing after it
-// claims to name an item and names nothing.
 func (s *Sender) pendingLink(ctx context.Context, taskID, itemID string) string {
 	if taskID == "" {
 		return s.DeepLink(ctx, "/sessions")
@@ -223,11 +171,6 @@ func (s *Sender) pendingLink(ctx context.Context, taskID, itemID string) string 
 }
 
 // NotifyApproval sends an approval_requested notification.
-//
-// The title names the work and the body asks for the action. Neither prints the
-// task id: the reader has never seen one, and the tap already lands on the
-// conversation. The id still travels in Payload.TaskID, where dedupe, grouping
-// and the deep link read it.
 func (s *Sender) NotifyApproval(ctx context.Context, approvalID, taskID, title string) {
 	if title == "" {
 		title = "Approval needed"
@@ -245,9 +188,7 @@ func (s *Sender) NotifyApproval(ctx context.Context, approvalID, taskID, title s
 	})
 }
 
-// NotifyUserQuestion sends an input-required notification. The question header
-// is the title, so the body only has to ask for the answer — printing the task
-// id would name something the reader has never seen.
+// NotifyUserQuestion sends an input-required notification.
 func (s *Sender) NotifyUserQuestion(ctx context.Context, questionID, taskID, title string) {
 	if title == "" {
 		title = "Input needed"
@@ -265,9 +206,7 @@ func (s *Sender) NotifyUserQuestion(ctx context.Context, questionID, taskID, tit
 	})
 }
 
-// NotifyQuota sends a quota wait/resume/block update. The title names the work
-// and the body says which moment it is in; the old copy put the state in the
-// title and then repeated it, lowercased, behind the task id in the body.
+// NotifyQuota sends a quota wait/resume/block update.
 func (s *Sender) NotifyQuota(ctx context.Context, taskID, taskTitle, status string, resetAt int64) {
 	body := "A task is waiting for a provider quota window"
 	switch status {
@@ -286,10 +225,6 @@ func (s *Sender) NotifyQuota(ctx context.Context, taskID, taskTitle, status stri
 	s.Send(ctx, Payload{
 		Title: title, Body: body, URL: link,
 		Kind: "quota", ID: taskID, TaskID: taskID,
-		// The status is part of what this notification says, so it is part of
-		// the identity the desktop dedupes by. The banner itself keeps a stable
-		// collapse id: waiting → resumed is one slot in Notification Center,
-		// not two.
 		ThreadID: taskID, CollapseID: "quota:" + taskID, Status: status,
 		OwnerUserID: s.taskOwner(taskID),
 	})
@@ -299,16 +234,12 @@ func (s *Sender) NotifyQuota(ctx context.Context, taskID, taskTitle, status stri
 	}
 }
 
-// NotifyWorkerOffline sends a worker-loss notification. The worker is
-// user-owned; this message never implies a cloud fallback or data upload.
+// NotifyWorkerOffline sends a worker-loss notification.
 func (s *Sender) NotifyWorkerOffline(ctx context.Context, workerID, taskID, label string) {
 	title := "Worker offline"
 	if label != "" {
 		title = label + " — worker offline"
 	}
-	// The label already says which worker and that it is offline; the body says
-	// what happened to it. The raw worker id stays in Payload.ID for dedupe and
-	// grouping and is never printed.
 	body := "A remote worker lost its lease"
 	if workerID != "" {
 		body = "Its worker lease was lost"
@@ -329,11 +260,6 @@ func (s *Sender) NotifyWorkerOffline(ctx context.Context, workerID, taskID, labe
 	})
 }
 
-// terminalLabel is the word a person reads for a terminal status. The raw
-// status stays in Payload.Status, because the desktop dedupe key includes it;
-// it identifies the event without ever being printed. The routine fallbacks
-// pass "noteworthy" and "disabled" through the same call, so they get human
-// words here rather than a second notification path.
 func terminalLabel(status string) string {
 	switch status {
 	case "succeeded":
@@ -353,9 +279,6 @@ func terminalLabel(status string) string {
 }
 
 // NotifyTaskTerminal sends a notification when a task reaches a terminal status.
-// The task's own title is the banner title and the state is the body: the old
-// copy, "Task 3f9a1c2b is succeeded", named something the reader had never
-// seen and called it by a name no person uses.
 func (s *Sender) NotifyTaskTerminal(ctx context.Context, taskID, taskTitle, status string) {
 	label := terminalLabel(status)
 	title := "Task " + label
@@ -416,9 +339,6 @@ func (s *Sender) NotifyRoutineFailure(ctx context.Context, routineID, title, mes
 		Title: title, Body: body, URL: link,
 		Kind: "routine", ID: routineID, ThreadID: routineID,
 		CollapseID: "routine:" + routineID, Status: "disabled",
-		// A routine has no task to take an owner from. It is the operator's
-		// node-wide alert, and naming them keeps a member-scoped desktop
-		// stream from dropping it.
 		OwnerUserID: s.ownerAccount(ctx),
 	})
 	if s.RoutineForward != nil {
@@ -439,8 +359,7 @@ func (s *Sender) Send(ctx context.Context, p Payload) {
 	}()
 }
 
-// Publish sends the event to the desktop channel. It reports whether there was
-// one; a node with no bus still has iPhones to reach.
+// Publish sends the event to the desktop channel.
 func (s *Sender) Publish(p Payload) bool {
 	if s == nil {
 		return false
@@ -450,14 +369,6 @@ func (s *Sender) Publish(p Payload) bool {
 }
 
 // Deliver publishes the desktop event, then sends to every registered iPhone.
-// It is synchronous so callers that want the result (tests, `kin notify test`)
-// can have it. The returned results belong to the APNs channel only; the
-// desktop publish is reported by Publish.
-//
-// APNs is best-effort and never the only truth: a device that is offline
-// receives nothing, and the waiting card is still in its conversation, with the
-// list row carrying the count. A failed send is recorded on the device row so
-// the settings page can say why this phone did not ring.
 func (s *Sender) Deliver(ctx context.Context, p Payload) []ChannelResult {
 	if s == nil {
 		return nil
@@ -466,9 +377,7 @@ func (s *Sender) Deliver(ctx context.Context, p Payload) []ChannelResult {
 	return s.DeliverAPNs(ctx, p)
 }
 
-// DeliverAPNs sends one payload to the phones that should receive it, without
-// touching the desktop channel. `kin notify test` uses the split to offer a
-// Mac-only test that does not ring every phone.
+// DeliverAPNs sends one payload to the phones that should receive it, without touching the desktop channel.
 func (s *Sender) DeliverAPNs(ctx context.Context, p Payload) []ChannelResult {
 	if s == nil || s.Store == nil || s.Devices == nil {
 		return nil
@@ -477,12 +386,6 @@ func (s *Sender) DeliverAPNs(ctx context.Context, p Payload) []ChannelResult {
 	if sender == nil || !sender.Configured() {
 		return nil
 	}
-	// A test notification is the one deliberate broadcast; everything else is
-	// scoped to the account whose work it is about. Routine, eval, and
-	// CLI-created tasks have no owner by design, and a phone registered through
-	// the operator's login carries that account rather than an empty one, so an
-	// unowned event is resolved to the operator before it is scoped. Without
-	// that fallback the operator's own phone never rings for a routine report.
 	var devices []store.PushDevice
 	var err error
 	if p.Broadcast {
@@ -535,18 +438,7 @@ func (s *Sender) DeliverAPNs(ctx context.Context, p Payload) []ChannelResult {
 	return out
 }
 
-// liveDevices drops registrations whose browser session has ended. A
-// registration with no session is an operator-wide or paired-device row, whose
-// lifetime is governed by its credential instead and is delivered as before.
-//
-// The liveness check is skipped when no checker is wired, which answers false:
-// a bound row with nobody able to confirm its session is not sent a
-// notification carrying someone's task title.
-//
-// The answer is a point in time. A logout that commits between the check and
-// the network send can still let that one request land; closing the window
-// would mean holding a database transaction across an HTTP/2 call. One
-// in-flight notification per session is the accepted bound.
+// liveDevices drops registrations whose browser session has ended.
 func (s *Sender) liveDevices(ctx context.Context, devices []store.PushDevice) []store.PushDevice {
 	out := devices[:0]
 	for _, d := range devices {
@@ -573,9 +465,6 @@ func (s *Sender) publish(p Payload) {
 	})
 }
 
-// resolveAPNs prefers the live credentials in settings over the client the
-// daemon built at startup. A missing or unreadable configuration is the normal
-// "not set up yet" state, not an error worth surfacing on every event.
 func (s *Sender) resolveAPNs(ctx context.Context) APNsSender {
 	if s.APNsFor != nil {
 		client, err := s.APNsFor(ctx)
@@ -625,9 +514,6 @@ func collapseID(p Payload) string {
 	return p.Kind + ":" + p.ID
 }
 
-// threadFor groups by the conversation when there is one, and by the item
-// otherwise. An approval and the task's completion belong to the same group;
-// two approvals in that group stay two separate banners.
 func threadFor(taskID, itemID string) string {
 	if taskID != "" {
 		return taskID
@@ -655,7 +541,3 @@ func shortID(id string) string {
 	}
 	return id
 }
-
-// APNs caps a payload at 4 KiB, enforced on the fully serialized body at the
-// apns.Client boundary rather than by pre-truncating strings here. The desktop
-// channel keeps the full text; APNs clips only what it must to fit.

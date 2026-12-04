@@ -13,35 +13,13 @@ import (
 	"strings"
 )
 
-// credentialFreeTables are the credential-bearing tables an export excludes
-// and that have no foreign keys pointing into them, so the snapshot-table
-// deletes above never reach them. Left alive, a restore would silently keep
-// the destination's own one-time tokens — rows the restored snapshot's state
-// does not explain. device_credentials and pairing_sessions are here too:
-// they are the node-pairing half of the same promise, and a restored Hub
-// whose old devices can still pair or authenticate is not a Hub that "signs
-// everyone out".
+// credentialFreeTables are the credential-bearing tables an export excludes and that have no foreign keys pointing into them, so the snapshot-table deletes above never reach them.
 var credentialFreeTables = []string{
 	"auth_sessions", "user_identities", "login_tokens", "login_codes",
 	"bootstrap_tokens", "invite_tokens", "device_credentials", "pairing_sessions",
 }
 
-// RestoreDirectory is the write half of ExportDirectory (G17): it reads the
-// JSONL snapshot the export wrote and replaces this database's user data with
-// it, inside one transaction, so a half-restored database cannot exist.
-//
-// The excluded tables are skipped by design. An export carries no credentials
-// — that is what makes carrying one safe — so a restore cannot reconstruct
-// logins: sessions, one-time tokens, and identity secrets simply do not exist
-// in the file. Devices re-pair, browsers sign in again through the account's
-// normal paths, and the owner's email travels in `users`, so claiming a
-// restored Hub needs nothing but a sign-in link (`kin hub login-link`).
-//
-// Restore-time data is untrusted input like any other: table and column names
-// come from this package's own snapshot format but every value is bound, and
-// rows that no longer match the live schema are an error rather than a silent
-// partial restore — the schema only ever moves forward, so an export written
-// by a newer build is refused up front by the version check in the caller.
+// RestoreDirectory is the write half of ExportDirectory (G17): it reads the JSONL snapshot the export wrote and replaces this database's user...
 func (s *Store) RestoreDirectory(ctx context.Context, dir string) error {
 	if s == nil || s.db == nil {
 		return errors.New("store is closed")
@@ -71,29 +49,19 @@ func (s *Store) RestoreDirectory(ctx context.Context, dir string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// Snapshot tables declare foreign keys to each other (users ← devices ←
-	// tasks ← messages…), and enforcement is on, so rows must land in
-	// dependency order. The order is read from the live schema rather than
-	// written down here: a table added later joins the sort instead of
-	// breaking every future restore.
+	// Snapshot tables declare foreign keys to each other (users ← devices ← tasks ← messages…), and enforcement is on, so rows must land in dependency order.
 	ordered, err := orderRestoreTables(ctx, tx, tables)
 	if err != nil {
 		return err
 	}
 
-	// "Replace" means replace: rows the live database gained since the backup
-	// would otherwise collide with restored keys (or worse, survive as ghosts
-	// the accounts they belong to no longer explain). The deletes run in
-	// reverse dependency order inside the same transaction, so the snapshot
-	// and nothing else is what remains.
+	// "Replace" means replace: rows the live database gained since the backup would otherwise collide with restored keys (or worse, survive as ghosts the accounts they belong to no longer explain).
 	for i := len(ordered) - 1; i >= 0; i-- {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM "`+ordered[i]+`"`); err != nil {
 			return fmt.Errorf("clear %s for restore: %w", ordered[i], err)
 		}
 	}
-	// The credential tables the snapshot does not carry are emptied too — see
-	// credentialFreeTables. Same transaction, so an aborted restore leaves
-	// them exactly as they were.
+	// The credential tables the snapshot does not carry are emptied too — see credentialFreeTables.
 	for _, table := range credentialFreeTables {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM "`+table+`"`); err != nil {
 			return fmt.Errorf("clear credentials in %s for restore: %w", table, err)
@@ -124,11 +92,7 @@ func (s *Store) RestoreDirectory(ctx context.Context, dir string) error {
 	return nil
 }
 
-// orderRestoreTables topologically sorts the snapshot tables over the live
-// schema's foreign keys, so every row lands after the rows it references.
-// Only tables present in the snapshot are returned; a dependency outside the
-// snapshot is not a constraint, because the export and restore always carry
-// the same set.
+// orderRestoreTables topologically sorts the snapshot tables over the live schema's foreign keys, so every row lands after the rows it references.
 func orderRestoreTables(ctx context.Context, tx *sql.Tx, tables []string) ([]string, error) {
 	set := make(map[string]bool, len(tables))
 	for _, t := range tables {
@@ -272,9 +236,6 @@ func restoreSettings(ctx context.Context, tx *sql.Tx, path string) error {
 	return nil
 }
 
-// safeRestoreName is the identifier allowlist for names that reach SQL. A
-// snapshot's table and column names are written by this package, but the file
-// being restored is untrusted input at the moment it is read.
 func safeRestoreName(name string) bool {
 	if name == "" || len(name) > 64 {
 		return false

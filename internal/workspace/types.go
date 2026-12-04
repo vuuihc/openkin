@@ -59,15 +59,7 @@ type Checkpoint struct {
 	CreatedAt int64
 }
 
-// SharedMetadata is the workspace metadata for a directory used exactly as it
-// is: no worktree, no isolation, no rewriting.
-//
-// It is the shape a task has when its files are the person's own checkout — the
-// Hub's shared mode, and every task that runs on another machine, where the
-// workspace is that machine's checkout and the Hub only knows its address. One
-// definition rather than one per caller, because the callers that read a
-// directory this way (the file API, the diff API, the machine answering
-// questions about itself) have to agree about what they are reading.
+// SharedMetadata is the workspace metadata for a directory used exactly as it is: no worktree, no isolation, no rewriting.
 func SharedMetadata(root string) Metadata {
 	return Metadata{
 		Mode:  ResolvedShared,
@@ -89,15 +81,7 @@ func (m Metadata) EffectiveCwd(fallback string) string {
 var (
 	ErrGitUnavailable = errors.New("git unavailable")
 	ErrNotGit         = errors.New("not a git repository")
-	// ErrNoHead is "there is no commit here to base an isolated copy on". It is
-	// deliberately one sentinel for every directory the probe reaches without a
-	// HEAD — not a repository at all, a repository with nothing committed, a bare
-	// repository, and anything else git inspected without producing one. They are
-	// one answer to the only question a caller asks ("is there anything to
-	// isolate from"), and mode auto acts on it by running in the directory
-	// itself, which is also what the non-lazy path has always done. A caller that
-	// wants to know which of them it has asks for ModeWorktree instead: that path
-	// keeps the reasons apart (ErrNotGit, ErrBareRepository, ErrNoHead).
+	// ErrNoHead is "there is no commit here to base an isolated copy on".
 	ErrNoHead                = errors.New("repository has no HEAD")
 	ErrBareRepository        = errors.New("bare repository")
 	ErrDirtySource           = errors.New("source worktree is dirty")

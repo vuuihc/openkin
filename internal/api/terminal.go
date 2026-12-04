@@ -60,11 +60,11 @@ func (s *Server) handleCreateTerminalSession(w http.ResponseWriter, r *http.Requ
 	decoder.DisallowUnknownFields()
 	var request terminal.CreateRequest
 	if err := decoder.Decode(&request); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if err := ensureJSONEOF(decoder); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 
@@ -86,7 +86,7 @@ func (s *Server) handleDeleteTerminalSession(w http.ResponseWriter, r *http.Requ
 		if errors.Is(err, terminal.ErrClosed) {
 			status = http.StatusServiceUnavailable
 		}
-		writeJSON(w, status, map[string]string{"error": err.Error()})
+		writeError(w, status, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -102,14 +102,14 @@ func (s *Server) handleTerminalCreateError(w http.ResponseWriter, err error) {
 	case errors.Is(err, terminal.ErrClosed):
 		status = http.StatusServiceUnavailable
 	}
-	writeJSON(w, status, map[string]string{"error": err.Error()})
+	writeError(w, status, err.Error())
 }
 
 func (s *Server) terminalAvailable(w http.ResponseWriter) bool {
 	if s.Terminals != nil {
 		return true
 	}
-	writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "terminal unavailable"})
+	writeError(w, http.StatusServiceUnavailable, "terminal unavailable")
 	return false
 }
 
@@ -130,14 +130,14 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !terminalOriginAllowed(r.Header.Get("Origin")) {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "terminal origin must be loopback"})
+		writeError(w, http.StatusForbidden, "terminal origin must be loopback")
 		return
 	}
 
 	id := chi.URLParam(r, "id")
 	info, ok := terminalSessionInfo(s.Terminals.List(), id)
 	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": terminal.ErrNotFound.Error()})
+		writeError(w, http.StatusNotFound, terminal.ErrNotFound.Error())
 		return
 	}
 	attachment, err := s.Terminals.Attach(id)
@@ -151,7 +151,7 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, terminal.ErrClosed):
 			status = http.StatusServiceUnavailable
 		}
-		writeJSON(w, status, map[string]string{"error": err.Error()})
+		writeError(w, status, err.Error())
 		return
 	}
 	defer attachment.Detach()

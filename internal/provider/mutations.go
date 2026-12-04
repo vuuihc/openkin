@@ -113,8 +113,7 @@ func SetActiveRegistryEntry(ctx context.Context, st *store.Store, id string) (Re
 	return reg, nil
 }
 
-// SaveSettingsWithLegacyProvider atomically updates arbitrary settings alongside
-// legacy provider.* keys mapped onto the active provider registry entry.
+// SaveSettingsWithLegacyProvider atomically updates arbitrary settings alongside legacy provider.* keys mapped onto the active provider...
 func SaveSettingsWithLegacyProvider(
 	ctx context.Context,
 	st *store.Store,

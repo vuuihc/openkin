@@ -9,12 +9,6 @@ import (
 	"github.com/vuuihc/openkin/internal/approvalbridge"
 )
 
-// approvalBridge turns an ACP permission request into a Kin approval and back.
-//
-// This is the one place where the protocol's blocking, connection-local
-// question becomes the product's queued, auditable, cross-device one: the agent
-// waits here while the question sits in the Hub's inbox, possibly in front of a
-// person on another machine entirely.
 type approvalBridge struct {
 	client    *approvalbridge.Client
 	taskID    string
@@ -34,28 +28,11 @@ func newApprovalBridge(client *approvalbridge.Client, spec adapter.TaskSpec) *ap
 	}
 }
 
-// requestPermission asks a person, and answers the agent in the protocol's
-// terms.
-//
-// Every way of not getting an answer converges on `cancelled`: no bridge, a
-// failed create, a failed wait, a decision that is not an approval, a turn that
-// was cancelled while the question was open. The protocol permits a client to
-// auto-decide; Kin does not, and the one outcome it must never invent is
-// `selected` with an allow option (design §7.5).
-//
-// The second result says whether the question reached an inbox. A question that
-// did has a row and an `approval_requested` event the engine writes itself
-// (internal/task), so a caller that recorded one of its own would put the same
-// question in the transcript twice — the copy arriving, worse, only after the
-// person had already answered it.
 func (b *approvalBridge) requestPermission(ctx context.Context, request permissionRequest) (permissionResponse, bool) {
 	options := request.Options
 	if len(options) == 0 {
 		return cancelledOutcome(), false
 	}
-	// A request with no allow option is a question whose answer is already no.
-	// Putting it in front of a person would be showing them a button that
-	// cannot change anything.
 	if !hasAllowOption(options) {
 		if response, ok := selectedOutcome(options, permissionKindReject1); ok {
 			return response, false
@@ -98,9 +75,6 @@ func (b *approvalBridge) requestPermission(ctx context.Context, request permissi
 	}
 }
 
-// payload is what the approval card shows: the same shape the CLI adapters put
-// in the inbox, plus the options the agent offered, so a decision that is not
-// simply yes or no can be read back later.
 func (b *approvalBridge) payload(request permissionRequest) json.RawMessage {
 	var call toolCall
 	_ = json.Unmarshal(request.ToolCall, &call)

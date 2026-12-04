@@ -19,18 +19,10 @@ import (
 const (
 	liveTreeLimit = 500
 	liveFileLimit = 1024 * 1024
-	// rawFileLimit bounds a preview read of a file the text path refuses.
-	// Images are the reason it exists, and a screenshot is rarely more than a
-	// few megabytes; the cap keeps a mislabeled archive from being pulled into
-	// memory to draw nothing. It is the git runner's stdout cap by definition,
-	// so a snapshot view answers the same file the same way as the live one.
-	rawFileLimit = PathListStdoutLimit
-	// LiveFilesLimit is how many names one file search answers with. A menu is
-	// read at a glance; a person who does not see what they meant types another
-	// character instead of scrolling.
+	rawFileLimit  = PathListStdoutLimit
+	// LiveFilesLimit is how many names one file search answers with.
 	LiveFilesLimit = 50
-	// liveFilesCeiling bounds what an asker can ask for, so one question cannot
-	// turn into a listing of the repository.
+	// liveFilesCeiling bounds what an asker can ask for, so one question cannot turn into a listing of the repository.
 	liveFilesCeiling = 500
 )
 
@@ -51,18 +43,12 @@ type TreeEntry struct {
 	Size int64  `json:"size,omitempty"`
 }
 
-// ListLiveTree lists the actual filesystem contents for a live workspace or
-// source checkout. Paths are repository-relative and constrained to meta.Scope.
+// ListLiveTree lists the actual filesystem contents for a live workspace or source checkout.
 func (m *Manager) ListLiveTree(_ context.Context, meta Metadata, relDir string) ([]TreeEntry, bool, error) {
 	return ListLiveTree(meta, relDir)
 }
 
-// ListLiveTree lists one level of an existing directory beneath a rooted
-// workspace.
-//
-// It is the package function and not only a manager method because listing a
-// directory needs no git and no state directory: a machine that cannot run git
-// still has directories, and can still answer what is inside one.
+// ListLiveTree lists one level of an existing directory beneath a rooted workspace.
 func ListLiveTree(meta Metadata, relDir string) ([]TreeEntry, bool, error) {
 	rootPath, rel, err := rootedLivePath(meta, relDir)
 	if err != nil {
@@ -129,8 +115,7 @@ func ListLiveTree(meta Metadata, relDir string) ([]TreeEntry, bool, error) {
 	return out, truncated, nil
 }
 
-// ReadLiveFile reads the actual filesystem contents for a live workspace or
-// source checkout.
+// ReadLiveFile reads the actual filesystem contents for a live workspace or source checkout.
 func (m *Manager) ReadLiveFile(_ context.Context, meta Metadata, relPath string) ([]byte, error) {
 	return ReadLiveFile(meta, relPath)
 }
@@ -147,28 +132,17 @@ func ReadLiveFile(meta Metadata, relPath string) ([]byte, error) {
 	return data, nil
 }
 
-// ReadLiveFileRaw reads the bytes of a file beneath a rooted workspace without
-// requiring them to be text.
-//
-// The viewer uses it for the files the text path refuses — an image has no
-// UTF-8 to validate. The cap is the only judgement made here; whether the
-// bytes are safe to render is the caller's decision, by type.
+// ReadLiveFileRaw reads the bytes of a file beneath a rooted workspace without requiring them to be text.
 func ReadLiveFileRaw(meta Metadata, relPath string) ([]byte, error) {
 	return readLiveFileBytes(meta, relPath, rawFileLimit)
 }
 
-// ReadLiveFileRaw is the manager-bound form of the package read, so a caller
-// that holds a Manager reads every workspace file the same way.
+// ReadLiveFileRaw is the manager-bound form of the package read, so a caller that holds a Manager reads every workspace file the same way.
 func (m *Manager) ReadLiveFileRaw(_ context.Context, meta Metadata, relPath string) ([]byte, error) {
 	return ReadLiveFileRaw(meta, relPath)
 }
 
-// OpenLiveFile opens a regular file beneath a rooted workspace for a download
-// that streams rather than buffering the bytes.
-//
-// The caller owns the file and must close it. The root it was opened through is
-// closed here: an open file descriptor stays valid on its own, which is what
-// lets a download of a large file avoid being copied into memory first.
+// OpenLiveFile opens a regular file beneath a rooted workspace for a download that streams rather than buffering the bytes.
 func (m *Manager) OpenLiveFile(_ context.Context, meta Metadata, relPath string) (*os.File, os.FileInfo, error) {
 	return openLiveFile(meta, relPath)
 }
@@ -221,12 +195,6 @@ func readLiveFileBytes(meta Metadata, relPath string, limit int64) ([]byte, erro
 }
 
 // TrimValidUTF8 drops the bytes a cut left in the middle of a rune.
-//
-// Truncating text at a byte boundary can end it mid-character, and half a
-// character is not text: encoding/json replaces it on the way out, which puts a
-// character in the answer that is not in the file. Every place that shows the
-// beginning of a file cuts it here, so that what a reader sees is what the file
-// says.
 func TrimValidUTF8(data []byte) []byte {
 	for len(data) > 0 && !utf8.Valid(data) {
 		data = data[:len(data)-1]
@@ -240,7 +208,6 @@ func (m *Manager) WriteLiveFile(_ context.Context, meta Metadata, relPath, conte
 }
 
 // WriteLiveFile replaces an existing UTF-8 file beneath a rooted workspace.
-// It is also used by the legacy shared-workspace compatibility handler.
 func WriteLiveFile(meta Metadata, relPath, content string) ([]byte, error) {
 	if len(content) > liveFileLimit {
 		return nil, fmt.Errorf("%w: file exceeds %d bytes", ErrOutputTooLarge, liveFileLimit)
@@ -358,7 +325,6 @@ func isGitMetadataPath(path string) bool {
 }
 
 // ListLiveChanges returns the current working-tree changes in a live workspace.
-// Uses git diff --name-status to detect renames and binary files.
 func (m *Manager) ListLiveChanges(ctx context.Context, meta Metadata) ([]Change, error) {
 	if m == nil {
 		return nil, fmt.Errorf("workspace manager is nil")
@@ -369,25 +335,7 @@ func (m *Manager) ListLiveChanges(ctx context.Context, meta Metadata) ([]Change,
 	return m.listChangesSince(ctx, meta, "HEAD")
 }
 
-// ListBranchChanges returns what a checkout has that its base branch does not:
-// the working tree, committed and uncommitted, measured from the branch the
-// checkout is based on.
-//
-// A worktree generation recorded the commit it forked from when it was created,
-// and that commit is the base: see worktreeBase. Everything else infers a base
-// from refs. The base is the current branch's upstream when it has one, else
-// the remote's default branch (origin/HEAD). An upstream that is the branch's
-// own pushed counterpart is ignored: Kin's Publish creates that shape, and
-// measuring from it would empty the list at the first push. A checkout sitting
-// exactly on its base has HEAD as the merge base, so the answer is
-// ListLiveChanges' answer. Local commits made on the base branch itself are
-// intentionally in the list: they are unreviewed work too.
-//
-// Every step falls back to HEAD, so a checkout with nothing recorded about its
-// base — and a directory git only half-knows — keeps the answer it has today
-// rather than becoming an error. A detached checkout is one of those only when
-// no origin/HEAD was ever recorded; with one, the remote's default is the base
-// like any other.
+// ListBranchChanges returns what a checkout has that its base branch does not: the working tree, committed and uncommitted, measured from the...
 func (m *Manager) ListBranchChanges(ctx context.Context, meta Metadata) ([]Change, error) {
 	if m == nil {
 		return nil, fmt.Errorf("workspace manager is nil")
@@ -402,20 +350,6 @@ func (m *Manager) ListBranchChanges(ctx context.Context, meta Metadata) ([]Chang
 	return m.listChangesSince(ctx, meta, base)
 }
 
-// worktreeBase returns the revision a worktree generation's change list is
-// measured from: the commit the generation recorded when its worktree forked.
-//
-// The recorded commit is exact, and changeBase's inference is not: refs answer
-// where a branch is based now, and a local base branch that was never pushed
-// leaves origin/HEAD behind. The merge base with that older ref lists the base
-// branch's own commits as this round's work; the recorded fork point lists only
-// what this round did.
-//
-// The value is stored repository state on its way to becoming a git argument, so
-// it is checked twice before use: it must look like an object id, and this
-// repository must resolve it to a commit. Anything else is no recorded base —
-// the caller keeps changeBase's answer, and a malformed value never reaches git
-// as an argument.
 func (m *Manager) worktreeBase(ctx context.Context, meta Metadata) string {
 	if meta.Mode != ResolvedWorktree {
 		return ""
@@ -438,20 +372,6 @@ func (m *Manager) worktreeBase(ctx context.Context, meta Metadata) string {
 	return oid
 }
 
-// changeBase resolves the revision a branch's change list is measured from: the
-// merge base of HEAD and the ref the checkout is based on, or HEAD when there is
-// no ref to find.
-//
-// The order is most specific first. The current branch's upstream is what the
-// person configured this checkout to be based on; a feature branch tracking
-// origin/main is based on that, not on the remote's default. An upstream that
-// names the branch's own remote counterpart (refs/remotes/<remote>/<current>)
-// is not a base — the branch tracks itself — so it is skipped. Without an
-// upstream, the remote's default branch (origin/HEAD) is the next best answer.
-// Every lookup and the merge-base itself fall back to HEAD rather than
-// returning an error, so a checkout with no recorded base, a repository with no
-// remote, and a history with no common ancestor all keep the answer they have
-// today.
 func (m *Manager) changeBase(ctx context.Context, meta Metadata) string {
 	hooksDir := m.emptyHooksDir()
 	run := func(args ...string) string {
@@ -463,12 +383,6 @@ func (m *Manager) changeBase(ctx context.Context, meta Metadata) string {
 		return strings.TrimSpace(string(out))
 	}
 
-	// The upstream is the most specific answer, except when it is the branch's
-	// own remote counterpart: Kin's Publish pushes with --set-upstream, so a
-	// published branch tracks itself, its merge base is HEAD, and the list
-	// would empty the moment the work was pushed — every later round showing
-	// only what is still unpushed. That upstream says nothing about where the
-	// branch forked, so it is skipped like a checkout with none.
 	base := run("rev-parse", "--symbolic-full-name", "@{upstream}")
 	if base != "" {
 		if cur := run("symbolic-ref", "--quiet", "HEAD"); cur != "" &&
@@ -534,12 +448,6 @@ func (m *Manager) listChangesSince(ctx context.Context, meta Metadata, rev strin
 		}
 	}
 
-	// Get stat counts for modified files. One pass, keyed by path: a branch
-	// answer can carry a committed round's whole file list, and a process per
-	// file would make each refresh spawn one git per changed path. A clean tree
-	// — the common case for this route — has nothing to count and asks nothing;
-	// a failed pass leaves every count at zero, because the file list is the
-	// answer and the counts are decoration.
 	needsCounts := false
 	for _, c := range changes {
 		if c.Status == "modified" || c.Status == "added" {
@@ -552,10 +460,6 @@ func (m *Manager) listChangesSince(ctx context.Context, meta Metadata, rev strin
 			"-c", "core.hooksPath="+hooksDir,
 			"diff", "--numstat", "--no-renames", rev)
 		if err == nil {
-			// --no-renames keeps this keyed by the paths the status pass
-			// reported: a rename shows up as its deleted and added halves, so
-			// the rename entry itself keeps no counts rather than claiming the
-			// whole file was added.
 			counts := parseNumstat(string(numstat))
 			for i, c := range changes {
 				if c.Status != "modified" && c.Status != "added" {
@@ -573,21 +477,7 @@ func (m *Manager) listChangesSince(ctx context.Context, meta Metadata, rev strin
 	return changes, nil
 }
 
-// ListLiveFiles lists the files in a workspace whose path matches query, best
-// matches first.
-//
-// The set is git's: tracked files plus untracked ones that are not ignored,
-// which is what a person means by a path in a prompt. A directory that is not a
-// checkout has no such list, and the error says so rather than walking a tree
-// that could be a home directory. The scope is git's too — the pathspec keeps
-// the answer inside the directory the workspace is scoped to.
-//
-// The paths come back relative to the task's own working directory, not the
-// repository root, because that is the directory the agent reading the prompt
-// runs in. A task scoped to `docs` of a checkout answers `guide.md`, not
-// `docs/guide.md`: the same task answered by this machine and by a phone-picked
-// one has to produce the same text, and the machine that runs it has no idea
-// where the repository root is.
+// ListLiveFiles lists the files in a workspace whose path matches query, best matches first.
 func (m *Manager) ListLiveFiles(ctx context.Context, meta Metadata, query string, limit int) ([]string, bool, error) {
 	if m == nil {
 		return nil, false, fmt.Errorf("workspace manager is nil")
@@ -595,9 +485,6 @@ func (m *Manager) ListLiveFiles(ctx context.Context, meta Metadata, query string
 	if m.git == nil {
 		return nil, false, fmt.Errorf("git runner not available")
 	}
-	// Every other read of a live workspace refuses an empty root, and this one
-	// asks git to run somewhere: with no root, `git.Run` sets no directory and
-	// the question lands in whatever directory the daemon happens to be in.
 	if strings.TrimSpace(meta.Root) == "" {
 		return nil, false, fmt.Errorf("workspace root is empty")
 	}
@@ -633,12 +520,6 @@ func (m *Manager) ListLiveFiles(ctx context.Context, meta Metadata, query string
 	return rankFileMatches(relativeToScope(splitNULPaths(out), scope), query, limit)
 }
 
-// relativeToScope removes the directory a task is scoped to from git's paths.
-//
-// git answered from the repository root and printed paths relative to it; the
-// agent that reads an inserted path works in the scope directory. The pathspec
-// already guarantees every path is inside it, so a path that does not carry the
-// prefix is dropped rather than guessed at.
 func relativeToScope(files []string, scope string) []string {
 	scope = strings.Trim(filepath.ToSlash(scope), "/")
 	if scope == "" || scope == "." {
@@ -654,11 +535,6 @@ func relativeToScope(files []string, scope string) []string {
 	return out
 }
 
-// splitNULPaths reads `git ls-files -z` output.
-//
-// NUL is the separator because a path may contain anything else, spaces and
-// newlines included. The flag is what makes the answer unambiguous rather than
-// quoted, which would need un-escaping on this side.
 func splitNULPaths(out []byte) []string {
 	parts := strings.Split(string(out), "\x00")
 	files := make([]string, 0, len(parts))
@@ -670,15 +546,6 @@ func splitNULPaths(out []byte) []string {
 	return files
 }
 
-// rankFileMatches picks the files a person most likely meant, and says whether
-// there were more.
-//
-// A substring filter alone would answer in git's alphabetical order, where a
-// query that matches a directory name buries the file of that name under every
-// path through it. The order is: a basename that starts with the query, then a
-// path that does, then a basename containing it, then anything else containing
-// it; ties go to the shorter path and then alphabetically, so an answer is
-// stable for a given repository.
 func rankFileMatches(files []string, query string, limit int) ([]string, bool, error) {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
@@ -731,13 +598,6 @@ func rankFileMatches(files []string, query string, limit int) ([]string, bool, e
 	return out, truncated, nil
 }
 
-// checkpointEnv is the object-store environment that makes a task's private
-// checkpoint objects readable from inside its worktree.
-//
-// The checkpoint objects are written to their own directory (`git write-tree`
-// with GIT_OBJECT_DIRECTORY set), so a later diff has to point git at that
-// directory and at the repository's own objects, which the trees still refer to.
-// The empty map means the task has no checkpoint store to read.
 func (m *Manager) checkpointEnv(ctx context.Context, taskID string, meta Metadata) map[string]string {
 	env := map[string]string{}
 	objectsDir := filepath.Join(m.stateDir, "checkpoints", taskID, "objects")
@@ -752,7 +612,6 @@ func (m *Manager) checkpointEnv(ctx context.Context, taskID string, meta Metadat
 }
 
 // ListSnapshotChanges computes the diff between review_base_oid and final_tree_oid.
-// Uses the checkpoint object directory as an alternate for reading final trees.
 func (m *Manager) ListSnapshotChanges(ctx context.Context, taskID string, meta Metadata, reviewBaseOID, finalTreeOID string) ([]Change, error) {
 	if m == nil {
 		return nil, fmt.Errorf("workspace manager is nil")
@@ -777,12 +636,6 @@ func (m *Manager) ListSnapshotChanges(ctx context.Context, taskID string, meta M
 }
 
 // ListTreeChanges returns what differs between two checkpoint trees.
-//
-// This is the workspace's own answer to "what did this round change": both
-// sides are snapshots captured from disk, so an edit no file tool reported — a
-// shell command, a formatter, a generator — is in here like any other. The
-// caller supplies the pair; deciding which checkpoint bounds a round is not
-// this layer's business.
 func (m *Manager) ListTreeChanges(ctx context.Context, taskID string, meta Metadata, baseTreeOID, headTreeOID string) ([]Change, error) {
 	if m == nil {
 		return nil, fmt.Errorf("workspace manager is nil")
@@ -815,10 +668,6 @@ func (m *Manager) ListTreeChanges(ctx context.Context, taskID string, meta Metad
 		return changes, nil
 	}
 
-	// One pass for the line counts. `--no-renames` keeps this list keyed by
-	// paths the status pass already reported: a rename shows up as its deleted
-	// and added halves, and the rename entry itself keeps no counts rather than
-	// claiming the whole file was added.
 	numstat, err := m.git.Run(runCtx, meta.Root, env, PathListStdoutLimit,
 		hooks, hooksPath,
 		"diff-tree", "--no-commit-id", "-r", "--numstat", "--no-renames",
@@ -841,10 +690,6 @@ func (m *Manager) ListTreeChanges(ctx context.Context, taskID string, meta Metad
 	return changes, nil
 }
 
-// parseNumstat reads `diff-tree --numstat` output into per-path counts.
-//
-// A binary file reports "-" for both counts; it is kept as a binary entry with
-// no counts rather than as a file that changed by zero lines.
 func parseNumstat(output string) map[string]Change {
 	out := make(map[string]Change)
 	for _, line := range strings.Split(output, "\n") {
@@ -872,7 +717,6 @@ func parseNumstat(output string) map[string]Change {
 }
 
 // ReadSnapshotFile reads a file from a git tree object.
-// relPath must be a repository-relative path (no traversal).
 func (m *Manager) ReadSnapshotFile(ctx context.Context, taskID string, meta Metadata, treeOID, relPath string) ([]byte, error) {
 	if m == nil {
 		return nil, fmt.Errorf("workspace manager is nil")

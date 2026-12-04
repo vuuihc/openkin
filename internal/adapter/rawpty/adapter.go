@@ -1,5 +1,4 @@
 // Package rawpty implements the raw PTY adapter (spec §4.4).
-// The task prompt is the shell command line, run via /bin/sh -c.
 package rawpty
 
 import (
@@ -33,15 +32,10 @@ func New() *Adapter {
 	return &Adapter{Shell: "/bin/sh"}
 }
 
-// AutoApprovesAll implements adapter's permission-ceiling probe, and it is true
-// for every mode: the prompt *is* the command line, so there was never anything
-// to approve. A machine that runs dispatched work through this adapter is a
-// machine whose operator has decided to let the Hub run commands on it, and
-// --allow-yolo is where that decision is recorded.
+// AutoApprovesAll implements adapter's permission-ceiling probe, and it is true for every mode: the prompt *is* the command line, so there was never anything to approve.
 func (a *Adapter) AutoApprovesAll(string) bool { return true }
 
 // Start implements adapter.Adapter.
-// Prompt is the command line; executed as: shell -c "<prompt>" in spec.Cwd.
 func (a *Adapter) Start(ctx context.Context, spec adapter.TaskSpec) (adapter.RunHandle, error) {
 	shell := a.Shell
 	if shell == "" {
@@ -55,9 +49,6 @@ func (a *Adapter) Start(ctx context.Context, spec adapter.TaskSpec) (adapter.Run
 	cmd := exec.CommandContext(ctx, shell, "-c", spec.Prompt)
 	cmd.Dir = spec.Cwd
 	cmd.Env = os.Environ()
-	// Do NOT set Setpgid here: creack/pty sets Setsid (new session = new process
-	// group with pgid == pid). Combining Setpgid+Setsid fails on macOS with
-	// "operation not permitted". Cancel still signals -pid (session leader).
 
 	ptmx, err := pty.Start(cmd)
 	if err != nil {

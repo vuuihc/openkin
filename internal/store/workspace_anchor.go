@@ -13,23 +13,10 @@ import (
 )
 
 // Workspace anchors are the portable half of a task's working directory.
-//
-// A cwd is an address on one machine. Two machines usually hold a checkout of
-// the same repository at the same path, which is why a path that looks right
-// can point at the wrong copy — the failure mode M2.2 closed four doors on.
-// An anchor replaces the address with an identity: which repository, and where
-// inside it. Each device then says where that identity lives locally, and a
-// dispatch asks the *executing* device's answer instead of trusting a string
-// that was typed while looking at another machine.
 const (
-	// AnchorGitRemote is a checkout of a repository, identified by its origin
-	// remote. It can resolve on any device that has a checkout of the same
-	// repository.
+	// AnchorGitRemote is a checkout of a repository, identified by its origin remote.
 	AnchorGitRemote = "git_remote"
-	// AnchorDevicePath is a directory that is only itself. It resolves on the
-	// device that declared it and nowhere else — which is the honest answer for
-	// a directory that is not a repository, and the reason resolution on another
-	// device fails instead of quietly using a same-named directory.
+	// AnchorDevicePath is a directory that is only itself.
 	AnchorDevicePath = "device_path"
 
 	// AnchorRepoRoot is the relative path of a checkout itself.
@@ -55,10 +42,6 @@ type WorkspaceAnchor struct {
 }
 
 // AnchorRoot is where one anchor lives on one device.
-//
-// AbsPath is the *checkout* root, not the workspace itself: the workspace is
-// RelativePath inside it, so one checkout serves an anchor for the repository
-// root and one for every subdirectory of it.
 type AnchorRoot struct {
 	AnchorID   string
 	DeviceID   string
@@ -77,20 +60,13 @@ type DeviceWorkspaceRoot struct {
 }
 
 // ReportedRoot is one root as a device described it.
-//
-// RelativePath is the workspace inside the checkout (AnchorRepoRoot for the
-// checkout itself); the device computes it, because the device is the only
-// party that can see both paths.
 type ReportedRoot struct {
 	Path         string
 	RemoteURL    string
 	RelativePath string
 }
 
-// EnsureGitAnchor returns the anchor for a repository-relative workspace,
-// creating it on first use. Identity is (remote, relative path): two tasks in
-// the same subdirectory of the same repository share one anchor, which is what
-// makes "which devices can run this" a single lookup.
+// EnsureGitAnchor returns the anchor for a repository-relative workspace, creating it on first use.
 func (s *Store) EnsureGitAnchor(ctx context.Context, remoteURL, relativePath string, now int64) (WorkspaceAnchor, error) {
 	remoteURL = strings.TrimSpace(remoteURL)
 	if remoteURL == "" {
@@ -132,12 +108,7 @@ func (s *Store) EnsureGitAnchor(ctx context.Context, remoteURL, relativePath str
 	return anchor, nil
 }
 
-// EnsureDeviceAnchor returns the anchor for one directory on one device,
-// creating it on first use, and records that device's root for it.
-//
-// A device-path anchor has no identity of its own: two devices pointing at the
-// same directory name are not the same workspace, so the pair (device, path)
-// found through the root row is what identifies it.
+// EnsureDeviceAnchor returns the anchor for one directory on one device, creating it on first use, and records that device's root for it.
 func (s *Store) EnsureDeviceAnchor(ctx context.Context, deviceID, absPath string, now int64) (WorkspaceAnchor, error) {
 	deviceID = strings.TrimSpace(deviceID)
 	absPath = strings.TrimSpace(absPath)
@@ -211,18 +182,6 @@ func (s *Store) SetAnchorRoot(ctx context.Context, anchorID, deviceID, absPath s
 }
 
 // ResolveAnchorPath answers where an anchor lives on a device.
-//
-// The distinction it draws is the point of the whole table: ok=false is "this
-// machine cannot resolve this workspace", which callers must report rather than
-// paper over. There is no fallback to the path the task was created with — that
-// path belongs to another machine.
-//
-// A device resolves a repository anchor through the checkouts it reported. Every
-// repository root row holds the *checkout* path (never a subdirectory of it), so
-// the answer is always the anchor's path inside the chosen checkout. The row is
-// chosen by longest matching prefix: a device that declared `sub` can resolve
-// `sub/dir` but not a sibling, because a sibling is outside what that machine
-// said it works in.
 func (s *Store) ResolveAnchorPath(ctx context.Context, anchor WorkspaceAnchor, deviceID string) (string, bool, error) {
 	deviceID = strings.TrimSpace(deviceID)
 	if deviceID == "" {
@@ -283,10 +242,7 @@ func (s *Store) ResolveAnchorPath(ctx context.Context, anchor WorkspaceAnchor, d
 	return resolved, true, nil
 }
 
-// DevicesWithAnchor names the devices that can resolve an anchor. It is what
-// turns "this machine does not have that workspace" into an answer the user can
-// act on, so it answers with the label a device is known by and falls back to
-// its id only when it has none: nobody can look up an id.
+// DevicesWithAnchor names the devices that can resolve an anchor.
 func (s *Store) DevicesWithAnchor(ctx context.Context, anchor WorkspaceAnchor) ([]string, error) {
 	query := `
 		SELECT DISTINCT COALESCE(NULLIF(TRIM(d.label), ''), r.device_id)
@@ -305,69 +261,30 @@ func (s *Store) DevicesWithAnchor(ctx context.Context, anchor WorkspaceAnchor) (
 			ORDER BY 1`
 		args = []any{anchor.ID}
 	}
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list anchor devices: %w", err)
-	}
-	defer rows.Close()
-
-	var devices []string
-	for rows.Next() {
-		var deviceID string
-		if err := rows.Scan(&deviceID); err != nil {
-			return nil, fmt.Errorf("list anchor devices: %w", err)
-		}
-		devices = append(devices, deviceID)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list anchor devices: %w", err)
-	}
-	return devices, nil
+	return queryAll(ctx, s.db, "list anchor devices", scanString, query, args...)
 }
 
-// ListDeviceWorkspaceRoots returns the roots one device reported, longest path
-// first so a caller matching a directory finds the most specific root.
+// ListDeviceWorkspaceRoots returns the roots one device reported, longest path first.
 func (s *Store) ListDeviceWorkspaceRoots(ctx context.Context, deviceID string) ([]DeviceWorkspaceRoot, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return queryAll(ctx, s.db, "list device roots", func(r rowScanner) (DeviceWorkspaceRoot, error) {
+		var root DeviceWorkspaceRoot
+		var verifiedAt sql.NullInt64
+		if err := r.Scan(&root.AnchorID, &root.Kind, &root.RemoteURL, &root.RelativePath, &root.AbsPath, &verifiedAt); err != nil {
+			return DeviceWorkspaceRoot{}, err
+		}
+		if verifiedAt.Valid {
+			root.VerifiedAt = &verifiedAt.Int64
+		}
+		return root, nil
+	}, `
 		SELECT r.anchor_id, a.kind, a.remote_url, a.relative_path, r.abs_path, r.verified_at
 		FROM workspace_anchor_roots r
 		JOIN workspace_anchors a ON a.id = r.anchor_id
 		WHERE r.device_id = ?
 		ORDER BY LENGTH(r.abs_path) DESC, r.abs_path`, strings.TrimSpace(deviceID))
-	if err != nil {
-		return nil, fmt.Errorf("list device roots: %w", err)
-	}
-	defer rows.Close()
-
-	var roots []DeviceWorkspaceRoot
-	for rows.Next() {
-		var (
-			root       DeviceWorkspaceRoot
-			verifiedAt sql.NullInt64
-		)
-		if err := rows.Scan(&root.AnchorID, &root.Kind, &root.RemoteURL, &root.RelativePath,
-			&root.AbsPath, &verifiedAt); err != nil {
-			return nil, fmt.Errorf("list device roots: %w", err)
-		}
-		if verifiedAt.Valid {
-			root.VerifiedAt = &verifiedAt.Int64
-		}
-		roots = append(roots, root)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list device roots: %w", err)
-	}
-	return roots, nil
 }
 
 // RecordDeviceWorkspaceRoots replaces what a device says it works in.
-//
-// Replacement, not merge, for the same reason the agent inventory is replaced:
-// a hello is a snapshot of one machine's state. A root this device no longer
-// reports must stop resolving, or a machine that moved its checkouts would keep
-// being handed work at paths that are no longer there. Device-path anchors that
-// lose their last root are dropped with them; repository anchors are shared
-// identity and stay.
 func (s *Store) RecordDeviceWorkspaceRoots(ctx context.Context, deviceID string, roots []ReportedRoot, now int64) error {
 	deviceID = strings.TrimSpace(deviceID)
 	if deviceID == "" {
@@ -381,28 +298,13 @@ func (s *Store) RecordDeviceWorkspaceRoots(ctx context.Context, deviceID string,
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// What this device already has, so a repeat hello reuses the anchor it wrote
-	// last time. It matters for device paths: a device-path anchor is identified
-	// by its root row, so minting a new one on every hello would orphan every
-	// task pointing at the old id and leave the row a task names unresolvable.
 	existing, err := devicePathAnchors(ctx, tx, deviceID)
 	if err != nil {
 		return err
 	}
 
 	keep := make(map[string]bool, len(roots))
-	// claimed is where this hello says each anchor lives, and it is what makes
-	// two checkouts of one repository visible. A device that reports two of them
-	// has two answers to "where is this repository here" and the Hub cannot pick
-	// between them: either choice would hand a turn a checkout the task never
-	// named. Such an anchor keeps no root on this device, and resolution fails
-	// loudly instead — the alternative is running in the wrong copy, silently.
 	claimed := make(map[string]string, len(roots))
-	// disputed is every anchor this hello has already shown two paths for. It is
-	// separate from claimed because the report can name a path twice: without
-	// it, [checkout A, checkout B, checkout A] would refuse the anchor and then
-	// let the third entry put it back, so whether a repository resolves here
-	// would depend on the order the machine happened to list its roots in.
 	disputed := make(map[string]bool)
 	for _, reported := range roots {
 		absPath := cleanNodePath(reported.Path)
@@ -485,18 +387,8 @@ func (s *Store) RecordDeviceWorkspaceRoots(ctx context.Context, deviceID string,
 	return nil
 }
 
-// MatchDeviceRoot finds the root of a device that contains a directory, most
-// specific first, and returns the anchor for that directory plus the checkout
-// path it belongs to.
-//
-// It is how a path typed by someone looking at one machine becomes an anchor on
-// the Hub: the device already told us where its checkouts are. A device-path
-// root matches only itself — a directory that is not a repository is not a
-// parent of anything portable.
+// MatchDeviceRoot finds the root of a device that contains a directory, most specific first, and returns the anchor for that directory plus...
 func (s *Store) MatchDeviceRoot(ctx context.Context, deviceID, dir string, now int64) (WorkspaceAnchor, string, bool, error) {
-	// The typed path is normalized the same way the reported roots are, so a cwd
-	// written with a ".." in it is matched as the directory it names rather than
-	// as text that happens to start with a root.
 	dir = cleanNodePath(dir)
 	if dir == "" {
 		return WorkspaceAnchor{}, "", false, nil
@@ -519,11 +411,6 @@ func (s *Store) MatchDeviceRoot(ctx context.Context, deviceID, dir string, now i
 		if !nodePathContains(root.AbsPath, dir) {
 			continue
 		}
-		// The anchor is the directory's place in the *checkout*, which is what a
-		// root row's abs_path holds. The row's own relative path is the workspace
-		// it was created for, and it is not part of this answer: adding it would
-		// count the same path twice for a device whose root is a subdirectory of
-		// its checkout, and name a directory that is not there.
 		relative, err := cleanAnchorRel(relativeNodePath(root.AbsPath, dir))
 		if err != nil {
 			return WorkspaceAnchor{}, "", false, err
@@ -568,12 +455,6 @@ func devicePathAnchors(ctx context.Context, tx *sql.Tx, deviceID string) (map[st
 }
 
 // ensureAnchorTx is EnsureGitAnchor for a caller already inside a transaction.
-//
-// A repository anchor is shared identity and is deduped by (remote, path). A
-// device-path anchor has no identity beyond its root row, so the caller passes
-// what this device already holds (existing) and the path being reported: an
-// anchor that already names this directory on this device is reused, and only a
-// genuinely new directory gets a new one.
 func ensureAnchorTx(ctx context.Context, tx *sql.Tx, kind, remoteURL, relativePath string, existing map[string]string, absPath string, now int64) (string, error) {
 	if kind == AnchorDevicePath {
 		if id, ok := existing[cleanNodePath(absPath)]; ok {
@@ -627,13 +508,6 @@ func anchorNow(now int64) int64 {
 	return now
 }
 
-// validateCanonicalRemote rejects a remote that is not already canonical.
-//
-// Anchors are shared between machines through the Hub's database, so a remote
-// URL is the one string that must never carry a credential: a token embedded in
-// an https remote would be copied into every device's view of the workspace
-// (ADR 0022 D7). Normalization happens on the machine that reads the git config
-// (internal/workspace.CanonicalRemote); this is the check that it did.
 func validateCanonicalRemote(remote string) error {
 	if len(remote) > MaxAnchorRemoteURL {
 		return fmt.Errorf("anchor remote url exceeds %d bytes", MaxAnchorRemoteURL)
@@ -647,14 +521,6 @@ func validateCanonicalRemote(remote string) error {
 	return nil
 }
 
-// cleanAnchorRel normalizes a workspace path inside a checkout, and refuses one
-// that leaves it.
-//
-// Slashes, not filepath separators: an anchor travels between machines, and its
-// relative path has to mean the same thing on all of them. A ".." segment is a
-// refusal rather than something to resolve: the Hub cannot see the directory it
-// names, so a path that walks out of the checkout would be stored as an identity
-// for one workspace while pointing a turn at a directory in another.
 func cleanAnchorRel(relative string) (string, error) {
 	relative = strings.TrimSpace(strings.ReplaceAll(relative, "\\", "/"))
 	relative = strings.Trim(relative, "/")
@@ -668,12 +534,6 @@ func cleanAnchorRel(relative string) (string, error) {
 	return cleaned, nil
 }
 
-// anchorPathHasPrefix reports whether rel is rel-or-below prefix of target, by
-// path segments: "sub" is a prefix of "sub/dir" but never of "subway".
-//
-// A path that will not clean cannot be a prefix of anything, and the answer for
-// it is no: this decides whether a workspace resolves, and the safe direction for
-// that question is to refuse.
 func anchorPathHasPrefix(target, prefix string) bool {
 	target, err := cleanAnchorRel(target)
 	if err != nil {
@@ -688,14 +548,6 @@ func anchorPathHasPrefix(target, prefix string) bool {
 	return target == prefix || strings.HasPrefix(target, prefix+"/")
 }
 
-// cleanNodePath normalizes a path on another machine for textual comparison.
-//
-// These paths belong to a filesystem the Hub cannot see, so it cannot resolve
-// them — but they can still be normalized as text: backslashes become slashes,
-// "." segments go, and ".." pops the segment in front of it. A ".." that would
-// climb above the start of the path stays where it is, and that is what makes
-// every containment check below answer no: no declared root is reachable by
-// walking up out of it.
 func cleanNodePath(p string) string {
 	p = strings.ReplaceAll(strings.TrimSpace(p), `\`, "/")
 	rooted := strings.HasPrefix(p, "/")
@@ -726,13 +578,6 @@ func sameNodePath(a, b string) bool {
 	return a != "" && a == b
 }
 
-// nodePathContains reports whether dir is at or below root.
-//
-// The comparison is textual on purpose: these are paths on another machine, and
-// the Hub cannot resolve, stat or symlink-check them. The device enforces the
-// boundary for real (node.Executor.allowedCwd); this only decides whether an
-// anchor can be derived. Both sides are normalized the same way first, so a
-// directory named with a ".." in it is compared as the directory it names.
 func nodePathContains(root, dir string) bool {
 	root, dir = cleanNodePath(root), cleanNodePath(dir)
 	if root == "" || dir == "" {
@@ -754,11 +599,6 @@ func relativeNodePath(root, dir string) string {
 	return strings.TrimPrefix(strings.TrimPrefix(dir, root), "/")
 }
 
-// joinNodePath appends a workspace-relative path to a path on another machine.
-//
-// The separator follows the base path, because the result is handed back to the
-// device that owns it: a Windows checkout gets backslashes, everything else
-// gets slashes.
 func joinNodePath(absPath, relative string) (string, error) {
 	absPath = strings.TrimRight(strings.TrimSpace(absPath), "/\\")
 	relative, err := cleanAnchorRel(relative)

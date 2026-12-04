@@ -48,7 +48,7 @@ func (s *Server) handleListArtifacts(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := s.Store.ListArtifacts(r.Context(), opt)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if list == nil {
@@ -57,12 +57,9 @@ func (s *Server) handleListArtifacts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
-// handleCreateArtifact stores the artifact body on disk and inserts metadata.
-// Security: rel_path is server-generated only; stored HTML must never be served
-// as text/html from this host (see handleGetArtifactContent).
 func (s *Server) handleCreateArtifact(w http.ResponseWriter, r *http.Request) {
 	if s.ArtifactsDir == "" {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "artifacts not configured"})
+		writeError(w, http.StatusServiceUnavailable, "artifacts not configured")
 		return
 	}
 
@@ -74,40 +71,40 @@ func (s *Server) handleCreateArtifact(w http.ResponseWriter, r *http.Request) {
 		Status       string `json:"status,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if _, ok := artifactExtension[body.Kind]; !ok {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid kind"})
+		writeError(w, http.StatusBadRequest, "invalid kind")
 		return
 	}
 	if strings.TrimSpace(body.Title) == "" {
 		body.Title = "Untitled"
 	}
 	if len(body.Content) > maxArtifactBytes {
-		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{
-			"error": fmt.Sprintf("file too large (max %d MiB)", maxArtifactBytes>>20),
-		})
+		writeError(w, http.StatusRequestEntityTooLarge,
+			fmt.Sprintf("file too large (max %d MiB)", maxArtifactBytes>>20))
+
 		return
 	}
 
 	id, err := randomID()
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "generate id: " + err.Error()})
+		writeError(w, http.StatusInternalServerError, "generate id: "+err.Error())
 		return
 	}
 	relPath := artifactRelPath(id, body.Kind)
 	fullPath := filepath.Join(s.ArtifactsDir, relPath)
 	if !pathWithinRoot(s.ArtifactsDir, fullPath) {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "path containment check failed"})
+		writeError(w, http.StatusInternalServerError, "path containment check failed")
 		return
 	}
 	if err := os.MkdirAll(filepath.Dir(fullPath), 0o700); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create artifacts dir: " + err.Error()})
+		writeError(w, http.StatusInternalServerError, "create artifacts dir: "+err.Error())
 		return
 	}
 	if err := os.WriteFile(fullPath, []byte(body.Content), 0o600); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "write artifact: " + err.Error()})
+		writeError(w, http.StatusInternalServerError, "write artifact: "+err.Error())
 		return
 	}
 
@@ -126,7 +123,7 @@ func (s *Server) handleCreateArtifact(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.Store.InsertArtifact(r.Context(), artifact); err != nil {
 		_ = os.Remove(fullPath)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db insert: " + err.Error()})
+		writeError(w, http.StatusInternalServerError, "db insert: "+err.Error())
 		return
 	}
 	// Re-read so defaults (status, timestamps) match store.
@@ -143,11 +140,11 @@ func (s *Server) handleGetArtifact(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	artifact, err := s.Store.GetArtifact(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, artifact)
@@ -159,29 +156,29 @@ func (s *Server) handleGetArtifactContent(w http.ResponseWriter, r *http.Request
 	id := chi.URLParam(r, "id")
 	artifact, err := s.Store.GetArtifact(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if s.ArtifactsDir == "" {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "artifacts not configured"})
+		writeError(w, http.StatusServiceUnavailable, "artifacts not configured")
 		return
 	}
 	fullPath := filepath.Join(s.ArtifactsDir, artifact.RelPath)
 	if !pathWithinRoot(s.ArtifactsDir, fullPath) {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "path containment check failed"})
+		writeError(w, http.StatusInternalServerError, "path containment check failed")
 		return
 	}
 	data, err := os.ReadFile(fullPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "file missing"})
+			writeError(w, http.StatusNotFound, "file missing")
 			return
 		}
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -198,22 +195,22 @@ func (s *Server) handleSetArtifactStatus(w http.ResponseWriter, r *http.Request)
 		Status string `json:"status"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	switch body.Status {
 	case store.ArtifactProposed, store.ArtifactSaved, store.ArtifactArchived:
 	default:
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid status"})
+		writeError(w, http.StatusBadRequest, "invalid status")
 		return
 	}
 	artifact, err := s.Store.UpdateArtifactStatus(r.Context(), id, body.Status)
 	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, artifact)

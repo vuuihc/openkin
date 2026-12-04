@@ -14,15 +14,12 @@ type RoutineDispatch struct {
 	CreatedAt int64
 }
 
-// BeginRoutineDispatch reserves a deterministic task ID for one scheduled due
-// occurrence. A restarted scheduler receives the same ID instead of creating
-// a second task after the original Engine.Create succeeded.
+// BeginRoutineDispatch reserves a deterministic task ID for one scheduled due occurrence.
 func (s *Store) BeginRoutineDispatch(ctx context.Context, routineID string, dueAt int64, taskID string, now int64) (RoutineDispatch, bool, error) {
 	return s.beginRoutineDispatch(ctx, routineID, dueAt, taskID, now, "pending")
 }
 
-// BeginManualRoutineDispatch reserves a manual dispatch that can be recovered
-// after a daemon restart before a second manual run is accepted.
+// BeginManualRoutineDispatch reserves a manual dispatch that can be recovered after a daemon restart before a second manual run is accepted.
 func (s *Store) BeginManualRoutineDispatch(ctx context.Context, routineID string, dueAt int64, taskID string, now int64) (RoutineDispatch, bool, error) {
 	return s.beginRoutineDispatch(ctx, routineID, dueAt, taskID, now, "manual_pending")
 }
@@ -68,8 +65,7 @@ func (s *Store) beginRoutineDispatch(ctx context.Context, routineID string, dueA
 	return dispatch, inserted == 1, nil
 }
 
-// ListPendingManualRoutineDispatches returns manual dispatches left incomplete
-// by a process interruption. The caller owns capacity enforcement.
+// ListPendingManualRoutineDispatches returns manual dispatches left incomplete by a process interruption.
 func (s *Store) ListPendingManualRoutineDispatches(ctx context.Context, limit int) ([]RoutineDispatch, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 100

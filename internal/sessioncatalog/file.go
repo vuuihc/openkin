@@ -1,5 +1,4 @@
-// Package sessioncatalog reads provider-owned JSONL session stores without
-// copying their transcript into Kin's database.
+// Package sessioncatalog reads provider-owned JSONL session stores without copying their transcript into Kin's database.
 package sessioncatalog
 
 import (
@@ -111,13 +110,6 @@ func (c *FileCatalog) Inspect(ctx context.Context, externalRef string) (agent.Se
 }
 
 // ReadHistory reads normalized message items directly from the source file.
-//
-// Cursor is a JSONL line number, optionally followed by a content-block offset.
-// Before accepts that shape too, and also the byte-offset shape the backward
-// reader names its next page with ("o<offset>[:<block>]"): a reader that opens
-// the session at its end walks byte positions, never lines. A daemon older than
-// byte cursors refuses one with "invalid history cursor" rather than reading
-// the wrong page.
 func (c *FileCatalog) ReadHistory(ctx context.Context, externalRef string, q agent.HistoryQuery) (agent.HistoryPage, error) {
 	info, err := c.sessionForRead(ctx, externalRef, q.SourceURI)
 	if err != nil {
@@ -194,17 +186,6 @@ func (c *FileCatalog) ReadHistory(ctx context.Context, externalRef string, q age
 	return agent.HistoryPage{Items: items, NextCursor: next, SourceRev: sourceRev}, nil
 }
 
-// readHistoryBackward answers the pages a reader asks for when they open a
-// session at its end: the last page first, then the one before it.
-//
-// Opening at the end is the common case, and it is answered from the end of the
-// file: a window of the newest records is read, not the whole transcript, and
-// the window is named by a byte offset so the page before it starts where the
-// last one ended. A session that grew to a hundred megabytes should cost its
-// reader what the last page weighs, not what the file weighs. A cursor that
-// names a line — one written before byte cursors existed, or by the forward
-// reader — still gets the scan below, which is the only reader that can count
-// lines from the start.
 func (c *FileCatalog) readHistoryBackward(ctx context.Context, path string, info agent.SessionInfo, sourceRev string, size int64, q agent.HistoryQuery, limit int) (agent.HistoryPage, error) {
 	if q.Tail && (strings.TrimSpace(q.Before) != "" || strings.TrimSpace(q.Cursor) != "") {
 		return agent.HistoryPage{}, fmt.Errorf("tail cannot be combined with a cursor")
@@ -224,15 +205,6 @@ func (c *FileCatalog) readHistoryBackward(ctx context.Context, path string, info
 	return c.readHistoryBackwardScan(ctx, path, info, sourceRev, q, limit)
 }
 
-// readHistoryBackwardScan is the line-cursor reader: it scans the source once
-// and keeps only the newest records that fit the limit, so the memory it spends
-// is one page, not one transcript.
-//
-// A JSONL record can hold several content blocks, and the provider's chunks of
-// one message live in those blocks. Keeping and dropping records whole is what
-// makes the first item of a page the beginning of a message rather than the
-// middle of one, which is the one way a prepended page can end up showing half
-// a sentence.
 func (c *FileCatalog) readHistoryBackwardScan(ctx context.Context, path string, info agent.SessionInfo, sourceRev string, q agent.HistoryQuery, limit int) (agent.HistoryPage, error) {
 	if q.Tail && (strings.TrimSpace(q.Before) != "" || strings.TrimSpace(q.Cursor) != "") {
 		return agent.HistoryPage{}, fmt.Errorf("tail cannot be combined with a cursor")
@@ -302,9 +274,6 @@ func (c *FileCatalog) readHistoryBackwardScan(ctx context.Context, path string, 
 			prev = encodeHistoryCursor(sourceRev, rec.line, 0)
 		}
 		for block, item := range rec.items {
-			// Every item knows its own position: a machine that cannot send the
-			// whole page may keep the newest part of it and still name where
-			// the part it kept begins.
 			item.Cursor = encodeHistoryCursor(sourceRev, rec.line, block)
 			items = append(items, item)
 		}
@@ -312,19 +281,6 @@ func (c *FileCatalog) readHistoryBackwardScan(ctx context.Context, path string, 
 	return agent.HistoryPage{Items: items, PrevCursor: prev, SourceRev: sourceRev}, nil
 }
 
-// readHistoryWindow answers one page from the end of the source.
-//
-// end is where the page stops (the file's size for a tail page, or the byte
-// offset a cursor names), and block is how much of the record that starts at
-// end belongs above this page: a machine that had to cut an answer names the
-// first message it kept, and the record that message starts in is split across
-// the two pages. Records are kept whole otherwise, for the reason the scan
-// above gives.
-//
-// The window starts at a mebibyte and doubles until the page is decided: it
-// holds either the record that does not fit (the page's older boundary) or
-// every record the file has. Only the window is parsed, and only one window is
-// held, so the cost of a page follows the page and not the transcript.
 func (c *FileCatalog) readHistoryWindow(ctx context.Context, path string, info agent.SessionInfo, sourceRev string, end int64, block, limit int) (agent.HistoryPage, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -334,9 +290,6 @@ func (c *FileCatalog) readHistoryWindow(ctx context.Context, path string, info a
 	if st, err := f.Stat(); err != nil {
 		return agent.HistoryPage{}, fmt.Errorf("stat session source: %w", err)
 	} else if st.Size() < end {
-		// The cursor outlived the file it names. The revision in the cursor is
-		// checked before this is called, so arriving here means the file shrank
-		// between the two stats; refusing is cheaper than reading the wrong page.
 		return agent.HistoryPage{}, fmt.Errorf("stale history cursor")
 	}
 
@@ -355,10 +308,6 @@ func (c *FileCatalog) readHistoryWindow(ctx context.Context, path string, info a
 			return agent.HistoryPage{}, err
 		}
 		parsed := c.parseHistoryItems(raw, info, sourceRev, int(end))
-		// A block past the record's end is a cursor written against a source
-		// that has since been rewritten; the scan answers the same shape by
-		// keeping the whole record, and this reader keeps the two pages on the
-		// same side of a record rather than inventing a third answer.
 		if block < len(parsed) {
 			parsed = parsed[:block]
 		}
@@ -488,18 +437,6 @@ func readRecordAt(f *os.File, offset int64) ([]byte, error) {
 	return nil, fmt.Errorf("session record longer than %d bytes", maxLineBytes)
 }
 
-// sessionForRead names the one file a history page is read from.
-//
-// Discovery is the fallback rather than the first step. A page is normally
-// read through a row that already recorded where the session lives, and
-// walking every provider file to find that one again is both slower and no
-// more correct — on a machine with a few hundred transcripts it is the
-// difference between a page that opens and one that sits on a skeleton.
-//
-// The hint is still treated as input from outside, because it is: it may have
-// come over a wire, or from a row written before the session moved. The file
-// must be one this catalog would have walked to, and it must still say it is
-// this session, or the hint is dropped and discovery answers instead.
 func (c *FileCatalog) sessionForRead(ctx context.Context, externalRef, hint string) (agent.SessionInfo, error) {
 	path, st, ok := c.containedSource(hint)
 	if ok {
@@ -519,11 +456,6 @@ func (c *FileCatalog) sessionForRead(ctx context.Context, externalRef, hint stri
 	return c.Inspect(ctx, externalRef)
 }
 
-// containedSource answers the file a hint names, when it is a regular file
-// under one of this catalog's roots. The check belongs here rather than in the
-// caller that produced the hint: the caller does not know this catalog's roots,
-// and a path is the one field that can turn a read into a read of something
-// else entirely.
 func (c *FileCatalog) containedSource(hint string) (string, os.FileInfo, bool) {
 	hint = strings.TrimSpace(hint)
 	hint = strings.TrimSpace(strings.TrimPrefix(hint, "file://"))
@@ -535,10 +467,6 @@ func (c *FileCatalog) containedSource(hint string) (string, os.FileInfo, bool) {
 	if !ok || pathThroughSkippedDir(rel) {
 		return "", nil, false
 	}
-	// The walk does not follow symlink directories either, so a path through
-	// one is not a file discovery could have returned. Resolving the whole
-	// path is what closes that: the real file must still be under the real
-	// root, not merely look like it under a link's spelling.
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return "", nil, false
@@ -557,9 +485,6 @@ func (c *FileCatalog) containedSource(hint string) (string, os.FileInfo, bool) {
 	if err != nil || !st.Mode().IsRegular() {
 		return "", nil, false
 	}
-	// The same size bound discovery applies. A hint is allowed to save a walk,
-	// not to lift the limit that keeps one oversized file from becoming the
-	// catalog's whole cost.
 	maxBytes := c.MaxFileBytes
 	if maxBytes <= 0 {
 		maxBytes = defaultMaxFileBytes
@@ -596,10 +521,6 @@ func relativeTo(root, path string) (string, bool) {
 	return rel, true
 }
 
-// pathThroughSkippedDir reports whether a relative path names one of the
-// directories the walk refuses to enter. A file below one — a subagent's own
-// transcript, say — records the parent session's id, so the ref check alone
-// would accept it and show the reader a sidechain as the conversation.
 func pathThroughSkippedDir(rel string) bool {
 	for _, part := range strings.Split(rel, string(filepath.Separator)) {
 		if part == "subagents" || part == "tool-results" {
@@ -609,11 +530,6 @@ func pathThroughSkippedDir(rel string) bool {
 	return false
 }
 
-// sourceExternalRef reads the file's ref the way summarize does: the last one
-// its records name. First and last can differ in a provider's forked file, and
-// answering with the first would let a hint name a file discovery associates
-// with another session. The scan is the metadata scan's own bound, so this
-// costs one file's first records rather than the whole catalog's.
 func (c *FileCatalog) sourceExternalRef(ctx context.Context, path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -1048,9 +964,6 @@ func parseClaudeHistoryItems(record map[string]any, info agent.SessionInfo, rev 
 	return items
 }
 
-// codexVisibleContent uses Codex's metadata passthrough to remove content
-// inserted by the client (plugin recommendations, environment context, and
-// similar bootstrap material) while preserving ordinary user blocks.
 func codexVisibleContent(payload map[string]any) (any, bool) {
 	content := payload["content"]
 	metadata, _ := payload["internal_chat_message_metadata_passthrough"].(map[string]any)
@@ -1096,10 +1009,7 @@ func codexInternalContentKind(kind string) bool {
 		strings.HasPrefix(kind, "additional_content.")
 }
 
-// ClaudeRecordField reads one top-level field of a Claude Code transcript
-// record. The file catalog holds decoded maps and the live adapter holds raw
-// JSON, so classification goes through this seam instead of a flag list per
-// decoder.
+// ClaudeRecordField reads one top-level field of a Claude Code transcript record.
 type ClaudeRecordField func(name string) (value any, ok bool)
 
 // ClaudeRecordClass says what a Claude Code record is to the timeline.
@@ -1108,19 +1018,12 @@ type ClaudeRecordClass int
 const (
 	// ClaudeRecordVisible is a record a person or the agent said.
 	ClaudeRecordVisible ClaudeRecordClass = iota
-	// ClaudeRecordCompactSummary is the handoff paragraph written after a
-	// compaction. It never becomes a message; the console folds it into the
-	// one compaction row the reader can open.
+	// ClaudeRecordCompactSummary is the handoff paragraph written after a compaction.
 	ClaudeRecordCompactSummary
-	// ClaudeRecordInternal is provider scaffolding: meta prompts, sidechains,
-	// synthetic turns, internal users. It never reaches the timeline.
+	// ClaudeRecordInternal is provider scaffolding: meta prompts, sidechains, synthetic turns, internal users.
 	ClaudeRecordInternal
 )
 
-// claudeRecordFlags is the single list of Claude Code's known internal record
-// flags and what each one means. Only a flag that is present and true counts;
-// with none of them set the record stays visible. Adding a flag means adding
-// it here, not in a decoder branch.
 var claudeRecordFlags = []struct {
 	name  string
 	class ClaudeRecordClass
@@ -1132,9 +1035,7 @@ var claudeRecordFlags = []struct {
 	{"isSynthetic", ClaudeRecordInternal},
 }
 
-// ClassifyClaudeRecord reports what the record is for the timeline. It never
-// hides a record on a guess: unknown fields and malformed values leave it
-// visible.
+// ClassifyClaudeRecord reports what the record is for the timeline.
 func ClassifyClaudeRecord(field ClaudeRecordField) ClaudeRecordClass {
 	for _, flag := range claudeRecordFlags {
 		if value, ok := field(flag.name); ok {
@@ -1159,9 +1060,6 @@ func mapClaudeRecordField(record map[string]any) ClaudeRecordField {
 	}
 }
 
-// isInternalClaudeRecord reports whether the disk import must leave the record
-// out of history. The import has no compaction row, so the summary is left out
-// here too; the live path maps it onto the console's notice instead.
 func isInternalClaudeRecord(record map[string]any) bool {
 	return ClassifyClaudeRecord(mapClaudeRecordField(record)) != ClaudeRecordVisible
 }
@@ -1176,9 +1074,6 @@ var internalPromptBlockTags = []string{
 }
 
 func shouldStripClaudePromptBlocks(record map[string]any) bool {
-	// Claude Code's SDK-backed transcripts mark provider-injected context with
-	// the sdk-cli entrypoint. Ordinary CLI records are left untouched so a user
-	// can discuss these tag names literally.
 	return strings.EqualFold(strings.TrimSpace(stringValue(record["entrypoint"])), "sdk-cli")
 }
 
@@ -1201,9 +1096,6 @@ func stripInternalPromptBlocks(value string) string {
 }
 
 func likelyInternalPromptBody(tag, body string) bool {
-	// Short tagged text is more likely to be a user's literal example than a
-	// provider bootstrap block. Real Claude system wrappers observed in the
-	// transcript store are substantially longer.
 	return len([]rune(strings.TrimSpace(body))) >= 64 && tag != ""
 }
 
@@ -1223,9 +1115,6 @@ func historyItem(
 	toolName string,
 	text string,
 ) agent.HistoryItem {
-	// The cap is this layer's, so this layer is the one that knows it was met:
-	// a reader who is shown the first 64 Ki characters of a message and nothing
-	// else has been told the message ends there.
 	text, cut := truncateMarked(text, maxHistoryText)
 	return agent.HistoryItem{
 		AgentID:     info.AgentID,
@@ -1285,10 +1174,6 @@ func encodeHistoryCursor(sourceRev string, line, block int) string {
 	return sourceRev + "|" + fmt.Sprintf("%s:%d", position, block)
 }
 
-// encodeHistoryOffsetCursor names a byte position in the source, optionally
-// with a content block. The "o" is what keeps it apart from a line number: a
-// line cursor is read by the scan that counts lines from the start, and a byte
-// offset is read by a seek, so the two shapes must never be confused.
 func encodeHistoryOffsetCursor(sourceRev string, offset int64, block int) string {
 	position := "o" + strconv.FormatInt(offset, 10)
 	if block <= 0 {
@@ -1297,9 +1182,6 @@ func encodeHistoryOffsetCursor(sourceRev string, offset int64, block int) string
 	return sourceRev + "|" + position + ":" + strconv.Itoa(block)
 }
 
-// parseHistoryOffsetCursor reads a cursor that names a byte position. ok is
-// false for any other cursor shape, which is how the caller tells a page it can
-// seek to from one it has to scan for.
 func parseHistoryOffsetCursor(cursor, sourceRev string) (offset int64, block int, ok bool, err error) {
 	cursor = strings.TrimSpace(cursor)
 	if cursor == "" {
@@ -1537,9 +1419,6 @@ func truncate(value string, max int) string {
 	return cut
 }
 
-// truncateMarked is truncate for the callers that have to say whether they lost
-// anything, which is the message text: a title or a tool summary is a label, and
-// a reader who sees a short label has lost nothing they were reading.
 func truncateMarked(value string, max int) (string, bool) {
 	value = strings.TrimSpace(value)
 	runes := []rune(value)

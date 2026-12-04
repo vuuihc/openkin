@@ -9,36 +9,25 @@ import (
 	"github.com/vuuihc/openkin/internal/adapter"
 )
 
-// Session update kinds (`sessionUpdate` discriminator).
-//
-// The first eleven are the values the stable v1 schema defines. The last three
-// are defined by newer schema revisions and gated behind client capabilities
-// that Kin does not advertise; they are mapped anyway so that an agent which
-// sends one is understood rather than silently dropped, and any kind at all
-// that is not here is ignored without error — the protocol requires unknown
-// updates to be tolerated.
 const (
-	updateUserMessageChunk  = "user_message_chunk"
-	updateAgentMessageChunk = "agent_message_chunk"
-	updateAgentThoughtChunk = "agent_thought_chunk"
-	updateToolCall          = "tool_call"
-	updateToolCallUpdate    = "tool_call_update"
-	updatePlan              = "plan"
-	updateAvailableCommands = "available_commands_update"
-	updateCurrentMode       = "current_mode_update"
-	updateConfigOption      = "config_option_update"
-	updateSessionInfo       = "session_info_update"
-	updateUsage             = "usage_update"
-	updateNotice            = "notice"
-	updateCompaction        = "compaction_update"
-	updateCompactionChunk   = "compaction_summary_chunk"
-	toolStatusCompleted     = "completed"
-	toolStatusFailed        = "failed"
-	toolStatusPending       = "pending"
-	toolStatusInProgress    = "in_progress"
-	// compactionCode is the stable name the console settles a compaction by.
-	// The human title stays beside it for transcripts written by an older
-	// adapter that had no code to send.
+	updateUserMessageChunk     = "user_message_chunk"
+	updateAgentMessageChunk    = "agent_message_chunk"
+	updateAgentThoughtChunk    = "agent_thought_chunk"
+	updateToolCall             = "tool_call"
+	updateToolCallUpdate       = "tool_call_update"
+	updatePlan                 = "plan"
+	updateAvailableCommands    = "available_commands_update"
+	updateCurrentMode          = "current_mode_update"
+	updateConfigOption         = "config_option_update"
+	updateSessionInfo          = "session_info_update"
+	updateUsage                = "usage_update"
+	updateNotice               = "notice"
+	updateCompaction           = "compaction_update"
+	updateCompactionChunk      = "compaction_summary_chunk"
+	toolStatusCompleted        = "completed"
+	toolStatusFailed           = "failed"
+	toolStatusPending          = "pending"
+	toolStatusInProgress       = "in_progress"
 	compactionCode             = "context_compacted"
 	messageRoleReasoning       = "reasoning"
 	messagePhaseProgress       = "progress"
@@ -50,12 +39,6 @@ const (
 	fallbackUnknownUpdateLabel = "session update"
 )
 
-// contentBlock is the subset of ACP's ContentBlock Kin renders.
-//
-// Text is the baseline every agent must support; images, audio and embedded
-// resources are carried through as raw output instead of being dropped, so the
-// transcript shows that something arrived even though this console cannot draw
-// it yet.
 type contentBlock struct {
 	Type     string          `json:"type"`
 	Text     string          `json:"text"`
@@ -69,13 +52,9 @@ type contentBlock struct {
 type contentChunk struct {
 	Content   contentBlock `json:"content"`
 	MessageID string       `json:"messageId"`
-	// CompactionID is set on `compaction_summary_chunk`: it is the only thing
-	// that joins a chunk to the update that settles it.
+	// CompactionID is set on `compaction_summary_chunk`: it is the only thing that joins a chunk to the update that settles it.
 	CompactionID string `json:"compactionId"`
-	// Meta is the protocol's extension field. Kin only reads one thing out of
-	// it: the claude adapter marks every chunk a subagent produced with
-	// `claudeCode.parentToolUseId`, and without it a subagent's narration reads
-	// as the main agent's own.
+	// Meta is the protocol's extension field.
 	Meta json.RawMessage `json:"_meta"`
 }
 
@@ -101,9 +80,6 @@ type claudeMeta struct {
 	ParentToolUseID string `json:"parentToolUseId"`
 }
 
-// claudeMetaOf reads the extension fields Kin has measured. Any other shape of
-// `_meta` is ignored: an extension Kin has not measured is not one it should
-// guess at.
 func claudeMetaOf(meta json.RawMessage) claudeMeta {
 	if len(meta) == 0 {
 		return claudeMeta{}
@@ -119,12 +95,6 @@ func claudeMetaOf(meta json.RawMessage) claudeMeta {
 	return decoded.ClaudeCode
 }
 
-// parentToolUseID reads the subagent parentage an agent chose to send.
-//
-// ACP has no parent field on session updates. The claude adapter adds one under
-// `_meta.claudeCode.parentToolUseId` and does not filter subagent messages, so
-// a client that ignores it cannot tell a subagent's tool call from the main
-// agent's.
 func parentToolUseID(meta json.RawMessage) string {
 	return claudeMetaOf(meta).ParentToolUseID
 }
@@ -156,11 +126,6 @@ type usageUpdate struct {
 	} `json:"cost"`
 }
 
-// mapUpdate turns one session/update into the Kin events it stands for.
-//
-// A single update maps to at most one event. Unknown or malformed updates
-// produce no events and no error: an agent sending something this client does
-// not model is a compatibility question, not a failed turn.
 func mapUpdate(update json.RawMessage) []adapter.Event {
 	var head struct {
 		Kind string `json:"sessionUpdate"`
@@ -174,11 +139,6 @@ func mapUpdate(update json.RawMessage) []adapter.Event {
 	case updateAgentMessageChunk:
 		return chunkEvents(update, "assistant", "")
 	case updateAgentThoughtChunk:
-		// Reasoning is `role: "reasoning"` + `phase: "progress"`, the shape the
-		// rest of Kin uses for it (kinagent, codex). Not a phase of its own: the
-		// console decides where a message goes from its role and phase, and a
-		// phase it has never heard of leaves the agent's private reasoning drawn
-		// as its answer — the last thought of a turn would be the reply.
 		return chunkEvents(update, messageRoleReasoning, messagePhaseProgress)
 	case updateCompactionChunk:
 		return chunkEvents(update, "assistant", messagePhaseCompaction)
@@ -207,12 +167,6 @@ func mapUpdate(update json.RawMessage) []adapter.Event {
 	}
 }
 
-// chunkEvents maps a streamed content block to a message event.
-//
-// The payload is the canonical shape every other adapter emits — a content
-// block array — because that is what the console reads text out of: a flat
-// `text` field is decoded by the engine but renders as nothing at all, which
-// would make an ACP agent's answers invisible.
 func chunkEvents(raw json.RawMessage, role, phase string) []adapter.Event {
 	var chunk contentChunk
 	if err := json.Unmarshal(raw, &chunk); err != nil {
@@ -236,10 +190,6 @@ func chunkEvents(raw json.RawMessage, role, phase string) []adapter.Event {
 		payload["compaction_id"] = chunk.CompactionID
 	}
 	if parent := parentToolUseID(chunk.Meta); parent != "" {
-		// A subagent talking. It is not the answer, so an assistant chunk becomes
-		// narration (the console's progress box) instead of merging into the
-		// reply; the parent id and the marker are what let the console say whose
-		// narration it is.
 		payload["parent_tool_use_id"] = parent
 		payload["sidechain"] = true
 		if role == "assistant" {
@@ -249,9 +199,6 @@ func chunkEvents(raw json.RawMessage, role, phase string) []adapter.Event {
 	return []adapter.Event{{Type: "message", Payload: mustMarshal(payload)}}
 }
 
-// rawContentEvents records content this console cannot render, rather than
-// dropping it: a turn whose transcript jumps from prompt to answer, with no
-// sign that an image was sent, is harder to explain than one line saying so.
 func rawContentEvents(raw json.RawMessage) []adapter.Event {
 	return []adapter.Event{{
 		Type:    "raw_output",
@@ -292,14 +239,6 @@ func toolCallEvents(raw json.RawMessage) []adapter.Event {
 	return events
 }
 
-// toolCallUpdateEvents maps a patch to a tool call.
-//
-// Every field but the id is optional, so a patch that carries nothing Kin
-// displays produces nothing. A patch that reports a terminal status becomes the
-// matching tool_result, which is what closes the step in the console; the
-// design sketch mapped both kinds to tool_use, but the console merges steps by
-// pairing tool_use with tool_result, and a step that never closes reads as a
-// hung turn.
 func toolCallUpdateEvents(raw json.RawMessage) []adapter.Event {
 	var update toolCall
 	if err := json.Unmarshal(raw, &update); err != nil || strings.TrimSpace(update.ToolCallID) == "" {
@@ -323,20 +262,10 @@ func toolCallUpdateEvents(raw json.RawMessage) []adapter.Event {
 	return []adapter.Event{{Type: "tool_use", Payload: mustMarshal(payload)}}
 }
 
-// toolPayload is the console's tool_use shape: a name to show, the input to
-// expand, and one line of summary for the collapsed step.
-//
-// A patch that does not name the tool leaves the name out. The console merges
-// by id, and a later "still running" carrying only a status is not a statement
-// about what the tool is called — filling in "tool" there would rename a row
-// the agent had already named.
 func toolPayload(call toolCall) map[string]any {
 	payload := map[string]any{"tool_use_id": call.ToolCallID}
 	if name := toolNameOf(call); name != "" {
 		payload["name"] = name
-		// The agent's own line about this call is the summary whenever it says
-		// more than the tool's name, which for the claude adapter it usually
-		// does: `Read` is the tool, `Read /tmp/x` is what it read.
 		summary := strings.TrimSpace(call.Title)
 		if summary == "" {
 			summary = name
@@ -364,20 +293,12 @@ func addParent(payload map[string]any, meta json.RawMessage) {
 	}
 }
 
-// addResultName names the tool on a result only when this update knows it: the
-// console keeps the row's existing name otherwise, and a result that says
-// nothing about the tool must not rename the step it closes.
 func addResultName(payload map[string]any, call toolCall) {
 	if name := toolNameOf(call); name != "" {
 		payload["name"] = name
 	}
 }
 
-// toolNameOf is what to call a tool, or "" when this update does not say. The
-// claude adapter's `_meta.claudeCode.toolName` comes first: it is the tool's
-// identity, where ACP's title is a sentence about one call. Then the agent's
-// title, then its kind — ACP has no stable tool-name field, so this is a ladder
-// rather than a field.
 func toolNameOf(call toolCall) string {
 	if name := claudeMetaOf(call.Meta).ToolName; name != "" {
 		return name
@@ -428,13 +349,6 @@ func diffSummary(item toolContent) string {
 	return b.String()
 }
 
-// planEvents maps a plan. Each update carries a whole `Plan` — the schema's
-// `SessionUpdate` variant for `plan` is a `$ref` to `Plan`, whose own description
-// is "Plans can evolve during execution as the agent discovers new requirements
-// or completes tasks" — so Kin reads it as the current plan and says so with
-// `replaces`. The console rewrites its plan line on every `plan` event, whether
-// or not it reads that flag; the flag is there for a consumer that keeps more
-// than one plan on screen and has to know this one is not a revision.
 func planEvents(raw json.RawMessage) []adapter.Event {
 	var plan planUpdate
 	if err := json.Unmarshal(raw, &plan); err != nil {
@@ -454,26 +368,6 @@ func planEvents(raw json.RawMessage) []adapter.Event {
 	})}}
 }
 
-// usageEvents maps ACP's context-window report.
-//
-// `used` and `size` are context occupancy, not billing: they are reported under
-// their own names so nothing downstream can mistake them for input tokens.
-//
-// A context update is a status line, never a Kin `usage` event. Two reasons,
-// both from the schema:
-//
-//   - `cost.amount` is "total cumulative cost for session", and a Kin usage
-//     event is incremental. Booking a running total once per update — and once
-//     more on every `session/load`, which reports the whole session again —
-//     inflates the ledger by more the longer a session runs.
-//   - A usage event is a turn's accounting source: the engine books the tokens
-//     that arrive with the prompt response only when the turn emitted no usage
-//     event of its own. So a cost booked here would quietly cost the turn its
-//     own numbers, whatever they are worth.
-//
-// Kin therefore shows what the agent reported and bills none of it. The same
-// goes for the prompt response's own `usage`, whose scope upstream has not
-// settled (see finishTurn): an ACP turn's numbers are read, not recorded.
 func usageEvents(raw json.RawMessage) []adapter.Event {
 	var usage usageUpdate
 	if err := json.Unmarshal(raw, &usage); err != nil {
@@ -505,13 +399,6 @@ func usageNotice(usage usageUpdate) map[string]any {
 	return payload
 }
 
-// reportedUsageNotice is what the agent said a turn cost, as a status line.
-//
-// The numbers are the agent's own and Kin does not record them (finishTurn has
-// the schema quotes and the reasoning). Named `reported_*` so a later reader
-// cannot mistake them for booked ones. Returns nil when the agent reported
-// nothing worth reading, so an empty report does not become a line in the
-// transcript.
 func reportedUsageNotice(usage *promptUsage) map[string]any {
 	if !usageReportsNumbers(usage) {
 		return nil
@@ -553,11 +440,6 @@ func reportedUsageNotice(usage *promptUsage) map[string]any {
 	return payload
 }
 
-// usageReportsNumbers is the guard that keeps an empty report out of the
-// transcript, and it counts every field the notice above can carry: an agent
-// that reports only cache reads has reported something, and a guard that looked
-// at the token totals alone would drop the line while the payload it never built
-// was the only place those numbers could have appeared.
 func usageReportsNumbers(usage *promptUsage) bool {
 	if usage == nil {
 		return false
@@ -574,12 +456,6 @@ func valueOrZero(v *int) int {
 	return *v
 }
 
-// sessionInfoEvents records the agent's own name for this session.
-//
-// It is a notice rather than a task rename: `tasks.title` is set from the prompt
-// (or from Kin's summarizer), and there is no event-driven path to change it.
-// Inventing one here would put a second writer on a field the console already
-// shows, for a string the user typed themselves a moment earlier.
 func sessionInfoEvents(raw json.RawMessage) []adapter.Event {
 	var info struct {
 		Title     string `json:"title"`
@@ -595,12 +471,6 @@ func sessionInfoEvents(raw json.RawMessage) []adapter.Event {
 	})}}
 }
 
-// currentModeEvents records the agent's mode changing under Kin.
-//
-// The update names the mode and nothing else — no display name, no description
-// — so the id is what the reader gets. It is still worth a line: a turn that
-// starts approving everything on its own, or stops editing, is otherwise
-// unexplained.
 func currentModeEvents(raw json.RawMessage) []adapter.Event {
 	var update struct {
 		CurrentModeID string `json:"currentModeId"`
@@ -618,12 +488,6 @@ func currentModeEvents(raw json.RawMessage) []adapter.Event {
 	})}}
 }
 
-// configOptionEvents records the agent changing its own settings.
-//
-// `config_option_update` carries the whole option list, so the line names every
-// value that moved rather than saying "settings changed" with nothing behind
-// it. The values are the agent's own words (ids), because that is what a later
-// `config_option_update` or a set_config_option call has to use.
 func configOptionEvents(raw json.RawMessage) []adapter.Event {
 	var update struct {
 		ConfigOptions []sessionConfigItem `json:"configOptions"`
@@ -661,15 +525,6 @@ type compactionUpdate struct {
 	Summary      []contentBlock `json:"summary"`
 }
 
-// compactionEvents maps a compaction's state to the one notice the console
-// settles it from.
-//
-// The protocol says what happened — `in_progress`, `completed` with the whole
-// summary, `failed`, `cancelled` — and the console needs all of it: without
-// the status every state reads as the same successful "context compacted", and
-// without the id two compactions cannot be told apart. The human title stays
-// for the console's fallback path, which folds transcripts an older adapter
-// wrote before these fields existed.
 func compactionEvents(raw json.RawMessage) []adapter.Event {
 	var update compactionUpdate
 	if err := json.Unmarshal(raw, &update); err != nil {
@@ -692,9 +547,6 @@ func compactionEvents(raw json.RawMessage) []adapter.Event {
 	return []adapter.Event{{Type: "notice", Payload: mustMarshal(payload)}}
 }
 
-// contentText joins the text blocks of a content-block array the way every
-// other reader of ACP content joins them: no separator, so an agent that
-// splits a sentence across blocks gets the sentence back.
 func contentText(blocks []contentBlock) string {
 	var text strings.Builder
 	for _, block := range blocks {
@@ -751,9 +603,6 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// truncateText shortens text to a byte budget without cutting a rune in half:
-// this is tool output and diff text, which is full of things that are not ASCII
-// — half a character reads as mojibake where the rest was legible.
 func truncateText(value string, limit int) string {
 	if len(value) <= limit {
 		return value

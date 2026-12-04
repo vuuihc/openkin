@@ -26,15 +26,7 @@ type ReconcileReport struct {
 	Message string
 }
 
-// ReconcileWorkspace checks a workspace generation's physical state and
-// determines what action is needed:
-//
-//   - If the workspace is in 'active' state but the worktree is missing, mark
-//     it as orphaned.
-//   - If the workspace is in 'finalizing' state, attempt to complete
-//     finalization.
-//   - If the workspace is in 'ready' state, request resume.
-//   - If the workspace is already 'released' or 'integrated', nothing to do.
+// ReconcileWorkspace checks a workspace generation's physical state and determines what action is needed:
 func (m *Manager) ReconcileWorkspace(ctx context.Context, meta Metadata, state string, wsID string, taskID string) (ReconcileReport, error) {
 	if m == nil {
 		return ReconcileReport{}, fmt.Errorf("workspace manager is nil")

@@ -123,32 +123,32 @@ func (s *Server) uploadsDir() string {
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	dir := s.uploadsDir()
 	if dir == "" {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "uploads not configured"})
+		writeError(w, http.StatusServiceUnavailable, "uploads not configured")
 		return
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create uploads dir: " + err.Error()})
+		writeError(w, http.StatusInternalServerError, "create uploads dir: "+err.Error())
 		return
 	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes+1024)
 	if err := r.ParseMultipartForm(maxUploadBytes); err != nil {
-		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{
-			"error": fmt.Sprintf("file too large (max %d MiB)", maxUploadBytes>>20),
-		})
+		writeError(w, http.StatusRequestEntityTooLarge,
+			fmt.Sprintf("file too large (max %d MiB)", maxUploadBytes>>20))
+
 		return
 	}
 	file, hdr, err := r.FormFile("file")
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing file field"})
+		writeError(w, http.StatusBadRequest, "missing file field")
 		return
 	}
 	defer file.Close()
 
 	if hdr.Size > 0 && hdr.Size > maxUploadBytes {
-		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{
-			"error": fmt.Sprintf("file too large (max %d MiB)", maxUploadBytes>>20),
-		})
+		writeError(w, http.StatusRequestEntityTooLarge,
+			fmt.Sprintf("file too large (max %d MiB)", maxUploadBytes>>20))
+
 		return
 	}
 
@@ -157,43 +157,43 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	n, _ := io.ReadFull(file, head)
 	head = head[:n]
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "seek: " + err.Error()})
+		writeError(w, http.StatusInternalServerError, "seek: "+err.Error())
 		return
 	}
 
 	detected := http.DetectContentType(head)
 	ext, mimeType, ok := resolveUploadType(detected, hdr.Header.Get("Content-Type"), hdr.Filename, head)
 	if !ok {
-		writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{
-			"error": "unsupported file type (images and common text/docs only)",
-		})
+		writeError(w, http.StatusUnsupportedMediaType,
+			"unsupported file type (images and common text/docs only)")
+
 		return
 	}
 
 	id, err := randomID()
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	storedName := id + ext
 	dst := filepath.Join(dir, storedName)
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "create file: " + err.Error()})
+		writeError(w, http.StatusInternalServerError, "create file: "+err.Error())
 		return
 	}
 	size, err := io.Copy(out, io.LimitReader(file, maxUploadBytes+1))
 	closeErr := out.Close()
 	if err != nil || closeErr != nil {
 		_ = os.Remove(dst)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "write file"})
+		writeError(w, http.StatusInternalServerError, "write file")
 		return
 	}
 	if size > maxUploadBytes {
 		_ = os.Remove(dst)
-		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{
-			"error": fmt.Sprintf("file too large (max %d MiB)", maxUploadBytes>>20),
-		})
+		writeError(w, http.StatusRequestEntityTooLarge,
+			fmt.Sprintf("file too large (max %d MiB)", maxUploadBytes>>20))
+
 		return
 	}
 
@@ -266,22 +266,22 @@ func sanitizeOriginalName(name string) string {
 func (s *Server) handleServeUpload(w http.ResponseWriter, r *http.Request) {
 	dir := s.uploadsDir()
 	if dir == "" {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
 	name := chi.URLParam(r, "name")
 	if !safeUploadName(name) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid name"})
+		writeError(w, http.StatusBadRequest, "invalid name")
 		return
 	}
 	full := filepath.Join(dir, name)
 	// Defense in depth: ensure the resolved path stays inside the uploads dir.
 	if rel, err := filepath.Rel(dir, full); err != nil || strings.HasPrefix(rel, "..") {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid name"})
+		writeError(w, http.StatusBadRequest, "invalid name")
 		return
 	}
 	if _, err := os.Stat(full); err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
 	if ct := mimeByExt(name); ct != "" {

@@ -10,8 +10,6 @@ import (
 )
 
 // TaskLimitWait is the durable state for an automatic quota continuation.
-// Event history remains the user-visible audit trail; this row is the
-// restart-safe scheduler index.
 type TaskLimitWait struct {
 	TaskID      string `json:"task_id"`
 	EventEpoch  int64  `json:"event_epoch"`
@@ -74,9 +72,7 @@ func (s *Store) UpsertTaskLimitWait(ctx context.Context, w TaskLimitWait) error 
 	return s.upsertTaskLimitWait(ctx, w, false)
 }
 
-// UpsertTaskLimitWaitMonotonic refreshes a wait without allowing a stale
-// auto-arm to shorten a newer reset deadline. Explicit user actions should use
-// UpsertTaskLimitWait when they intentionally override the deadline.
+// UpsertTaskLimitWaitMonotonic refreshes a wait without allowing a stale auto-arm to shorten a newer reset deadline.
 func (s *Store) UpsertTaskLimitWaitMonotonic(ctx context.Context, w TaskLimitWait) error {
 	return s.upsertTaskLimitWait(ctx, w, true)
 }
@@ -184,15 +180,12 @@ func (s *Store) ListTaskLimitWaits(ctx context.Context, now int64, limit int) ([
 	return out, nil
 }
 
-// ListActiveTaskLimitWaits returns all waits that can be resumed after a
-// process restart, including waits scheduled in the future.
+// ListActiveTaskLimitWaits returns all waits that can be resumed after a process restart, including waits scheduled in the future.
 func (s *Store) ListActiveTaskLimitWaits(ctx context.Context, limit int) ([]TaskLimitWait, error) {
 	return s.ListActiveTaskLimitWaitsPage(ctx, 0, "", limit)
 }
 
-// ListActiveTaskLimitWaitsPage returns active waits after the supplied
-// (next_probe_at, task_id) cursor. It keeps restart recovery bounded per page
-// without imposing a total wait-count cap.
+// ListActiveTaskLimitWaitsPage returns active waits after the supplied (next_probe_at, task_id) cursor.
 func (s *Store) ListActiveTaskLimitWaitsPage(
 	ctx context.Context, afterProbeAt int64, afterTaskID string, limit int,
 ) ([]TaskLimitWait, error) {
@@ -260,9 +253,7 @@ func (s *Store) ClaimTaskLimitWait(ctx context.Context, taskID string, now int64
 	return w, nil
 }
 
-// RequeueTaskLimitWaitClaims releases probes owned by a previous daemon
-// process. A restart establishes a new scheduler owner, so an in-flight
-// probe must not remain leased for the old process's full lease window.
+// RequeueTaskLimitWaitClaims releases probes owned by a previous daemon process.
 func (s *Store) RequeueTaskLimitWaitClaims(ctx context.Context) error {
 	now := time.Now().UnixMilli()
 	_, err := s.db.ExecContext(ctx, `
@@ -310,9 +301,7 @@ func (s *Store) UpdateTaskLimitWait(ctx context.Context, w TaskLimitWait) error 
 	return nil
 }
 
-// SetTaskLimitWaitStateClaimed updates a wait only while the caller still
-// owns its transactional claim. A manual action or newer wakeup clears the
-// claim and makes stale workers harmless.
+// SetTaskLimitWaitStateClaimed updates a wait only while the caller still owns its transactional claim.
 func (s *Store) SetTaskLimitWaitStateClaimed(
 	ctx context.Context, taskID string, claimedAt int64, state, lastError string, nextProbeAt int64,
 ) error {
@@ -347,8 +336,7 @@ func (s *Store) SetTaskLimitWaitState(ctx context.Context, taskID, state, lastEr
 	return nil
 }
 
-// DeleteTaskLimitWait removes a wait. It is used for explicit completion and
-// is also safe to call while deleting a task.
+// DeleteTaskLimitWait removes a wait.
 func (s *Store) DeleteTaskLimitWait(ctx context.Context, taskID string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM task_limit_waits WHERE task_id = ?`, taskID)
 	if err != nil {

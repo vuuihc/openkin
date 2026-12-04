@@ -103,8 +103,7 @@ func (m *Manager) Restore(ctx context.Context, meta Metadata, taskID string, cp 
 	return m.restoreTree(ctx, meta, cp, cp.TaskID)
 }
 
-// RestoreTreeOntoCurrent materializes a historical checkpoint as working-tree
-// changes while preserving the prepared generation's current HEAD.
+// RestoreTreeOntoCurrent materializes a historical checkpoint as working-tree changes while preserving the prepared generation's current HEAD.
 func (m *Manager) RestoreTreeOntoCurrent(ctx context.Context, meta Metadata, taskID string, cp Checkpoint) error {
 	if m == nil {
 		return fmt.Errorf("workspace manager is nil")

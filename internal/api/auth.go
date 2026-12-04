@@ -16,10 +16,6 @@ import (
 	"github.com/vuuihc/openkin/internal/store"
 )
 
-// authStatus is the login surface's whole view of the Hub's account state. It
-// is served unauthenticated, so it must not leak anything an anonymous visitor
-// should not see: it never includes emails, user ids, or whether a code exists
-// beyond the boolean the claim page already depends on.
 type authStatus struct {
 	NeedsBootstrap bool           `json:"needs_bootstrap"`
 	Claimable      bool           `json:"claimable"`
@@ -42,10 +38,7 @@ type authUser struct {
 	EmailSource   string   `json:"email_source,omitempty"`
 	DisplayName   string   `json:"display_name,omitempty"`
 	Identities    []string `json:"identities,omitempty"`
-	// Linked is one entry per login credential, with the id the unbind route
-	// takes. Identities stays for readers that only need provider names; a
-	// chip that can be removed needs the row, and a provider name is not a
-	// row — one OIDC issuer can hold several subjects for this account.
+	// Linked is one entry per login credential, with the id the unbind route takes.
 	Linked []linkedIdentity `json:"linked,omitempty"`
 }
 
@@ -70,14 +63,14 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	out := authStatus{Providers: s.authProviders()}
 	needs, err := s.Accounts.NeedsBootstrap(r.Context())
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "read account state"})
+		writeError(w, http.StatusInternalServerError, "read account state")
 		return
 	}
 	out.NeedsBootstrap = needs
 	if needs {
 		active, err := s.Accounts.BootstrapCodeActive(r.Context())
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "read account state"})
+			writeError(w, http.StatusInternalServerError, "read account state")
 			return
 		}
 		out.Claimable = active
@@ -112,11 +105,6 @@ func (s *Server) authUserView(r *http.Request, user store.User) *authUser {
 		DisplayName:   user.DisplayName,
 	}
 	if identities, err := s.Store.ListIdentities(r.Context(), user.ID); err == nil {
-		// One provider can hold more than one identity for this account: Dex
-		// gives GitHub and Google different subjects, so both connectors can be
-		// linked to the same person through the one OIDC provider. The console
-		// shows a chip per provider, not per subject, so dedupe here rather
-		// than making the client guess.
 		seen := make(map[string]bool, len(identities))
 		for _, identity := range identities {
 			view.Linked = append(view.Linked, linkedIdentity{
@@ -133,12 +121,6 @@ func (s *Server) authUserView(r *http.Request, user store.User) *authUser {
 	return view
 }
 
-// currentUser returns the account behind the request's login cookie.
-//
-// It reads the cookie directly instead of the request principal because the
-// endpoints that need it most — the status probe and the OIDC link flow — sit
-// outside the authenticated route group by necessity: they must answer an
-// anonymous caller rather than reject one.
 func (s *Server) currentUser(r *http.Request) (store.User, bool) {
 	if s.Accounts == nil {
 		return store.User{}, false
@@ -163,7 +145,7 @@ type bootstrapRequest struct {
 
 func (s *Server) handleAuthBootstrap(w http.ResponseWriter, r *http.Request) {
 	if !s.accountsEnabled() {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "accounts are not enabled"})
+		writeError(w, http.StatusNotFound, "accounts are not enabled")
 		return
 	}
 	if !s.Auth.AllowAttempt(r) {
@@ -187,17 +169,14 @@ func (s *Server) handleAuthBootstrap(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleAuthInvite mints a one-time invitation. The route is operator-gated, so
-// reaching this handler already means the caller owns this machine; the code is
-// returned in plaintext exactly once, because only its hash is stored.
 func (s *Server) handleAuthInvite(w http.ResponseWriter, r *http.Request) {
 	if !s.accountsEnabled() {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "accounts are not enabled"})
+		writeError(w, http.StatusNotFound, "accounts are not enabled")
 		return
 	}
 	invite, err := s.Accounts.IssueInvite(r.Context())
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not create an invitation"})
+		writeError(w, http.StatusInternalServerError, "could not create an invitation")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -213,12 +192,9 @@ type joinRequest struct {
 	DisplayName string `json:"display_name"`
 }
 
-// handleAuthJoin creates a member account from an invitation. It is the only
-// unauthenticated route that writes a user, so it is rate limited and reports
-// every rejection through the same indistinguishable error.
 func (s *Server) handleAuthJoin(w http.ResponseWriter, r *http.Request) {
 	if !s.accountsEnabled() {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "accounts are not enabled"})
+		writeError(w, http.StatusNotFound, "accounts are not enabled")
 		return
 	}
 	if !s.Auth.AllowAttempt(r) {
@@ -249,7 +225,7 @@ type loginRequest struct {
 
 func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	if !s.accountsEnabled() {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "accounts are not enabled"})
+		writeError(w, http.StatusNotFound, "accounts are not enabled")
 		return
 	}
 	if !s.Auth.AllowAttempt(r) {
@@ -277,14 +253,9 @@ type loginLinkRequest struct {
 	Token string `json:"token"`
 }
 
-// handleAuthLoginLink spends a one-time sign-in link. It lives beside the
-// password login because it answers the same question by a different proof:
-// possession of a secret the operator printed on the Hub, rather than a password
-// the person chose. The link is consumed even when opening the session then
-// fails, which is the safe direction -- a retry needs a new link.
 func (s *Server) handleAuthLoginLink(w http.ResponseWriter, r *http.Request) {
 	if !s.accountsEnabled() {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "accounts are not enabled"})
+		writeError(w, http.StatusNotFound, "accounts are not enabled")
 		return
 	}
 	if !s.Auth.AllowAttempt(r) {
@@ -313,19 +284,9 @@ type loginCodeRequest struct {
 	DeviceKey string `json:"device_key"`
 }
 
-// handleAuthLoginCodeExchange swaps the device-bound code a system-browser
-// sign-in handed the app for a one-time login link (G9/T6). The link is what
-// the app's own webview opens: the session cookie it sets is first-party for
-// the Hub origin the webview is on, which a cookie set on this JSON response
-// would not be — the app's webview and the system browser are different cookie
-// jars, and the code is the bridge between them.
-//
-// Device binding is one comparison: the key presented here must equal the key
-// the flow started with. Everything else the code guarantees (single use, ≤5
-// minutes, hashed at rest) is the store's.
 func (s *Server) handleAuthLoginCodeExchange(w http.ResponseWriter, r *http.Request) {
 	if !s.accountsEnabled() {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "accounts are not enabled"})
+		writeError(w, http.StatusNotFound, "accounts are not enabled")
 		return
 	}
 	if !s.Auth.AllowAttempt(r) {
@@ -352,13 +313,10 @@ func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 	if s.accountsEnabled() {
 		if cookie, err := r.Cookie(remote.SessionCookieName); err == nil {
 			if err := s.Accounts.Logout(r.Context(), cookie.Value); err != nil {
-				// The session and its push registrations are deleted in one
-				// transaction; a failure leaves both. The browser is still
-				// signed out locally, but answering 200 would claim the row is
-				// gone when it is not.
+				// The session and its push registrations are deleted in one transaction; a failure leaves both.
 				log.Printf("auth: logout: %v", err)
 				s.clearSessionCookie(w, r)
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not end the session"})
+				writeError(w, http.StatusInternalServerError, "could not end the session")
 				return
 			}
 		}
@@ -370,20 +328,16 @@ func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 	user, ok := s.currentUser(r)
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not signed in"})
+		writeError(w, http.StatusUnauthorized, "not signed in")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"user": s.authUserView(r, user)})
 }
 
-// handleAuthUnlinkIdentity removes one federated login from the signed-in
-// account (G19: 合并后可解绑). The id comes from /api/auth/me, which is the
-// only place the account's own credential ids appear; asking for another
-// account's id answers 404, the same thing an id that never existed answers.
 func (s *Server) handleAuthUnlinkIdentity(w http.ResponseWriter, r *http.Request) {
 	user, ok := s.currentUser(r)
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not signed in"})
+		writeError(w, http.StatusUnauthorized, "not signed in")
 		return
 	}
 	// chi's {id} pattern cannot match an empty segment, so a missing id is
@@ -391,32 +345,21 @@ func (s *Server) handleAuthUnlinkIdentity(w http.ResponseWriter, r *http.Request
 	id := chi.URLParam(r, "id")
 	switch err := s.Accounts.UnlinkIdentity(r.Context(), user.ID, id); {
 	case errors.Is(err, auth.ErrLastCredential):
-		writeJSON(w, http.StatusConflict, map[string]string{
-			"error": "this is the account's only way to sign in; add another login before removing it",
-		})
+		writeError(w, http.StatusConflict,
+			"this is the account's only way to sign in; add another login before removing it")
+
 	case errors.Is(err, store.ErrNotFound):
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "identity not found"})
+		writeError(w, http.StatusNotFound, "identity not found")
 	case err != nil:
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not remove the sign-in method"})
+		writeError(w, http.StatusInternalServerError, "could not remove the sign-in method")
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
 
-// handleOIDCStart redirects to the identity provider. When the caller already
-// has a session, the flow becomes a link operation instead of a login, which is
-// the only way an account ever gains another credential.
-//
-// A `device_key` query parameter marks the flow as started by the native app
-// (G9): the callback then redirects to the app's own scheme with a one-time
-// device-bound code instead of setting a cookie, because a Set-Cookie issued
-// to the system browser belongs to the browser, not to the app's webview. The
-// key is recorded server-side in the pending flow, not on the provider URL —
-// the browser hop is untrusted, and the provider echoing a parameter back is
-// not proof the app started the flow.
 func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 	if s.OIDC == nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no identity provider is configured"})
+		writeError(w, http.StatusNotFound, "no identity provider is configured")
 		return
 	}
 	bindUserID := ""
@@ -427,24 +370,15 @@ func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 	returnTo := safeReturnTo(r.URL.Query().Get("return_to"))
 	authURL, err := s.OIDC.Begin(bindUserID, returnTo, deviceKey)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "start sign-in"})
+		writeError(w, http.StatusInternalServerError, "start sign-in")
 		return
 	}
 	http.Redirect(w, r, authURL, http.StatusFound)
 }
 
-// handleOIDCCallback completes the flow. It redirects back into the console
-// rather than returning JSON, because the browser arrives here by navigation.
-//
-// An app-initiated flow (recorded server-side at Begin) ends on the app's own
-// scheme instead: the app gets a one-time device-bound code, and the session
-// cookie is only set later, when the app's own webview spends it. Nothing about
-// the account identity crosses the scheme boundary except that code, and the
-// device key itself is only ever sent back on an error redirect — the app
-// already holds it in memory and presents it at the exchange.
 func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	if s.OIDC == nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no identity provider is configured"})
+		writeError(w, http.StatusNotFound, "no identity provider is configured")
 		return
 	}
 	query := r.URL.Query()
@@ -466,9 +400,6 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	returnTo := safeReturnTo(req.ReturnTo())
 
 	if req.BindUserID() != "" {
-		// A link flow is authorized by the session that started it, not by the
-		// provider response, so re-check that the session is still valid. A
-		// bind flow has no session to hand an anonymous app either way.
 		user, ok := s.currentUser(r)
 		if !ok || user.ID != req.BindUserID() {
 			s.redirectAuthOutcome(w, r, deviceKey, returnTo, "session_expired", "sign in before linking another login")
@@ -501,12 +432,6 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, withAuthNotice(returnTo, "signed-in"), http.StatusFound)
 }
 
-// redirectLoginCode sends the app back to its own scheme with the code. The
-// target is kin://auth-callback?code=…; ASWebAuthenticationSession turns it
-// into the app's callback, and the console's exchange call presents the device
-// key the app has held in memory since it started the flow, which is the whole
-// of the device binding — the callback URL carries nothing an observer in the
-// browser hop could spend.
 func redirectLoginCode(w http.ResponseWriter, code string) {
 	target := url.URL{Scheme: "kin", Host: "auth-callback"}
 	q := url.Values{}
@@ -515,12 +440,6 @@ func redirectLoginCode(w http.ResponseWriter, code string) {
 	http.Redirect(w, dummyRequest(), target.String(), http.StatusFound)
 }
 
-// redirectAuthOutcome routes a flow's failure to the surface that started it:
-// app flows land on kin://auth-callback with the stable code — plus the device
-// key, so an app juggling more than one pending flow can tell which one failed
-// — and browser flows back into the console with the same parameters the
-// console already translates. Successes are handled by the callers directly,
-// because both shapes need more than a code (a cookie, or the login code).
 func (s *Server) redirectAuthOutcome(w http.ResponseWriter, r *http.Request, deviceKey, returnTo, code, message string) {
 	if deviceKey != "" {
 		redirectLoginCodeError(w, code, deviceKey)
@@ -529,11 +448,6 @@ func (s *Server) redirectAuthOutcome(w http.ResponseWriter, r *http.Request, dev
 	s.redirectAuthError(w, r, returnTo, code, message)
 }
 
-// redirectLoginCodeError reports a failed app flow on the app's own scheme. The
-// stable code is what the console translates; the device key attributes the
-// failure to the flow the app started. The AS session completes either way, so
-// the app reads the failure from the callback URL rather than waiting on a
-// browser that is never coming back.
 func redirectLoginCodeError(w http.ResponseWriter, code, deviceKey string) {
 	target := url.URL{Scheme: "kin", Host: "auth-callback"}
 	q := url.Values{}
@@ -552,9 +466,6 @@ func dummyRequest() *http.Request {
 	return req
 }
 
-// loginCodeDeviceKey validates the app-supplied device key: a random token the
-// app generated, so only shape is checked here. Bound length so it cannot be
-// used as a free-form storage slot in a redirect URL.
 func loginCodeDeviceKey(raw string) string {
 	const maxLen = 128
 	trimmed := strings.TrimSpace(raw)
@@ -564,9 +475,6 @@ func loginCodeDeviceKey(raw string) string {
 	return trimmed
 }
 
-// redirectAuthError bounces the browser back into the console with the failure
-// attached to the URL. The code is what the console translates; the message is
-// a fallback, and is the only place a provider's own error text can appear.
 func (s *Server) redirectAuthError(w http.ResponseWriter, r *http.Request, returnTo, code, message string) {
 	target := withAuthQuery(returnTo, "auth_error="+url.QueryEscape(message)+
 		"&auth_error_code="+url.QueryEscape(code))
@@ -610,9 +518,6 @@ func sessionMeta(r *http.Request) auth.SessionMeta {
 	}
 }
 
-// authErrorMessage maps internal errors to text safe for an unauthenticated
-// caller. Anything unrecognized collapses to a generic message so internal
-// detail never reaches the login page.
 func authErrorMessage(err error) string {
 	switch {
 	case errors.Is(err, auth.ErrInvalidCredentials):
@@ -638,9 +543,6 @@ func authErrorMessage(err error) string {
 	}
 }
 
-// authErrorCode is the stable half of an auth error. Clients translate the
-// code; the message above is only a fallback for a client that does not
-// recognize it. Without this the console would have to match on English prose.
 func authErrorCode(err error) string {
 	switch {
 	case errors.Is(err, auth.ErrInvalidCredentials):
@@ -676,19 +578,6 @@ func authError(err error) map[string]string {
 	return authErrorBody(authErrorCode(err), authErrorMessage(err))
 }
 
-// safeReturnTo accepts only a local absolute path, so a crafted return_to
-// cannot bounce a freshly authenticated browser to another origin.
-//
-// The value is judged by what it decodes to, not only how it was typed: a hop
-// in front of the Hub (a reverse proxy, a log-and-redirect tool) may
-// percent-decode once, so "/%09/host" and "/%2F/host" reach it as "//host".
-// Every escape before the first "?" or "#" is decoded twice — "%2509" reaches
-// the same tab one round later — and a decoded "/", "\" or ASCII control is a
-// refusal, as is a malformed or invalid-UTF-8 escape. The query and the
-// fragment are data, are not decoded, and come back exactly as written.
-//
-// The browser mirrors this set in `safeReturnTo` (`ui/src/lib/returnTo.ts`);
-// the two must accept and refuse exactly the same values.
 func safeReturnTo(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || !strings.HasPrefix(trimmed, "/") {
@@ -718,19 +607,6 @@ func isControlRune(r rune) bool {
 	return r < 0x20 || r == 0x7f
 }
 
-// originStaysLocal reports whether the origin-deciding span hides a
-// character that would change it — "/", "\" or an ASCII control — inside a
-// percent escape.
-//
-// Escapes are decoded two rounds because a hop in front of the Hub may have
-// decoded once already, stopping as soon as a round changes nothing. Two facts
-// make the checks sufficient: a decoded control character cannot have been
-// literal (that was refused before this call), and decoding never removes a
-// slash, so a count that grows means an escape produced one.
-//
-// A malformed escape is a refusal, not a pass-through; so is invalid UTF-8,
-// because the browser twin's decodeURIComponent throws on both and the two
-// sides must refuse the same values.
 func originStaysLocal(origin string) bool {
 	current := origin
 	for round := 0; round < 2; round++ {
@@ -753,10 +629,6 @@ func originStaysLocal(origin string) bool {
 	return true
 }
 
-// authReturnTarget splits a return path at its first "#" so auth parameters
-// can be appended before the fragment and the fragment re-appended untouched:
-// a deep link's anchor only resolves if the fragment comes back exactly as
-// the caller wrote it.
 func authReturnTarget(returnTo string) (path, fragment string) {
 	target := safeReturnTo(returnTo)
 	if i := strings.IndexByte(target, '#'); i >= 0 {
@@ -792,19 +664,12 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 	decoder := json.NewDecoder(body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		writeError(w, http.StatusBadRequest, "invalid request body")
 		return false
 	}
 	return true
 }
 
-// clientIPOf returns the address to record as this session's origin.
-//
-// It goes through remote.ClientIP rather than reading RemoteAddr, because
-// middleware.RealIP has folded X-Forwarded-For into RemoteAddr by the time
-// handlers run -- so reading it directly would write whatever address the caller
-// asked to be recorded as into the session row. The same helper backs the auth
-// attempt limiter; there is one answer to "who is asking" and this is it.
 func clientIPOf(r *http.Request) string {
 	return remote.ClientIP(r)
 }

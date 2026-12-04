@@ -167,7 +167,6 @@ func (s *Store) ListArtifacts(ctx context.Context, opts ListArtifactsOpts) ([]Ar
 }
 
 // UpdateArtifactStatus updates the status and updated_at of an artifact.
-// Returns ErrNotFound if the row is missing.
 func (s *Store) UpdateArtifactStatus(ctx context.Context, id, status string) (Artifact, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE artifacts

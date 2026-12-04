@@ -1,7 +1,4 @@
 // Package agent defines the pluggable agent plugin contracts and registry.
-// task.Engine is the trusted execution kernel; this package owns plugin
-// metadata, readiness, run adapters, optional control-plane completion,
-// and session lifecycle hooks.
 package agent
 
 import (
@@ -106,8 +103,6 @@ type ControlResult struct {
 }
 
 // Controller is a read-only control-plane completion API.
-// It may propose a plan or write a summary, but cannot execute tools
-// or change task permissions.
 type Controller interface {
 	Complete(ctx context.Context, req ControlRequest) (ControlResult, error)
 }

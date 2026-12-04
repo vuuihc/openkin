@@ -10,9 +10,7 @@ import (
 
 var ErrMCPIdempotencyExists = errors.New("MCP idempotency key already exists")
 
-// MCPAuditCall records the authenticated identity and outcome of one public
-// MCP JSON-RPC request. RequestHash is a digest of bounded request metadata,
-// never the raw prompt or credentials.
+// MCPAuditCall records the authenticated identity and outcome of one public MCP JSON-RPC request.
 type MCPAuditCall struct {
 	ID            string
 	OccurredAt    int64
@@ -200,8 +198,7 @@ func (s *Store) CompleteMCPIdempotency(ctx context.Context, principalID, clientI
 	return nil
 }
 
-// DeleteMCPIdempotency removes a pending operation only after an explicit
-// admin decision. It is intentionally never called by automatic retry paths.
+// DeleteMCPIdempotency removes a pending operation only after an explicit admin decision.
 func (s *Store) DeleteMCPIdempotency(ctx context.Context, principalID, clientID, key string) error {
 	result, err := s.db.ExecContext(ctx, `
 		DELETE FROM mcp_idempotency

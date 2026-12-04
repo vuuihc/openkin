@@ -8,8 +8,7 @@ import (
 // Coding worker agent preference (lower index = preferred).
 var codingAgentOrder = []string{"claude-code", "codex"}
 
-// LooksLikeCodingTask is a heuristic: should bare (no @) prompts be auto-dispatched
-// to a coding agent that actually has a tool/agent loop, instead of one-shot chat.
+// LooksLikeCodingTask is a heuristic: should bare (no @) prompts be auto-dispatched to a coding agent that actually has a tool/agent loop...
 func LooksLikeCodingTask(prompt string) bool {
 	p := strings.TrimSpace(prompt)
 	if p == "" {
@@ -71,8 +70,7 @@ func (e *Engine) DefaultCodingAgent() string {
 	return cs[0]
 }
 
-// AutoCodingPlan builds a single-step (or implement→review) plan when the user
-// did not @-mention agents but the prompt looks like programming work.
+// AutoCodingPlan builds a single-step (or implement→review) plan when the user did not @-mention agents but the prompt looks like programming...
 func (e *Engine) AutoCodingPlan(prompt string) (DelegatePlan, bool) {
 	if !LooksLikeCodingTask(prompt) {
 		return DelegatePlan{}, false

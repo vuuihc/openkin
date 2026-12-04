@@ -9,9 +9,6 @@ import (
 	"github.com/vuuihc/openkin/internal/provider"
 )
 
-// modelHintRE gates the (LLM-backed) directive extraction: only messages that
-// mention a model, a provider family, or a cost/capability preference are worth
-// a provider round-trip. Plain task prompts skip extraction entirely.
 var modelHintRE = regexp.MustCompile(`(?i)(` +
 	`模型|model|gpt|claude|opus|sonnet|haiku|gemini|o3|o4|codex|` +
 	`便宜|省钱|省成本|成本|贵|花钱|聪明|最强|强大|快|快速|` +
@@ -32,7 +29,6 @@ var (
 )
 
 // ModelDirective is the model intent extracted from one natural-language turn.
-// All fields are optional; an all-empty directive means "no model steering".
 type ModelDirective struct {
 	// Global model requested for the whole task ("整个任务用 opus").
 	Global string `json:"global"`
@@ -62,9 +58,7 @@ Rules:
 - Copy model names verbatim as the user wrote them; do not invent or "correct" them.
 - If the user expressed no model intent at all, return all empty fields.`
 
-// ExtractModelDirective runs a gated, best-effort provider call to parse model
-// intent from userTurn. ok is false (and no provider call is made) when the turn
-// has no model-ish hint, when the client is nil, or when parsing fails.
+// ExtractModelDirective runs a gated, best-effort provider call to parse model intent from userTurn.
 func ExtractModelDirective(ctx context.Context, client provider.Client, model, userTurn string) (ModelDirective, bool) {
 	turn := strings.TrimSpace(userTurn)
 	if turn == "" || client == nil || !modelHintRE.MatchString(turn) {
@@ -133,10 +127,6 @@ func parseModelDirective(raw string) (ModelDirective, bool) {
 	return d, true
 }
 
-// resolveModel picks the concrete model for one agent+role using the directive
-// precedence: per-agent explicit → global explicit → role tier. Returns "" when
-// the directive says nothing for this agent. Names are normalized through the
-// catalog but unknown-yet-explicit names pass through verbatim.
 func (d ModelDirective) resolveModel(agent string, planner bool, cat ModelCatalog) string {
 	if raw, ok := d.PerAgent[agent]; ok && raw != "" {
 		return normalizeOrRaw(cat, agent, raw)
@@ -158,10 +148,6 @@ func (d ModelDirective) resolveModel(agent string, planner bool, cat ModelCatalo
 	return ""
 }
 
-// normalizeOrRaw maps free text to a catalog id for agent.
-// Unknown names pass through only when they look like concrete model ids
-// (contain a provider-style separator or a long enough id). Short aliases
-// like "opus" that only exist on another agent must not leak across agents.
 func normalizeOrRaw(cat ModelCatalog, agent, raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -170,9 +156,6 @@ func normalizeOrRaw(cat ModelCatalog, agent, raw string) string {
 	if id, ok := cat.Normalize(agent, raw); ok {
 		return id
 	}
-	// Cross-agent alias leakage guard: bare short tokens that fail Normalize
-	// for this agent are dropped so callers fall through to adapter defaults.
-	// Explicit full ids (with / or long dotted names) still pass through.
 	if looksLikeConcreteModelID(raw) {
 		return raw
 	}
@@ -207,8 +190,7 @@ func looksLikeConcreteModelID(s string) bool {
 	return false
 }
 
-// ApplyTo fills each step's Model where empty, honoring precedence. Steps that
-// already carry an explicit @agent[model] are never overwritten.
+// ApplyTo fills each step's Model where empty, honoring precedence.
 func (d ModelDirective) ApplyTo(plan *DelegatePlan, cat ModelCatalog) {
 	if plan == nil || d.Empty() {
 		return
@@ -224,9 +206,7 @@ func (d ModelDirective) ApplyTo(plan *DelegatePlan, cat ModelCatalog) {
 	}
 }
 
-// ForAgent resolves a single (non-orchestrated) task's model for its host
-// agent. Role tiers do not apply to a bare task, so only explicit per-agent /
-// global steering is honored.
+// ForAgent resolves a single (non-orchestrated) task's model for its host agent.
 func (d ModelDirective) ForAgent(agent string, cat ModelCatalog) string {
 	if raw, ok := d.PerAgent[agent]; ok && raw != "" {
 		return normalizeOrRaw(cat, agent, raw)
@@ -246,8 +226,7 @@ func stepIsPlanner(instruction string) bool {
 	return false
 }
 
-// WantsRoleSplit reports whether the directive asks for different model tiers
-// for planning vs execution (the "smart plan, cheap exec" macro).
+// WantsRoleSplit reports whether the directive asks for different model tiers for planning vs execution (the "smart plan, cheap exec" macro).
 func (d ModelDirective) WantsRoleSplit() bool {
 	if d.PlannerTier == "" || d.ExecutorTier == "" {
 		return false
@@ -255,9 +234,7 @@ func (d ModelDirective) WantsRoleSplit() bool {
 	return d.PlannerTier != d.ExecutorTier
 }
 
-// BuildRoleSplitPlan turns a bare single-agent turn into a two-step plan:
-// plan (smart tier) then execute (fast/cheap tier) on the same agent.
-// Returns ok=false when tiers are missing or the catalog cannot resolve models.
+// BuildRoleSplitPlan turns a bare single-agent turn into a two-step plan: plan (smart tier) then execute (fast/cheap tier) on the same agent.
 func (d ModelDirective) BuildRoleSplitPlan(agent, userTurn string, cat ModelCatalog) (DelegatePlan, bool) {
 	if !d.WantsRoleSplit() || strings.TrimSpace(agent) == "" {
 		return DelegatePlan{}, false

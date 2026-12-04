@@ -8,11 +8,6 @@ import (
 )
 
 // The vocabulary of a decision, on the wire.
-//
-// It mirrors the store's, and a test holds the two together: the Hub sends what
-// the store recorded, and the device only understands these three. A drift
-// between them would fail closed (the device refuses the frame and the agent's
-// request errors), but it would fail closed for every approval at once.
 const (
 	ApprovalApproved = "approved"
 	ApprovalDenied   = "denied"
@@ -28,17 +23,7 @@ const (
 	MaxApprovalError   = 512
 )
 
-// ApprovalRequest is a Node asking its Hub to put a permission question in front
-// of a person.
-//
-// It names the turn the question came from, never the task: which task that turn
-// belongs to is something the Hub knows and the device does not get to assert.
-// Everything else is what the agent asked for — the tool call, in the same shape
-// a local one would have taken — plus the attribution that makes the row in the
-// console point at the run that is blocked on it.
-//
-// Nothing here is a secret. The request is a question, not an answer: no
-// credential crosses the wire in either direction (ADR 0022 D7).
+// ApprovalRequest is a Node asking its Hub to put a permission question in front of a person.
 type ApprovalRequest struct {
 	RequestID string          `json:"request_id"`
 	TurnID    string          `json:"turn_id"`
@@ -49,21 +34,14 @@ type ApprovalRequest struct {
 	Model     string          `json:"model,omitempty"`
 }
 
-// ApprovalStatus is the Hub's answer to one request: taken, or refused with a
-// reason. Exactly one of ApprovalID and Error is set.
-//
-// It exists because the two halves of the answer arrive at different times. The
-// agent's MCP client posts the request with a short timeout and only then starts
-// its long poll, so "the Hub has it, and this is its id" cannot wait for a person
-// to make up their mind.
+// ApprovalStatus is the Hub's answer to one request: taken, or refused with a reason.
 type ApprovalStatus struct {
 	RequestID  string `json:"request_id"`
 	ApprovalID string `json:"approval_id,omitempty"`
 	Error      string `json:"error,omitempty"`
 }
 
-// ApprovalDecision is how a request that the Hub took ended. It is sent once per
-// accepted request, and never for a refused one.
+// ApprovalDecision is how a request that the Hub took ended.
 type ApprovalDecision struct {
 	RequestID string `json:"request_id"`
 	Decision  string `json:"decision"`

@@ -15,7 +15,6 @@ import (
 )
 
 // Controller is a read-only control-plane completion via Claude CLI.
-// It disables tools, session persistence, and uses plan/safe mode.
 type Controller struct {
 	Binary   string
 	LookPath func(file string) (string, error)

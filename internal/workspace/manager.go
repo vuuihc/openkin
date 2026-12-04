@@ -17,8 +17,7 @@ type Manager struct {
 	generationLocks [64]sync.Mutex
 }
 
-// NewManager resolves git once and returns a Manager rooted at stateDir
-// (typically ~/.kin). Worktrees live under stateDir/worktrees/<task-id>.
+// NewManager resolves git once and returns a Manager rooted at stateDir (typically ~/.kin).
 func NewManager(stateDir string) *Manager {
 	stateDir = filepath.Clean(stateDir)
 	if resolved, err := filepath.EvalSymlinks(stateDir); err == nil {
@@ -39,8 +38,7 @@ func NewManager(stateDir string) *Manager {
 	}
 }
 
-// LockGeneration serializes filesystem edits and lifecycle operations for one
-// workspace root. Callers must invoke the returned unlock function.
+// LockGeneration serializes filesystem edits and lifecycle operations for one workspace root.
 func (m *Manager) LockGeneration(meta Metadata) func() {
 	if m == nil {
 		return func() {}

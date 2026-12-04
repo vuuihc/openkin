@@ -11,20 +11,7 @@ import (
 // DefaultModel is used for price-table lookup when a task has no model set.
 const DefaultModel = "gpt-5-codex"
 
-// ParseLine converts one stdout line of `codex exec --json` into zero or more
-// adapter events. Unparseable lines become raw_output; unknown types are ignored.
-//
-// Shapes coded against (codex exec --json JSONL, 2025–2026 docs):
-//
-//	{"type":"thread.started","thread_id":"..."}
-//	{"type":"turn.started"}
-//	{"type":"turn.completed","usage":{"input_tokens":N,"cached_input_tokens":N,"output_tokens":N}}
-//	{"type":"turn.failed","error":{"message":"..."}}
-//	{"type":"error","message":"..."}
-//	{"type":"item.started|item.updated|item.completed","item":{"id":"...","type":"..."}}
-//
-// Item types: agent_message, reasoning, command_execution, file_change,
-// mcp_tool_call, web_search, todo_list, error.
+// ParseLine converts one stdout line of `codex exec --json` into zero or more adapter events.
 func ParseLine(line string) []adapter.Event {
 	if line == "" {
 		return nil
@@ -243,9 +230,6 @@ func parseItem(eventType string, raw map[string]json.RawMessage, line string) []
 		if msg == "" {
 			msg = "item error"
 		}
-		// Codex 0.144+ reports the renamed hooks feature as an error item when
-		// an older user config still contains features.codex_hooks. It is a
-		// non-fatal compatibility diagnostic: the turn continues normally.
 		if isDeprecatedCodexHooksNotice(msg) {
 			return nil
 		}

@@ -22,8 +22,7 @@ const (
 	PathListStdoutLimit int64 = 4 * 1024 * 1024
 	// stderrCap is always applied to captured stderr in errors.
 	stderrCap int64 = 64 * 1024
-	// pipeGrace bounds how long a finished command's inherited pipes may stay
-	// open after the process itself is gone.
+	// pipeGrace bounds how long a finished command's inherited pipes may stay open after the process itself is gone.
 	pipeGrace = 2 * time.Second
 )
 
@@ -35,17 +34,6 @@ type gitRunner interface {
 // gitPathEnv names an environment variable holding an explicit git to run.
 const gitPathEnv = "KIN_GIT_PATH"
 
-// resolveGit returns an absolute path to a git binary Kin is willing to run.
-//
-// Deliberately not exec.LookPath. On a machine that also runs an agent desktop
-// app, PATH is not trustworthy: that app installs per-session wrappers — the
-// whole `git-*` family, not only `gh` — and injects its directory into this
-// daemon's PATH twice, ahead of /usr/bin and /opt/homebrew/bin. Every git
-// operation Kin performs would then run inside another product's session, on
-// the same path that will carry `git push`. See internal/toolpath.
-//
-// A missing git is not fatal here: the runner reports ErrGitUnavailable when it
-// is asked to do something, which is the answer callers already handle.
 func resolveGit() string {
 	path, err := toolpath.Resolve(toolpath.Spec{
 		Name:   "git",
@@ -71,9 +59,7 @@ type execGit struct {
 	Path string
 }
 
-// Run executes git with args in dir. stdout is hard-capped; exceeding the limit
-// returns ErrOutputTooLarge (no silent truncation of protocol data). stderr is
-// capped at 64 KiB in the returned error text.
+// Run executes git with args in dir.
 func (g execGit) Run(ctx context.Context, dir string, env map[string]string, stdoutLimit int64, args ...string) ([]byte, error) {
 	if g.Path == "" {
 		return nil, ErrGitUnavailable
@@ -89,18 +75,9 @@ func (g execGit) Run(ctx context.Context, dir string, env map[string]string, std
 	if dir != "" {
 		cmd.Dir = dir
 	}
-	// PATH is filtered, not inherited: git finds `git-remote-https` and the
-	// credential helpers through it, so a wrapper directory left in the child's
-	// environment would be picked up one level down even though Kin resolved
-	// git itself to a clean absolute path.
 	cmd.Env = toolpath.SanitizeEnv(mergeEnv(os.Environ(), env))
 	// Always force non-interactive git; replace any inherited value.
 	cmd.Env = mergeEnv(cmd.Env, map[string]string{"GIT_TERMINAL_PROMPT": "0"})
-	// The context kills git, but git is not always the only process holding the
-	// output pipe: a clean filter it spawned inherits it, and Wait would sit on
-	// that pipe until the filter exits on its own. A short grace period bounds
-	// the wait — the timeout a caller set is a promise about when this returns,
-	// not about when the first process in the tree dies.
 	cmd.WaitDelay = pipeGrace
 
 	var stdout, stderr bytes.Buffer
@@ -119,12 +96,6 @@ func (g execGit) Run(ctx context.Context, dir string, env map[string]string, std
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), context.Canceled)
 		}
-		// A lingering pipe is not a failed command. os/exec returns ErrWaitDelay
-		// — and nothing else — when the process itself exited 0 and only the
-		// pipes stayed open: "returned by Cmd.Wait if the process exits with a
-		// successful status code but its output pipes are not closed before the
-		// command's WaitDelay expires". Reporting that as a failure would turn a
-		// read that succeeded into an error, and the caller wants the bytes.
 		if errors.Is(err, exec.ErrWaitDelay) {
 			return out, nil
 		}

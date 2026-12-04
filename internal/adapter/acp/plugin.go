@@ -11,36 +11,24 @@ import (
 )
 
 // PluginConfig configures one ACP agent.
-//
-// ACP is a protocol, not a product: several agents speak it, and which one Kin
-// is running is decided by the binary. So the agent id and the binary travel
-// together, and a daemon that wants two ACP agents registers two factories.
 type PluginConfig struct {
 	// ID and Name are the agent's identity in Kin. Empty means "acp".
 	ID   string
 	Name string
-	// Binary is the executable that speaks ACP over stdio. Registration resolves
-	// it (per-agent environment overrides live there, not here); empty falls back
-	// to "codex-acp" so a zero config still names something honest in an error.
+	// Binary is the executable that speaks ACP over stdio.
 	Binary string
 	// Args are passed to the binary on every start.
 	Args     []string
 	LookPath func(file string) (string, error)
 
-	// Modes bridges Kin's permission modes to this agent's own mode ids. The
-	// agent publishes its ladder; only the registration knows which rung means
-	// "ask", "accept edits", or "do not ask" for that agent.
+	// Modes bridges Kin's permission modes to this agent's own mode ids.
 	Modes map[string]string
-	// Unattended marks an agent with no approval channel: it runs every tool
-	// call without asking, so no mode can gate it and the ceiling says so.
+	// Unattended marks an agent with no approval channel: it runs every tool call without asking, so no mode can gate it and the ceiling says so.
 	Unattended bool
-	// AcceptEditsBypasses marks an agent whose graded rung approves everything
-	// measured, so its accept_edits turn is reported to the node as a bypass.
+	// AcceptEditsBypasses marks an agent whose graded rung approves everything measured, so its accept_edits turn is reported to the node as a...
 	AcceptEditsBypasses bool
 
-	// DaemonURL and Token are this machine's own daemon — the approval inbox the
-	// agent's questions go into. Secrets stay here: an ACP agent authenticates
-	// itself, and Kin never routes provider credentials into it (ADR 0022 D7).
+	// DaemonURL and Token are this machine's own daemon — the approval inbox the agent's questions go into.
 	DaemonURL  string
 	Token      string
 	TokenFunc  func() string
@@ -59,11 +47,6 @@ func NewPluginFactory(cfg PluginConfig) *PluginFactory {
 }
 
 // Descriptor implements agent.Factory.
-//
-// The capability list is the honest one for a protocol that has: a prompt, a
-// session that can be loaded, tools the agent runs itself, and permission
-// questions Kin answers. Everything else — the filesystem and the terminal —
-// belongs to the agent, which is exactly what ACP says.
 func (f *PluginFactory) Descriptor() agent.Descriptor {
 	return agent.Descriptor{
 		ID:       f.agentID(),
@@ -112,11 +95,6 @@ func (f *PluginFactory) Open(context.Context) (agent.Registration, error) {
 			}
 			return agent.Status{Installed: true, Available: true, Binary: path}
 		},
-		// There is no way to ask an ACP agent what models it offers without
-		// opening a session first, and Kin has no session at startup. Saying so is
-		// better than a list this daemon made up; a task that names a model gets
-		// the session's own answer, and a model the agent does not offer fails the
-		// turn instead of running on something else (see applyModel).
 		Models: func(context.Context) agent.ModelList {
 			return agent.ModelList{Source: "none", Status: "default_only"}
 		},

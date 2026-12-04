@@ -21,14 +21,7 @@ func worktreeBranch(taskID string, generation int) string {
 	return "kin/task/" + strings.ToLower(taskID) + "/g" + fmt.Sprint(generation)
 }
 
-// TaskBranch is the branch Kin gives a task's work when nothing else has been
-// decided: the name a session that never opened a generation worktree publishes
-// onto.
-//
-// It is exported because the Hub names that branch rather than the caller — see
-// the publish sheet's one-tap escape from a default branch. Two spellings of
-// this name, one on each side of the wire, would put a task's work on two
-// branches that look equally right.
+// TaskBranch is the branch Kin gives a task's work when nothing else has been decided: the name a session that never opened a generation...
 func TaskBranch(taskID string) string {
 	return worktreeBranch(taskID, 1)
 }
@@ -177,7 +170,6 @@ func (m *Manager) createWorktree(ctx context.Context, taskID string, probe Probe
 }
 
 // CleanupPrepared removes a just-created worktree and its Kin branch.
-// Only for prepared-but-not-started rollback; not exposed over HTTP.
 func (m *Manager) CleanupPrepared(ctx context.Context, taskID string, meta Metadata) error {
 	if m == nil {
 		return fmt.Errorf("workspace manager is nil")

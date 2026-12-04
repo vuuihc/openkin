@@ -15,7 +15,6 @@ import (
 )
 
 // Controller is a read-only control-plane completion via Codex CLI.
-// Uses read-only sandbox and ephemeral session flags.
 type Controller struct {
 	Binary   string
 	LookPath func(file string) (string, error)

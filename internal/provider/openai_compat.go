@@ -33,9 +33,6 @@ func newOpenAICompat(cfg Config) *openAICompat {
 	return &openAICompat{
 		cfg: cfg,
 		client: &http.Client{
-			// Agent loop may issue many tool rounds; each call can be long.
-			// Cloudflare 524 often fires around ~100s; keep client timeout higher
-			// so we still receive the gateway error and can retry.
 			Timeout: 180 * time.Second,
 		},
 	}
@@ -219,9 +216,6 @@ func (c *openAICompat) chatOnce(ctx context.Context, url string, raw []byte, mod
 		return nil, fmt.Errorf("read response: %w", err)
 	}
 
-	// Non-JSON error pages (Cloudflare 52x, HTML gateways, plain "error code: 524")
-	// should surface as HTTP failures — not JSON decode noise. Decode only when
-	// the body looks like JSON, or when status is 2xx (must parse).
 	bodyStr := string(respBody)
 	trimmed := strings.TrimSpace(bodyStr)
 	looksJSON := len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[')
@@ -471,9 +465,6 @@ func readOpenAIStream(
 						maxToolIdx = idx
 					}
 				} else if tc.ID != "" && acc.id != "" && tc.ID != acc.id {
-					// Same index, different id: proxy reused idx for a
-					// distinct tool call. Allocate a synthetic index so
-					// they don't collide.
 					maxToolIdx++
 					idx = maxToolIdx
 					acc = &tcAcc{}
@@ -566,17 +557,6 @@ func httpStatusErr(code int, url, body string) error {
 	return fmt.Errorf("provider HTTP %d (%s): %s — %s", code, url, hint, msg)
 }
 
-// providerErrorMessage reduces a failed response body to the sentence worth
-// reading, and drops bodies that are an HTML page rather than a message.
-//
-// A gateway that cannot reach the origin answers with its own HTML error page;
-// truncated into the task's error that page is a wall of doctypes and inline
-// styles, it says nothing the status hint does not, and it is stored in the
-// transcript, pushed to a phone, and shown to whoever the conversation is
-// shared with. The status code and hint stand on their own there. A provider
-// that answers with its own JSON error — OpenAI's and Anthropic's envelopes,
-// or a bare {"message":…} — does name something worth keeping, so that message
-// is extracted rather than half-quoted as JSON.
 func providerErrorMessage(body string) string {
 	body = strings.TrimSpace(strings.TrimPrefix(body, "\xef\xbb\xbf"))
 	if body == "" {
@@ -585,12 +565,6 @@ func providerErrorMessage(body string) string {
 	if msg := jsonBodyMessage(body); msg != "" {
 		return msg
 	}
-	// Markup is recognised by how the body starts, not by what it mentions: a
-	// provider's own message may say "expected text but got <html> markup",
-	// and dropping that would leave a bare status with no cause at all. XML
-	// error documents are text worth keeping, so only HTML openings count.
-	// An empty root is a body of nothing but comments or declarations, or a
-	// comment that never closes: either way there is no message in it.
 	root := asciiLower(bodyRoot(body))
 	if root == "" ||
 		strings.HasPrefix(root, "<!doctype") ||
@@ -602,9 +576,6 @@ func providerErrorMessage(body string) string {
 	return body
 }
 
-// bodyRoot strips what may precede a document's first element — comments and
-// an XML declaration, in either order and any number — so a page that opens
-// with either is still recognised by the tag that actually follows.
 func bodyRoot(body string) string {
 	for {
 		body = strings.TrimSpace(body)
@@ -627,9 +598,6 @@ func bodyRoot(body string) string {
 	}
 }
 
-// asciiLower lowercases A–Z only. Unlike strings.ToLower it cannot change the
-// byte length of the string, so an offset found in its result is an offset in
-// the original — the property slicing provider-controlled text depends on.
 func asciiLower(s string) string {
 	b := []byte(s)
 	for i, c := range b {
@@ -640,10 +608,6 @@ func asciiLower(s string) string {
 	return string(b)
 }
 
-// markupPageTitle reads the <title> out of an HTML error page. It is a label,
-// not a page: one line, bounded, and only used where there is no status hint.
-// Comments are removed first — a conditional comment can carry a decoy title,
-// and a comment can mention one — so the title that is read is the document's.
 func markupPageTitle(body string) string {
 	body = stripHTMLComments(body)
 	lower := asciiLower(body)
@@ -682,9 +646,6 @@ func stripHTMLComments(s string) string {
 	}
 }
 
-// jsonBodyMessage pulls the message out of a provider's JSON error envelope.
-// Each field is decoded on its own: one field of an unexpected type must not
-// hide a clean message in the one beside it.
 func jsonBodyMessage(body string) string {
 	var payload map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(body), &payload); err != nil {
@@ -911,10 +872,6 @@ func formatFinalProviderErr(err error, attempts int) error {
 		if hint == "" {
 			hint = "upstream error"
 		}
-		// The last attempt's message usually starts with the same words the
-		// hint would ("provider HTTP 520 (…): cloudflare/origin unreachable"),
-		// and prefixing them again reads as two faults. Name the cause once and
-		// keep the attempt count on the end.
 		if strings.Contains(strings.ToLower(s), strings.ToLower(hint)) {
 			return fmt.Errorf("%s (failed after %d attempts)", s, attempts)
 		}
@@ -927,7 +884,6 @@ func formatFinalProviderErr(err error, attempts int) error {
 }
 
 // RetryNotifyFunc is invoked before sleeping between chat retries.
-// attempt is the failed attempt (1-based); max is chatMaxAttempts.
 type RetryNotifyFunc func(attempt, max int, wait time.Duration, err error)
 
 type retryNotifyKey struct{}

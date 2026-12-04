@@ -15,11 +15,7 @@ const (
 	AutoImportPrompt   = "prompt"
 	AutoImportEnabled  = "enabled"
 	AutoImportDisabled = "disabled"
-	// KeyAutoImportMode is a legacy policy key. The console no longer reads it
-	// to start an import — KIN-AGENTS-001 says a provider's history enters Kin
-	// only when a person imports it — but the daemon keeps accepting and
-	// returning it so an older console can save its settings without an error.
-	// It is policy metadata only: writing it never touches indexed sessions.
+	// KeyAutoImportMode is a legacy policy key.
 	KeyAutoImportMode = "agent_sessions.auto_import_mode"
 
 	maxAgentSessionTitleRunes = 160
@@ -39,17 +35,9 @@ func NormalizeAutoImportMode(value string) (string, error) {
 }
 
 // AgentSession is a metadata-only index row for a provider-owned session.
-// Transcript content is intentionally not part of this model.
-//
-// A session's identity is the machine it lives on as well as the agent and the
-// ref: two machines each running their own claude-code have their own session
-// ids, and the same ref on both is two different sessions, not a collision to
-// merge (ADR 0022 D7).
 type AgentSession struct {
 	ID string `json:"id"`
-	// DeviceID is the machine whose agent owns this session. Empty means the
-	// row predates the column and no machine has claimed it yet; the daemon
-	// that owns the database adopts those rows at startup.
+	// DeviceID is the machine whose agent owns this session.
 	DeviceID      string            `json:"device_id,omitempty"`
 	AgentID       string            `json:"agent_id"`
 	ExternalRef   string            `json:"external_ref"`
@@ -132,8 +120,7 @@ func normalizeAgentSession(s AgentSession, now int64) (AgentSession, error) {
 	return s, nil
 }
 
-// UpsertAgentSession inserts or updates one metadata-only provider index row,
-// keyed by (device, agent, ref).
+// UpsertAgentSession inserts or updates one metadata-only provider index row, keyed by (device, agent, ref).
 func (s *Store) UpsertAgentSession(ctx context.Context, input AgentSession) (AgentSession, error) {
 	now := time.Now().UnixMilli()
 	input, err := normalizeAgentSession(input, now)
@@ -174,8 +161,7 @@ func (s *Store) UpsertAgentSession(ctx context.Context, input AgentSession) (Age
 	return s.GetAgentSession(ctx, input.DeviceID, input.AgentID, input.ExternalRef)
 }
 
-// GetAgentSession loads a provider session by the machine it lives on and its
-// namespaced external ID.
+// GetAgentSession loads a provider session by the machine it lives on and its namespaced external ID.
 func (s *Store) GetAgentSession(ctx context.Context, deviceID, agentID, externalRef string) (AgentSession, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, device_id, agent_id, external_ref, source_uri, title, cwd, status,
@@ -192,13 +178,7 @@ func (s *Store) GetAgentSession(ctx context.Context, deviceID, agentID, external
 	return scanAgentSession(row)
 }
 
-// AdoptUnownedAgentSessions gives unclaimed rows to the machine this daemon
-// runs on.
-//
-// Rows written before a session's identity included a machine have no device,
-// and only this daemon ever wrote them — the database is the one it owns. It is
-// idempotent and safe to call at every start: a row that already names a
-// machine is left alone, including one that names another machine.
+// AdoptUnownedAgentSessions gives unclaimed rows to the machine this daemon runs on.
 func (s *Store) AdoptUnownedAgentSessions(ctx context.Context, deviceID string) error {
 	deviceID = strings.TrimSpace(deviceID)
 	if deviceID == "" {
@@ -355,8 +335,7 @@ func (s *Store) InsertTaskAgentSession(ctx context.Context, binding TaskAgentSes
 	return binding, nil
 }
 
-// DetachTaskAgentSessions closes active host bindings when a task hands off
-// away from its native provider session.
+// DetachTaskAgentSessions closes active host bindings when a task hands off away from its native provider session.
 func (s *Store) DetachTaskAgentSessions(ctx context.Context, taskID, reason string) error {
 	now := time.Now().UnixMilli()
 	_, err := s.db.ExecContext(ctx, `

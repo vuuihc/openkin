@@ -98,8 +98,7 @@ func buildUserQuestionPayload(req CreateUserQuestionRequest) (json.RawMessage, e
 	return json.Marshal(p)
 }
 
-// RequestUserQuestion inserts a pending user question, sets task waiting_input,
-// appends user_question_requested, and broadcasts.
+// RequestUserQuestion inserts a pending user question, sets task waiting_input, appends user_question_requested, and broadcasts.
 func (e *Engine) RequestUserQuestion(ctx context.Context, req CreateUserQuestionRequest) (store.UserQuestion, error) {
 	if req.TaskID == "" {
 		return store.UserQuestion{}, fmt.Errorf("task_id is required")
@@ -197,7 +196,6 @@ func (e *Engine) RequestUserQuestion(ctx context.Context, req CreateUserQuestion
 }
 
 // AnswerUserQuestion records the user's answer (or an interrupt/timeout resolution).
-// via is typically "web", "timeout", or "interrupt".
 func (e *Engine) AnswerUserQuestion(ctx context.Context, id string, req AnswerUserQuestionRequest, via string) (store.UserQuestion, error) {
 	if via == "" {
 		via = "web"
@@ -214,9 +212,6 @@ func (e *Engine) AnswerUserQuestion(ctx context.Context, id string, req AnswerUs
 	now := e.nowMilli()
 	var q store.UserQuestion
 	if via == "timeout" || via == "interrupt" {
-		// Interrupt/timeout: mark expired (or answered with empty selection) so
-		// long-pollers unblock. Use expire for timeout; for interrupt store answered
-		// with empty selected so the MCP tool can fail-open with a note.
 		if via == "timeout" {
 			q, err = e.store.ExpireUserQuestion(ctx, id, via, now)
 		} else {
@@ -246,10 +241,6 @@ func (e *Engine) AnswerUserQuestion(ctx context.Context, id string, req AnswerUs
 		return q, fmt.Errorf("persist user_question_answered: %w", err)
 	}
 
-	// Resume task to running if no other pending approvals or questions. The
-	// transition is guarded in the UPDATE itself: the turn can finish between
-	// the pending read and the write, and an unconditional write would move a
-	// terminal task back to running with nothing left to drive it.
 	pendingA, _ := e.store.ListPendingForTask(ctx, q.TaskID)
 	pendingQ, _ := e.store.ListPendingUserQuestionsForTask(ctx, q.TaskID)
 	if len(pendingA) == 0 && len(pendingQ) == 0 {

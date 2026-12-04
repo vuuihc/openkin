@@ -13,12 +13,6 @@ import (
 )
 
 // LimitContinueRequest is the body for POST /api/tasks/{id}/limit/continue.
-//
-// Actions:
-//   - wait: arm auto-continue after reset_at (or immediately if already past / unknown with force)
-//   - continue: retry the last user turn now on the same agent
-//   - switch: hand off to another agent with the last user prompt
-//   - dismiss: acknowledge the limit card without retrying
 type LimitContinueRequest struct {
 	Action string `json:"action"`
 	// Agent is required for action=switch.
@@ -41,9 +35,6 @@ func providerForAgent(agent string) string {
 	}
 }
 
-// maybeEmitLimitHit appends a limit_hit event when payload looks rate-limited
-// and this task has not already recorded one for the current failure window.
-// Safe to call multiple times; duplicates within the recent tail are skipped.
 func (e *Engine) maybeEmitLimitHit(ctx context.Context, taskID, agent string, payload json.RawMessage, source string) {
 	info, ok := adapter.DetectRateLimitPayload(payload)
 	if !ok {
@@ -568,9 +559,6 @@ func (e *Engine) runLimitWait(ctx context.Context, taskID string, delay time.Dur
 		return
 	}
 	if t.Status != StatusFailed {
-		// Retry may have committed a new epoch before returning an error. Keep
-		// the durable wait alive while that run is still active so startup or a
-		// later provider failure can re-arm it under the new turn identity.
 		switch t.Status {
 		case StatusQueued, StatusRunning, StatusWaitingApproval, StatusWaitingInput:
 			wait.EventEpoch = t.EventEpoch

@@ -27,11 +27,6 @@ const (
 	maxBodyBytes    = 20 << 20
 	maxFrameBytes   = 32 << 20
 
-	// keepaliveInterval bounds how long the daemon leaves the relay socket
-	// silent. Cloudflare closes an idle WebSocket after roughly half a minute;
-	// every such close detaches all clients and takes the relay's HTTP proxy
-	// offline until the daemon dials in again, which clients show as an endless
-	// reconnect banner.
 	keepaliveInterval = 20 * time.Second
 	// healthyGeneration is how long a generation must stay up to count as
 	// established rather than a failed dial.
@@ -95,7 +90,6 @@ type streamData struct {
 }
 
 // NewBridge creates an ephemeral-credential bridge for tests and embedding.
-// Production should use NewPersistentBridge.
 func NewBridge(relayURL, room, localBase string) *Bridge {
 	key, _ := newSecret()
 	return newBridge(relayURL, room, key, localBase)
@@ -176,16 +170,14 @@ func validateRelayURL(raw string) error {
 	return ValidateURL(raw)
 }
 
-// Connected reports whether the daemon currently has an established Relay
-// WebSocket generation.
+// Connected reports whether the daemon currently has an established Relay WebSocket generation.
 func (b *Bridge) Connected() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.ws != nil
 }
 
-// LastError reports a sanitized reconnect error, if the most recent Relay
-// generation failed. It never includes the URL or persistent Relay key.
+// LastError reports a sanitized reconnect error, if the most recent Relay generation failed.
 func (b *Bridge) LastError() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -205,10 +197,6 @@ func (b *Bridge) Run(ctx context.Context) error {
 			return ctx.Err()
 		}
 		b.closeStreams()
-		// A generation that stayed up is not a failed dial: drop back to the base
-		// delay instead of escalating toward the cap, so one relay-side close
-		// (an idle timeout, a worker deploy) does not leave clients waiting
-		// seconds for the daemon to come back.
 		if time.Since(started) >= b.healthyAfter {
 			delay = minReconnectDelay
 		}
@@ -254,9 +242,6 @@ func (b *Bridge) runGeneration(ctx context.Context) error {
 	b.mu.Lock()
 	b.lastError = ""
 	b.mu.Unlock()
-	// The keepalive gets its own context rather than the parent one: it has to
-	// stop before this generation returns, or a tick already in flight would
-	// write its ping onto the next generation's connection.
 	keepaliveCtx, stopKeepalive := context.WithCancel(ctx)
 	defer stopKeepalive()
 	go b.keepalive(keepaliveCtx, c)
@@ -299,18 +284,6 @@ func (b *Bridge) runGeneration(ctx context.Context) error {
 	}
 }
 
-// keepalive keeps the daemon↔relay socket from going idle.
-//
-// Cloudflare closes an idle WebSocket after about half a minute. When that
-// happens the relay detaches every client and answers proxied HTTP with 503
-// "daemon offline" until the next generation, so an otherwise healthy daemon
-// looks permanently offline to clients between reconnects. One frame per
-// keepaliveInterval is enough to keep the socket alive; the relay ignores the
-// kind, so it forwards nothing to the local daemon and expects no reply.
-//
-// A failed write means the relay is already gone: closing without a handshake
-// unblocks the read loop in runGeneration so the generation ends now rather
-// than after the read reports the same failure.
 func (b *Bridge) keepalive(ctx context.Context, c *websocket.Conn) {
 	ticker := time.NewTicker(b.keepaliveEvery)
 	defer ticker.Stop()
@@ -366,14 +339,6 @@ func (b *Bridge) ConnectURLWithKey() string {
 	return b.ConnectURL() + "&key=" + url.QueryEscape(b.relayKey)
 }
 
-// newLocalRequest mirrors a relayed client request onto the local daemon.
-//
-// The client's Accept-Encoding is deliberately not copied. The daemon gzips API
-// responses, and a request that carries Accept-Encoding makes Go's transport
-// skip the transparent decompression it would otherwise do, so resp.Body below
-// would hold gzip bytes. Those are relayed onward while the response header
-// allowlist drops Content-Encoding, leaving the client with gzip labelled as
-// JSON. Letting the transport negotiate encoding keeps the relayed body plain.
 func newLocalRequest(ctx context.Context, localBase string, d requestData, body []byte) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, d.Method, localBase+d.Path, bytes.NewReader(body))
 	if err != nil {
@@ -388,9 +353,6 @@ func newLocalRequest(ctx context.Context, localBase string, d requestData, body 
 	return req, nil
 }
 
-// isHopHeader reports headers that describe the client/relay connection and
-// must not be replayed onto the local daemon request. Accept-Encoding is on the
-// list for the reason given on newLocalRequest.
 func isHopHeader(name string) bool {
 	switch strings.ToLower(name) {
 	case "host", "connection", "upgrade", "content-length", "accept-encoding":
@@ -444,30 +406,12 @@ func (b *Bridge) relayResponse(resp *http.Response) (map[string]string, []byte, 
 	if len(responseBody) > maxBodyBytes {
 		return nil, nil, fmt.Errorf("local response is %d bytes, over the %d byte limit", len(responseBody), maxBodyBytes)
 	}
-	// This allowlist omits Content-Encoding, so whatever it forwards must be
-	// identity-encoded. That holds because the transport decompresses whatever it
-	// negotiated for the request built by newLocalRequest; a local handler that
-	// set Content-Encoding itself would reach the client corrupted.
 	headers := map[string]string{}
 	for _, name := range []string{"Content-Type", "Cache-Control", "ETag", "Last-Modified"} {
 		if value := resp.Header.Get(name); value != "" {
 			headers[name] = value
 		}
 	}
-	// The document is deliberately forwarded untouched, validators and all.
-	//
-	// It used to be rewritten here, the relay credentials appended to every
-	// root-absolute reference, because the worker refuses a request that carries
-	// neither and a browser attaches none of its own. That rewrite is what made
-	// the console boot twice. The document's own script tag became
-	// "/assets/index-X.js?room=…&key=…" while the lazily imported chunks resolve
-	// their own static `import "./index-X.js"` by themselves — and that drops the
-	// query. Two URLs for one file, and an ESM module's identity *is* its URL, so
-	// the entry module evaluated a second time: a second React root, a second
-	// /api/auth/status. Nothing the daemon writes into the document can survive
-	// the browser resolving a reference for itself, which is why the credential
-	// belongs in the worker's cookie — that rides every same-origin request
-	// whatever URL the browser derived. Every reference keeps one identity.
 	return headers, responseBody, nil
 }
 

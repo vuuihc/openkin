@@ -1,5 +1,4 @@
-// Package approvalbridge provides the authenticated HTTP client used by
-// agent adapters to bridge permission and user-question requests into Kin.
+// Package approvalbridge provides the authenticated HTTP client used by agent adapters to bridge permission and user-question requests into...
 package approvalbridge
 
 import (

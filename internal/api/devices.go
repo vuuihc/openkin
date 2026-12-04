@@ -52,8 +52,7 @@ type deviceResponse struct {
 	CreatedAt    int64               `json:"created_at"`
 	RevokedAt    *int64              `json:"revoked_at,omitempty"`
 	Agents       []deviceAgentResult `json:"agents"`
-	// Roots are the workspace roots the device reported. Paths, not secrets:
-	// the same list the machine would show a user who asked it.
+	// Roots are the workspace roots the device reported.
 	Roots []string `json:"workspace_roots,omitempty"`
 }
 
@@ -69,8 +68,7 @@ type deviceAgentResult struct {
 	Reason       string   `json:"reason,omitempty"`
 	DefaultModel string   `json:"default_model,omitempty"`
 	Models       []string `json:"models,omitempty"`
-	// PermissionModes is absent when the device did not send one — an older
-	// node — which a console must read as "the modes that do not bypass".
+	// PermissionModes is absent when the device did not send one — an older node — which a console must read as "the modes that do not bypass".
 	PermissionModes []string `json:"permission_modes,omitempty"`
 	IsDefault       bool     `json:"is_default,omitempty"`
 }
@@ -79,13 +77,13 @@ func (s *Server) handleCreatePairingSession(w http.ResponseWriter, r *http.Reque
 	var body pairingSessionRequest
 	if r.Body != nil {
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+			writeError(w, http.StatusBadRequest, "invalid json")
 			return
 		}
 	}
 	secret, err := remote.NewSecret()
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "generate pairing secret"})
+		writeError(w, http.StatusInternalServerError, "generate pairing secret")
 		return
 	}
 	now := time.Now().UnixMilli()
@@ -96,7 +94,7 @@ func (s *Server) handleCreatePairingSession(w http.ResponseWriter, r *http.Reque
 		CreatedAt:  now,
 		ExpiresAt:  expires,
 	}); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusCreated, pairingSessionResponse{Secret: secret, ExpiresAt: expires})
@@ -105,12 +103,12 @@ func (s *Server) handleCreatePairingSession(w http.ResponseWriter, r *http.Reque
 func (s *Server) handlePairingExchange(w http.ResponseWriter, r *http.Request) {
 	var body pairingExchangeRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	secret := strings.TrimSpace(body.Secret)
 	if secret == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "secret is required"})
+		writeError(w, http.StatusBadRequest, "secret is required")
 		return
 	}
 	session, err := s.Store.ConsumePairingSession(r.Context(), remote.HashToken(secret), time.Now().UnixMilli())
@@ -137,11 +135,11 @@ func (s *Server) handlePairingExchange(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "pairing secret is invalid, expired, or already used"})
+		writeError(w, http.StatusUnauthorized, "pairing secret is invalid, expired, or already used")
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	// Derive the device token from the pairing secret so a client can recover
@@ -149,7 +147,7 @@ func (s *Server) handlePairingExchange(w http.ResponseWriter, r *http.Request) {
 	token := remote.HashToken(secret)
 	deviceID, err := remote.NewSecret()
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "generate device id"})
+		writeError(w, http.StatusInternalServerError, "generate device id")
 		return
 	}
 	label := strings.TrimSpace(body.Label)
@@ -163,7 +161,7 @@ func (s *Server) handlePairingExchange(w http.ResponseWriter, r *http.Request) {
 		Label:     label,
 		CreatedAt: now,
 	}); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusCreated, pairingExchangeResponse{
@@ -175,13 +173,10 @@ func (s *Server) handlePairingExchange(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleListDevices answers "which machines does this Hub know about, and what
-// can each of them run" — the question a console needs before it can offer to
-// run a session somewhere.
 func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	devices, err := s.Store.ListDevices(r.Context())
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]deviceResponse, 0, len(devices))
@@ -191,13 +186,6 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// machineResponse is one machine as the console sending work to it sees it.
-//
-// A subset of deviceResponse, and the subset is the point: a picker needs which
-// machines there are, whether one can take work now, and which agents it can run.
-// It does not need when a machine was last seen, what platform it is, or when it
-// was enrolled, so those stay on the operator-only device list rather than being
-// handed to every console that paired with this Hub.
 type machineResponse struct {
 	ID           string              `json:"id"`
 	Label        string              `json:"label,omitempty"`
@@ -206,17 +194,10 @@ type machineResponse struct {
 	Roots        []string            `json:"workspace_roots,omitempty"`
 }
 
-// handleListMachines answers which machines the console can send work to.
-//
-// Two things are left out rather than reported and filtered by the reader, and
-// for the same reason: the console that has to name a machine is the last place
-// that should be deciding whether it is one. A revoked machine cannot connect
-// again, so it is not a place work can go; and a device that has never said
-// hello is not a machine at all — see runsWork.
 func (s *Server) handleListMachines(w http.ResponseWriter, r *http.Request) {
 	devices, err := s.Store.ListDevices(r.Context())
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]machineResponse, 0, len(devices))
@@ -236,38 +217,10 @@ func (s *Server) handleListMachines(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// runsWork reports whether a device is a machine a turn can be handed to.
-//
-// Pairing writes every device as a client, and a machine becomes a node only by
-// dialling in and saying hello (see store.RecordDeviceHello) — so the role is
-// what the registry recorded about the other end, which is the closest thing to
-// an answer available before anything has been sent to it. A client is a
-// console: a phone, a browser, the desktop window. Nothing on it answers a turn,
-// which makes offering it in a list of machines to run work on an offer of a
-// choice that cannot be taken.
-//
-// It is a display filter, not a permission. The control channel that carries the
-// hello is open to any device token, so a console that dialled in and said hello
-// would be recorded as a node and offered here — and that is left alone, because
-// the device token it would do that with is already a full client of this Hub.
-// Nothing here starts trusting the row: the executor validates the device it is
-// actually handed, and this only decides what a picker shows.
-//
-// It is not hypothetical. The console on a phone paired through a link, so the
-// phone is itself a client row on this Hub; without this, the picker a person
-// uses to choose where their work runs lists the device they are holding,
-// offline, beside the machine that would actually do it.
-//
-// The local daemon's own row has role "hub" and no credential, so it is not in
-// the list either way: this route answers about the *other* machines, and the
-// console already knows which machine is serving it.
 func runsWork(device store.Device) bool {
 	return device.Role == "node"
 }
 
-// workspaceRootPaths renders reported roots as the directories the machine
-// works in — a checkout plus the path inside it reads as one path, which is what
-// the console shows and what the operator recognizes.
 func workspaceRootPaths(roots []worker.WorkspaceRoot) []string {
 	if len(roots) == 0 {
 		return nil
@@ -328,14 +281,14 @@ func (s *Server) deviceResponse(ctx context.Context, device store.Device) device
 func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	if id == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "device id is required"})
+		writeError(w, http.StatusBadRequest, "device id is required")
 		return
 	}
 	if err := s.Store.RevokeDeviceCredential(r.Context(), id, time.Now().UnixMilli()); errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "device not found or already revoked"})
+		writeError(w, http.StatusNotFound, "device not found or already revoked")
 		return
 	} else if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if s.Workers != nil {
@@ -344,13 +297,10 @@ func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleRenameDevice renames a device in the list the operator reads when
-// deciding what to revoke (G7). Only the label moves; the credential and its
-// sessions do not.
 func (s *Server) handleRenameDevice(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	if id == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "device id is required"})
+		writeError(w, http.StatusBadRequest, "device id is required")
 		return
 	}
 	var req struct {
@@ -360,14 +310,14 @@ func (s *Server) handleRenameDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(req.Label) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "label is required"})
+		writeError(w, http.StatusBadRequest, "label is required")
 		return
 	}
 	if err := s.Store.RenameDeviceCredential(r.Context(), id, req.Label); errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "device not found or already revoked"})
+		writeError(w, http.StatusNotFound, "device not found or already revoked")
 		return
 	} else if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

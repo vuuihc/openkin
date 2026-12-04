@@ -8,11 +8,6 @@ import (
 )
 
 // PushDevice is one native installation registered with this node.
-//
-// The token is a capability: whoever holds it can deliver to that phone through
-// APNs. It is therefore never returned by the API or written to logs. install_id
-// is the app's own stable id, so reinstalling the app (which mints a new token)
-// replaces the row instead of leaving a dead token that keeps failing.
 type PushDevice struct {
 	ID          string
 	InstallID   string
@@ -20,18 +15,11 @@ type PushDevice struct {
 	Token       string
 	Environment string
 	Name        string
-	// OwnerUserID is the account whose work this installation should be told
-	// about. Empty means an operator registered it and it receives every event.
+	// OwnerUserID is the account whose work this installation should be told about.
 	OwnerUserID string
-	// OwnerDeviceID is the paired device credential that registered it. It is
-	// what makes unpairing able to delete the registration: revoking a device
-	// credential and leaving its APNs row behind would keep a phone that is no
-	// longer paired ringing with task titles.
+	// OwnerDeviceID is the paired device credential that registered it.
 	OwnerDeviceID string
-	// OwnerSessionID is the browser session that registered it. Empty for an
-	// operator-wide row or a paired device. A session-bound row stops receiving
-	// when that session ends (sign-out, revocation, expiry): a phone showing the
-	// sign-in screen must not keep ringing with the previous account's work.
+	// OwnerSessionID is the browser session that registered it.
 	OwnerSessionID string
 	CreatedAt      int64
 	UpdatedAt      int64
@@ -41,9 +29,6 @@ type PushDevice struct {
 }
 
 // PushDevicesDDL creates the native push registry.
-//
-// Exported so the migration and the every-open reconciler apply the same text,
-// the same way the share table is kept in one place.
 const PushDevicesDDL = `
 CREATE TABLE IF NOT EXISTS push_devices (
   id              TEXT PRIMARY KEY,
@@ -66,15 +51,7 @@ CREATE INDEX IF NOT EXISTS idx_push_devices_updated ON push_devices(updated_at);
 CREATE INDEX IF NOT EXISTS idx_push_devices_owner ON push_devices(owner_user_id);
 CREATE INDEX IF NOT EXISTS idx_push_devices_session ON push_devices(owner_session_id);`
 
-// SavePushDevice records a registration and returns the id the row really
-// carries.
-//
-// The conflict target is install_id, not token: the same installation rotates
-// its token (restore, reinstall, APNs reissue) and must keep one row, while two
-// installations must never collide just because they briefly shared a token.
-// A token that moved to a different installation is removed from the old row
-// by the unique index: the phone that just registered is the one that can
-// receive, and the stale row would only produce a 410 on every send.
+// SavePushDevice records a registration and returns the id the row really carries.
 func (s *Store) SavePushDevice(ctx context.Context, d PushDevice) (string, error) {
 	if d.ID == "" || d.InstallID == "" || d.Platform == "" || d.Token == "" || d.Environment == "" || d.UpdatedAt <= 0 {
 		return "", errors.New("save push device: missing required field")
@@ -149,12 +126,7 @@ func (s *Store) ListPushDevices(ctx context.Context) ([]PushDevice, error) {
 	return out, rows.Err()
 }
 
-// ListPushDevicesForOwner returns the registrations one account should be
-// notified through: the rows it registered, plus operator-wide rows that have
-// no owner. An empty owner is the operator's own work, not "everyone": only
-// ownerless rows belong to it. A member's phone must not ring with an
-// operator's task title, and an operator-wide row is the one that receives
-// every event.
+// ListPushDevicesForOwner returns the registrations one account should be notified through: the rows it registered, plus operator-wide rows that have no owner.
 func (s *Store) ListPushDevicesForOwner(ctx context.Context, ownerUserID string) ([]PushDevice, error) {
 	devices, err := s.ListPushDevices(ctx)
 	if err != nil {
@@ -197,8 +169,7 @@ func (s *Store) DeletePushDevice(ctx context.Context, id string) error {
 	return nil
 }
 
-// DeletePushDeviceByInstall removes the registration an app holds, which is the
-// only handle an unregister request needs after a reinstall.
+// DeletePushDeviceByInstall removes the registration an app holds, which is the only handle an unregister request needs after a reinstall.
 func (s *Store) DeletePushDeviceByInstall(ctx context.Context, installID string) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM push_devices WHERE install_id = ?`, installID); err != nil {
 		return fmt.Errorf("delete push device: %w", err)
@@ -214,9 +185,7 @@ func (s *Store) DeletePushDeviceByToken(ctx context.Context, token string) error
 	return nil
 }
 
-// MarkPushDeviceResult records the outcome of the last send. An empty errMsg is
-// a success and advances last_ok_at; any other value is kept so the settings
-// page can show why this device did not ring.
+// MarkPushDeviceResult records the outcome of the last send.
 func (s *Store) MarkPushDeviceResult(ctx context.Context, id string, at int64, errMsg string) error {
 	if at <= 0 {
 		return errors.New("mark push device: missing timestamp")

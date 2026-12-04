@@ -7,8 +7,7 @@ import (
 	"strings"
 )
 
-// WorkerStep is the durable plan and latest attempt state for one delegated
-// worker step. Plan identity is append-only per task execution.
+// WorkerStep is the durable plan and latest attempt state for one delegated worker step.
 type WorkerStep struct {
 	TaskID        string `json:"task_id"`
 	ExecutionID   string `json:"execution_id"`

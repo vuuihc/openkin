@@ -42,8 +42,6 @@ func (m *Manager) ResolveSource(ctx context.Context, cwd string) (SourceMetadata
 }
 
 // PrepareGeneration creates a new isolated worktree for a workspace generation.
-// It validates the source, creates the worktree with a non-interactive git
-// config that disables hooks, and returns the resolved Metadata.
 func (m *Manager) PrepareGeneration(
 	ctx context.Context,
 	taskID string,
@@ -118,9 +116,6 @@ func (m *Manager) PrepareGeneration(
 	return meta, nil
 }
 
-// adoptPreparedGeneration makes worktree preparation idempotent across a
-// process crash after git created the deterministic path. Only the exact Kin
-// path, source snapshot, and branch are accepted.
 func (m *Manager) adoptPreparedGeneration(ctx context.Context, meta Metadata) (bool, error) {
 	info, err := os.Stat(meta.Root)
 	if os.IsNotExist(err) {
@@ -159,8 +154,7 @@ func (m *Manager) adoptPreparedGeneration(ctx context.Context, meta Metadata) (b
 	}
 }
 
-// InspectGeneration checks whether a workspace generation exists and returns
-// its current state.
+// InspectGeneration checks whether a workspace generation exists and returns its current state.
 func (m *Manager) InspectGeneration(ctx context.Context, meta Metadata) (Inspection, error) {
 	if m == nil {
 		return Inspection{}, fmt.Errorf("workspace manager is nil")
@@ -208,9 +202,7 @@ func (m *Manager) InspectGeneration(ctx context.Context, meta Metadata) (Inspect
 	return insp, nil
 }
 
-// CapturePrepared captures the current state of a prepared workspace as a
-// checkpoint, without requiring an event_seq. Returns checkpoint data for
-// the ready transaction.
+// CapturePrepared captures the current state of a prepared workspace as a checkpoint, without requiring an event_seq.
 func (m *Manager) CapturePrepared(ctx context.Context, meta Metadata, taskID string) (Checkpoint, error) {
 	if m == nil {
 		return Checkpoint{}, fmt.Errorf("workspace manager is nil")

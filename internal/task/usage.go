@@ -9,9 +9,7 @@ import (
 	"github.com/vuuihc/openkin/internal/store"
 )
 
-// NormalizeUsage converts a canonical adapter usage payload into the stable
-// store shape. Task id, event sequence, and occurrence time are filled by the
-// transactional event append path.
+// NormalizeUsage converts a canonical adapter usage payload into the stable store shape.
 func NormalizeUsage(defaultAgent, defaultModel string, raw json.RawMessage) (store.UsageRecord, error) {
 	payload, err := adapter.DecodeUsage(raw)
 	if err != nil {
@@ -110,8 +108,7 @@ func NormalizeUsage(defaultAgent, defaultModel string, raw json.RawMessage) (sto
 	return record, nil
 }
 
-// UsageLogicalInput returns a comparable logical input total and whether the
-// record is eligible for a cache-hit-rate denominator.
+// UsageLogicalInput returns a comparable logical input total and whether the record is eligible for a cache-hit-rate denominator.
 func UsageLogicalInput(record store.UsageRecord) (logical int64, eligible bool) {
 	input := usageInt64(record.InputTokens)
 	switch record.InputSemantics {

@@ -14,16 +14,13 @@ import (
 	"github.com/vuuihc/openkin/internal/store"
 )
 
-// Registry settings keys. The registry is the multi-provider source of truth;
-// legacy single-slot keys (KeyKind/KeyBaseURL/KeyAPIKey/KeyModel) are mirrored
-// from the active entry so older readers keep working.
+// Registry settings keys.
 const (
 	KeyProviders      = "providers"
 	KeyActiveProvider = "provider.active_id"
 )
 
-// ModelSpec describes one model within a provider entry, tagged with tier
-// and cost label for routing decisions.
+// ModelSpec describes one model within a provider entry, tagged with tier and cost label for routing decisions.
 type ModelSpec struct {
 	ID        string `json:"id"`
 	Tier      string `json:"tier"`       // smart | balanced | fast | free
@@ -31,8 +28,6 @@ type ModelSpec struct {
 }
 
 // Entry is one registered cognition provider (OpenAI-compatible first).
-// Routing fields (SupportsAgents, Models) are stored alongside runtime config
-// so there is a single source of truth for all provider configuration.
 type Entry struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
@@ -42,8 +37,7 @@ type Entry struct {
 	Model   string `json:"model"`
 	// Stream enables SSE transport for Chat (aggregated before return).
 	Stream bool `json:"stream,omitempty"`
-	// Routing fields: agents this provider supports and the model list with
-	// tier/cost metadata for auto model routing decisions.
+	// Routing fields: agents this provider supports and the model list with tier/cost metadata for auto model routing decisions.
 	SupportsAgents []string    `json:"supports_agents,omitempty"`
 	Models         []ModelSpec `json:"models,omitempty"`
 	// Enabled controls whether this provider participates in routing.
@@ -272,14 +266,11 @@ func (r Registry) Public() []PublicEntry {
 }
 
 // LoadRegistry reads the multi-provider registry.
-// If the registry key is empty but a legacy single-slot config exists, it is
-// migrated and persisted into one entry.
 func LoadRegistry(ctx context.Context, st *store.Store) (Registry, error) {
 	return loadRegistry(ctx, st, true)
 }
 
-// LoadRegistryMetadata reads provider metadata for API display without
-// hydrating secret:// API keys. Use LoadRegistry for runtime provider execution.
+// LoadRegistryMetadata reads provider metadata for API display without hydrating secret:// API keys.
 func LoadRegistryMetadata(ctx context.Context, st *store.Store) (Registry, error) {
 	return loadRegistry(ctx, st, false)
 }
@@ -423,8 +414,7 @@ func loadLegacyConfig(ctx context.Context, st *store.Store, hydrateSecret bool) 
 	}.Normalize(), nil
 }
 
-// SaveRegistry persists the registry and mirrors the active entry into the
-// legacy single-slot keys (so LoadConfig / older UIs keep working).
+// SaveRegistry persists the registry and mirrors the active entry into the legacy single-slot keys (so LoadConfig / older UIs keep working).
 func SaveRegistry(ctx context.Context, st *store.Store, reg Registry) error {
 	if st == nil {
 		return fmt.Errorf("store required")
@@ -436,8 +426,7 @@ func SaveRegistry(ctx context.Context, st *store.Store, reg Registry) error {
 	return st.SetSettings(ctx, values)
 }
 
-// RegistrySettings serializes the registry and its active legacy mirror for a
-// single atomic settings write.
+// RegistrySettings serializes the registry and its active legacy mirror for a single atomic settings write.
 func RegistrySettings(reg Registry) (map[string]string, error) {
 	reg = reg.Normalize()
 	// Ensure active id is valid or clear it.
@@ -486,7 +475,6 @@ func RegistrySettings(reg Registry) (map[string]string, error) {
 }
 
 // LoadConfig reads the active provider as a Config.
-// Prefer LoadRegistry when the multi-provider list is needed.
 func LoadConfig(ctx context.Context, st *store.Store) (Config, error) {
 	reg, err := LoadRegistry(ctx, st)
 	if err != nil {
@@ -501,18 +489,6 @@ func LoadConfig(ctx context.Context, st *store.Store) (Config, error) {
 }
 
 // LoadConfigMetadata reads the active provider without touching its secret.
-//
-// Use it wherever the answer is "is a provider configured, and what should be
-// displayed" — a status probe, a list, a badge. The API key is not part of that
-// answer, and on macOS reading it is not a passive operation: it is a Keychain
-// lookup that can stop on a dialog, so a daemon that reads it while starting up
-// cannot start without someone sitting at the machine.
-//
-// The returned Config has no APIKey at all — not the plaintext key, and not the
-// secret:// reference either. A reference in that field is a live credential to
-// anyone who passes the Config to NewClient, which would send
-// "Bearer secret://…" to a remote provider; metadata callers do not need it, so
-// they cannot get it by accident. Runtime paths use LoadConfig.
 func LoadConfigMetadata(ctx context.Context, st *store.Store) (Config, error) {
 	reg, err := LoadRegistryMetadata(ctx, st)
 	if err != nil {
@@ -549,8 +525,6 @@ func SetActive(ctx context.Context, st *store.Store, id string) (Registry, error
 }
 
 // UpsertEntry creates or updates a provider entry.
-// If APIKey looks masked, the previous key for that id is preserved.
-// When makeActive is true (or this is the first entry), the entry becomes active.
 func UpsertEntry(ctx context.Context, st *store.Store, entry Entry, makeActive bool) (Registry, error) {
 	reg, err := LoadRegistry(ctx, st)
 	if err != nil {
@@ -566,8 +540,7 @@ func UpsertEntry(ctx context.Context, st *store.Store, entry Entry, makeActive b
 	return reg, nil
 }
 
-// DeleteEntry removes a provider. If it was active, the first remaining entry
-// becomes active (or the active slot is cleared).
+// DeleteEntry removes a provider.
 func DeleteEntry(ctx context.Context, st *store.Store, id string) (Registry, error) {
 	reg, err := LoadRegistry(ctx, st)
 	if err != nil {
@@ -624,8 +597,6 @@ func ClearEntryAPIKey(ctx context.Context, st *store.Store, id string) (Registry
 }
 
 // DeleteEntrySecret removes the stored secret for a provider entry.
-// oldKey may be a stored secret:// reference, a hydrated plaintext key, or empty
-// for legacy callers that only know the canonical provider id.
 func DeleteEntrySecret(id, oldKey string) error {
 	secrets := secretStore()
 	if secrets == nil {

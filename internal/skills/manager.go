@@ -20,8 +20,7 @@ type Manager struct {
 
 func NewManager(cfg Config) *Manager { return &Manager{cfg: cfg} }
 
-// List returns the effective Skill set. Higher-precedence scopes replace lower
-// scopes by name; directory order is sorted for deterministic task prompts.
+// List returns the effective Skill set.
 func (m *Manager) List(ctx context.Context, projectRoot, agent string) ([]Manifest, error) {
 	if m == nil {
 		return nil, fmt.Errorf("skill manager is nil")
@@ -95,9 +94,7 @@ func (m *Manager) Context(ctx context.Context, projectRoot, agent string) (Conte
 	return Context{Instructions: b.String(), References: refs}, nil
 }
 
-// Import copies a local Skill, downloads a single SKILL.md URL, or clones a
-// Git repository into Dest. Remote import is always explicit and never part of
-// automatic discovery.
+// Import copies a local Skill, downloads a single SKILL.md URL, or clones a Git repository into Dest.
 func (m *Manager) Import(ctx context.Context, req ImportRequest) (Manifest, error) {
 	source := strings.TrimSpace(req.Source)
 	dest := strings.TrimSpace(req.Dest)

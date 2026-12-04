@@ -6,13 +6,7 @@ import (
 	"strings"
 )
 
-// TranscriptHit is one message from a session's transcript that matched a
-// query, with the line around the match.
-//
-// It is not `EventHit`: that one is the agent's `session_search` tool, which
-// searches raw event payloads and wants the JSON to reason about. This one is
-// for a person looking at a list — the text is decoded, the role named, and the
-// snippet is prose rather than `\"text\":\"…`.
+// TranscriptHit is one message from a session's transcript that matched a query, with the line around the match.
 type TranscriptHit struct {
 	TaskID    string `json:"task_id"`
 	TaskTitle string `json:"task_title"`
@@ -37,25 +31,12 @@ const (
 	transcriptSnippetChars = 160
 )
 
-// SearchTranscript finds the messages that contain q and returns them newest
-// first.
-//
-// It reads the derived `transcript_messages` table rather than the event log:
-// streaming adapters store every delta as its own event, and a search over
-// those answers with fragments (`ploy the release`) and one row per chunk. The
-// index holds the text the console actually draws — chat bubbles and the note
-// rows inside a process card, both of which the find bar reaches — one row per
-// message. That makes the match a plain substring test over prose: no JSON
-// keys, no escaped quotes, nothing to re-verify in Go.
+// SearchTranscript finds the messages that contain q and returns them newest first.
 func (s *Store) SearchTranscript(ctx context.Context, opts TranscriptSearchOpts) ([]TranscriptHit, bool, error) {
 	q := strings.TrimSpace(opts.Query)
 	if q == "" {
 		return nil, false, fmt.Errorf("query is required")
 	}
-	// The match runs over the raw text, but the snippet is cut from
-	// whitespace-collapsed text. Its needle has to be collapsed too, or a query
-	// with a run of spaces would match the row and then be searched for in a
-	// string that no longer contains it.
 	needle := collapseWhitespace(q)
 	limit := opts.Limit
 	if limit <= 0 {

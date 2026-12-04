@@ -9,8 +9,7 @@ import (
 	"unicode/utf8"
 )
 
-// KinMessage is one durable chat message for the Kin agent multi-turn path
-// (ADR 0002 P1.5). Tool call payloads are stored as JSON text.
+// KinMessage is one durable chat message for the Kin agent multi-turn path (ADR 0002 P1.5).
 type KinMessage struct {
 	Role       string          `json:"role"`
 	Content    string          `json:"content,omitempty"`
@@ -47,7 +46,6 @@ func (s *Store) LoadKinMessages(ctx context.Context, taskID string) ([]KinMessag
 }
 
 // ReplaceKinMessages overwrites the durable Kin transcript for a task.
-// Empty msgs clears the table for that task.
 func (s *Store) ReplaceKinMessages(ctx context.Context, taskID string, msgs []KinMessage) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -86,8 +84,7 @@ func (s *Store) ClearKinMessages(ctx context.Context, taskID string) error {
 	return nil
 }
 
-// SearchEvents finds event rows whose payload contains q (case-insensitive),
-// optionally scoped to one task. Used by session_search (ADR 0002 P2).
+// SearchEvents finds event rows whose payload contains q (case-insensitive), optionally scoped to one task.
 type EventHit struct {
 	TaskID  string          `json:"task_id"`
 	Seq     int             `json:"seq"`

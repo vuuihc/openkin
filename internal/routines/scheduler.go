@@ -1,5 +1,4 @@
-// Package routines hosts the background ticker that dispatches due Routines
-// through the shared Task engine (ADR 0011).
+// Package routines hosts the background ticker that dispatches due Routines through the shared Task engine (ADR 0011).
 package routines
 
 import (
@@ -24,8 +23,7 @@ import (
 // DefaultTickInterval is how often the scheduler scans for due routines.
 const DefaultTickInterval = 30 * time.Second
 
-// MaxCatchUpSteps bounds how many interval steps we advance next_due_at when
-// the process was down for a long time (prevents stampede on restart).
+// MaxCatchUpSteps bounds how many interval steps we advance next_due_at when the process was down for a long time (prevents stampede on...
 const MaxCatchUpSteps = 3
 
 // JitterFraction is applied per-routine when advancing next_due_at (± fraction).
@@ -40,11 +38,9 @@ type Engine interface {
 type Scheduler struct {
 	Store  *store.Store
 	Engine Engine
-	// DeviceID is this daemon's identity. A run's session can be continued only
-	// when its provenance is empty (legacy) or names this same machine.
+	// DeviceID is this daemon's identity.
 	DeviceID string
-	// ValidateCreate is an optional defense-in-depth check shared with the
-	// HTTP/MCP task creation boundary.
+	// ValidateCreate is an optional defense-in-depth check shared with the HTTP/MCP task creation boundary.
 	ValidateCreate func(context.Context, task.CreateRequest) error
 	// OnCreateFailed cleans up metadata reserved before task creation.
 	OnCreateFailed func(context.Context, string) error
@@ -55,10 +51,8 @@ type Scheduler struct {
 	// Logf optional; defaults to log.Printf.
 	Logf func(format string, args ...any)
 	// Concurrency bounds Routine work independently from interactive tasks.
-	// Zero means one, preserving an interactive slot in the shared engine.
 	Concurrency int
-	// TotalConcurrency is the task engine limit. One slot is reserved for
-	// interactive work whenever the engine has more than one slot.
+	// TotalConcurrency is the task engine limit.
 	TotalConcurrency int
 
 	mu        sync.Mutex
@@ -68,7 +62,6 @@ type Scheduler struct {
 }
 
 // StartLoop runs Tick every interval until ctx is done.
-// Modelled on task.Engine.StartExpiryLoop.
 func (s *Scheduler) StartLoop(ctx context.Context, interval time.Duration) {
 	if s == nil || s.Store == nil || s.Engine == nil {
 		return
@@ -97,8 +90,7 @@ func (s *Scheduler) StartLoop(ctx context.Context, interval time.Duration) {
 	}()
 }
 
-// Tick dispatches every due routine once and advances next_due_at with
-// bounded catch-up + per-routine jitter.
+// Tick dispatches every due routine once and advances next_due_at with bounded catch-up + per-routine jitter.
 func (s *Scheduler) Tick(ctx context.Context) error {
 	if s == nil || s.Store == nil || s.Engine == nil {
 		return nil
@@ -255,13 +247,6 @@ func (s *Scheduler) recoverManualDispatches(ctx context.Context, now time.Time, 
 	return used, nil
 }
 
-// retireIfSpent disables a routine whose rule has no further occurrence.
-//
-// Only a "once" rule can be spent, and only once it has been dispatched: left
-// enabled it would sit in the due list forever, either re-firing or showing a
-// next run that will never come. Disabling keeps the row and its history, so
-// the console can still show what happened and re-enabling it re-arms the
-// rule.
 func (s *Scheduler) retireIfSpent(ctx context.Context, r store.Routine) {
 	rule, err := ParseRecurrence(r.Recurrence)
 	if err != nil || rule == nil || rule.Kind != RecurrenceOnce {
@@ -275,9 +260,6 @@ func (s *Scheduler) retireIfSpent(ctx context.Context, r store.Routine) {
 func (s *Scheduler) dispatch(ctx context.Context, r store.Routine, token string, now time.Time) error {
 	rule, ruleErr := ParseRecurrence(r.Recurrence)
 	if ruleErr != nil {
-		// A rule this build cannot read must not quietly become an interval:
-		// a "once" routine would then repeat at the wrong time forever. Keep
-		// the routine, record why it did not run, and try again next tick.
 		next := now.Add(intervalDuration(r)).UnixMilli()
 		return s.Store.CompleteRoutineClaim(ctx, r, token, now.UnixMilli(), next,
 			"failed", "recurrence is unreadable: "+ruleErr.Error())
@@ -347,27 +329,16 @@ func intervalDuration(r store.Routine) time.Duration {
 	return time.Duration(secs) * time.Second
 }
 
-// nextDueOf is the next instant the routine should run.
-//
-// A routine with a wall-clock rule runs at that time on the calendar, with no
-// jitter: jitter exists to spread interval routines across a tick, and a user
-// who asked for 09:00 means 09:00.
 func nextDueOf(r store.Routine, rule *Recurrence, now time.Time) int64 {
 	if rule != nil {
 		if next, ok := rule.Next(now); ok {
 			return next.UnixMilli()
 		}
-		// A once rule that has already fired. The tick retires the routine
-		// right after this dispatch, so the value below only matters if that
-		// retirement fails.
 		return now.Add(intervalDuration(r)).UnixMilli()
 	}
 	return intervalNextDue(r, now)
 }
 
-// overdueThreshold is how late a run may be before the skip policy drops it.
-// A wall-clock rule is measured against its own calendar period: a weekly
-// routine is not "three hours late" by the standards of a daily one.
 func overdueThreshold(r store.Routine, rule *Recurrence, now time.Time) int64 {
 	if rule != nil {
 		if period := rule.period(now); period > 0 {
@@ -377,9 +348,6 @@ func overdueThreshold(r store.Routine, rule *Recurrence, now time.Time) int64 {
 	return intervalDuration(r).Milliseconds()
 }
 
-// intervalNextDue applies explicit missed-run semantics. Both policies emit at
-// most one run after downtime; skip suppresses an overdue run, coalesce
-// executes it.
 func intervalNextDue(r store.Routine, now time.Time) int64 {
 	nowMs := now.UnixMilli()
 	intervalMs := intervalDuration(r).Milliseconds()
@@ -402,14 +370,12 @@ func intervalNextDue(r store.Routine, now time.Time) int64 {
 	return next
 }
 
-// RunNow dispatches a manual Routine through the same background capacity
-// budget as scheduled work. It deliberately leaves next_due_at unchanged.
+// RunNow dispatches a manual Routine through the same background capacity budget as scheduled work.
 func (s *Scheduler) RunNow(ctx context.Context, routineID string) (store.Task, error) {
 	return s.runNow(ctx, routineID, nil, false)
 }
 
-// RunNowWithOrigin is used by protocol adapters that need to persist the
-// authenticated origin before the dispatch is considered complete.
+// RunNowWithOrigin is used by protocol adapters that need to persist the authenticated origin before the dispatch is considered complete.
 func (s *Scheduler) RunNowWithOrigin(ctx context.Context, routineID string, onCreated func(store.Task) error) (store.Task, error) {
 	return s.runNow(ctx, routineID, onCreated, true)
 }
@@ -523,35 +489,12 @@ func (s *Scheduler) routineCreateRequest(ctx context.Context, r store.Routine, t
 		RoutineID:      r.ID,
 		UserPrompt:     r.Prompt,
 	}
-	// The routine's signed default is that its runs continue one agent session:
-	// the next run resumes the newest run's session so the agent keeps the
-	// context of previous runs. A run is still its own task and its own feed
-	// row; only the provider session is carried. Fresh mode leaves the ref
-	// empty, which starts a new session in the routine's directory.
 	if !store.RoutineStartsFreshConversation(r.ConversationMode) {
 		req.SessionRef = s.previousRunSessionRef(ctx, r)
 	}
 	return req
 }
 
-// previousRunSessionRef is the session the next run may resume: the newest
-// run's native ref, when that run used the same agent, directory and model,
-// has stopped, and did not mint the ref on another machine.
-//
-// Agent identity matters because a different agent cannot resume another's
-// session, and the engine would silently drop the ref (or, worse for a managed
-// transcript agent, treat it as continuity it does not have). Directory and
-// model identity matter because resume resolves per project directory and
-// some adapters ignore the model flag on resume, so a changed setting would
-// otherwise keep running the old one. A live run is excluded because it still
-// owns its session. Provenance matters for the same reason ADR 0022 D6 gives:
-// a ref minted on another machine is not resumable here, and carrying it would
-// only produce a notice
-// on every run.
-//
-// A failed or canceled run still counts. Its ref is the session the agent was
-// working in, and continuing it is how a person sees why the last run failed
-// without retelling the story; a run that never got a ref simply has none.
 func (s *Scheduler) previousRunSessionRef(ctx context.Context, r store.Routine) string {
 	runs, err := s.Store.ListTasks(ctx, store.ListTasksOpts{
 		RoutineID: r.ID,
@@ -562,12 +505,6 @@ func (s *Scheduler) previousRunSessionRef(ctx context.Context, r store.Routine) 
 		return ""
 	}
 	prev := runs[0]
-	// A ref is only resumable by the same agent, in the same directory and on
-	// the same model. The directory is part of where an agent looks the session
-	// up (`claude --resume` resolves per project), and some adapters ignore the
-	// model flag on resume (codex appends `--model` only when starting a new
-	// thread), so carrying either across an edit would silently run the old
-	// setting or fail the run.
 	if prev.Agent != r.Agent || prev.Cwd != r.Cwd || prev.SessionRef == nil {
 		return ""
 	}
@@ -592,9 +529,6 @@ func (s *Scheduler) previousRunSessionRef(ctx context.Context, r store.Routine) 
 	return ref
 }
 
-// routineRunFinished reports whether a run has stopped. A failed or canceled
-// run still counts as a session to continue: its ref is the session the agent
-// was working in, and continuing it is how a person sees why it failed.
 func routineRunFinished(status string) bool {
 	switch status {
 	case task.StatusSucceeded, task.StatusFailed, task.StatusCanceled:

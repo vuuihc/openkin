@@ -22,8 +22,6 @@ const (
 const DefaultApprovalTTL = time.Hour
 
 // Approval is a row in the approvals table, optionally joined with task fields.
-// Execution* fields attribute the request to one concrete adapter run under
-// the parent task. Historical rows leave them null.
 type Approval struct {
 	ID         string          `json:"id"`
 	TaskID     string          `json:"task_id"`
@@ -45,9 +43,7 @@ type Approval struct {
 
 const approvalColumns = `id, task_id, kind, payload, decision, decided_via, created_at, decided_at, execution_id, execution_agent, execution_step, execution_model`
 
-func scanApproval(scanner interface {
-	Scan(dest ...any) error
-}) (Approval, error) {
+func scanApproval(scanner rowScanner) (Approval, error) {
 	var a Approval
 	var payload string
 	var decidedVia sql.NullString
@@ -149,9 +145,7 @@ func (s *Store) GetApproval(ctx context.Context, id string) (Approval, error) {
 type ListApprovalsOpts struct {
 	Status string // empty = all; typically "pending"
 	Limit  int
-	// Scope narrows the result to the tasks one caller may see. An approval is
-	// authority over the task behind it, so it inherits the task's scope: an
-	// empty scope returns nothing rather than everything.
+	// Scope narrows the result to the tasks one caller may see.
 	Scope TaskScope
 }
 
@@ -248,7 +242,6 @@ func (s *Store) CountApprovals(ctx context.Context, decision string) (int, error
 var ErrAlreadyDecided = errors.New("approval already decided")
 
 // DecideApproval sets decision/decided_at/decided_via only if still pending.
-// Returns ErrNotFound if the row is missing; ErrAlreadyDecided if no longer pending.
 func (s *Store) DecideApproval(ctx context.Context, id, decision, via string, decidedAt int64) (Approval, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE approvals
@@ -272,69 +265,27 @@ func (s *Store) DecideApproval(ctx context.Context, id, decision, via string, de
 
 // ListPendingOlderThan returns pending approvals with created_at < cutoffMs.
 func (s *Store) ListPendingOlderThan(ctx context.Context, cutoffMs int64) ([]Approval, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return queryAll(ctx, s.db, "list pending older", scanApproval, `
 		SELECT `+approvalColumns+`
 		FROM approvals
 		WHERE decision = ? AND created_at < ?
 		ORDER BY created_at ASC`, DecisionPending, cutoffMs)
-	if err != nil {
-		return nil, fmt.Errorf("list pending older: %w", err)
-	}
-	defer rows.Close()
-
-	out := make([]Approval, 0)
-	for rows.Next() {
-		a, err := scanApproval(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
 }
 
-// SettledDecisions is what a terminal task transition resolved in its own
-// transaction: the rows that were still pending when the task ended, now
-// carrying the ended decision. Writing them with the status is what makes the
-// ending atomic for a reader -- a task that reads as ended can never still be
-// offering a decision -- and the engine announces them after the commit so the
-// long-polls unblock and the transcript records what happened.
+// SettledDecisions is what a terminal task transition resolved in its own transaction: the rows that were still pending when the task ended, now carrying the ended decision.
 type SettledDecisions struct {
 	Approvals []Approval
 	Questions []UserQuestion
 }
 
-// settleApprovalsTx resolves the approvals still pending for a task that is
-// ending, inside the caller's transaction. Only pending rows are touched, so a
-// person who decided first keeps their answer. The returned rows carry the
-// values that were written.
-func settleApprovalsTx(
-	ctx context.Context, tx *sql.Tx, taskID string, settledAt int64,
-) ([]Approval, error) {
-	rows, err := tx.QueryContext(ctx, `
+// settleApprovalsTx resolves the approvals still pending for a task that is ending, inside the caller's transaction.
+func settleApprovalsTx(ctx context.Context, tx *sql.Tx, taskID string, settledAt int64) ([]Approval, error) {
+	pending, err := queryAll(ctx, tx, "list pending approvals for ended task", scanApproval, `
 		SELECT `+approvalColumns+`
 		FROM approvals
 		WHERE task_id = ? AND decision = ?
 		ORDER BY created_at ASC`, taskID, DecisionPending)
 	if err != nil {
-		return nil, fmt.Errorf("list pending approvals for ended task: %w", err)
-	}
-	pending := make([]Approval, 0)
-	for rows.Next() {
-		a, err := scanApproval(rows)
-		if err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		pending = append(pending, a)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, err
-	}
-	// Closed before the writes: a read cursor held open would keep the table
-	// locked for the updates below on the same connection.
-	if err := rows.Close(); err != nil {
 		return nil, err
 	}
 	for i := range pending {
@@ -357,22 +308,9 @@ func settleApprovalsTx(
 
 // ListPendingForTask returns pending approvals for a task.
 func (s *Store) ListPendingForTask(ctx context.Context, taskID string) ([]Approval, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return queryAll(ctx, s.db, "list pending approvals", scanApproval, `
 		SELECT `+approvalColumns+`
 		FROM approvals
 		WHERE task_id = ? AND decision = ?
 		ORDER BY created_at ASC`, taskID, DecisionPending)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]Approval, 0)
-	for rows.Next() {
-		a, err := scanApproval(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
 }

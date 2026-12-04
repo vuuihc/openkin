@@ -9,31 +9,17 @@ import (
 )
 
 // Recurrence is a wall-clock rule: "every weekday at 09:00, Asia/Shanghai".
-//
-// A routine's interval says how long to wait after the last run, which cannot
-// express "at 09:00": a 24h interval drifts by however long each run took, and
-// "weekdays only" or "the 1st of the month" are not multiples of anything. A
-// recurrence anchors the run to the calendar instead, and the scheduler treats
-// the interval as its fallback for routines that do not carry one.
-//
-// Times are interpreted in TimeZone, not in the daemon's zone: the daemon is
-// often a container running in UTC while the user means their own clock.
 type Recurrence struct {
 	// Kind is one of daily, weekdays, weekly, monthly, minutes, hours, once.
 	Kind string `json:"kind"`
-	// Hour and Minute are the wall-clock time of day for the four clock kinds:
-	// daily, weekdays, weekly and monthly.
+	// Hour and Minute are the wall-clock time of day for the four clock kinds: daily, weekdays, weekly and monthly.
 	Hour   int `json:"hour"`
 	Minute int `json:"minute"`
 	// Weekdays selects days for kind=weekly, 0=Sunday … 6=Saturday.
 	Weekdays []int `json:"weekdays,omitempty"`
 	// Days selects days of the month for kind=monthly, 1-31.
 	Days []int `json:"days,omitempty"`
-	// Every is the step for kind=minutes and kind=hours: the minute hand lands
-	// on every multiple of it, or the hour hand does at :00. The step is
-	// aligned to the zone's own clock, which is what makes "every 6 hours"
-	// mean 00:00, 06:00, 12:00 and 18:00 rather than six hours after the last
-	// run finished.
+	// Every is the step for kind=minutes and kind=hours: the minute hand lands on every multiple of it, or the hour hand does at :00.
 	Every int `json:"every,omitempty"`
 	// At is the single instant for kind=once, in unix milliseconds.
 	At int64 `json:"at,omitempty"`
@@ -41,8 +27,7 @@ type Recurrence struct {
 	TimeZone string `json:"time_zone,omitempty"`
 }
 
-// Recurrence kinds. They mirror the shapes a phone user can pick without
-// typing a cron expression.
+// Recurrence kinds.
 const (
 	RecurrenceDaily    = "daily"
 	RecurrenceWeekdays = "weekdays"
@@ -53,13 +38,9 @@ const (
 	RecurrenceOnce     = "once"
 )
 
-// maxRecurrenceLookaheadDays bounds the search for the next occurrence. Every
-// valid rule fires at least once a year, so this only stops a malformed rule
-// from spinning; Validate rejects those before they are stored.
 const maxRecurrenceLookaheadDays = 400
 
-// ParseRecurrence decodes and validates a stored recurrence. An empty string is
-// not an error: it means the routine runs on its interval.
+// ParseRecurrence decodes and validates a stored recurrence.
 func ParseRecurrence(raw string) (*Recurrence, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -122,11 +103,6 @@ func (r Recurrence) Validate() error {
 		}
 		return nil
 	case RecurrenceMinutes:
-		// The five-minute marks are the whole set, not every divisor of the
-		// hour: the console offers exactly these, and a routine that spawns an
-		// agent session every minute or two is an interval routine at best.
-		// Keeping one set on both sides is what stops a stored rule from being
-		// valid to the daemon and unshowable in the form.
 		switch r.Every {
 		case 5, 10, 15, 20, 30:
 			return nil
@@ -159,9 +135,7 @@ func (r Recurrence) validateClock() error {
 	return nil
 }
 
-// Location is the zone the rule is expressed in. An unknown name falls back to
-// the daemon's local zone; Validate has already rejected those, so this only
-// guards against a stored row that predates validation.
+// Location is the zone the rule is expressed in.
 func (r Recurrence) Location() *time.Location {
 	if r.TimeZone == "" {
 		return time.Local
@@ -173,8 +147,7 @@ func (r Recurrence) Location() *time.Location {
 	return loc
 }
 
-// Next returns the first occurrence strictly after `after`, and false when the
-// rule has no further occurrence (a once rule in the past).
+// Next returns the first occurrence strictly after `after`, and false when the rule has no further occurrence (a once rule in the past).
 func (r Recurrence) Next(after time.Time) (time.Time, bool) {
 	if r.Validate() != nil {
 		return time.Time{}, false
@@ -204,21 +177,6 @@ func (r Recurrence) Next(after time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// nextStep is the next aligned instant of a step rule. Alignment is to the
-// rule's own clock, so "every 6 hours" fires at 00:00, 06:00, 12:00 and 18:00
-// there — which is the whole difference from an interval routine, whose runs
-// drift by however long each run took.
-//
-// The candidates are walked in absolute time and every one is required to be
-// strictly after `after`. That matters at a fall-back, where the local clock
-// repeats an hour: rebuilding the wall clock would resolve the ambiguous time
-// to its first occurrence and could hand back an instant an hour in the past.
-// The minute rule starts from absolute time directly, which keeps the minute
-// hand's alignment exact in every zone (offsets are whole minutes). The hour
-// rule starts from the local top of the hour so that "every 6 hours" stays on
-// :00 local in zones whose offset is not a whole hour. (A zone whose DST shift
-// is itself 30 minutes, such as Lord Howe, can land on :30 for the rest of that
-// day; the next occurrence realigns.)
 func (r Recurrence) nextStep(after time.Time) time.Time {
 	loc := r.Location()
 	if r.Kind == RecurrenceHours {
@@ -243,9 +201,6 @@ func (r Recurrence) nextStep(after time.Time) time.Time {
 	return t
 }
 
-// period returns the nominal gap between two consecutive occurrences starting
-// at or after `after`. The scheduler uses it as the "how overdue is too
-// overdue" threshold that an interval routine gets from interval_secs.
 func (r Recurrence) period(after time.Time) time.Duration {
 	first, ok := r.Next(after)
 	if !ok {
@@ -258,10 +213,7 @@ func (r Recurrence) period(after time.Time) time.Duration {
 	return second.Sub(first)
 }
 
-// NominalIntervalSeconds is the routine's pace in seconds, for the column that
-// every routine still carries. A wall-clock rule does not need one, so the API
-// derives it rather than asking the user for a number they would not recognise
-// as their own choice.
+// NominalIntervalSeconds is the routine's pace in seconds, for the column that every routine still carries.
 func (r Recurrence) NominalIntervalSeconds(now time.Time) int64 {
 	if r.Kind == RecurrenceOnce {
 		if first, ok := r.Next(now); ok {

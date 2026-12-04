@@ -1,12 +1,4 @@
-// Package apns delivers native alerts to iPhone installations through Apple's
-// Push Notification service.
-//
-// It is deliberately small: the daemon owns the credentials, the device
-// registry, and the decision to notify; this package only turns one event into
-// one HTTP/2 request and reports what Apple said. Provider tokens are cached
-// and re-minted on a timer, because Apple rejects tokens older than an hour and
-// a daemon that re-signs per notification would waste an ECDSA signature on
-// every message.
+// Package apns delivers native alerts to iPhone installations through Apple's Push Notification service.
 package apns
 
 import (
@@ -30,8 +22,7 @@ import (
 	"unicode/utf8"
 )
 
-// Settings keys for the node's APNs credentials. They are written by the
-// operator CLI and never returned by the settings API.
+// Settings keys for the node's APNs credentials.
 const (
 	KeyKeyID       = "push.apns.key_id"
 	KeyTeamID      = "push.apns.team_id"
@@ -40,9 +31,7 @@ const (
 	KeyEnvironment = "push.apns.environment"
 )
 
-// Environment selects Apple's production or sandbox host. A token minted by a
-// development build only works against sandbox, and vice versa, so the device
-// row carries the environment it registered from.
+// Environment selects Apple's production or sandbox host.
 type Environment string
 
 const (
@@ -54,19 +43,14 @@ const (
 type Notification struct {
 	Title string
 	Body  string
-	// URL is the console link opened when the notification is tapped: an
-	// absolute link on the node's ui.base_url, or a path when no base is set.
-	// The shell validates it before navigating.
+	// URL is the console link opened when the notification is tapped: an absolute link on the node's ui.base_url, or a path when no base is set.
 	URL string
 	// Kind and ID let the client dedupe and route without parsing the text.
 	Kind string
 	ID   string
 	// ThreadID groups notifications that concern the same conversation.
 	ThreadID string
-	// CollapseID is the banner identity: a later event with the same value
-	// replaces the earlier banner instead of stacking. It is separate from
-	// ThreadID because two approvals in one conversation belong to the same
-	// group but are two different things to act on.
+	// CollapseID is the banner identity: a later event with the same value replaces the earlier banner instead of stacking.
 	CollapseID string
 }
 
@@ -87,8 +71,7 @@ type Result struct {
 	Status int
 	APNSID string
 	Reason string
-	// Expired marks a token Apple will never accept again (410, Unregistered,
-	// BadDeviceToken), so the caller can delete the device row.
+	// Expired marks a token Apple will never accept again (410, Unregistered, BadDeviceToken), so the caller can delete the device row.
 	Expired bool
 }
 
@@ -100,8 +83,7 @@ type SettingsReader interface {
 	GetSetting(ctx context.Context, key string) (string, error)
 }
 
-// FromSettings builds a client from the node's settings. ErrNotConfigured means
-// the operator has not set one up yet, which is a normal state, not a fault.
+// FromSettings builds a client from the node's settings.
 func FromSettings(ctx context.Context, r SettingsReader) (*Client, error) {
 	get := func(key string) string {
 		v, err := r.GetSetting(ctx, key)
@@ -126,10 +108,7 @@ func FromSettings(ctx context.Context, r SettingsReader) (*Client, error) {
 	return New(Config{KeyID: keyID, TeamID: teamID, Topic: topic, Environment: env, PrivateKey: key})
 }
 
-// Status reports the non-secret half of the APNs identity for a passive view:
-// the topic and environment, and whether the identity is complete. It never
-// reads or parses the private key. A malformed key is a send-time error, not a
-// reason for `kin notify apns --status` to touch the secret.
+// Status reports the non-secret half of the APNs identity for a passive view: the topic and environment, and whether the identity is complete.
 func Status(ctx context.Context, r SettingsReader) (topic string, env Environment, ok bool) {
 	get := func(key string) string {
 		v, err := r.GetSetting(ctx, key)
@@ -146,10 +125,7 @@ func Status(ctx context.Context, r SettingsReader) (topic string, env Environmen
 	return topic, env, get(KeyKeyID) != "" && get(KeyTeamID) != "" && topic != ""
 }
 
-// ConfiguredInSettings reports whether the node has the non-secret metadata of
-// an APNs identity. A passive settings view uses this: it must not read or
-// parse the private key just to say "configured". The key is read only for an
-// explicit send, where a parse failure can be reported to the person asking.
+// ConfiguredInSettings reports whether the node has the non-secret metadata of an APNs identity.
 func ConfiguredInSettings(ctx context.Context, r SettingsReader) bool {
 	_, _, ok := Status(ctx, r)
 	return ok
@@ -254,10 +230,6 @@ func (c *Client) Send(ctx context.Context, token string, env Environment, n Noti
 	req.Header.Set("apns-push-type", "alert")
 	req.Header.Set("apns-priority", "10")
 	req.Header.Set("content-type", "application/json")
-	// A later event about the same target replaces the earlier banner instead
-	// of stacking a second one. Apple caps this header at 64 bytes. Callers
-	// that do not name a distinct target fall back to the group id, which is
-	// what every notification did before the two were separated.
 	id := n.CollapseID
 	if id == "" {
 		id = n.ThreadID
@@ -364,16 +336,8 @@ func payloadWith(n Notification, title, body string) map[string]any {
 	}
 }
 
-// maxAPNSPayloadBytes is Apple's hard ceiling on the serialized HTTP body. The
-// routing fields (kind, id, url, thread-id) must survive, so only the alert
-// title and body are allowed to shrink.
 const maxAPNSPayloadBytes = 4096
 
-// encodePayload renders the notification body that actually crosses the wire,
-// clipping the alert title and then the body on UTF-8 boundaries until the
-// serialized JSON is inside Apple's cap. It refuses a notification whose
-// routing metadata alone is already too large, because there is no text left
-// to clip without hiding where the tap should land.
 func (c *Client) encodePayload(n Notification) ([]byte, error) {
 	serialize := func(title, body string) ([]byte, error) {
 		return json.Marshal(payloadWith(n, title, body))
@@ -409,9 +373,6 @@ func (c *Client) encodePayload(n Notification) ([]byte, error) {
 	return out, nil
 }
 
-// fitText returns the longest UTF-8 prefix of s whose serialized size, as
-// reported by measure, stays within limit. measure must be monotonic in the
-// prefix length.
 func fitText(s string, limit int, measure func(prefix string) (int, error)) string {
 	if s == "" {
 		return ""
@@ -445,11 +406,6 @@ func truncateUTF8(s string, max int) string {
 	return s
 }
 
-// transportReason keeps what an operator can act on from a request failure
-// without the request URL, which carries the device token. net/http wraps
-// failures in *url.Error and formats them as
-// `POST "https://…/3/device/<token>": <cause>`; the cause is the useful part,
-// and the token must never reach a log, the device row, or the settings page.
 func transportReason(err error) string {
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) && urlErr.Err != nil {

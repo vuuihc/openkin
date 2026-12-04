@@ -42,8 +42,6 @@ func (e *Engine) eventWriter() eventWriter {
 }
 
 // AppendExternalEvent appends an event produced by a task-attached worker.
-// It shares the engine event mutex so external workers cannot race the
-// adapter event loop while allocating the next task sequence number.
 func (e *Engine) AppendExternalEvent(
 	ctx context.Context,
 	taskID, typ string,
@@ -140,16 +138,6 @@ func (e *Engine) notePersistFailure(taskID, typ string, payload json.RawMessage,
 	e.noteDroppedEvent(taskID, err)
 }
 
-// noteDroppedEvent records an event the engine wanted to write and could not, in the
-// ledger a later successful write turns into an observable diagnostic
-// (maybeEmitPersistDiagnostic).
-//
-// It is for a loss that belongs to no run: a report about a message that will not be
-// answered, whose task has already ended. Callers that own a live run want
-// notePersistFailure or noteRunPersistFailure instead, which also decide whether the
-// loss is critical to that run's own outcome -- criticalPersistFail is read by the
-// next run to finish, and a flag set once a cancel has ended the task would fail some
-// later, unrelated turn of the same task.
 func (e *Engine) noteDroppedEvent(taskID string, err error) {
 	if e == nil || err == nil {
 		return
@@ -325,9 +313,6 @@ func (e *Engine) appendUsageEventLockedForRun(
 	return true, nil
 }
 
-// isCriticalEvent reports whether losing this event would make a successful
-// terminal state dishonest. Final results, approvals, errors, and canonical
-// user-visible messages are critical; disposable partial progress is not.
 func isCriticalEvent(typ string, payload json.RawMessage) bool {
 	switch typ {
 	case "result", "error", "usage", "approval_requested", "approval_decided":

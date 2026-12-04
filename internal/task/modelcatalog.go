@@ -2,8 +2,7 @@ package task
 
 import "strings"
 
-// ModelTier is a coarse capability/cost bucket used to resolve macro model
-// preferences ("聪明的模型" / "便宜的模型") into a concrete model id per agent.
+// ModelTier is a coarse capability/cost bucket used to resolve macro model preferences ("聪明的模型" / "便宜的模型") into a concrete model id per agent.
 type ModelTier string
 
 const (
@@ -26,8 +25,7 @@ func NormalizeTier(s string) ModelTier {
 	return ""
 }
 
-// ModelSpec is one known model for one agent, tagged with a tier and the
-// free-text aliases a user might type for it.
+// ModelSpec is one known model for one agent, tagged with a tier and the free-text aliases a user might type for it.
 type ModelSpec struct {
 	ID      string
 	Tier    ModelTier
@@ -35,13 +33,9 @@ type ModelSpec struct {
 }
 
 // ModelCatalog maps agent id → its known models (tier-ordered, smart first).
-// It normalizes fuzzy user text to a canonical id and resolves tier preferences.
-// It is advisory only: a model a user names that is absent here still passes
-// through verbatim, so new/unknown model ids are never blocked.
 type ModelCatalog map[string][]ModelSpec
 
-// BuiltinCatalog is the seeded, provider-agnostic default. Tiers are kept
-// consistent with store.DefaultPriceTable ordering (max > codex > mini, etc.).
+// BuiltinCatalog is the seeded, provider-agnostic default.
 func BuiltinCatalog() ModelCatalog {
 	return ModelCatalog{
 		"claude-code": {
@@ -72,9 +66,7 @@ func normText(s string) string {
 	return b.String()
 }
 
-// Normalize resolves free-text like "GPT 5.6 Terra" to a canonical model id for
-// the given agent. ok is false when nothing in the catalog matches; callers
-// should then keep the user's verbatim text (unknown ids are allowed).
+// Normalize resolves free-text like "GPT 5.6 Terra" to a canonical model id for the given agent.
 func (c ModelCatalog) Normalize(agent, freeText string) (string, bool) {
 	q := normText(freeText)
 	if q == "" {
@@ -92,10 +84,6 @@ func (c ModelCatalog) Normalize(agent, freeText string) (string, bool) {
 			}
 		}
 	}
-	// Containment match only when the query embeds a FULL canonical id (e.g.
-	// "use gpt-5.1-codex-max now"). Aliases are exact-only above: a short alias
-	// like "gpt5" must not shadow an unknown future id like "gpt-5.6-terra".
-	// Longest id wins so "gpt-5.1-codex" beats "gpt-5-codex".
 	const minEmbed = 6
 	best := ""
 	bestLen := 0
@@ -138,8 +126,6 @@ func (c ModelCatalog) TierOf(agent, freeText string) ModelTier {
 }
 
 // PickByTier returns the catalog model for agent at the requested tier.
-// Falls back to the nearest available tier (smart→balanced→fast and back) so a
-// preference always resolves to something the agent can run.
 func (c ModelCatalog) PickByTier(agent string, tier ModelTier) (string, bool) {
 	specs := c[agent]
 	if len(specs) == 0 {
@@ -176,7 +162,6 @@ func firstOfTier(specs []ModelSpec, tier ModelTier) string {
 }
 
 // ListCatalogModels returns known models for an agent (smart → fast order).
-// Empty when the agent is unknown to the catalog.
 func ListCatalogModels(agent string) []ModelSpec {
 	specs := BuiltinCatalog()[agent]
 	out := make([]ModelSpec, len(specs))

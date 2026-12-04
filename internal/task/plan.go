@@ -16,9 +16,6 @@ var agentAliases = map[string]string{
 	"openai":      "codex",
 }
 
-// A model may be selected per worker with @agent[model]. Model IDs are kept
-// deliberately provider-agnostic while excluding whitespace and bracket
-// delimiters; adapters receive the value as one argv element.
 var mentionRE = regexp.MustCompile(`@([a-zA-Z][a-zA-Z0-9_-]*)(?:\[([a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,127})\])?`)
 
 // Generic dependency language: step likely needs prior worker output.
@@ -36,46 +33,26 @@ type DelegateStep struct {
 }
 
 // DelegatePlan is a multi-agent work plan embedded in one user message.
-//
-// Example:
-//
-//	"调研 X，@claude 你做实验 @codex 你根据实验结果验收"
-//
-// Overview = "调研 X，" Steps = [{claude-code, "你做实验"}, {codex, "你根据实验结果验收"}]
 type DelegatePlan struct {
 	Overview string
 	Steps    []DelegateStep
 	// Original prompt with aliases expanded to agent ids for the orchestrator.
 	Raw string
-	// SessionContext is prior conversation transcript (from handoff wrapper),
-	// injected into worker briefs so multi-turn @worker follow-ups stay coherent.
+	// SessionContext is prior conversation transcript (from handoff wrapper), injected into worker briefs so multi-turn @worker follow-ups stay...
 	SessionContext string
 }
 
 // HasSubAgents is true when at least one worker step is assigned.
-// Prefer HasDelegateWorkers when a session host and host model are known.
 func (p DelegatePlan) HasSubAgents() bool {
 	return p.HasDelegateWorkers("", "")
 }
 
-// HasWorkersOtherThan reports whether the plan assigns at least one worker
-// that is not the selected session host.
-// Prefer HasDelegateWorkers when the host model is known: same-agent steps with
-// an explicit different model also count as workers.
+// HasWorkersOtherThan reports whether the plan assigns at least one worker that is not the selected session host.
 func (p DelegatePlan) HasWorkersOtherThan(host string) bool {
 	return p.HasDelegateWorkers(host, "")
 }
 
-// HasDelegateWorkers reports whether any step should run as a delegated worker
-// under the given host. A step is a worker when:
-//   - it targets a different agent than the host, or
-//   - it targets the host agent but carries an explicit model that differs from
-//     the host task model (same-agent model switch, e.g. Opus plan → Haiku exec), or
-//   - the plan has multiple steps on the host agent (same-agent work split,
-//     e.g. "@kin do A @kin do B" — fan-out inside this task, not new sessions).
-//
-// A single bare @host mention without a model (or with the same model as the host)
-// is not self-delegation.
+// HasDelegateWorkers reports whether any step should run as a delegated worker under the given host.
 func (p DelegatePlan) HasDelegateWorkers(host, hostModel string) bool {
 	host = strings.TrimSpace(host)
 	hostModel = strings.TrimSpace(hostModel)
@@ -125,8 +102,7 @@ func (p DelegatePlan) SubSteps() []DelegateStep {
 	return out
 }
 
-// ParseDelegatePlan extracts @agent segments. available is the set of agent ids
-// that may be targeted; unknown aliases that resolve to unavailable agents are kept as plain text.
+// ParseDelegatePlan extracts @agent segments.
 func ParseDelegatePlan(raw string, available map[string]bool) DelegatePlan {
 	plan := DelegatePlan{Raw: raw}
 	if strings.TrimSpace(raw) == "" {
@@ -194,8 +170,6 @@ func ParseDelegatePlan(raw string, available map[string]bool) DelegatePlan {
 }
 
 // PlanWaves groups step indices into parallel waves.
-// A step runs after any prior step it depends on (agent mention or generic "based on result" language).
-// Independent steps in the same wave run concurrently.
 func PlanWaves(steps []DelegateStep) [][]int {
 	n := len(steps)
 	if n == 0 {
@@ -368,9 +342,7 @@ func AvailableSet(ids []string) map[string]bool {
 	return m
 }
 
-// UserTurnPrompt returns the live user message, stripping engine-injected
-// handoff / resume wrappers. Historical @mentions in prior context must not
-// re-trigger multi-agent orchestration on a plain follow-up.
+// UserTurnPrompt returns the live user message, stripping engine-injected handoff / resume wrappers.
 func UserTurnPrompt(prompt string) string {
 	s := strings.TrimSpace(prompt)
 	if s == "" {
@@ -390,8 +362,7 @@ func UserTurnPrompt(prompt string) string {
 	return s
 }
 
-// ExtractPriorContext returns the body between --- prior context --- markers
-// injected by formatHandoffPrompt. Empty when the prompt is a bare user turn.
+// ExtractPriorContext returns the body between --- prior context --- markers injected by formatHandoffPrompt.
 func ExtractPriorContext(prompt string) string {
 	s := prompt
 	const start = "--- prior context ---"

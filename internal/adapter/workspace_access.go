@@ -26,11 +26,7 @@ type RunMetadata struct {
 	Generation           int             `json:"generation,omitempty"`
 }
 
-// CanonicalRepoPath normalizes a reported file path into a clean,
-// slash-separated repository-relative path. Absolute inputs must be contained
-// by root; relative inputs are interpreted relative to executionCwd and then
-// prefixed by the normalized scope. Returns an error for traversal, symlink
-// escapes, or empty paths.
+// CanonicalRepoPath normalizes a reported file path into a clean, slash-separated repository-relative path.
 func CanonicalRepoPath(root, executionCwd, scope, reportedPath string) (string, error) {
 	reportedPath = strings.TrimSpace(reportedPath)
 	if reportedPath == "" {
@@ -74,9 +70,7 @@ func CanonicalRepoPath(root, executionCwd, scope, reportedPath string) (string, 
 	return rel, nil
 }
 
-// WithCwdValidation returns an Adapter that validates spec.Cwd is a directory
-// before delegating to next. If cwd is missing or not a directory, Start
-// returns an error without calling next.Start.
+// WithCwdValidation returns an Adapter that validates spec.Cwd is a directory before delegating to next.
 func WithCwdValidation(next Adapter) Adapter {
 	if next == nil {
 		return nil
@@ -96,12 +90,6 @@ func (v *cwdValidator) Start(ctx context.Context, spec TaskSpec) (RunHandle, err
 }
 
 // AutoApprovesAll forwards the wrapped adapter's own answer.
-//
-// This wrapper sits in front of every runner a registry hands out, so a question
-// it swallows is a question answered wrongly by default: the Node's permission
-// ceiling asks whether a mode leaves anyone able to approve, and "no opinion"
-// reads as a safe mode — the opposite of the truth for exactly the agents whose
-// answer matters.
 func (v *cwdValidator) AutoApprovesAll(mode string) bool {
 	return AutoApprovesAll(v.next, mode)
 }

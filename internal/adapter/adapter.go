@@ -1,5 +1,4 @@
 // Package adapter defines the agent-process interface (spec §4).
-// Concrete adapters land in later milestones; M0 only ships the types.
 package adapter
 
 import (
@@ -25,12 +24,7 @@ type Event struct {
 	Payload json.RawMessage
 }
 
-// ExecutionRef is the immutable identity of one concrete adapter process run
-// under a parent Task. Parent TaskSpec.ID remains the Task ID used for
-// lifecycle, workspace, and approval row lookup.
-//
-// Step is the 1-based orchestration plan step index when the run is a
-// delegated worker step; zero means unset / not a plan step.
+// ExecutionRef is the immutable identity of one concrete adapter process run under a parent Task.
 type ExecutionRef struct {
 	ID    string // opaque, log-safe execution id (ULID)
 	Step  int    // 1-based plan step; 0 = unset
@@ -40,9 +34,7 @@ type ExecutionRef struct {
 	ProviderID string `json:"provider_id,omitempty"`
 }
 
-// ProviderConfig carries the resolved provider runtime configuration
-// to the adapter. It is populated from routing provider profiles (via the
-// provider registry) when the engine resolves a ProviderID for a run.
+// ProviderConfig carries the resolved provider runtime configuration to the adapter.
 type ProviderConfig struct {
 	Kind    string // openai-compatible | anthropic-compatible | ...
 	BaseURL string
@@ -50,10 +42,7 @@ type ProviderConfig struct {
 	Model   string
 }
 
-// TaskSpec describes a task to start. Fields mirror the tasks table / API.
-// Populated fully in M1+; defined here so the interface type-checks.
-// Execution is optional metadata for one adapter start; zero value means
-// no execution identity (historical / simple callers).
+// TaskSpec describes a task to start.
 type TaskSpec struct {
 	ID             string
 	Agent          string
@@ -64,8 +53,6 @@ type TaskSpec struct {
 	PermissionMode string // default | accept_edits | yolo (see Permission* constants)
 	Execution      ExecutionRef
 	RunMeta        RunMetadata
-	// ProviderCfg is the resolved routing provider config when a specific
-	// provider has been selected via auto/manual routing. When nil, the
-	// adapter should use its default/global provider configuration.
+	// ProviderCfg is the resolved routing provider config when a specific provider has been selected via auto/manual routing.
 	ProviderCfg *ProviderConfig
 }

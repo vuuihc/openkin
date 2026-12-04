@@ -8,17 +8,7 @@ import (
 	"unicode/utf8"
 )
 
-// Turn frames (ADR 0022 §6.1). A turn is one adapter run: the Hub decides that
-// a task runs on a device, the device runs its local agent, and everything the
-// agent says comes back up the same authenticated channel that carried the
-// dispatch.
-//
-// The payloads here carry no credentials. A Node runs with the machine's own
-// agent logins and provider keys, which never leave it (ADR 0022 D7), so a
-// dispatch describes *what to run*, never *what to run it with*.
-
-// Bounds on one dispatch. Prompts are the only large field, and a prompt that
-// does not fit in a frame is a prompt the Hub cannot deliver at all.
+// Bounds on one dispatch.
 const (
 	MaxTurnID     = 128
 	MaxTaskID     = 128
@@ -28,16 +18,11 @@ const (
 	MaxPrompt     = 256 << 10
 	MaxTurnSeq    = 1 << 20
 
-	// MaxAttachments bounds the files one dispatch may carry. A prompt is
-	// already bounded; this bounds the list beside it, which is what a frame
-	// carries in addition.
+	// MaxAttachments bounds the files one dispatch may carry.
 	MaxAttachments = 16
-	// MaxResumeTurns bounds the turns one reconnect may claim. It is generous
-	// beside the few turns a machine actually runs: the point is a frame small
-	// enough to parse without being a way to make the Hub hold arbitrary state.
+	// MaxResumeTurns bounds the turns one reconnect may claim.
 	MaxResumeTurns = 64
-	// MaxAttachmentPath is the same ceiling as a working directory: both are
-	// addresses on the Hub's filesystem, and the longer one is not more useful.
+	// MaxAttachmentPath is the same ceiling as a working directory: both are addresses on the Hub's filesystem, and the longer one is not more...
 	MaxAttachmentPath = MaxCwd
 )
 
@@ -49,12 +34,6 @@ const (
 )
 
 // Dispatch asks a Node to run one turn with one of its agents.
-//
-// SessionRef is the *Node's* own reference for this conversation, opaque to the
-// Hub: the Hub stores whatever the device reports and hands it back on the next
-// turn, which is what makes a follow-up resume the same agent session.
-// Cwd is a path on the Node's filesystem, checked there against the roots that
-// machine agreed to work in; the Hub cannot know another machine's layout.
 type Dispatch struct {
 	TurnID         string `json:"turn_id"`
 	TaskID         string `json:"task_id"`
@@ -64,19 +43,11 @@ type Dispatch struct {
 	Prompt         string `json:"prompt"`
 	SessionRef     string `json:"session_ref,omitempty"`
 	PermissionMode string `json:"permission_mode,omitempty"`
-	// Attachments are the files the prompt refers to that live on the Hub, so
-	// the machine that runs the turn can fetch them before the agent starts.
-	// They are not carried in the frame: a photo is far past what a frame is
-	// for, and the Hub cannot dial a Node to push one anyway.
+	// Attachments are the files the prompt refers to that live on the Hub, so the machine that runs the turn can fetch them before the agent starts.
 	Attachments []Attachment `json:"attachments,omitempty"`
 }
 
-// Attachment names one file twice: by the path the prompt already contains,
-// and by the name the Hub stores it under.
-//
-// The path is an address on the Hub's machine and means nothing on any other,
-// so it travels only to be rewritten. Stored is what the Node asks for, and it
-// is one path element by construction — see SafeAttachmentName.
+// Attachment names one file twice: by the path the prompt already contains, and by the name the Hub stores it under.
 type Attachment struct {
 	Path   string `json:"path"`
 	Stored string `json:"stored"`
@@ -98,9 +69,7 @@ func (a Attachment) Validate() error {
 	return nil
 }
 
-// TurnEvent is one adapter event on its way up. Seq is local to the turn and
-// starts at 1: the Hub is the only thing that allocates a global order, and a
-// Node that had to agree on one would have to be reachable to do it.
+// TurnEvent is one adapter event on its way up.
 type TurnEvent struct {
 	TurnID string          `json:"turn_id"`
 	Seq    int             `json:"seq"`
@@ -108,19 +77,11 @@ type TurnEvent struct {
 }
 
 // TurnStarted is a Node saying it has taken a dispatch and is about to run it.
-//
-// It exists so the Hub can tell "the device is working on this" from "the device
-// is connected but nothing ever happened", which is otherwise indistinguishable
-// from silence — and silence is what a Hub waits on forever. It is sent before
-// the run begins, so a refusal that follows arrives as a TurnFinish rather than
-// as a dispatch that vanished.
 type TurnStarted struct {
 	TurnID string `json:"turn_id"`
 }
 
-// TurnFinish ends a turn. It is the only frame that says how it ended, so a
-// Node that dies without sending one leaves the Hub to conclude the turn
-// itself (M2.4).
+// TurnFinish ends a turn.
 type TurnFinish struct {
 	TurnID string `json:"turn_id"`
 	Status string `json:"status"`
@@ -133,19 +94,7 @@ type TurnCancel struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// TurnResume is the first thing a Node says after reconnecting: which turns it
-// still holds.
-//
-// A control channel can drop while an agent is working. Treating that as the
-// end of the work wastes a run the machine is still finishing, and the Hub
-// cannot tell a machine that reconnected with its turns from one that
-// reconnected empty. So the machine answers the question on arrival: the Hub
-// keeps the turns listed here on the new connection, and ends the ones this
-// device used to hold that are not listed — the run is gone, and saying so is
-// better than waiting for a report that will never come.
-//
-// It is sent on every connection, not only after a drop, exactly because an
-// empty list is an answer too.
+// TurnResume is the first thing a Node says after reconnecting: which turns it still holds.
 type TurnResume struct {
 	TurnIDs []string `json:"turn_ids"`
 }
@@ -203,9 +152,6 @@ func (d Dispatch) Validate() error {
 		if err := a.Validate(); err != nil {
 			return fmt.Errorf("attachments[%d]: %w", i, err)
 		}
-		// An attachment the prompt does not contain is one the Node would
-		// download and then have nowhere to put: the whole contract is that
-		// Path is the text to replace.
 		if !strings.Contains(d.Prompt, a.Path) {
 			return fmt.Errorf("attachments[%d].path %q does not appear in the prompt", i, a.Path)
 		}
@@ -259,10 +205,6 @@ func (c TurnCancel) Validate() error {
 	return nil
 }
 
-// bounded checks a required identifier, in bytes: an identifier's limit is the
-// wire's, and a byte is what the wire counts. The message says bytes for the same
-// reason `optional` does — see the note there, and `chars` below for the fields
-// whose bound is their reader's rather than the frame's.
 func bounded(field, value string, limit int) error {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
@@ -274,11 +216,6 @@ func bounded(field, value string, limit int) error {
 	return nil
 }
 
-// optional checks a field that may be absent but not oversized, in bytes: what it
-// bounds are things the wire carries, and a byte is what the wire counts. The
-// message says bytes for that reason — a body of 11,000 Chinese characters is
-// refused for being 32 KiB, not for being 32,768 characters, and a message that
-// said the second would send the person looking for a limit they had not reached.
 func optional(field, value string, limit int) error {
 	if len(value) > limit {
 		return fmt.Errorf("%s exceeds %d bytes", field, limit)
@@ -286,13 +223,6 @@ func optional(field, value string, limit int) error {
 	return nil
 }
 
-// chars checks a field that is prose rather than an identifier, so its bound is
-// counted the way its reader counts it.
-//
-// The difference is not academic: a title of 256 Chinese characters is 768 bytes
-// and is a title GitHub accepts, and a bound counted in bytes would refuse it —
-// telling somebody writing in their own language that their title is too long
-// when it is not.
 func chars(field, value string, limit int) error {
 	if utf8.RuneCountInString(value) > limit {
 		return fmt.Errorf("%s exceeds %d characters", field, limit)

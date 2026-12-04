@@ -8,8 +8,7 @@ import (
 	"time"
 )
 
-// RateLimitInfo is a structured rate-limit / quota signal extracted from adapter
-// output. It is best-effort: ResetAt may be 0 when the provider did not report one.
+// RateLimitInfo is a structured rate-limit / quota signal extracted from adapter output.
 type RateLimitInfo struct {
 	// Kind is always "rate_limited" for now (stable discriminator for UI/API).
 	Kind string `json:"kind"`
@@ -30,10 +29,7 @@ type RateLimitInfo struct {
 // RateLimitKind is the stable error kind string used in event payloads.
 const RateLimitKind = "rate_limited"
 
-// RateLimitStatusIsLimited reports whether a provider-reported rate-limit status
-// actually means the request was blocked. Claude Code sends status=allowed (and
-// allowed_warning when nearing the cap) on informational events; only rejected
-// (or an unknown/absent status, kept conservative) counts as a real limit.
+// RateLimitStatusIsLimited reports whether a provider-reported rate-limit status actually means the request was blocked.
 func RateLimitStatusIsLimited(status string) bool {
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "allowed", "allowed_warning", "ok", "under_limit":
@@ -68,8 +64,7 @@ var (
 	resetAfterHrRe  = regexp.MustCompile(`(?i)(?:retry[_\s-]?after|try again in)\s*[:=]?\s*(\d+)\s*(h|hr|hrs|hour|hours)\b`)
 )
 
-// DetectRateLimitMessage reports whether text looks like a provider rate-limit
-// or quota error and extracts any reset hint it can find.
+// DetectRateLimitMessage reports whether text looks like a provider rate-limit or quota error and extracts any reset hint it can find.
 func DetectRateLimitMessage(message string) (RateLimitInfo, bool) {
 	msg := strings.TrimSpace(message)
 	if msg == "" {
@@ -87,8 +82,7 @@ func DetectRateLimitMessage(message string) (RateLimitInfo, bool) {
 	return info, true
 }
 
-// DetectRateLimitPayload inspects a JSON event payload (error/result/limit_hit)
-// for structured or free-text rate-limit signals.
+// DetectRateLimitPayload inspects a JSON event payload (error/result/limit_hit) for structured or free-text rate-limit signals.
 func DetectRateLimitPayload(raw json.RawMessage) (RateLimitInfo, bool) {
 	if len(raw) == 0 {
 		return RateLimitInfo{}, false
@@ -118,9 +112,6 @@ func DetectRateLimitPayload(raw json.RawMessage) (RateLimitInfo, bool) {
 
 	// Nested rate_limit_info (Claude Code rate_limit_event).
 	if nested, ok := m["rate_limit_info"].(map[string]any); ok {
-		// Claude Code emits these periodically as usage telemetry, not only on
-		// failure. status=allowed means the request went through; treating it as
-		// a limit would surface a bogus "额度受限" card mid-run.
 		if !RateLimitStatusIsLimited(stringField(nested, "status")) {
 			return RateLimitInfo{}, false
 		}
@@ -179,7 +170,6 @@ func DetectRateLimitPayload(raw json.RawMessage) (RateLimitInfo, bool) {
 }
 
 // ParseRateLimitReset extracts a unix-seconds reset time from free-form text.
-// Returns 0 when no usable hint is present.
 func ParseRateLimitReset(message string) int64 {
 	msg := strings.TrimSpace(message)
 	if msg == "" {
@@ -226,9 +216,7 @@ func ParseRateLimitReset(message string) int64 {
 	return 0
 }
 
-// EnrichErrorPayload adds kind=rate_limited (and reset_at when known) to an
-// error/result payload map when the message looks like a rate limit. Returns
-// the original map unchanged when it does not match.
+// EnrichErrorPayload adds kind=rate_limited (and reset_at when known) to an error/result payload map when the message looks like a rate limit.
 func EnrichErrorPayload(payload map[string]any) map[string]any {
 	if payload == nil {
 		return payload

@@ -10,15 +10,6 @@ import (
 	"time"
 )
 
-// The device registry is what the Hub knows about the machines that have
-// introduced themselves to it: rows in `devices`, and one `device_agents` row
-// per agent runtime each of them reported.
-//
-// It is durable on purpose. The in-memory lease registry (ADR 0020) answers
-// "is anything connected right now"; this answers "which machine has the agent
-// I need", which has to survive a Hub restart — otherwise every dispatch
-// decision would depend on the order machines happened to reconnect in.
-
 // Device is one machine known to the Hub.
 type Device struct {
 	ID           string
@@ -49,9 +40,7 @@ type DeviceAgent struct {
 	Reason       string
 	DefaultModel string
 	Models       []string
-	// PermissionModes are the modes the device will actually run a dispatched
-	// turn in for this agent. Empty means the device did not say — an older
-	// node — and is read as "no bypassed mode is known to be allowed".
+	// PermissionModes are the modes the device will actually run a dispatched turn in for this agent.
 	PermissionModes []string
 	IsDefault       bool
 	UpdatedAt       int64
@@ -66,12 +55,7 @@ const (
 
 var ErrDeviceNotFound = errors.New("device not found")
 
-// RecordDeviceHello writes what a Node said about itself: the device row and
-// its whole agent inventory, replacing whatever the previous hello claimed.
-//
-// The agent list is replaced rather than merged because it is a snapshot of one
-// machine's state, not a log. An agent uninstalled between two hellos must
-// disappear, and merging would leave it advertised forever.
+// RecordDeviceHello writes what a Node said about itself: the device row and its whole agent inventory, replacing whatever the previous hello...
 func (s *Store) RecordDeviceHello(ctx context.Context, deviceID string, device Device, agents []DeviceAgent, now int64) error {
 	deviceID = strings.TrimSpace(deviceID)
 	if deviceID == "" {
@@ -87,12 +71,6 @@ func (s *Store) RecordDeviceHello(ctx context.Context, deviceID string, device D
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// The credential is the device; a hello can only ever describe a device
-	// that is already paired, so the row exists by the time we get here.
-	// Upserting anyway keeps a deleted-but-still-paired device from wedging.
-	//
-	// role belongs to the update, not only the insert: pairing writes every
-	// device as a client, and a machine only becomes a node by saying hello.
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO devices (id, label, platform, arch, role, kin_version, capabilities,
 		                     reachability, last_seen_at, created_at)
@@ -149,13 +127,6 @@ func (s *Store) RecordDeviceHello(ctx context.Context, deviceID string, device D
 }
 
 // RegisterLocalDevice records the machine this daemon runs on.
-//
-// The Hub is a machine as well as a coordinator: tasks whose executing device is
-// the Hub itself run here, and their workspaces need rows just like a paired
-// machine's do (workspace_anchor_roots keys on devices.id). It is not a paired
-// device — it has no credential, so it never appears in the device list the
-// console builds from credentials — and role stays whatever it already is, so a
-// machine that is both Hub and Node keeps saying "node" to the Hub it serves.
 func (s *Store) RegisterLocalDevice(ctx context.Context, device Device, now int64) error {
 	deviceID := strings.TrimSpace(device.ID)
 	if deviceID == "" {
@@ -200,8 +171,7 @@ func (s *Store) TouchDevice(ctx context.Context, deviceID string, now int64) err
 	return nil
 }
 
-// SetDeviceReachability marks a device online or offline. Presence is not an
-// error when the device is gone: it may have been revoked mid-connection.
+// SetDeviceReachability marks a device online or offline.
 func (s *Store) SetDeviceReachability(ctx context.Context, deviceID, reachability string) error {
 	if _, err := s.db.ExecContext(ctx, `
 		UPDATE devices SET reachability = ? WHERE id = ?`,
@@ -224,15 +194,9 @@ func (s *Store) GetDevice(ctx context.Context, id string) (Device, error) {
 	return device, nil
 }
 
-// ListDevices returns every paired device, newest first, with whatever the
-// device has told the Hub about itself.
-//
-// The credential table is the outer side of the join on purpose: a device is
-// "known" because it was paired, and a device that has never connected still
-// belongs in the list. Its registry row is either the one written at pairing
-// time or nothing at all, which reads as "never seen".
+// ListDevices returns every paired device, newest first, with whatever the device has told the Hub about itself.
 func (s *Store) ListDevices(ctx context.Context) ([]Device, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return queryAll(ctx, s.db, "list devices", scanDevice, `
 		SELECT c.id, COALESCE(d.owner_user_id, ''), COALESCE(NULLIF(d.label, ''), c.label),
 		       COALESCE(d.platform, ''), COALESCE(d.arch, ''), COALESCE(d.role, ''),
 		       COALESCE(d.kin_version, ''), COALESCE(d.capabilities, '{}'),
@@ -241,23 +205,6 @@ func (s *Store) ListDevices(ctx context.Context) ([]Device, error) {
 		FROM device_credentials c
 		LEFT JOIN devices d ON d.id = c.id
 		ORDER BY c.created_at DESC`, ReachabilityUnknown)
-	if err != nil {
-		return nil, fmt.Errorf("list devices: %w", err)
-	}
-	defer rows.Close()
-
-	var devices []Device
-	for rows.Next() {
-		device, err := scanDevice(rows)
-		if err != nil {
-			return nil, fmt.Errorf("list devices: %w", err)
-		}
-		devices = append(devices, device)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list devices: %w", err)
-	}
-	return devices, nil
 }
 
 // ListDeviceAgents returns one device's agent inventory, in a stable order.
@@ -309,10 +256,6 @@ const deviceSelect = `
 	SELECT id, COALESCE(owner_user_id, ''), label, platform, arch, role, kin_version,
 	       capabilities, reachability, last_seen_at, created_at, revoked_at
 	FROM devices`
-
-type rowScanner interface {
-	Scan(dest ...any) error
-}
 
 func scanDevice(row rowScanner) (Device, error) {
 	var (
