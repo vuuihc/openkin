@@ -38,7 +38,7 @@
     "label": "a --union batch classifies a NO_VERDICT log as OTHER instead of its own arm",
     "file": "rsi/runtime/merge.sh",
     "test": "RSI_TEST_ONLY=test_batch_gate_verdict_reads_no_verdict_not_fail bash rsi/runtime/tests/test-gate-no-verdict.sh",
-    "old": "  # The gate refused to judge (exit 3, ENOSPC or another environment failure). That is not a\n  # union failure to bisect and send back: its own arm, so a --union batch falls back to the\n  # per-PR path instead of billing a member for the machine.\n  if grep -q '^GATE_RESULT=NO_VERDICT' \"$1\" 2>/dev/null; then\n    echo \"NO_VERDICT:$(grep '^GATE_RESULT=NO_VERDICT' \"$1\" | head -1 | sed 's/^GATE_RESULT=NO_VERDICT:[[:space:]]*//')\"\n    return 0\n  fi\n",
+    "old": "  # The gate refused to judge (exit 3, ENOSPC or another environment failure), or it died\n  # before printing any verdict line at all. One classifier arm for both, ahead of FAIL so a\n  # log whose first verdict line says it did not judge is never read as a verdict: a --union\n  # batch falls back to the per-PR skip instead of billing a member for the machine.\n  if NVR=\"$(gate_no_verdict_reason \"$1\" \"$2\")\"; then echo \"NO_VERDICT:$NVR\"; return 0; fi\n",
     "new": ""
   },
   {
@@ -82,5 +82,40 @@
     "test": "RSI_TEST_ONLY=test_check_sh_names_the_job_a_signal_interrupts bash rsi/runtime/tests/test-gate-no-verdict.sh",
     "old": "trap 'on_interrupt TERM' TERM\n",
     "new": ""
+  },
+  {
+    "label": "the no-verdict classifier ignores a gate log with no verdict line, so a SIGKILLed gate is judged and sent back",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_merge_empty_gate_log_after_a_sigkill_is_no_verdict bash rsi/runtime/tests/test-gate-no-verdict.sh",
+    "old": "  if [ -z \"$first\" ]; then\n    case \"$rc\" in\n      ''|*[!0-9]*) printf 'the gate logged no verdict line\\n' ;;\n      *)\n        if [ \"$rc\" -ge 128 ]; then\n          printf 'gate died on signal %s before any verdict\\n' \"$((rc - 128))\"\n        else\n          printf 'the gate logged no verdict line\\n'\n        fi ;;\n    esac\n    return 0\n  fi\n",
+    "new": ""
+  },
+  {
+    "label": "the death reason drops the signal number, so a killed gate's log cannot say what killed it",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_merge_empty_gate_log_after_a_sigkill_is_no_verdict bash rsi/runtime/tests/test-gate-no-verdict.sh",
+    "old": "        if [ \"$rc\" -ge 128 ]; then\n",
+    "new": "        if [ \"$rc\" -ge 999 ]; then\n"
+  },
+  {
+    "label": "the unjudged retry never escalates, so a permanently broken gate retries forever with no needs-ceo line",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_merge_unjudged_retry_is_bounded_and_escalates bash rsi/runtime/tests/test-gate-no-verdict.sh",
+    "old": "  [ \"$n\" -eq 2 ] || return 0\n",
+    "new": "  return 0\n"
+  },
+  {
+    "label": "a log with no verdict line is classified as OTHER, so a --union batch judges a log that judged nothing",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_batch_unjudged_gate_log_is_no_verdict bash rsi/runtime/tests/test-gate-no-verdict.sh",
+    "old": "  # The gate refused to judge (exit 3, ENOSPC or another environment failure), or it died\n  # before printing any verdict line at all. One classifier arm for both, ahead of FAIL so a\n  # log whose first verdict line says it did not judge is never read as a verdict: a --union\n  # batch falls back to the per-PR skip instead of billing a member for the machine.\n  if NVR=\"$(gate_no_verdict_reason \"$1\" \"$2\")\"; then echo \"NO_VERDICT:$NVR\"; return 0; fi\n",
+    "new": ""
+  },
+  {
+    "label": "an unjudged skip writes a sendback, billing the machine's kill to the branch",
+    "file": "rsi/runtime/merge.sh",
+    "test": "RSI_TEST_ONLY=test_merge_empty_gate_log_after_a_sigkill_is_no_verdict bash rsi/runtime/tests/test-gate-no-verdict.sh",
+    "old": "gate_no_verdict_skip() { # <pr> <slug> <reason>\n  say",
+    "new": "gate_no_verdict_skip() { # <pr> <slug> <reason>\n  mkdir -p \"$STATE/sendback\" 2>/dev/null; : > \"$STATE/sendback/$2.md\"\n  say"
   }
 ]
