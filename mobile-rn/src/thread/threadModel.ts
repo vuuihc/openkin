@@ -1,4 +1,3 @@
-
 import type { Session } from "../auth/tokenStore";
 import type { Approval, Task, TaskEvent } from "../../../ui/src/api/contract";
 import {
@@ -8,24 +7,10 @@ import {
   normalizeModel,
   type Turn,
 } from "../../../ui/src/components/chat/transcriptProjection";
-import {
-  hasSequenceGap,
-  highestContiguousSeq,
-  mergeEventsBySeq,
-} from "../../../ui/src/lib/eventStream";
+import { hasSequenceGap, highestContiguousSeq, mergeEventsBySeq } from "../../../ui/src/lib/eventStream";
 import { decidedApprovalsFromEvents } from "../../../ui/src/lib/needsYou";
-import {
-  pendingSend,
-  settlePendingSends,
-  type PendingSend,
-} from "../../../ui/src/lib/pendingSend";
-import {
-  apiFetch,
-  isDisconnected,
-  phoneIsOffline,
-  type NetworkProbe,
-  type TransportReason,
-} from "../api/transport";
+import { pendingSend, settlePendingSends, type PendingSend } from "../../../ui/src/lib/pendingSend";
+import { apiFetch, isDisconnected, phoneIsOffline, type NetworkProbe, type TransportReason } from "../api/transport";
 import { createQueueMemory, type QueueMemory } from "./queueMemory";
 import {
   createFetchStreamSource,
@@ -38,40 +23,22 @@ import {
 } from "./stream";
 
 export type ThreadStatus = "loading" | "ready" | "error";
-
 const STREAM_POLL_INTERVAL_MS = 3_000;
-
 export type ThreadBanner = "offline" | "unreachable" | "resuming" | null;
-
-/** What one durable catch-up did; `resume()` settles its pending band on it. */
 type GapFillOutcome = "ok" | "offline" | "unreachable" | "failed" | "stale";
 
-function bannerForReason(reason: TransportReason | null): ThreadBanner {
-  if (reason === "offline") return "offline";
-  if (reason === "unreachable") return "unreachable";
-  return null;
-}
+const bannerForReason = (reason: TransportReason | null): ThreadBanner =>
+  reason === "offline" || reason === "unreachable" ? reason : null;
 
-function outranksResuming(reason: TransportReason): boolean {
-  return reason === "offline";
-}
-
-function bannerAfterResume(
-  outcome: GapFillOutcome,
-  current: ThreadBanner,
-): ThreadBanner | undefined {
+function bannerAfterResume(outcome: GapFillOutcome, current: ThreadBanner): ThreadBanner | undefined {
   if (outcome === "stale") return undefined;
   if (outcome === "offline" || outcome === "unreachable") {
-    if (current === "resuming" && !outranksResuming(outcome)) return undefined;
-    return outcome;
+    return current === "resuming" && outcome !== "offline" ? undefined : outcome;
   }
   return current === "resuming" ? null : undefined;
 }
 
-export type QueuedSend = {
-  id: string;
-  text: string;
-};
+export type QueuedSend = { id: string; text: string };
 
 export type ThreadState = {
   taskId: string;
@@ -81,34 +48,18 @@ export type ThreadState = {
   running: boolean;
   sendQueue: QueuedSend[];
   banner: ThreadBanner;
-  /** Why the last load or send failed; null while healthy. */
   reason: TransportReason | null;
   tokensUsed?: number | null;
   decidedApprovals?: Approval[];
 };
 
-/** The web client's `/api/tasks/:id/events` path and query, in one place. */
-export function taskEventsPath(taskId: string, sinceSeq = 0): string {
-  const query = sinceSeq > 0 ? `?since_seq=${sinceSeq}` : "";
-  return `/api/tasks/${encodeURIComponent(taskId)}/events${query}`;
-}
-
-export function taskPath(taskId: string): string {
-  return `/api/tasks/${encodeURIComponent(taskId)}`;
-}
-
-export function cancelTaskPath(taskId: string): string {
-  return `/api/tasks/${encodeURIComponent(taskId)}/cancel`;
-}
-
-export function promptPath(taskId: string): string {
-  return `/api/tasks/${encodeURIComponent(taskId)}/prompt`;
-}
-
-/** The web console's terminal set (`isTerminal` in `ui/src/api/client.ts`). */
-export function isTerminalStatus(status: string): boolean {
-  return status === "succeeded" || status === "failed" || status === "canceled";
-}
+export const taskEventsPath = (taskId: string, sinceSeq = 0): string =>
+  `/api/tasks/${encodeURIComponent(taskId)}/events${sinceSeq > 0 ? `?since_seq=${sinceSeq}` : ""}`;
+export const taskPath = (taskId: string): string => `/api/tasks/${encodeURIComponent(taskId)}`;
+export const cancelTaskPath = (taskId: string): string => `/api/tasks/${encodeURIComponent(taskId)}/cancel`;
+export const promptPath = (taskId: string): string => `/api/tasks/${encodeURIComponent(taskId)}/prompt`;
+export const isTerminalStatus = (status: string): boolean =>
+  status === "succeeded" || status === "failed" || status === "canceled";
 
 export function projectThread(
   events: readonly TaskEvent[],
@@ -123,10 +74,9 @@ export function projectThread(
     buildChatItems([...events], hostSpeaker, hostModel, finalized, task?.status ?? null),
     !finalized,
   );
-  const next = groupIntoTurns(items, hostSpeaker, hostModel);
-  const reused = next.map((turn, index) => {
+  const reused = groupIntoTurns(items, hostSpeaker, hostModel).map((turn, index) => {
     const before = previous[index];
-    return before && turnSignature(before) === turnSignature(turn) ? before : turn;
+    return before && JSON.stringify(before) === JSON.stringify(turn) ? before : turn;
   });
   if (pending.length === 0) return reused;
   return [
@@ -134,21 +84,10 @@ export function projectThread(
     ...pending.map(
       (send): Turn => ({
         kind: "user",
-        item: {
-          kind: "message",
-          key: send.id,
-          speaker: "user",
-          text: send.text,
-          images: send.images,
-          partial: false,
-        },
+        item: { kind: "message", key: send.id, speaker: "user", text: send.text, images: send.images, partial: false },
       }),
     ),
   ];
-}
-
-function turnSignature(turn: Turn): string {
-  return JSON.stringify(turn);
 }
 
 export type LoadThreadOptions = {
@@ -156,29 +95,22 @@ export type LoadThreadOptions = {
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
   timeoutMs?: number;
-  /** Tests inject the phone's connectivity; production uses expo-network. */
   networkProbe?: NetworkProbe;
 };
 
-/** The view state plus the snapshot it was projected from. */
-export type ThreadSnapshot = ThreadState & {
-  task: Task | null;
-  events: TaskEvent[];
-};
+export type ThreadSnapshot = ThreadState & { task: Task | null; events: TaskEvent[] };
 
-function emptyState(taskId: string): ThreadState {
-  return {
-    taskId,
-    title: "",
-    status: "loading",
-    turns: [],
-    running: false,
-    sendQueue: [],
-    banner: null,
-    reason: null,
-    tokensUsed: null,
-  };
-}
+const emptyState = (taskId: string): ThreadState => ({
+  taskId,
+  title: "",
+  status: "loading",
+  turns: [],
+  running: false,
+  sendQueue: [],
+  banner: null,
+  reason: null,
+  tokensUsed: null,
+});
 
 export async function loadThread(
   origin: string,
@@ -186,7 +118,7 @@ export async function loadThread(
   taskId: string,
   options: LoadThreadOptions = {},
 ): Promise<ThreadSnapshot> {
-  const request = {
+  const req = {
     session: options.session,
     token,
     fetchImpl: options.fetchImpl,
@@ -195,22 +127,13 @@ export async function loadThread(
     networkProbe: options.networkProbe,
   };
   const [taskResult, eventsResult] = await Promise.all([
-    apiFetch<Task>(origin, taskPath(taskId), request),
-    apiFetch<TaskEvent[]>(origin, taskEventsPath(taskId), request),
+    apiFetch<Task>(origin, taskPath(taskId), req),
+    apiFetch<TaskEvent[]>(origin, taskEventsPath(taskId), req),
   ]);
-
   if (!taskResult.ok || !eventsResult.ok) {
     const reason = !taskResult.ok ? taskResult.reason : !eventsResult.ok ? eventsResult.reason : null;
-    return {
-      ...emptyState(taskId),
-      status: "error",
-      banner: bannerForReason(reason),
-      reason,
-      task: null,
-      events: [],
-    };
+    return { ...emptyState(taskId), status: "error", banner: bannerForReason(reason), reason, task: null, events: [] };
   }
-
   const task = taskResult.data;
   const events = eventsResult.data;
   return {
@@ -228,32 +151,23 @@ export async function loadThread(
   };
 }
 
-export type SendOutcome =
-  | { ok: true; queued: boolean }
-  | { ok: false; reason: TransportReason | "empty" | "stale" };
-
-export type StopOutcome =
-  | { ok: true }
-  | { ok: false; reason: TransportReason | "not_running" | "stale" };
+export type SendOutcome = { ok: true; queued: boolean } | { ok: false; reason: TransportReason | "empty" | "stale" };
+export type StopOutcome = { ok: true } | { ok: false; reason: TransportReason | "not_running" | "stale" };
 
 export type ThreadOptions = {
   origin: string;
-  /** The stored session; a Hub session sends its cookie instead of a token. */
   session?: Session | null;
   token?: string;
   taskId: string;
   fetchImpl?: typeof fetch;
-  /** Tests inject a chunk source; production builds the fetch reader. */
   source?: StreamSource;
   schedule?: Scheduler;
-  /** Drives the durable-log poll when SSE is not viable; tests inject one. */
   pollSchedule?: Scheduler;
   pollIntervalMs?: number;
   backoff?: { baseMs?: number; maxMs?: number; maxAttempts?: number };
   firstByteTimeoutMs?: number;
   idleTimeoutMs?: number;
   timeoutMs?: number;
-  /** Tests inject the phone's connectivity; production uses expo-network. */
   networkProbe?: NetworkProbe;
   newId?: () => string;
   queueMemory?: QueueMemory;
@@ -263,9 +177,7 @@ export type ThreadOptions = {
 export type Thread = {
   getState(): ThreadState;
   subscribe(listener: (state: ThreadState) => void): () => void;
-  /** Read the history and begin streaming. */
   start(): Promise<ThreadState>;
-  /** Read the history only; `start()` also opens the stream. */
   load(): Promise<ThreadState>;
   resume(): Promise<ThreadState>;
   send(text: string): Promise<SendOutcome>;
@@ -277,8 +189,7 @@ export type Thread = {
 let nextFallbackId = 0;
 
 export function createThread(options: ThreadOptions): Thread {
-  const { origin, session, token, taskId, fetchImpl, schedule, timeoutMs } =
-    options;
+  const { origin, session, token, taskId, fetchImpl, schedule, timeoutMs } = options;
   const newId = options.newId ?? (() => `send-${++nextFallbackId}`);
   const queueMemory = options.queueMemory ?? createQueueMemory();
 
@@ -297,6 +208,7 @@ export function createThread(options: ThreadOptions): Thread {
   let pollReading = false;
   let pollNow: (() => void) | null = null;
   let inFlightResume = false;
+  let pending: readonly PendingSend[] = [];
   const listeners = new Set<(state: ThreadState) => void>();
 
   const publish = (patch: Partial<ThreadState>): void => {
@@ -306,141 +218,97 @@ export function createThread(options: ThreadOptions): Thread {
     options.onState?.(state);
   };
 
-  let pending: readonly PendingSend[] = [];
-
   const settlePending = (): void => {
     pending = settlePendingSends(pending, events);
   };
-
   const decidedNow = (): Approval[] => decidedApprovalsFromEvents(events);
-
   const adoptEpoch = (next: number): void => {
     if (next === epoch) return;
     const replaced = epoch !== -1;
     epoch = next;
     if (replaced) pending = [];
   };
-
-  /** The turns to draw now: the durable projection plus the local copies. */
   const project = (previous: readonly Turn[], current: Task | null = task): Turn[] =>
     projectThread(events, current, previous, pending);
-
   const request = { session, token, fetchImpl, timeoutMs, networkProbe: options.networkProbe };
+
+  const applyResultStatus = (ended: TaskEvent | undefined): void => {
+    if (ended && ended.type === "result" && task) {
+      task = { ...task, status: ended.payload.is_error === true ? "failed" : "succeeded" };
+    }
+  };
+  const clearBannerAndFlush = (): void => {
+    publish({ banner: null });
+    if (!state.running && state.sendQueue.length > 0) void flushQueue();
+  };
 
   const read = async (): Promise<ThreadState> => {
     const myGeneration = ++generation;
     publish({ status: "loading", reason: null });
-    const snapshot = await loadThread(origin, token, taskId, {
-      session,
-      fetchImpl,
-      timeoutMs,
-      networkProbe: options.networkProbe,
-    });
+    const snapshot = await loadThread(origin, token, taskId, request);
     if (myGeneration !== generation) return state;
     if (snapshot.status === "error") {
-      // An offline read keeps whatever the screen already had.
-      publish({
-        status: "error",
-        banner: snapshot.banner,
-        reason: snapshot.reason,
-        turns: state.turns,
-      });
+      publish({ status: "error", banner: snapshot.banner, reason: snapshot.reason, turns: state.turns });
       return state;
     }
-    const loadedTask = snapshot.task;
-    task = loadedTask;
+    task = snapshot.task;
     events = snapshot.events;
-    adoptEpoch(loadedTask?.event_epoch ?? 0);
+    adoptEpoch(task?.event_epoch ?? 0);
     settlePending();
     publish({
       status: "ready",
-      title: loadedTask?.title ?? "",
-      turns: project(state.turns, loadedTask),
-      running: loadedTask ? !isTerminalStatus(loadedTask.status) : false,
+      title: task?.title ?? "",
+      turns: project(state.turns, task),
+      running: task ? !isTerminalStatus(task.status) : false,
       banner: null,
       reason: null,
       decidedApprovals: decidedNow(),
-      tokensUsed: (loadedTask?.tokens_in ?? 0) + (loadedTask?.tokens_out ?? 0),
+      tokensUsed: (task?.tokens_in ?? 0) + (task?.tokens_out ?? 0),
     });
     return state;
   };
 
   const gapFailure = (reason: TransportReason): GapFillOutcome => {
-    if (
-      isDisconnected(reason) &&
-      (state.banner !== "resuming" || outranksResuming(reason))
-    ) {
+    if (isDisconnected(reason) && (state.banner !== "resuming" || reason === "offline")) {
       publish({ banner: bannerForReason(reason) });
     }
-    return reason === "offline"
-      ? "offline"
-      : reason === "unreachable"
-        ? "unreachable"
-        : "failed";
+    return reason === "offline" ? "offline" : reason === "unreachable" ? "unreachable" : "failed";
   };
 
-  const applyGapFill = async (
-    afterSeq: number,
-    myGeneration: number,
-  ): Promise<GapFillOutcome> => {
-    const result = await apiFetch<TaskEvent[]>(
-      origin,
-      taskEventsPath(taskId, afterSeq),
-      request,
-    );
+  const applyGapFill = async (afterSeq: number, myGeneration: number): Promise<GapFillOutcome> => {
+    const result = await apiFetch<TaskEvent[]>(origin, taskEventsPath(taskId, afterSeq), request);
     if (myGeneration !== generation) return "stale";
     if (!result.ok) return gapFailure(result.reason);
     let data = result.data;
-    let topEpoch = epoch;
-    for (const entry of data) {
-      if (entry.event_epoch > topEpoch) topEpoch = entry.event_epoch;
-    }
+    const topEpoch = data.reduce((top, e) => Math.max(top, e.event_epoch), epoch);
     if (topEpoch > epoch) {
       adoptEpoch(topEpoch);
       events = [];
-      const reread = await apiFetch<TaskEvent[]>(
-        origin,
-        taskEventsPath(taskId, 0),
-        request,
-      );
+      const reread = await apiFetch<TaskEvent[]>(origin, taskEventsPath(taskId, 0), request);
       if (myGeneration !== generation) return "stale";
       if (!reread.ok) return gapFailure(reread.reason);
       data = reread.data;
     }
-    const incoming = data.filter((event) => event.event_epoch === epoch);
+    const incoming = data.filter((e) => e.event_epoch === epoch);
     if (incoming.length === 0) return "ok";
     const merged = mergeEventsBySeq(events, incoming);
-    // Nothing new: do not repaint a transcript that is already correct.
     if (merged.length === events.length) return "ok";
     events = merged;
     settlePending();
-    const ended = incoming.reduce<TaskEvent | undefined>(
-      (found, event) => (event.type === "result" ? event : found),
-      undefined,
-    );
-    if (ended && task) {
-      task = {
-        ...task,
-        status: ended.payload.is_error === true ? "failed" : "succeeded",
-      };
-    }
-    publish({
-      turns: project(state.turns),
-      ...(ended ? { running: false } : {}),
-      decidedApprovals: decidedNow(),
-    });
+    const ended = incoming.reduce<TaskEvent | undefined>((found, e) => (e.type === "result" ? e : found), undefined);
+    applyResultStatus(ended);
+    publish({ turns: project(state.turns), ...(ended ? { running: false } : {}), decidedApprovals: decidedNow() });
     if (ended) void flushQueue();
     return "ok";
   };
 
   const recoverGap = (afterSeq: number): Promise<GapFillOutcome> => {
     if (recovering) return recovering;
-    const myGeneration = generation;
-    const pending = applyGapFill(afterSeq, myGeneration).finally(() => {
-      if (recovering === pending) recovering = null;
+    const pendingRecover = applyGapFill(afterSeq, generation).finally(() => {
+      if (recovering === pendingRecover) recovering = null;
     });
-    recovering = pending;
-    return pending;
+    recovering = pendingRecover;
+    return pendingRecover;
   };
 
   const stopPolling = (): void => {
@@ -467,14 +335,8 @@ export function createThread(options: ThreadOptions): Thread {
         pollReading = false;
       }
       if (closed || !polling || myGeneration !== generation) return;
-      if (
-        outcome === "ok" &&
-        (state.banner === "offline" || state.banner === "unreachable")
-      ) {
-        publish({ banner: null });
-        if (!state.running && state.sendQueue.length > 0) {
-          void flushQueue();
-        }
+      if (outcome === "ok" && (state.banner === "offline" || state.banner === "unreachable")) {
+        clearBannerAndFlush();
       }
       cancelPoll = pollSchedule(() => void tick(), pollIntervalMs);
     };
@@ -488,8 +350,7 @@ export function createThread(options: ThreadOptions): Thread {
   };
 
   const applyEvent = (event: TaskEvent): void => {
-    if (event.task_id !== taskId) return;
-    if (event.event_epoch < epoch) return;
+    if (event.task_id !== taskId || event.event_epoch < epoch) return;
     const replacedTimeline = event.event_epoch > epoch;
     if (replacedTimeline) {
       adoptEpoch(event.event_epoch);
@@ -498,18 +359,12 @@ export function createThread(options: ThreadOptions): Thread {
     }
     const cursor = highestContiguousSeq(events);
     const merged = mergeEventsBySeq(events, [event]);
-    if (merged.length === events.length) return; // duplicate seq
+    if (merged.length === events.length) return;
     events = merged;
     settlePending();
     const roundEnded = event.type === "result" || event.type === "error";
-    if (event.type === "result" && task) {
-      task = {
-        ...task,
-        status: event.payload.is_error === true ? "failed" : "succeeded",
-      };
-    }
-    const decidedChanged =
-      replacedTimeline || event.type === "approval_decided";
+    applyResultStatus(event);
+    const decidedChanged = replacedTimeline || event.type === "approval_decided";
     publish({
       turns: project(state.turns),
       ...(roundEnded ? { running: false } : {}),
@@ -526,37 +381,17 @@ export function createThread(options: ThreadOptions): Thread {
     if (status === "offline") {
       if (state.banner === null) {
         void phoneIsOffline(options.networkProbe).then((offline) => {
-          if (closed || myEpoch !== streamStatusEpoch) return;
-          publish({ banner: offline ? "offline" : "unreachable" });
+          if (!closed && myEpoch === streamStatusEpoch) publish({ banner: offline ? "offline" : "unreachable" });
         });
       } else {
-        publish({
-          banner: state.banner === "offline" ? "offline" : "unreachable",
-        });
+        publish({ banner: state.banner === "offline" ? "offline" : "unreachable" });
       }
     }
-    if (
-      status === "connected" &&
-      (state.banner === "offline" ||
-        state.banner === "unreachable" ||
-        state.banner === "resuming")
-    ) {
-      publish({ banner: null });
-      if (!state.running && state.sendQueue.length > 0) void flushQueue();
-    }
-  };
-
-  const onStreamUnavailable = (): void => {
-    if (state.banner === "resuming") {
-      publish({ banner: null });
-      if (!state.running && state.sendQueue.length > 0) void flushQueue();
-    }
-    startPolling();
+    if (status === "connected" && state.banner !== null) clearBannerAndFlush();
   };
 
   const startStream = (afterSeq = highestContiguousSeq(events)): void => {
     if (stream) return;
-    // A real stream takes the channel back from the polling fallback.
     stopPolling();
     stream = startTaskStream({
       origin,
@@ -565,27 +400,21 @@ export function createThread(options: ThreadOptions): Thread {
       taskId,
       source:
         options.source ??
-        createFetchStreamSource({
-          fetchImpl,
-          firstByteTimeoutMs: options.firstByteTimeoutMs,
-          idleTimeoutMs: options.idleTimeoutMs,
-        }),
+        createFetchStreamSource({ fetchImpl, firstByteTimeoutMs: options.firstByteTimeoutMs, idleTimeoutMs: options.idleTimeoutMs }),
       afterSeq,
       onEvent: applyEvent,
-      onTask: (next) =>
-        publish({ tokensUsed: next.tokens_in + next.tokens_out }),
+      onTask: (next) => publish({ tokensUsed: next.tokens_in + next.tokens_out }),
       onStatus: onStreamStatus,
-      onReconnect: (afterSeq, failedAttempts) => {
-        if (
-          failedAttempts > 0 &&
-          state.banner !== "offline" &&
-          state.banner !== "unreachable"
-        ) {
+      onReconnect: (seq, failedAttempts) => {
+        if (failedAttempts > 0 && state.banner !== "offline" && state.banner !== "unreachable") {
           publish({ banner: "resuming" });
         }
-        void recoverGap(afterSeq);
+        void recoverGap(seq);
       },
-      onUnavailable: onStreamUnavailable,
+      onUnavailable: () => {
+        if (state.banner === "resuming") clearBannerAndFlush();
+        startPolling();
+      },
       schedule,
       backoff: options.backoff,
     });
@@ -599,18 +428,11 @@ export function createThread(options: ThreadOptions): Thread {
       body: JSON.stringify({ prompt: text }),
     });
 
-  const postStop = () =>
-    apiFetch<Task>(origin, cancelTaskPath(taskId), {
-      ...request,
-      method: "POST",
-    });
-
   const flushQueue = async (): Promise<void> => {
     if (flushing) return;
     flushing = true;
     try {
-      while (state.sendQueue.length > 0) {
-        if (state.banner !== null) return;
+      while (state.sendQueue.length > 0 && state.banner === null) {
         const item = state.sendQueue[0];
         if (!item) return;
         const myGeneration = generation;
@@ -620,16 +442,14 @@ export function createThread(options: ThreadOptions): Thread {
         inFlightId = null;
         if (myGeneration !== generation) return;
         if (!result.ok) {
-          if (isDisconnected(result.reason)) {
-            publish({ banner: bannerForReason(result.reason) });
-          }
+          if (isDisconnected(result.reason)) publish({ banner: bannerForReason(result.reason) });
           return;
         }
         task = result.data;
         const running = !isTerminalStatus(result.data.status);
         pending = settlePendingSends([...pending, local], events);
         publish({
-          sendQueue: state.sendQueue.filter((queued) => queued.id !== item.id),
+          sendQueue: state.sendQueue.filter((q) => q.id !== item.id),
           running,
           turns: project(state.turns),
         });
@@ -642,16 +462,11 @@ export function createThread(options: ThreadOptions): Thread {
 
   return {
     getState: () => state,
-
     subscribe(listener) {
       listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
+      return () => listeners.delete(listener);
     },
-
     load: read,
-
     async start() {
       const next = await read();
       if (next.status === "ready") {
@@ -662,22 +477,14 @@ export function createThread(options: ThreadOptions): Thread {
       }
       return state;
     },
-
     async resume() {
-      if (closed) return state;
-      if (state.status !== "ready") return state;
-      if (inFlightResume || state.banner === "resuming") return state;
-      const failedBanner =
-        state.banner === "offline" || state.banner === "unreachable";
-      if (!failedBanner && (stream || polling)) {
-        return state;
-      }
-
+      if (closed || state.status !== "ready" || inFlightResume || state.banner === "resuming") return state;
+      const failedBanner = state.banner === "offline" || state.banner === "unreachable";
+      if (!failedBanner && (stream || polling)) return state;
       if (polling) {
         pollNow?.();
         return state;
       }
-
       const resumeAfter = highestContiguousSeq(events);
       inFlightResume = true;
       publish({ banner: "resuming" });
@@ -695,16 +502,10 @@ export function createThread(options: ThreadOptions): Thread {
       if (nextBanner !== undefined) publish({ banner: nextBanner });
       return state;
     },
-
     async send(text) {
       const trimmed = text.trim();
       if (!trimmed) return { ok: false, reason: "empty" };
-      if (state.banner !== null) {
-        return {
-          ok: false,
-          reason: state.banner === "unreachable" ? "unreachable" : "offline",
-        };
-      }
+      if (state.banner !== null) return { ok: false, reason: state.banner === "unreachable" ? "unreachable" : "offline" };
       if (state.running || flushing || state.sendQueue.length > 0) {
         publish({ sendQueue: [...state.sendQueue, { id: newId(), text: trimmed }] });
         return { ok: true, queued: true };
@@ -719,36 +520,26 @@ export function createThread(options: ThreadOptions): Thread {
         pending = pending.filter((item) => item.id !== local.id);
         publish({
           turns: project(state.turns),
-          banner: isDisconnected(result.reason)
-            ? bannerForReason(result.reason)
-            : state.banner,
+          banner: isDisconnected(result.reason) ? bannerForReason(result.reason) : state.banner,
           reason: result.reason,
         });
         return { ok: false, reason: result.reason };
       }
       task = result.data;
-      publish({
-        running: !isTerminalStatus(result.data.status),
-        reason: null,
-        banner: null,
-      });
+      publish({ running: !isTerminalStatus(result.data.status), reason: null, banner: null });
       return { ok: true, queued: false };
     },
-
     cancelQueued(id) {
       publish({ sendQueue: state.sendQueue.filter((item) => item.id !== id) });
     },
-
     async stop() {
       if (!state.running) return { ok: false, reason: "not_running" };
       const myGeneration = generation;
-      const result = await postStop();
+      const result = await apiFetch<Task>(origin, cancelTaskPath(taskId), { ...request, method: "POST" });
       if (!result.ok) {
         if (myGeneration !== generation) return { ok: false, reason: "stale" };
         publish({
-          banner: isDisconnected(result.reason)
-            ? bannerForReason(result.reason)
-            : state.banner,
+          banner: isDisconnected(result.reason) ? bannerForReason(result.reason) : state.banner,
           reason: result.reason,
         });
         return { ok: false, reason: result.reason };
@@ -758,16 +549,9 @@ export function createThread(options: ThreadOptions): Thread {
       if (myGeneration !== generation) return { ok: false, reason: "stale" };
       task = result.data;
       settlePending();
-      publish({
-        running: false,
-        sendQueue: [],
-        turns: project(state.turns, result.data),
-        banner: null,
-        reason: null,
-      });
+      publish({ running: false, sendQueue: [], turns: project(state.turns, result.data), banner: null, reason: null });
       return { ok: true };
     },
-
     close() {
       closed = true;
       generation += 1;

@@ -1,191 +1,115 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createBootWindow, type BootWindowHost } from "./boot-window.ts";
-import {
-  Notifier,
-  type NotificationHandle,
-  type NotificationOptions,
-} from "./notifications.ts";
+import { createBootWindow } from "./boot-window.ts";
+import { Notifier, type NotificationHandle, type NotificationOptions } from "./notifications.ts";
 import type { NotifyEvent } from "./native-notifications.ts";
 
 class FakeNotification {
   options: NotificationOptions;
   showCount = 0;
   private clickHandler?: () => void;
-
-  constructor(options: NotificationOptions) {
-    this.options = options;
-  }
-
+  constructor(options: NotificationOptions) { this.options = options; }
   on(event: string, listener: (...args: unknown[]) => void): void {
     if (event === "click") this.clickHandler = listener as () => void;
   }
-
-  show(): void {
-    this.showCount += 1;
-  }
-
+  show(): void { this.showCount += 1; }
   close(): void {}
-
-  emitClick(): void {
-    this.clickHandler?.();
-  }
-}
-
-/** The window controller: records every page it is asked for. */
-function recordingWindow() {
-  const calls: string[] = [];
-  let open = false;
-  return {
-    calls,
-    close: () => {
-      open = false;
-    },
-    window: {
-      isOpen: () => open,
-      showBoot: (path: string) => {
-        calls.push(`boot:${path}`);
-        open = true;
-      },
-      enterConsole: (path: string) => {
-        calls.push(`console:${path}`);
-        open = true;
-      },
-      showBootFailure: (reason: string) => {
-        calls.push(`failure:${reason}`);
-        open = true;
-      },
-      revealWindow: () => {
-        calls.push("reveal");
-      },
-    },
-  };
+  emitClick(): void { this.clickHandler?.(); }
 }
 
 function shell() {
-  const win = recordingWindow();
-  const host: BootWindowHost = {
-    hasWindow: () => win.window.isOpen(),
-    showBoot: (path) => win.window.showBoot(path),
-    showConsole: (path) => win.window.enterConsole(path),
-    showBootFailure: (reason) => win.window.showBootFailure(reason),
-    reveal: () => win.window.revealWindow(),
-  };
-  const boot = createBootWindow(host);
+  const calls: string[] = [];
+  let open = false;
+  const push = (entry: string) => { calls.push(entry); open = true; };
+  const boot = createBootWindow({
+    hasWindow: () => open,
+    showBoot: (p) => push(`boot:${p}`),
+    showConsole: (p) => push(`console:${p}`),
+    showBootFailure: (r) => push(`failure:${r}`),
+    reveal: () => calls.push("reveal"),
+  });
   const created: FakeNotification[] = [];
   const notifier = new Notifier(
+    { openPath: (p) => boot.show(p), getToken: () => "test-token", origin: () => "http://127.0.0.1:7777" },
     {
-      openPath: (path) => boot.show(path),
-      getToken: () => "test-token",
-      origin: () => "http://127.0.0.1:7777",
-    },
-    {
-      createNotification: (options) => {
-        const notification = new FakeNotification(options);
-        created.push(notification);
-        return notification as unknown as NotificationHandle;
+      createNotification: (opts) => {
+        const n = new FakeNotification(opts);
+        created.push(n);
+        return n as unknown as NotificationHandle;
       },
       isSupported: () => true,
       decideApproval: async () => ({}),
     },
   );
-  return { boot, win, created, notifier };
+  return { boot, calls, closeWin: () => { open = false; }, created, notifier };
 }
 
 const completedTask: NotifyEvent = {
-  kind: "task",
-  id: "01ABC",
-  url: "https://kin.example.com/tasks/01ABC",
-  title: "Write the report — Completed",
-  body: "Completed",
-  task_id: "01ABC",
+  kind: "task", id: "01ABC", url: "https://kin.example.com/tasks/01ABC",
+  title: "Write the report — Completed", body: "Completed", task_id: "01ABC",
 };
 
-function tap(created: FakeNotification[]): void {
+const tap = (created: FakeNotification[]) => {
   assert.equal(created.length, 1, "the banner was not shown");
   created[0]?.emitClick();
-}
+};
 
-function consoles(calls: string[]): string[] {
-  return calls.filter((call) => call.startsWith("console:"));
-}
+const consoles = (calls: string[]) => calls.filter((c) => c.startsWith("console:"));
 
 describe("a notification click reaches the window", () => {
   it("ready with a window: the tap navigates the window that is open", () => {
-    const { boot, win, created, notifier } = shell();
+    const { boot, calls, created, notifier } = shell();
     boot.start();
     boot.settle("ready");
-    win.calls.length = 0;
-
+    calls.length = 0;
     notifier.onNotify(completedTask);
     tap(created);
-
-    assert.deepEqual(consoles(win.calls), ["console:/tasks/01ABC"]);
-    assert.ok(
-      !win.calls.includes("console:/sessions"),
-      "the tap landed on the conversation list instead of the task",
-    );
+    assert.deepEqual(consoles(calls), ["console:/tasks/01ABC"]);
+    assert.ok(!calls.includes("console:/sessions"));
   });
 
   it("ready with no window: a tap after close-to-tray reopens at the task", () => {
-    const { boot, win, created, notifier } = shell();
+    const { boot, calls, closeWin, created, notifier } = shell();
     boot.start();
     boot.settle("ready");
-    // Closed to the tray: the coordinator is ready, the window is gone.
-    win.close();
-    win.calls.length = 0;
-
+    closeWin();
+    calls.length = 0;
     notifier.onNotify(completedTask);
     tap(created);
-
-    assert.deepEqual(win.calls, ["console:/tasks/01ABC"]);
+    assert.deepEqual(calls, ["console:/tasks/01ABC"]);
   });
 
   it("booting: the tap waits for the daemon and lands on the task", () => {
-    const { boot, win, created, notifier } = shell();
+    const { boot, calls, created, notifier } = shell();
     boot.start();
-    win.calls.length = 0;
-
+    calls.length = 0;
     notifier.onNotify(completedTask);
     tap(created);
-    assert.deepEqual(
-      consoles(win.calls),
-      [],
-      "the console must not load before the daemon answers",
-    );
-
+    assert.deepEqual(consoles(calls), []);
     boot.settle("ready");
-    assert.deepEqual(consoles(win.calls), ["console:/tasks/01ABC"]);
+    assert.deepEqual(consoles(calls), ["console:/tasks/01ABC"]);
   });
 
   it("failed then recovered: the tap survives the failure page", () => {
-    const { boot, win, created, notifier } = shell();
+    const { boot, calls, created, notifier } = shell();
     boot.start();
     boot.settle("unavailable");
     boot.fail("crash");
-    win.calls.length = 0;
-
+    calls.length = 0;
     notifier.onNotify(completedTask);
     tap(created);
-    assert.deepEqual(
-      consoles(win.calls),
-      [],
-      "a terminal failure must not load a console that is not there",
-    );
-
+    assert.deepEqual(consoles(calls), []);
     boot.settle("ready");
-    assert.deepEqual(consoles(win.calls), ["console:/tasks/01ABC"]);
+    assert.deepEqual(consoles(calls), ["console:/tasks/01ABC"]);
   });
 
   it("a banner with no link still opens the task it names", () => {
-    const { boot, win, created, notifier } = shell();
+    const { boot, calls, created, notifier } = shell();
     boot.start();
     boot.settle("ready");
-    win.calls.length = 0;
-
+    calls.length = 0;
     notifier.onNotify({ ...completedTask, id: "01DEF", task_id: "01DEF", url: "" });
     tap(created);
-
-    assert.deepEqual(win.calls, ["console:/tasks/01DEF"]);
+    assert.deepEqual(calls, ["console:/tasks/01DEF"]);
   });
 });

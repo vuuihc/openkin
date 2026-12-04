@@ -1,34 +1,11 @@
-
-import {
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
-import {
-  AccessibilityInfo,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-  type PressableInstance,
-} from "react-native";
-import {
-  SafeAreaInsetsContext,
-  type EdgeInsets,
-} from "react-native-safe-area-context";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { AccessibilityInfo, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type PressableInstance } from "react-native";
+import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { focusNode } from "../a11y/focus";
 import { createTask } from "../api/transport";
-import { readSession, secureStoreBackend, type Session } from "../auth/tokenStore";
+import { readStoredSession, type Session } from "../auth/tokenStore";
 import { t as appT } from "../i18n";
-import { headerTopInset } from "../native/insets";
+import { headerTopInset, NO_INSETS } from "../native/insets";
 import {
   blockedReason,
   canSend,
@@ -36,8 +13,8 @@ import {
   defaultSettings,
   defaultTarget,
   permissionLabelKey,
-  settingsFor,
   readStartHandoffState,
+  settingsFor,
   sharedStartDraft,
   startReadState,
   subscribeStartHandoff,
@@ -48,17 +25,13 @@ import {
   type StartReadState,
   type StartTarget,
 } from "../start/startModel";
-import { useTheme } from "../theme/useTheme";
-import { type Palette } from "../theme/tokens";
-import StartSheet from "../start/StartSheet";
 import StartRunSheet from "../start/StartRunSheet";
+import StartSheet from "../start/StartSheet";
 import StartTargetSheet from "../start/StartTargetSheet";
+import { type Palette } from "../theme/tokens";
+import { useTheme } from "../theme/useTheme";
 
-const NO_INSETS: EdgeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
-
-/** Every wait is bounded; a dead node must not leave the draft sending forever. */
 export const START_SEND_TIMEOUT_MS = 15_000;
-
 type SheetMode = null | "settings" | "target";
 
 export type StartScreenProps = {
@@ -69,35 +42,28 @@ export type StartScreenProps = {
   onCreated: (taskId: string) => void;
   readSessionImpl?: () => Promise<Session | null>;
   fetchImpl?: typeof fetch;
-  /** KIN-START-003 read seams; omitted means the draft follows the live handoff. */
   deviceRead?: StartReadState;
   runRead?: StartReadState;
   onRetryDevices?: () => void;
   onRetryRunSettings?: () => void;
 };
 
-async function readStoredSession(): Promise<Session | null> {
-  return readSession(await secureStoreBackend());
-}
-
 function initialTarget(
   devices: readonly StartDevice[],
   deviceId: string | undefined,
   remembered: { deviceId: string; projectKey: string } | null,
 ): StartTarget | null {
-  if (deviceId !== undefined && deviceId !== "") {
+  if (deviceId) {
     const device = devices.find((item) => item.id === deviceId);
     if (device) {
       const kept =
-        remembered !== null &&
-        remembered.deviceId === device.id &&
-        device.projects.some((item) => item.key === remembered.projectKey)
+        remembered?.deviceId === device.id && device.projects.some((p) => p.key === remembered.projectKey)
           ? remembered.projectKey
-          : device.projects[0]?.key ?? "";
+          : (device.projects[0]?.key ?? "");
       return targetFor(devices, device.id, kept);
     }
   }
-  if (remembered !== null && remembered.deviceId !== "") {
+  if (remembered?.deviceId) {
     const kept = targetFor(devices, remembered.deviceId, remembered.projectKey);
     if (kept !== null) return kept;
   }
@@ -121,34 +87,19 @@ export default function StartScreen({
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const memory = draft ?? sharedStartDraft;
-  const handoff = useSyncExternalStore(
-    subscribeStartHandoff,
-    readStartHandoffState,
-    readStartHandoffState,
-  );
-  const devices = useMemo(
-    () => (injected ?? handoff.devices) as readonly StartDevice[],
-    [injected, handoff.devices],
-  );
+  const handoff = useSyncExternalStore(subscribeStartHandoff, readStartHandoffState, readStartHandoffState);
+  const devices = useMemo(() => (injected ?? handoff.devices) as readonly StartDevice[], [injected, handoff.devices]);
   const storeRead = startReadState(handoff.status);
-  const deviceReadState = deviceRead ?? storeRead;
-  const runReadState = runRead ?? storeRead;
   const remembered = useRef(memory.read()).current;
-  const [target, setTarget] = useState<StartTarget | null>(() =>
-    initialTarget(devices, deviceId, remembered),
-  );
+  const [target, setTarget] = useState<StartTarget | null>(() => initialTarget(devices, deviceId, remembered));
   const [settings, setSettings] = useState<RunSettings | null>(() => {
     const start = initialTarget(devices, deviceId, remembered);
-    const device = devices.find((item) => item.id === start?.deviceId);
+    const dev = devices.find((item) => item.id === start?.deviceId);
     const kept =
-      remembered !== null && remembered.agentId !== ""
-        ? {
-            agentId: remembered.agentId,
-            model: remembered.model,
-            permissionMode: remembered.permissionMode,
-          }
+      remembered && remembered.agentId !== ""
+        ? { agentId: remembered.agentId, model: remembered.model, permissionMode: remembered.permissionMode }
         : null;
-    return settingsFor(device, kept) ?? (device ? defaultSettings(device) : null);
+    return settingsFor(dev, kept) ?? (dev ? defaultSettings(dev) : null);
   });
   const [prompt, setPrompt] = useState(remembered?.prompt ?? "");
   const [sheet, setSheet] = useState<SheetMode>(null);
@@ -165,12 +116,9 @@ export default function StartScreen({
   const runRef = useRef<PressableInstance | null>(null);
   const runDismiss = useRef<(() => boolean) | null>(null);
   const gateRunDismiss = useCallback(() => runDismiss.current?.() ?? false, []);
-  const registerRunDismiss = useCallback(
-    (next: (() => boolean) | null) => {
-      runDismiss.current = next;
-    },
-    [],
-  );
+  const registerRunDismiss = useCallback((next: (() => boolean) | null) => {
+    runDismiss.current = next;
+  }, []);
 
   useEffect(() => {
     mounted.current = true;
@@ -181,16 +129,14 @@ export default function StartScreen({
 
   useEffect(() => {
     let live = true;
-    const read = readSessionImpl ?? readStoredSession;
-    void read()
+    void (readSessionImpl ?? readStoredSession)()
       .then((next) => {
         if (!live || !mounted.current) return;
         setSession(next);
         setSessionFailed(next === null);
       })
       .catch(() => {
-        if (!live || !mounted.current) return;
-        setSessionFailed(true);
+        if (live && mounted.current) setSessionFailed(true);
       });
     return () => {
       live = false;
@@ -211,22 +157,16 @@ export default function StartScreen({
   const device = devices.find((item) => item.id === target?.deviceId);
   const agent = device?.agents.find((item) => item.id === settings?.agentId);
   const reason =
-    devices.length === 0
-      ? "start.loadingDevices"
-      : target === null
-        ? "start.noDevice"
-        : blockedReason(target, settings);
+    devices.length === 0 ? "start.loadingDevices" : target === null ? "start.noDevice" : blockedReason(target, settings);
   const ready = canSend(prompt, target, settings, sending) && session !== null;
   const failed = error !== null || sessionFailed;
 
   useEffect(() => {
-    if (error === null) return;
-    focusNode(sendRef);
+    if (error !== null) focusNode(sendRef);
   }, [error]);
 
   const submit = useCallback(() => {
-    if (!canSend(prompt, target, settings, sending)) return;
-    if (session === null || target === null || settings === null) return;
+    if (!canSend(prompt, target, settings, sending) || session === null || target === null || settings === null) return;
     const mine = ++attempt.current;
     setSending(true);
     setError(null);
@@ -242,9 +182,7 @@ export default function StartScreen({
         onCreated(result.data.id);
         return;
       }
-      setError(
-        result.reason === "expired" ? "pairing.expired" : "start.sendFailed",
-      );
+      setError(result.reason === "expired" ? "pairing.expired" : "start.sendFailed");
     });
   }, [fetchImpl, memory, onCreated, prompt, sending, session, settings, target]);
 
@@ -261,8 +199,9 @@ export default function StartScreen({
       setTarget(next);
       setSettings(nextDevice ? defaultSettings(nextDevice) : null);
       setRecomputed(true);
-      setAnnouncement(appT("start.targetUpdated"));
-      AccessibilityInfo.announceForAccessibility(appT("start.targetUpdated"));
+      const msg = appT("start.targetUpdated");
+      setAnnouncement(msg);
+      AccessibilityInfo.announceForAccessibility(msg);
       setSheet(null);
       focusNode(targetRef);
     },
@@ -285,27 +224,12 @@ export default function StartScreen({
         : `${target.deviceLabel} · ${target.projectLabel}`;
 
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
-      keyboardVerticalOffset={0}
-      style={styles.screen}
-      testID="start-screen"
-    >
-      <View
-        style={[styles.header, { paddingTop: headerTopInset(insets.top) }]}
-      >
-        <Pressable
-          accessibilityLabel={appT("start.back")}
-          accessibilityRole="button"
-          onPress={onClose}
-          style={styles.back}
-          testID="start-back"
-        >
+    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} keyboardVerticalOffset={0} style={styles.screen} testID="start-screen">
+      <View style={[styles.header, { paddingTop: headerTopInset(insets.top) }]}>
+        <Pressable accessibilityLabel={appT("start.back")} accessibilityRole="button" onPress={onClose} style={styles.back} testID="start-back">
           <Text style={styles.backText}>{"‹"}</Text>
         </Pressable>
-        <Text accessibilityRole="header" style={styles.title}>
-          {appT("start.title")}
-        </Text>
+        <Text accessibilityRole="header" style={styles.title}>{appT("start.title")}</Text>
       </View>
 
       <Pressable
@@ -322,19 +246,10 @@ export default function StartScreen({
         <Text style={styles.chevron}>{">"}</Text>
       </Pressable>
       {announcement !== null ? (
-        <Text
-          accessibilityLiveRegion="polite"
-          style={styles.announcement}
-          testID="start-announce"
-        >
-          {announcement}
-        </Text>
+        <Text accessibilityLiveRegion="polite" style={styles.announcement} testID="start-announce">{announcement}</Text>
       ) : null}
 
-      <ScrollView
-        contentContainerStyle={styles.body}
-        keyboardShouldPersistTaps="handled"
-      >
+      <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
         <TextInput
           accessibilityLabel={appT("start.promptLabel")}
           multiline
@@ -351,9 +266,7 @@ export default function StartScreen({
 
       {failed || reason !== null ? (
         <Text accessibilityRole="alert" style={styles.reason} testID="start-reason">
-          {failed
-            ? appT(error ?? "pairing.unreachable")
-            : appT(reason!)}
+          {failed ? appT(error ?? "pairing.unreachable") : appT(reason!)}
         </Text>
       ) : null}
 
@@ -363,15 +276,10 @@ export default function StartScreen({
           accessibilityRole="button"
           onPress={() => setSheet("settings")}
           ref={runRef}
-          style={({ pressed }) => [
-            styles.runSettings,
-            pressed && styles.pressed,
-          ]}
+          style={({ pressed }) => [styles.runSettings, pressed && styles.pressed]}
           testID="start-run-settings"
         >
-          <Text numberOfLines={1} style={styles.runText}>
-            {agentLabel} · {modelLabel} · {permissionLabel}
-          </Text>
+          <Text numberOfLines={1} style={styles.runText}>{agentLabel} · {modelLabel} · {permissionLabel}</Text>
           <Text style={styles.chevron}>{">"}</Text>
         </Pressable>
         <Pressable
@@ -380,36 +288,23 @@ export default function StartScreen({
           disabled={!ready}
           onPress={submit}
           ref={sendRef}
-          style={({ pressed }) => [
-            styles.send,
-            ready ? styles.sendReady : styles.sendOff,
-            pressed && ready && styles.sendPressed,
-          ]}
+          style={({ pressed }) => [styles.send, ready ? styles.sendReady : styles.sendOff, pressed && ready && styles.sendPressed]}
           testID="start-send"
         >
           <Text style={ready ? styles.sendText : styles.sendTextOff}>
-            {sending
-              ? appT("start.sending")
-              : error !== null
-                ? appT("common.retry")
-                : appT("start.send")}
+            {sending ? appT("start.sending") : error !== null ? appT("common.retry") : appT("start.send")}
           </Text>
         </Pressable>
       </View>
 
-      <StartSheet
-        dismiss={gateRunDismiss}
-        onClose={closeSheet}
-        t={appT}
-        visible={sheet !== null}
-      >
+      <StartSheet dismiss={gateRunDismiss} onClose={closeSheet} t={appT} visible={sheet !== null}>
         {sheet === "target" ? (
           <StartTargetSheet
             devices={devices}
             onApply={applyTarget}
             onClose={closeSheet}
             onRetry={() => onRetryDevices?.()}
-            read={deviceReadState}
+            read={deviceRead ?? storeRead}
             target={target}
           />
         ) : null}
@@ -420,7 +315,7 @@ export default function StartScreen({
             onClose={closeSheet}
             onDone={closeSheet}
             onRetry={() => onRetryRunSettings?.()}
-            read={runReadState}
+            read={runRead ?? storeRead}
             recomputed={recomputed}
             registerDismiss={registerRunDismiss}
             settings={settings}
@@ -433,100 +328,28 @@ export default function StartScreen({
 
 const makeStyles = (colors: Palette) =>
   StyleSheet.create({
-    announcement: {
-      color: colors.greenInk,
-      fontSize: 13,
-      paddingHorizontal: 16,
-      paddingVertical: 6,
-    },
-    back: {
-      alignItems: "center",
-      justifyContent: "center",
-      minHeight: 44,
-      minWidth: 44,
-    },
-    backText: { color: colors.blueInk, fontSize: 24, lineHeight: 28, },
-    body: { flexGrow: 1, gap: 8, padding: 16, },
-    chevron: { color: colors.muted, fontSize: 16, },
-    footer: {
-      alignItems: "center",
-      borderTopColor: colors.hairline,
-      borderTopWidth: StyleSheet.hairlineWidth,
-      flexDirection: "row",
-      gap: 12,
-      padding: 12,
-    },
-    header: {
-      alignItems: "center",
-      backgroundColor: colors.page,
-      borderBottomColor: colors.hairline,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      flexDirection: "row",
-      gap: 8,
-      minHeight: 56,
-      paddingHorizontal: 8,
-      paddingVertical: 6,
-    },
-    hint: { color: colors.muted, fontSize: 13, },
-    prompt: {
-      backgroundColor: colors.fill,
-      borderRadius: 12,
-      color: colors.text,
-      fontSize: 16,
-      minHeight: 140,
-      padding: 12,
-    },
-    pressed: { backgroundColor: colors.fillStrong, },
-    reason: {
-      backgroundColor: colors.fill,
-      color: colors.orangeInk,
-      fontSize: 14,
-      paddingHorizontal: 16,
-      paddingVertical: 10,
-    },
-    runSettings: {
-      alignItems: "center",
-      flex: 1,
-      flexDirection: "row",
-      gap: 8,
-      justifyContent: "space-between",
-      minHeight: 44,
-      paddingHorizontal: 12,
-    },
-    runText: { color: colors.text, flex: 1, fontSize: 14, },
-    screen: { backgroundColor: colors.page, flex: 1, },
-    send: {
-      alignItems: "center",
-      borderRadius: 999,
-      justifyContent: "center",
-      minHeight: 44,
-      minWidth: 88,
-      paddingHorizontal: 20,
-    },
-    sendOff: { backgroundColor: colors.fillStrong, },
-    sendPressed: { opacity: 0.85, },
-    sendReady: { backgroundColor: colors.blue, },
-    sendText: { color: colors.onStatus, fontSize: 16, fontWeight: "600", },
-    sendTextOff: { color: colors.muted, fontSize: 16, fontWeight: "600", },
-    sheetNote: {
-      color: colors.muted,
-      fontSize: 13,
-      paddingHorizontal: 12,
-      paddingVertical: 12,
-    },
-    sheetRow: { justifyContent: "center", minHeight: 44, paddingHorizontal: 12, },
-    sheetRowText: { color: colors.text, fontSize: 16, },
-    target: {
-      alignItems: "center",
-      borderBottomColor: colors.hairline,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      flexDirection: "row",
-      gap: 8,
-      minHeight: 44,
-      paddingHorizontal: 16,
-      paddingVertical: 8,
-    },
-    targetLabel: { color: colors.text, fontSize: 16, fontWeight: "600", },
-    targetText: { flex: 1, gap: 2, },
-    title: { color: colors.text, fontSize: 17, fontWeight: "600", },
+    announcement: { color: colors.greenInk, fontSize: 13, paddingHorizontal: 16, paddingVertical: 6 },
+    back: { alignItems: "center", justifyContent: "center", minHeight: 44, minWidth: 44 },
+    backText: { color: colors.blueInk, fontSize: 24, lineHeight: 28 },
+    body: { flexGrow: 1, gap: 8, padding: 16 },
+    chevron: { color: colors.muted, fontSize: 16 },
+    footer: { alignItems: "center", borderTopColor: colors.hairline, borderTopWidth: StyleSheet.hairlineWidth, flexDirection: "row", gap: 12, padding: 12 },
+    header: { alignItems: "center", backgroundColor: colors.page, borderBottomColor: colors.hairline, borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: "row", gap: 8, minHeight: 56, paddingHorizontal: 8, paddingVertical: 6 },
+    hint: { color: colors.muted, fontSize: 13 },
+    pressed: { backgroundColor: colors.fillStrong },
+    prompt: { backgroundColor: colors.fill, borderRadius: 12, color: colors.text, fontSize: 16, minHeight: 140, padding: 12 },
+    reason: { backgroundColor: colors.fill, color: colors.orangeInk, fontSize: 14, paddingHorizontal: 16, paddingVertical: 10 },
+    runSettings: { alignItems: "center", flex: 1, flexDirection: "row", gap: 8, justifyContent: "space-between", minHeight: 44, paddingHorizontal: 12 },
+    runText: { color: colors.text, flex: 1, fontSize: 14 },
+    screen: { backgroundColor: colors.page, flex: 1 },
+    send: { alignItems: "center", borderRadius: 999, justifyContent: "center", minHeight: 44, minWidth: 88, paddingHorizontal: 20 },
+    sendOff: { backgroundColor: colors.fillStrong },
+    sendPressed: { opacity: 0.85 },
+    sendReady: { backgroundColor: colors.blue },
+    sendText: { color: colors.onStatus, fontSize: 16, fontWeight: "600" },
+    sendTextOff: { color: colors.muted, fontSize: 16, fontWeight: "600" },
+    target: { alignItems: "center", borderBottomColor: colors.hairline, borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: "row", gap: 8, minHeight: 44, paddingHorizontal: 16, paddingVertical: 8 },
+    targetLabel: { color: colors.text, fontSize: 16, fontWeight: "600" },
+    targetText: { flex: 1, gap: 2 },
+    title: { color: colors.text, fontSize: 17, fontWeight: "600" },
   });

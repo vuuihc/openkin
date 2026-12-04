@@ -1,9 +1,6 @@
-
 const TERMINAL = new Set(["succeeded", "failed", "canceled"]);
 
-export function isTerminalStatus(status: string): boolean {
-  return TERMINAL.has(status);
-}
+export const isTerminalStatus = (status: string): boolean => TERMINAL.has(status);
 
 export function taskIdFromURL(url: string): string | null {
   try {
@@ -18,6 +15,5 @@ export function shouldAnnounceTask(
   task: { id: string; status: string },
   view: { focused: boolean; viewingTaskId: string | null },
 ): boolean {
-  if (!isTerminalStatus(task.status)) return false;
-  return !(view.focused && view.viewingTaskId === task.id);
+  return isTerminalStatus(task.status) && !(view.focused && view.viewingTaskId === task.id);
 }

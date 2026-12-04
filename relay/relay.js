@@ -6,38 +6,25 @@ const MAX_PENDING = 64;
 const REQUEST_TIMEOUT = 60_000;
 const CREDENTIAL_COOKIE = "kin_relay";
 const CREDENTIAL_MAX_AGE = 60 * 60 * 24 * 30;
+const STRIP_QUERY = ["room", "key", "role", "token"];
+const HOP_HEADERS = new Set(["host", "connection", "upgrade", "content-length"]);
 
-function json(data, status = 200, headers = {}) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { "content-type": "application/json", ...headers },
-  });
-}
+const json = (data, status = 200, headers = {}) =>
+  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", ...headers } });
 
-function envelope(kind, data) {
-  return JSON.stringify({ v: VERSION, kind, data });
-}
+const envelope = (kind, data) => JSON.stringify({ v: VERSION, kind, data });
 
 function parseFrame(raw) {
   if (typeof raw !== "string" || raw.length > MAX_FRAME) return null;
   try {
     const value = JSON.parse(raw);
-    if (value?.v !== VERSION || typeof value.kind !== "string") return null;
-    return value;
+    return value?.v === VERSION && typeof value.kind === "string" ? value : null;
   } catch {
     return null;
   }
 }
 
-// The relay authenticates by query string, and a browser does not carry a query
-// across a document boundary. Anything the browser builds on its own — a reload,
-// a PWA launch from start_url, the URL a module loader derives for a lazily
-// imported chunk — therefore arrives with no credentials and is refused here,
-// before the daemon ever sees it. The cookie is that same credential kept where
-// the browser attaches it by itself; the query stays the bootstrap that sets it.
-function encodeCredential(room, key) {
-  return `${encodeURIComponent(room)}|${encodeURIComponent(key)}`;
-}
+const encodeCredential = (room, key) => `${encodeURIComponent(room)}|${encodeURIComponent(key)}`;
 
 export function decodeCredential(value) {
   if (typeof value !== "string") return null;
@@ -55,29 +42,19 @@ export function decodeCredential(value) {
 export function readCredentialCookie(request) {
   const header = request.headers.get("Cookie");
   if (!header) return null;
-  // Every part is looked at, not just the first one that is named right: a
-  // second cookie of the same name can arrive from a longer path or a sibling
-  // host, and stopping at a malformed one would throw away a credential the
-  // browser did send — leaving a request that cannot load the console at all,
-  // for a reason nothing on the page can see.
+  // Scan every part so an earlier malformed sibling-path cookie does not mask a valid one.
   for (const part of header.split(";")) {
     const at = part.indexOf("=");
-    if (at < 0) continue;
-    if (part.slice(0, at).trim() !== CREDENTIAL_COOKIE) continue;
+    if (at < 0 || part.slice(0, at).trim() !== CREDENTIAL_COOKIE) continue;
     const decoded = decodeCredential(part.slice(at + 1).trim());
     if (decoded) return decoded;
   }
   return null;
 }
 
-// Deliberately not HttpOnly. The credential in it is one the console already
-// keeps in localStorage, and the console has to be able to drop this cookie in
-// the same gesture that drops that copy — otherwise "disconnect" would leave a
-// browser that can still reach the relay.
-export function credentialCookie(room, key) {
-  return `${CREDENTIAL_COOKIE}=${encodeCredential(room, key)}; Path=/; `
-    + `Max-Age=${CREDENTIAL_MAX_AGE}; Secure; SameSite=Lax`;
-}
+// Non-HttpOnly: the console drops this cookie alongside localStorage on disconnect.
+export const credentialCookie = (room, key) =>
+  `${CREDENTIAL_COOKIE}=${encodeCredential(room, key)}; Path=/; Max-Age=${CREDENTIAL_MAX_AGE}; Secure; SameSite=Lax`;
 
 function withCredential(request, credential) {
   const url = new URL(request.url);
@@ -92,19 +69,25 @@ function withCredentialCookie(response, credential) {
   return carried;
 }
 
-function isUpgrade(request) {
-  return request.headers.get("Upgrade")?.toLowerCase() === "websocket";
+const isUpgrade = (request) => request.headers.get("Upgrade")?.toLowerCase() === "websocket";
+
+// Forbidden Fetch Metadata headers; page scripts cannot forge a document load.
+function isDocumentRequest(request) {
+  const dest = request.headers.get("Sec-Fetch-Dest");
+  return dest ? dest === "document" : request.headers.get("Sec-Fetch-Mode") === "navigate";
 }
 
-// A top-level document load, as reported by the browser itself. `Dest` is the
-// precise one; `Mode` covers a browser that reports the mode but not the
-// destination. Either way the page cannot forge it, which is the whole point —
-// see the note where this is used.
-function isDocumentRequest(request) {
-  const headers = request.headers;
-  const dest = headers.get("Sec-Fetch-Dest");
-  if (dest) return dest === "document";
-  return headers.get("Sec-Fetch-Mode") === "navigate";
+function attachQueryToken(headers, url) {
+  if (headers.authorization) return;
+  const token = url.searchParams.get("token");
+  if (token) headers.authorization = `Bearer ${token}`;
+}
+
+function forwardPath(url) {
+  const query = new URLSearchParams(url.search);
+  for (const name of STRIP_QUERY) query.delete(name);
+  const qs = query.toString();
+  return qs ? `${url.pathname}?${qs}` : url.pathname;
 }
 
 export default {
@@ -112,74 +95,20 @@ export default {
     const url = new URL(request.url);
     const room = url.searchParams.get("room");
     const key = url.searchParams.get("key");
-    // A URL that names a credential keeps naming it, whichever half it names.
-    // The daemon hands out room-only links on purpose (`relay.connect_url` is the
-    // URL without credentials), and a browser that happens to hold a cookie for a
-    // different room must not turn such a link into a request for the room it
-    // already knows — the address bar would say one room and the data would come
-    // from another. A room-only link reaches its own room and takes that room's
-    // 401, which is what it did before any cookie existed. Neither does a link
-    // that names only a key get that key swapped for the cookie's: there is no
-    // room in it to serve, so it is refused here rather than answered from
-    // somewhere else. The cookie is a fallback for the requests that name no
-    // credential at all: a reload, a PWA launch, an asset.
-    //
-    // A socket upgrade keeps reading its credential from the query alone: the
-    // upgrade only survives on the request the runtime handed us, and rebuilding
-    // it to add a query is exactly the thing that can drop it. Every socket
-    // client already builds its URL from the console's relay helper, so the
-    // query is there.
-    const credential = isUpgrade(request) || room
+    // Explicit query params win (including room-only links); upgrades stay query-only to preserve the socket.
+    const upgrade = isUpgrade(request);
+    const credential = upgrade || room
       ? { room, key }
       : (key ? {} : (readCredentialCookie(request) ?? {}));
     if (!credential.room || credential.room.length > 128) {
       return json({ error: "room is required" }, 400);
     }
-    // Without a key the room cannot be served, but a room-addressed request is
-    // still the one that gets the 401 from the room itself rather than a 400
-    // from here — that is today's behaviour and it stays.
     const forwarded = room === credential.room && key === credential.key
       ? request
       : withCredential(request, credential);
-    const response = await env.RELAY_ROOM.get(
-      env.RELAY_ROOM.idFromName(credential.room),
-    ).fetch(forwarded);
-    // Only a request for a document needs the cookie issued. That request is
-    // the one that arrives with nothing but headers — a reload, a PWA launch
-    // from start_url — so it is both the request that must find the cookie
-    // present and the only one worth spending a write on. XHRs are built by the
-    // console from the relay URL it already holds, query included, and assets
-    // are fetched with the cookie they already have; reissuing on those would
-    // add a write to every response that the browser discards unread. Renewing
-    // here is also what keeps the 30-day window sliding for a phone that is
-    // opened, not re-paired.
-    //
-    // What counts as a document has to be something the page cannot claim for
-    // itself. `Accept: text/html` looks like the natural test and is the wrong
-    // one: a script can set it, so any script on this origin — or a cross-site
-    // request that survives the browser's third-party cookie rules — could hand
-    // this worker a room of its choosing and have it written as the phone's
-    // credential for 30 days. The `Sec-Fetch-*` headers are forbidden header
-    // names: the browser writes them and a page cannot. Measured in Chromium, a
-    // document is `Dest: document, Mode: navigate`, while the entry chunk, the
-    // lazily imported chunks and every XHR are `Dest: script|empty, Mode: cors`.
-    //
-    // The cost is a browser old enough to send no `Sec-Fetch-*` at all: it gets
-    // no cookie and keeps the failure it has today. That is the right way round
-    // for a credential — the alternative fails open, and a phone that cannot
-    // reload yet is a smaller problem than a phone whose console answers to
-    // someone else's room.
-    //
-    // A 401 is the room saying it does not recognise this key, so a request
-    // carrying one must not be the one that writes the cookie: opening a stale
-    // link once would otherwise replace a working credential and leave every
-    // later reload refused before the console could even load to recover.
-    //
-    // Never wrap an upgrade: the response to one carries the accepted socket,
-    // and rebuilding it to append a header drops the socket and hangs the
-    // client. Nothing is lost — a socket client already has the query.
-    const wantsDocument = isDocumentRequest(request) && !isUpgrade(request);
-    if (wantsDocument && response.status !== 401) {
+    const response = await env.RELAY_ROOM.get(env.RELAY_ROOM.idFromName(credential.room)).fetch(forwarded);
+    // Issue/renew cookie only on non-401 document navigations; never wrap WebSocket 101 upgrades.
+    if (isDocumentRequest(request) && !upgrade && response.status !== 401) {
       return withCredentialCookie(response, credential);
     }
     return response;
@@ -196,12 +125,8 @@ export class RelayRoom {
   }
 
   async fetch(request) {
-    const url = new URL(request.url);
-    const key = url.searchParams.get("key") || "";
-    if (request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
-      return this.acceptSocket(request, key);
-    }
-    return this.proxyHTTP(request, key);
+    const key = new URL(request.url).searchParams.get("key") || "";
+    return isUpgrade(request) ? this.acceptSocket(request, key) : this.proxyHTTP(request, key);
   }
 
   async roomKey() {
@@ -210,9 +135,9 @@ export class RelayRoom {
   }
 
   async acceptSocket(request, suppliedKey) {
-    const pair = new WebSocketPair();
-    const [client, server] = Object.values(pair);
-    const role = new URL(request.url).searchParams.get("role") || "client";
+    const [client, server] = Object.values(new WebSocketPair());
+    const url = new URL(request.url);
+    const role = url.searchParams.get("role") || "client";
     if (role !== "daemon" && role !== "client") return json({ error: "invalid role" }, 400);
     if (role === "daemon" && !suppliedKey) return json({ error: "relay key is required" }, 401);
     if (role === "daemon" && this.daemon) return json({ error: "daemon already connected" }, 409);
@@ -220,19 +145,12 @@ export class RelayRoom {
     server.accept();
 
     if (role === "daemon") {
-      server.addEventListener("message", (event) =>
-        this.onDaemonMessage(
-          event,
-          server,
-          new URL(request.url).searchParams.get("room"),
-          suppliedKey,
-        )
-      );
+      const room = url.searchParams.get("room");
+      server.addEventListener("message", (event) => this.onDaemonMessage(event, server, room, suppliedKey));
       server.addEventListener("close", () => this.dropDaemon(server));
       server.addEventListener("error", () => this.dropDaemon(server));
       return new Response(null, { status: 101, webSocket: client });
     }
-
     if (this.clients.size >= MAX_CLIENTS) {
       server.close(1013, "client limit");
       return new Response(null, { status: 101, webSocket: client });
@@ -245,15 +163,10 @@ export class RelayRoom {
         this.sendDaemon(frame.kind, { ...frame.data, id: streamID });
         return;
       }
-      const payload = typeof event.data === "string"
-        ? new TextEncoder().encode(event.data)
-        : new Uint8Array(event.data);
+      const binary = typeof event.data !== "string";
+      const payload = binary ? new Uint8Array(event.data) : new TextEncoder().encode(event.data);
       if (payload.byteLength <= MAX_FRAME) {
-        this.sendDaemon("stream_data", {
-          id: streamID,
-          payload: bytesToBase64(payload),
-          binary: typeof event.data !== "string",
-        });
+        this.sendDaemon("stream_data", { id: streamID, payload: bytesToBase64(payload), binary });
       }
     });
     server.addEventListener("close", () => {
@@ -268,10 +181,7 @@ export class RelayRoom {
         const value = request.headers.get(name);
         if (value) headers[name] = value;
       }
-      if (!headers.authorization) {
-        const token = new URL(request.url).searchParams.get("token");
-        if (token) headers.authorization = `Bearer ${token}`;
-      }
+      attachQueryToken(headers, url);
       this.sendDaemon("open_stream", { id: streamID, headers });
     }
     return new Response(null, { status: 101, webSocket: client });
@@ -283,18 +193,11 @@ export class RelayRoom {
     if (frame.kind === "hello") {
       const data = frame.data || {};
       if (data.role !== "daemon" || data.room !== room || !data.key || data.key !== suppliedKey) {
-        socket.close(1008, "invalid hello");
-        return;
+        return socket.close(1008, "invalid hello");
       }
       const saved = await this.roomKey();
-      if (saved && saved !== data.key) {
-        socket.close(1008, "wrong relay key");
-        return;
-      }
-      if (this.daemon && this.daemon !== socket) {
-        socket.close(1008, "daemon already connected");
-        return;
-      }
+      if (saved && saved !== data.key) return socket.close(1008, "wrong relay key");
+      if (this.daemon && this.daemon !== socket) return socket.close(1008, "daemon already connected");
       if (!saved) {
         this.key = data.key;
         await this.state.storage.put("relay-key", data.key);
@@ -312,14 +215,11 @@ export class RelayRoom {
       return;
     }
     if (frame.kind === "stream_data" || frame.kind === "close_stream") {
-      const socket = this.clients.get(frame.data?.id);
-      if (!socket || socket.readyState !== WebSocket.OPEN) return;
-      if (frame.kind === "close_stream") {
-        socket.close(1000, "stream closed");
-        return;
-      }
+      const client = this.clients.get(frame.data?.id);
+      if (!client || client.readyState !== WebSocket.OPEN) return;
+      if (frame.kind === "close_stream") return client.close(1000, "stream closed");
       const payload = base64ToBytes(frame.data?.payload || "");
-      socket.send(frame.data?.binary ? payload : new TextDecoder().decode(payload));
+      client.send(frame.data?.binary ? payload : new TextDecoder().decode(payload));
     }
   }
 
@@ -336,36 +236,25 @@ export class RelayRoom {
   }
 
   sendDaemon(kind, data) {
-    if (this.daemon?.readyState === WebSocket.OPEN) {
-      this.daemon.send(envelope(kind, data));
-      return true;
-    }
-    return false;
+    if (this.daemon?.readyState !== WebSocket.OPEN) return false;
+    this.daemon.send(envelope(kind, data));
+    return true;
   }
 
   async proxyHTTP(request, suppliedKey) {
     const saved = await this.roomKey();
     if (!saved || saved !== suppliedKey) return json({ error: "unauthorized" }, 401);
-    if (!this.daemon || this.daemon.readyState !== WebSocket.OPEN) {
-      return json({ error: "daemon offline" }, 503);
-    }
-    if (this.pending.size >= MAX_PENDING) {
-      return json({ error: "request queue is full" }, 429);
-    }
+    if (!this.daemon || this.daemon.readyState !== WebSocket.OPEN) return json({ error: "daemon offline" }, 503);
+    if (this.pending.size >= MAX_PENDING) return json({ error: "request queue is full" }, 429);
     const body = await request.arrayBuffer();
     if (body.byteLength > MAX_BODY) return json({ error: "body too large" }, 413);
     const id = crypto.randomUUID();
     const url = new URL(request.url);
     const headers = {};
     for (const [name, value] of request.headers) {
-      if (!["host", "connection", "upgrade", "content-length"].includes(name.toLowerCase())) {
-        headers[name] = value;
-      }
+      if (!HOP_HEADERS.has(name.toLowerCase())) headers[name] = value;
     }
-    if (!headers.authorization) {
-      const token = url.searchParams.get("token");
-      if (token) headers.authorization = `Bearer ${token}`;
-    }
+    attachQueryToken(headers, url);
     const result = await new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
@@ -373,51 +262,27 @@ export class RelayRoom {
       }, REQUEST_TIMEOUT);
       this.pending.set(id, { resolve, timer });
       if (!this.sendDaemon("request", {
-        id,
-        method: request.method,
-        path: url.pathname + (() => {
-          const forwarded = new URLSearchParams(url.search);
-          forwarded.delete("room");
-          forwarded.delete("key");
-          forwarded.delete("role");
-          forwarded.delete("token");
-          const query = forwarded.toString();
-          return query ? `?${query}` : "";
-        })(),
-        headers,
-        body_b64: bytesToBase64(new Uint8Array(body)),
+        id, method: request.method, path: forwardPath(url), headers, body_b64: bytesToBase64(new Uint8Array(body)),
       })) {
         clearTimeout(timer);
         this.pending.delete(id);
         resolve({ id, status: 503, error: "daemon offline" });
       }
     });
-    const responseHeaders = {};
-    for (const [name, value] of Object.entries(result.headers || {})) responseHeaders[name] = value;
-    // 304 belongs in this list for the same reason 204 does: it is a null-body
-    // status, so `new Response(body, {status: 304})` throws instead of answering.
-    // It is also the one a *conditional* request produces — and the bridge no
-    // longer strips `ETag`/`Last-Modified` from a document, so a browser that
-    // cached an uploaded HTML file will send `If-None-Match` and get a 304 back.
-    // Without this the empty body falls through to the JSON error stand-in and
-    // the revalidation fails, leaving the stale copy in place until a reload.
+    // 304 is null-body like 204/205; Response(body, { status: 304 }) throws.
     const responseBody = [204, 205, 304].includes(result.status)
       ? null
       : result.body_b64
         ? base64ToBytes(result.body_b64)
         : (result.body || JSON.stringify({ error: result.error || "relay error" }));
-    return new Response(responseBody, {
-      status: result.status || 502,
-      headers: responseHeaders,
-    });
+    return new Response(responseBody, { status: result.status || 502, headers: { ...(result.headers || {}) } });
   }
 }
 
 function bytesToBase64(bytes) {
   let binary = "";
-  const chunkSize = 0x8000;
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
   }
   return btoa(binary);
 }

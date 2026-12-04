@@ -1,10 +1,4 @@
-import {
-  Tray,
-  Menu,
-  nativeImage,
-  app,
-  type MenuItemConstructorOptions,
-} from "electron";
+import { Tray, Menu, nativeImage, app, type MenuItemConstructorOptions } from "electron";
 import { existsSync } from "node:fs";
 import { trayIconPath } from "./config";
 import type { Approval } from "./daemon-api";
@@ -13,14 +7,12 @@ import type { UpdaterState } from "./updater-wiring.ts";
 export type TrayHandlers = {
   openKin: () => void;
   openApproval: (id: string, taskId?: string) => void;
-  /** Left-click / primary: open design popover under the tray icon. */
   togglePopover: (bounds: Electron.Rectangle) => void;
   startDaemon: () => void;
   stopDaemon: () => void;
   quit: () => void;
   getDaemonRunning: () => boolean;
   getWeOwnDaemon: () => boolean;
-  /** KIN-SETTINGS-002: tray owns no update policy — it renders UpdaterState. */
   checkForUpdate: () => void;
   downloadUpdate: () => void;
   installDownloadedUpdate: () => void;
@@ -44,8 +36,7 @@ export class AppTray {
     if (process.platform !== "darwin" && process.platform !== "linux") {
       console.warn("[kin-desktop] tray: unsupported platform", process.platform);
     }
-    const icon = loadTrayIcon();
-    this.tray = new Tray(icon);
+    this.tray = new Tray(loadTrayIcon());
     this.tray.setToolTip("Kin");
     this.loginEnabled = app.getLoginItemSettings().openAtLogin;
     this.rebuildMenu();
@@ -55,17 +46,10 @@ export class AppTray {
       if (b) this.handlers.togglePopover(b);
       else this.handlers.openKin();
     });
-
     this.tray.on("right-click", (_event, bounds) => {
-      if (!this.tray || !this.menu) return;
-      this.tray.popUpContextMenu(this.menu, bounds);
+      if (this.tray && this.menu) this.tray.popUpContextMenu(this.menu, bounds);
     });
-
-    // Double-click opens main window
-    this.tray.on("double-click", () => {
-      this.handlers.openKin();
-    });
-
+    this.tray.on("double-click", () => this.handlers.openKin());
     console.log("[kin-desktop] tray setup complete");
   }
 
@@ -74,9 +58,7 @@ export class AppTray {
   }
 
   setPending(approvals: Approval[]): void {
-    this.pending = approvals
-      .filter((a) => a.decision === "pending")
-      .sort((a, b) => b.created_at - a.created_at);
+    this.pending = approvals.filter((a) => a.decision === "pending").sort((a, b) => b.created_at - a.created_at);
     this.updateBadge();
     this.rebuildMenu();
   }
@@ -93,12 +75,8 @@ export class AppTray {
   private updateBadge(): void {
     if (!this.tray) return;
     const n = this.pending.length;
-    if (process.platform === "darwin") {
-      this.tray.setTitle(n > 0 ? String(n) : "");
-    }
-    this.tray.setToolTip(
-      n > 0 ? `Kin — ${n} pending approval${n === 1 ? "" : "s"}` : "Kin",
-    );
+    if (process.platform === "darwin") this.tray.setTitle(n > 0 ? String(n) : "");
+    this.tray.setToolTip(n > 0 ? `Kin — ${n} pending approval${n === 1 ? "" : "s"}` : "Kin");
   }
 
   private rebuildMenu(): void {
@@ -107,51 +85,26 @@ export class AppTray {
     const running = this.handlers.getDaemonRunning();
     const weOwn = this.handlers.getWeOwnDaemon();
 
-    const approvalItems: MenuItemConstructorOptions[] =
-      top.length === 0
-        ? [{ label: "No pending approvals", enabled: false }]
-        : top.map((a) => ({
-            label: truncate(
-              a.task_title?.trim() || summaryFromPayload(a.payload) || a.id,
-              48,
-            ),
-            click: () => this.handlers.openApproval(a.id, a.task_id),
-          }));
+    const approvalItems: MenuItemConstructorOptions[] = top.length === 0
+      ? [{ label: "No pending approvals", enabled: false }]
+      : top.map((a) => ({
+          label: truncate(a.task_title?.trim() || summaryFromPayload(a.payload) || a.id, 48),
+          click: () => this.handlers.openApproval(a.id, a.task_id),
+        }));
 
     const template: MenuItemConstructorOptions[] = [
-      {
-        label: "Open Kin",
-        click: () => this.handlers.openKin(),
-      },
-      {
-        label: "Show Popover",
-        click: () => {
-          const b = this.tray?.getBounds();
-          if (b) this.handlers.togglePopover(b);
-        },
-      },
+      { label: "Open Kin", click: () => this.handlers.openKin() },
+      { label: "Show Popover", click: () => { const b = this.tray?.getBounds(); if (b) this.handlers.togglePopover(b); } },
       { type: "separator" },
-      {
-        label: "Pending approvals",
-        enabled: false,
-      },
+      { label: "Pending approvals", enabled: false },
       ...approvalItems,
       { type: "separator" },
-      {
-        label: running ? "Daemon: running" : "Daemon: stopped",
-        enabled: false,
-      },
-      {
-        label: "Start daemon",
-        enabled: !running,
-        click: () => this.handlers.startDaemon(),
-      },
+      { label: running ? "Daemon: running" : "Daemon: stopped", enabled: false },
+      { label: "Start daemon", enabled: !running, click: () => this.handlers.startDaemon() },
       {
         label: "Stop daemon",
         enabled: running && weOwn,
-        toolTip: weOwn
-          ? "Stop the daemon started by this app"
-          : "Daemon is external — stop it outside Kin",
+        toolTip: weOwn ? "Stop the daemon started by this app" : "Daemon is external — stop it outside Kin",
         click: () => this.handlers.stopDaemon(),
       },
       { type: "separator" },
@@ -168,32 +121,21 @@ export class AppTray {
         },
       },
       { type: "separator" },
-      {
-        label: "Quit Kin",
-        click: () => this.handlers.quit(),
-      },
+      { label: "Quit Kin", click: () => this.handlers.quit() },
     ];
 
     this.menu = Menu.buildFromTemplate(template);
-    if (process.platform !== "darwin") {
-      this.tray.setContextMenu(this.menu);
-    }
+    if (process.platform !== "darwin") this.tray.setContextMenu(this.menu);
   }
 
   private updateMenuItems(): MenuItemConstructorOptions[] {
     const version = this.handlers.currentVersion();
     const state = this.handlers.updaterState();
-    // Contract step 1: dev builds show "Kin dev", not "Kin 0.0.0-dev".
     const versionLabel = version === "0.0.0-dev" ? "dev" : version;
-    const items: MenuItemConstructorOptions[] = [
-      { label: `Kin ${versionLabel}`, enabled: false },
-    ];
+    const items: MenuItemConstructorOptions[] = [{ label: `Kin ${versionLabel}`, enabled: false }];
     switch (state.phase) {
       case "idle":
-        items.push({
-          label: "检查更新…",
-          click: () => this.handlers.checkForUpdate(),
-        });
+        items.push({ label: "检查更新…", click: () => this.handlers.checkForUpdate() });
         break;
       case "checking":
         items.push({ label: "正在检查…", enabled: false });
@@ -202,41 +144,24 @@ export class AppTray {
         items.push({ label: `已是最新（${state.version}）`, enabled: false });
         break;
       case "available":
-        items.push({
-          label: `下载 ${state.version}…`,
-          click: () => this.handlers.downloadUpdate(),
-        });
+        items.push({ label: `下载 ${state.version}…`, click: () => this.handlers.downloadUpdate() });
         break;
       case "downloading":
         items.push({
-          label:
-            state.hasTotal === false
-              ? "下载中…"
-              : `下载中… ${Math.round(state.fraction * 100)}%`,
+          label: state.hasTotal === false ? "下载中…" : `下载中… ${Math.round(state.fraction * 100)}%`,
           enabled: false,
         });
         break;
       case "downloaded":
         items.push({
-          label: state.offered
-            ? `打开已下载的 ${state.version}`
-            : `安装 ${state.version}（已下载）`,
+          label: state.offered ? `打开已下载的 ${state.version}` : `安装 ${state.version}（已下载）`,
           click: () => this.handlers.installDownloadedUpdate(),
         });
-        items.push({
-          label: "删除已下载的安装包",
-          click: () => this.handlers.clearDownloadedUpdate(),
-        });
+        items.push({ label: "删除已下载的安装包", click: () => this.handlers.clearDownloadedUpdate() });
         break;
       case "error":
-        items.push({
-          label: `更新检查失败：${truncate(state.message, 40)}`,
-          enabled: false,
-        });
-        items.push({
-          label: "重试检查…",
-          click: () => this.handlers.checkForUpdate(),
-        });
+        items.push({ label: `更新检查失败：${truncate(state.message, 40)}`, enabled: false });
+        items.push({ label: "重试检查…", click: () => this.handlers.checkForUpdate() });
         break;
     }
     return items;
@@ -247,9 +172,7 @@ function loadTrayIcon(): Electron.NativeImage {
   const p = trayIconPath();
   if (existsSync(p)) {
     const img = nativeImage.createFromPath(p);
-    if (process.platform === "darwin") {
-      img.setTemplateImage(true);
-    }
+    if (process.platform === "darwin") img.setTemplateImage(true);
     if (!img.isEmpty()) return img;
   }
   console.warn("[kin-desktop] tray icon missing at", p, "— using fallback");
@@ -260,9 +183,7 @@ function loadTrayIcon(): Electron.NativeImage {
   return fallback;
 }
 
-function truncate(s: string, n: number): string {
-  return s.length > n ? s.slice(0, n - 1) + "…" : s;
-}
+const truncate = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
 function summaryFromPayload(payload: unknown): string {
   const p = (payload ?? {}) as Record<string, unknown>;

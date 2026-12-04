@@ -4,6 +4,11 @@ import sharedZh from "../../ui/src/i18n/locales/zh";
 
 export type Locale = "zh" | "en";
 
+export type Translate = (
+  key: string,
+  params?: Record<string, string | number>,
+) => string;
+
 const zh = {
   ...sharedZh,
   app: {

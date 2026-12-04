@@ -9,160 +9,109 @@ import {
   apiFetch,
   DEFAULT_TIMEOUT_MS,
   type TransportReason,
+  type TransportResult,
 } from "../api/transport";
 
 export const pendingApprovalsPath = "/api/approvals?status=pending";
 export const pendingQuestionsPath = "/api/user-questions?status=pending";
-
-export function approvalDecisionPath(id: string): string {
-  return `/api/approvals/${encodeURIComponent(id)}/decision`;
-}
-
-export function answerQuestionPath(id: string): string {
-  return `/api/user-questions/${encodeURIComponent(id)}/answer`;
-}
+export const approvalDecisionPath = (id: string): string =>
+  `/api/approvals/${encodeURIComponent(id)}/decision`;
+export const answerQuestionPath = (id: string): string =>
+  `/api/user-questions/${encodeURIComponent(id)}/answer`;
 
 export type ApprovalsStatus = "idle" | "loading" | "ready" | "error";
-
 export type EntryPhase = "idle" | "submitting" | "resolved";
-
-export type EntryFailure = {
-  reason: TransportReason;
-  status: number | null;
-};
-
-/** The one-line result a handled card keeps. Presentation localizes it. */
+export type EntryFailure = { reason: TransportReason; status: number | null };
 export type EntryResolution =
   | { kind: "approval"; decision: Approval["decision"] }
   | { kind: "question"; text: string };
 
-export type ApprovalEntry = {
+type EntryBase = {
   key: string;
-  kind: "approval";
   id: string;
   createdAt: number;
-  approval: Approval;
-  phase: EntryPhase;
-  /** Whether this item still counts toward the pending badge. */
-  pending: boolean;
-  resolution?: EntryResolution;
-  failure?: EntryFailure;
-};
-
-export type QuestionEntry = {
-  key: string;
-  kind: "question";
-  id: string;
-  createdAt: number;
-  question: UserQuestion;
   phase: EntryPhase;
   pending: boolean;
   resolution?: EntryResolution;
   failure?: EntryFailure;
 };
 
+export type ApprovalEntry = EntryBase & { kind: "approval"; approval: Approval };
+export type QuestionEntry = EntryBase & { kind: "question"; question: UserQuestion };
 export type PendingEntry = ApprovalEntry | QuestionEntry;
 
 export type ApprovalsState = {
   status: ApprovalsStatus;
   items: PendingEntry[];
   pendingCount: number;
-  /** False disables submit; already-read items stay in `items`. */
   online: boolean;
   error?: EntryFailure;
-  /** Bumped when a load replaces the list; late answers from older lists drop. */
   revision: number;
 };
 
-export type SubmitBlockReason =
-  | "offline"
-  | "missing"
-  | "busy"
-  | "resolved"
-  | "stale";
-
+export type SubmitBlockReason = "offline" | "missing" | "busy" | "resolved" | "stale";
 export type SubmitReason = SubmitBlockReason | TransportReason;
-
 export type SubmitResult =
   | { ok: true; entry: PendingEntry }
   | { ok: false; reason: SubmitReason; status?: number | null };
 
 export type ApprovalsOptions = {
   origin: string;
-  /** The stored session; a Hub session sends its cookie instead of a token. */
   session?: Session | null;
   token?: string | null;
-  /** Tests inject a recording fetch; production uses the platform fetch. */
   fetchImpl?: typeof fetch;
-  /** Per-request bound (AGENTS.md §13). Tests shrink it. */
   timeoutMs?: number;
 };
 
 export type ApprovalsModel = {
   getState(): ApprovalsState;
   subscribe(listener: (state: ApprovalsState) => void): () => void;
-  /** Read pending approvals and questions; the latest call wins. */
   load(): Promise<ApprovalsState>;
   approve(id: string): Promise<SubmitResult>;
   deny(id: string): Promise<SubmitResult>;
   answer(id: string, text: string): Promise<SubmitResult>;
-  /** Network reachability as the screen sees it. Offline keeps read items. */
   setOnline(online: boolean): void;
-  /** Abort in-flight reads and decisions; later answers are dropped. */
   dispose(): void;
 };
 
-type EntryPatch = {
-  phase?: EntryPhase;
-  pending?: boolean;
-  failure?: EntryFailure;
-  resolution?: EntryResolution;
-  approval?: Approval;
-  question?: UserQuestion;
-};
+type EntryPatch = Partial<
+  Pick<EntryBase, "phase" | "pending" | "failure" | "resolution"> & {
+    approval: Approval;
+    question: UserQuestion;
+  }
+>;
 
-function failureOf(result: { reason: TransportReason; status: number | null }): EntryFailure {
-  return { reason: result.reason, status: result.status };
-}
+const failureOf = (r: { reason: TransportReason; status: number | null }): EntryFailure => ({
+  reason: r.reason,
+  status: r.status,
+});
 
-function fromApproval(approval: Approval): ApprovalEntry {
-  return {
-    key: `approval:${approval.id}`,
-    kind: "approval",
-    id: approval.id,
-    createdAt: approval.created_at,
-    approval,
-    phase: "idle",
-    pending: approval.decision === "pending",
-  };
-}
+const fromApproval = (approval: Approval): ApprovalEntry => ({
+  key: `approval:${approval.id}`,
+  kind: "approval",
+  id: approval.id,
+  createdAt: approval.created_at,
+  approval,
+  phase: "idle",
+  pending: approval.decision === "pending",
+});
 
-function fromQuestion(question: UserQuestion): QuestionEntry {
-  return {
-    key: `question:${question.id}`,
-    kind: "question",
-    id: question.id,
-    createdAt: question.created_at,
-    question,
-    phase: "idle",
-    pending: question.status === "pending",
-  };
-}
+const fromQuestion = (question: UserQuestion): QuestionEntry => ({
+  key: `question:${question.id}`,
+  kind: "question",
+  id: question.id,
+  createdAt: question.created_at,
+  question,
+  phase: "idle",
+  pending: question.status === "pending",
+});
 
-function countPending(items: PendingEntry[]): number {
-  let count = 0;
-  for (const item of items) if (item.pending) count += 1;
-  return count;
-}
+const countPending = (items: PendingEntry[]): number =>
+  items.reduce((n, item) => n + (item.pending ? 1 : 0), 0);
 
-export function entriesForTask(
-  state: ApprovalsState,
-  taskId: string,
-): ApprovalsState {
-  const items = state.items.filter((entry) =>
-    entry.kind === "approval"
-      ? entry.approval.task_id === taskId
-      : entry.question.task_id === taskId,
+export function entriesForTask(state: ApprovalsState, taskId: string): ApprovalsState {
+  const items = state.items.filter((e) =>
+    e.kind === "approval" ? e.approval.task_id === taskId : e.question.task_id === taskId,
   );
   return { ...state, items, pendingCount: countPending(items) };
 }
@@ -172,13 +121,7 @@ export function createApprovals(options: ApprovalsOptions): ApprovalsModel {
   const listeners = new Set<(state: ApprovalsState) => void>();
   const controllers = new Set<AbortController>();
   const inFlight = new Map<string, AbortController>();
-  let state: ApprovalsState = {
-    status: "idle",
-    items: [],
-    pendingCount: 0,
-    online: true,
-    revision: 0,
-  };
+  let state: ApprovalsState = { status: "idle", items: [], pendingCount: 0, online: true, revision: 0 };
   let loadCalls = 0;
   let approvalRevision = 0;
   let questionRevision = 0;
@@ -186,87 +129,64 @@ export function createApprovals(options: ApprovalsOptions): ApprovalsModel {
   const resolutionRevisions = new Map<string, number>();
   let disposed = false;
 
-  function publish(next: ApprovalsState): void {
+  const publish = (next: ApprovalsState): void => {
     state = next;
     for (const listener of [...listeners]) listener(state);
-  }
+  };
 
-  function request<T>(
-    path: string,
-    init: {
-      method?: string;
-      headers?: Record<string, string>;
-      body?: string;
-      signal: AbortSignal;
-    },
-  ) {
-    return apiFetch<T>(options.origin, path, {
-      method: init.method,
-      headers: init.headers,
-      body: init.body,
+  const request = <T,>(path: string, signal: AbortSignal, body?: unknown) =>
+    apiFetch<T>(options.origin, path, {
+      ...(body !== undefined
+        ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+        : {}),
       session: options.session,
       token: options.token,
       fetchImpl: options.fetchImpl,
       timeoutMs,
-      signal: init.signal,
+      signal,
     });
-  }
 
-  function withPatch(item: PendingEntry, patch: EntryPatch): PendingEntry {
-    if (item.kind === "approval") {
-      return {
-        ...item,
-        phase: patch.phase ?? item.phase,
-        pending: patch.pending ?? item.pending,
-        failure: "failure" in patch ? patch.failure : item.failure,
-        resolution: "resolution" in patch ? patch.resolution : item.resolution,
-        approval: patch.approval ?? item.approval,
-      };
-    }
-    return {
-      ...item,
-      phase: patch.phase ?? item.phase,
-      pending: patch.pending ?? item.pending,
-      failure: "failure" in patch ? patch.failure : item.failure,
-      resolution: "resolution" in patch ? patch.resolution : item.resolution,
-      question: patch.question ?? item.question,
-    };
-  }
-
-  function patchEntry(key: string, patch: EntryPatch): void {
+  const patchEntry = (key: string, patch: EntryPatch): void => {
     let changed = false;
     const items = state.items.map((item) => {
       if (item.key !== key) return item;
       changed = true;
-      return withPatch(item, patch);
+      const common = {
+        phase: patch.phase ?? item.phase,
+        pending: patch.pending ?? item.pending,
+        failure: "failure" in patch ? patch.failure : item.failure,
+        resolution: "resolution" in patch ? patch.resolution : item.resolution,
+      };
+      return item.kind === "approval"
+        ? { ...item, ...common, approval: patch.approval ?? item.approval }
+        : { ...item, ...common, question: patch.question ?? item.question };
     });
-    if (!changed) return;
-    publish({ ...state, items, pendingCount: countPending(items) });
-  }
+    if (changed) publish({ ...state, items, pendingCount: countPending(items) });
+  };
 
-  function abortReplaced(prefix: "approval:" | "question:"): void {
+  const mergeKind = <R, T extends PendingEntry>(
+    prefix: "approval:" | "question:",
+    kept: T[],
+    res: TransportResult<R[]>,
+    toEntry: (raw: R) => T,
+    startedAt: number,
+  ): T[] => {
+    if (!res.ok || !Array.isArray(res.data)) return kept;
     for (const [key, controller] of [...inFlight]) {
       if (!key.startsWith(prefix)) continue;
       inFlight.delete(key);
       controller.abort();
     }
-  }
-
-  function carriedAfter<T extends PendingEntry>(
-    kept: T[],
-    prefix: "approval:" | "question:",
-    startedAt: number,
-  ): Map<string, T> {
     const carried = new Map<string, T>();
     for (const item of kept) {
-      const revision = resolutionRevisions.get(item.key);
-      if (revision !== undefined && revision > startedAt) carried.set(item.key, item);
+      const rev = resolutionRevisions.get(item.key);
+      if (rev !== undefined && rev > startedAt) carried.set(item.key, item);
     }
-    for (const [key, revision] of [...resolutionRevisions]) {
-      if (revision <= startedAt && key.startsWith(prefix)) resolutionRevisions.delete(key);
+    for (const [key, rev] of [...resolutionRevisions]) {
+      if (rev <= startedAt && key.startsWith(prefix)) resolutionRevisions.delete(key);
     }
-    return carried;
-  }
+    return res.data.map(toEntry).map((item) => carried.get(item.key) ?? item);
+  };
 
   async function load(): Promise<ApprovalsState> {
     if (disposed) return state;
@@ -277,50 +197,33 @@ export function createApprovals(options: ApprovalsOptions): ApprovalsModel {
     publish({ ...state, status: "loading", error: undefined });
 
     const [approvals, questions] = await Promise.all([
-      request<Approval[]>(pendingApprovalsPath, { signal: controller.signal }),
-      request<UserQuestion[]>(pendingQuestionsPath, { signal: controller.signal }),
+      request<Approval[]>(pendingApprovalsPath, controller.signal),
+      request<UserQuestion[]>(pendingQuestionsPath, controller.signal),
     ]);
     controllers.delete(controller);
-
-    // A newer load owns the screen now; its answer is the current one.
     if (disposed || call !== loadCalls) return state;
 
-    const keptApprovals = state.items.filter(
-      (item): item is ApprovalEntry => item.kind === "approval",
+    const approvalItems = mergeKind(
+      "approval:",
+      state.items.filter((item): item is ApprovalEntry => item.kind === "approval"),
+      approvals,
+      fromApproval,
+      startedAt,
     );
-    const keptQuestions = state.items.filter(
-      (item): item is QuestionEntry => item.kind === "question",
+    const questionItems = mergeKind(
+      "question:",
+      state.items.filter((item): item is QuestionEntry => item.kind === "question"),
+      questions,
+      fromQuestion,
+      startedAt,
     );
-
-    let approvalItems: ApprovalEntry[] = keptApprovals;
-    if (approvals.ok && Array.isArray(approvals.data)) {
-      abortReplaced("approval:");
-      const carried = carriedAfter(keptApprovals, "approval:", startedAt);
-      approvalItems = approvals.data
-        .map(fromApproval)
-        .map((item) => carried.get(item.key) ?? item);
-    }
-    let questionItems: QuestionEntry[] = keptQuestions;
-    if (questions.ok && Array.isArray(questions.data)) {
-      abortReplaced("question:");
-      const carried = carriedAfter(keptQuestions, "question:", startedAt);
-      questionItems = questions.data
-        .map(fromQuestion)
-        .map((item) => carried.get(item.key) ?? item);
-    }
 
     const items: PendingEntry[] = [
       ...approvalItems.sort((a, b) => b.createdAt - a.createdAt),
       ...questionItems.sort((a, b) => a.createdAt - b.createdAt),
     ];
-    const error = !approvals.ok
-      ? failureOf(approvals)
-      : !questions.ok
-        ? failureOf(questions)
-        : undefined;
-    const status: ApprovalsStatus =
-      approvals.ok || questions.ok || items.length > 0 ? "ready" : "error";
-
+    const error = !approvals.ok ? failureOf(approvals) : !questions.ok ? failureOf(questions) : undefined;
+    const status: ApprovalsStatus = approvals.ok || questions.ok || items.length > 0 ? "ready" : "error";
     if (approvals.ok) approvalRevision += 1;
     if (questions.ok) questionRevision += 1;
 
@@ -330,129 +233,76 @@ export function createApprovals(options: ApprovalsOptions): ApprovalsModel {
       pendingCount: countPending(items),
       online: state.online,
       error,
-      revision:
-        approvals.ok || questions.ok ? state.revision + 1 : state.revision,
+      revision: approvals.ok || questions.ok ? state.revision + 1 : state.revision,
     });
     return state;
   }
 
-  type Preflight =
-    | { ok: true; entry: PendingEntry; revision: number }
-    | { ok: false; reason: SubmitBlockReason };
-
-  function preflight(key: string, kind: "approval" | "question"): Preflight {
-    if (disposed) return { ok: false, reason: "stale" };
-    const entry = state.items.find((item) => item.key === key);
-    if (!entry) return { ok: false, reason: "missing" };
-    if (entry.phase === "resolved") return { ok: false, reason: "resolved" };
-    // One request per item: a held button must not post a second decision.
-    if (entry.phase === "submitting" || inFlight.has(key)) {
-      return { ok: false, reason: "busy" };
-    }
-    if (!state.online) return { ok: false, reason: "offline" };
-    return {
-      ok: true,
-      entry,
-      revision: kind === "approval" ? approvalRevision : questionRevision,
-    };
-  }
-
-  async function decide(
-    id: string,
-    decision: "approved" | "denied",
+  async function submitEntry<T>(
+    key: string,
+    kind: "approval" | "question",
+    path: string,
+    body: unknown,
+    buildPatch: (current: PendingEntry, data: T | undefined) => EntryPatch | null,
   ): Promise<SubmitResult> {
-    const key = `approval:${id}`;
-    const gate = preflight(key, "approval");
-    if (!gate.ok) return gate;
-    const { revision } = gate;
+    if (disposed) return { ok: false, reason: "stale" };
+    const existing = state.items.find((item) => item.key === key);
+    if (!existing) return { ok: false, reason: "missing" };
+    if (existing.phase === "resolved") return { ok: false, reason: "resolved" };
+    if (existing.phase === "submitting" || inFlight.has(key)) return { ok: false, reason: "busy" };
+    if (!state.online) return { ok: false, reason: "offline" };
+
+    const revFor = () => (kind === "approval" ? approvalRevision : questionRevision);
+    const revision = revFor();
     const controller = new AbortController();
     controllers.add(controller);
     inFlight.set(key, controller);
     patchEntry(key, { phase: "submitting", failure: undefined, resolution: undefined });
 
-    const payload: ApprovalDecisionRequest = { decision };
-    const outcome = await request<Approval>(approvalDecisionPath(id), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
+    const outcome = await request<T>(path, controller.signal, body);
     controllers.delete(controller);
     if (inFlight.get(key) === controller) inFlight.delete(key);
 
-    // The list that showed this card is gone: its answer must not resurrect it.
-    if (disposed || approvalRevision !== revision) {
-      return { ok: false, reason: "stale" };
-    }
-
+    if (disposed || revFor() !== revision) return { ok: false, reason: "stale" };
     if (!outcome.ok) {
       patchEntry(key, { phase: "idle", failure: failureOf(outcome) });
       return { ok: false, reason: outcome.reason, status: outcome.status };
     }
-
     const current = state.items.find((item) => item.key === key);
-    if (!current || current.kind !== "approval") {
-      return { ok: false, reason: "stale" };
-    }
+    const patch = current ? buildPatch(current, outcome.data) : null;
+    if (!patch) return { ok: false, reason: "stale" };
+
     mutationRevision += 1;
     resolutionRevisions.set(key, mutationRevision);
-    const decided = outcome.data ?? current.approval;
-    patchEntry(key, {
-      phase: "resolved",
-      pending: false,
-      failure: undefined,
-      approval: decided,
-      resolution: { kind: "approval", decision: decided.decision },
-    });
+    patchEntry(key, { phase: "resolved", pending: false, failure: undefined, ...patch });
     const entry = state.items.find((item) => item.key === key);
     return entry ? { ok: true, entry } : { ok: false, reason: "stale" };
   }
 
-  async function answer(id: string, text: string): Promise<SubmitResult> {
-    const key = `question:${id}`;
-    const gate = preflight(key, "question");
-    if (!gate.ok) return gate;
-    const { revision } = gate;
-    const controller = new AbortController();
-    controllers.add(controller);
-    inFlight.set(key, controller);
-    patchEntry(key, { phase: "submitting", failure: undefined, resolution: undefined });
+  const decide = (id: string, decision: "approved" | "denied") =>
+    submitEntry<Approval>(
+      `approval:${id}`,
+      "approval",
+      approvalDecisionPath(id),
+      { decision } satisfies ApprovalDecisionRequest,
+      (current, data) => {
+        if (current.kind !== "approval") return null;
+        const decided = data ?? current.approval;
+        return { approval: decided, resolution: { kind: "approval", decision: decided.decision } };
+      },
+    );
 
-    const payload: UserQuestionResponse = { selected: [], other_text: text };
-    const outcome = await request<UserQuestion>(answerQuestionPath(id), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
-    controllers.delete(controller);
-    if (inFlight.get(key) === controller) inFlight.delete(key);
-
-    if (disposed || questionRevision !== revision) {
-      return { ok: false, reason: "stale" };
-    }
-
-    if (!outcome.ok) {
-      patchEntry(key, { phase: "idle", failure: failureOf(outcome) });
-      return { ok: false, reason: outcome.reason, status: outcome.status };
-    }
-
-    const current = state.items.find((item) => item.key === key);
-    if (!current || current.kind !== "question") {
-      return { ok: false, reason: "stale" };
-    }
-    mutationRevision += 1;
-    resolutionRevisions.set(key, mutationRevision);
-    patchEntry(key, {
-      phase: "resolved",
-      pending: false,
-      failure: undefined,
-      question: outcome.data ?? current.question,
-      resolution: { kind: "question", text },
-    });
-    const entry = state.items.find((item) => item.key === key);
-    return entry ? { ok: true, entry } : { ok: false, reason: "stale" };
-  }
+  const answer = (id: string, text: string) =>
+    submitEntry<UserQuestion>(
+      `question:${id}`,
+      "question",
+      answerQuestionPath(id),
+      { selected: [], other_text: text } satisfies UserQuestionResponse,
+      (current, data) =>
+        current.kind === "question"
+          ? { question: data ?? current.question, resolution: { kind: "question", text } }
+          : null,
+    );
 
   return {
     getState: () => state,
@@ -465,8 +315,7 @@ export function createApprovals(options: ApprovalsOptions): ApprovalsModel {
     deny: (id) => decide(id, "denied"),
     answer,
     setOnline(online) {
-      if (disposed || state.online === online) return;
-      publish({ ...state, online });
+      if (!disposed && state.online !== online) publish({ ...state, online });
     },
     dispose() {
       if (disposed) return;

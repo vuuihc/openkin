@@ -13,12 +13,7 @@ export type Approval = {
   task_agent?: string;
 };
 
-export type Task = {
-  id: string;
-  title: string;
-  agent: string;
-  status: string;
-};
+export type Task = { id: string; title: string; agent: string; status: string };
 
 export type WSMessage =
   | { kind: "task_update"; data: Task }
@@ -26,41 +21,7 @@ export type WSMessage =
   | { kind: "approval_update"; data: Approval }
   | { kind: "notify"; data: unknown };
 
-export function parseToolSummary(payload: unknown): string {
-  const p = (payload ?? {}) as Record<string, unknown>;
-  const toolName = String(
-    p.tool_name ?? p.toolName ?? p.name ?? p.tool ?? "tool",
-  );
-  let input: Record<string, unknown> = {};
-  if (p.input && typeof p.input === "object" && !Array.isArray(p.input)) {
-    input = p.input as Record<string, unknown>;
-  } else {
-    const {
-      tool_name: _a,
-      toolName: _b,
-      name: _c,
-      tool: _d,
-      tool_use_id: _e,
-      ...rest
-    } = p;
-    input = rest;
-  }
-  const highlightKeys = ["command", "file_path", "path", "file", "content"];
-  for (const k of highlightKeys) {
-    if (input[k] != null && input[k] !== "") {
-      const v = String(input[k]);
-      const short = v.length > 80 ? v.slice(0, 80) + "…" : v;
-      return `${toolName}: ${k}=${short}`;
-    }
-  }
-  return toolName;
-}
-
-async function authFetch(
-  path: string,
-  token: string,
-  init: RequestInit = {},
-): Promise<Response> {
+async function authFetch(path: string, token: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${token}`);
   headers.set("Accept", "application/json");

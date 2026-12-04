@@ -16,7 +16,7 @@ func TestDaemonExitCode(t *testing.T) {
 	if stateDirBusyExit != 75 {
 		t.Fatalf("stateDirBusyExit = %d, want EX_TEMPFAIL 75", stateDirBusyExit)
 	}
-	cases := []struct {
+	for _, tc := range []struct {
 		name string
 		err  error
 		want int
@@ -26,22 +26,22 @@ func TestDaemonExitCode(t *testing.T) {
 		{"busy supervisor", fmt.Errorf("supervise: %w", errStateDirBusy), stateDirBusyExit},
 		{"anything else", errors.New("boom"), 1},
 		{"nil", nil, 1},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := daemonExitCode(tc.err); got != tc.want {
-				t.Errorf("daemonExitCode(%v) = %d, want %d", tc.err, got, tc.want)
-			}
-		})
+	} {
+		if got := daemonExitCode(tc.err); got != tc.want {
+			t.Errorf("%s: daemonExitCode(%v) = %d, want %d", tc.name, tc.err, got, tc.want)
+		}
 	}
 }
 
 func TestExitsWith(t *testing.T) {
-	if err := exitStatus(t, stateDirBusyExit); !exitsWith(err, stateDirBusyExit) {
-		t.Errorf("exitsWith(%v, %d) = false", err, stateDirBusyExit)
-	}
-	if err := exitStatus(t, 1); exitsWith(err, stateDirBusyExit) {
-		t.Errorf("exitsWith(%v, %d) = true", err, stateDirBusyExit)
+	for _, code := range []int{stateDirBusyExit, 1} {
+		err := exec.Command("sh", "-c", "exit "+strconv.Itoa(code)).Run()
+		if err == nil {
+			t.Fatalf("sh -c 'exit %d' reported success", code)
+		}
+		if got := exitsWith(err, stateDirBusyExit); got != (code == stateDirBusyExit) {
+			t.Errorf("exitsWith(exit %d, %d) = %v", code, stateDirBusyExit, got)
+		}
 	}
 	if exitsWith(nil, stateDirBusyExit) {
 		t.Error("exitsWith(nil) = true")
@@ -49,60 +49,29 @@ func TestExitsWith(t *testing.T) {
 }
 
 func TestDaemonCommandsReportTheBusyExit(t *testing.T) {
-	main := readSource(t, "main.go")
-	for name, block := range map[string]string{
-		"serve":     sliceBetween(t, main, `case "serve":`, `case "supervise":`),
-		"supervise": sliceBetween(t, main, `case "supervise":`, `case "token":`),
-	} {
-		if !strings.Contains(block, "os.Exit(daemonExitCode(err))") {
+	read := func(name string) string {
+		t.Helper()
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	main := read("main.go")
+	for name, m := range map[string][2]string{"serve": {`case "serve":`, `case "supervise":`}, "supervise": {`case "supervise":`, `case "token":`}} {
+		if s, e := strings.Index(main, m[0]), strings.Index(main, m[1]); s < 0 || e <= s || !strings.Contains(main[s:e], "os.Exit(daemonExitCode(err))") {
 			t.Errorf("the %s case does not report the daemon exit code", name)
 		}
 	}
 	if got := strings.Count(main, "os.Exit(daemonExitCode(err))"); got != 2 {
 		t.Errorf("main.go reports the daemon exit code %d times, want 2", got)
 	}
-
-	supervise := readSource(t, "supervise.go")
-	busy := strings.Index(supervise, "if exitsWith(err, stateDirBusyExit) {")
-	if busy < 0 {
-		t.Fatal("supervise.go does not check for the busy exit")
+	sup := read("supervise.go")
+	busy := strings.Index(sup, "if exitsWith(err, stateDirBusyExit) {")
+	if busy < 0 || strings.Contains(sup, "!exitsWith(err, stateDirBusyExit)") {
+		t.Fatal("supervise.go busy check missing or negated")
 	}
-	if strings.Contains(supervise, "!exitsWith(err, stateDirBusyExit)") {
-		t.Error("the busy check is negated")
-	}
-	restart := strings.LastIndex(supervise, "if attempt == maxSuperviseRestarts")
-	if restart < 0 || busy > restart {
+	if restart := strings.LastIndex(sup, "if attempt == maxSuperviseRestarts"); restart < 0 || busy > restart {
 		t.Errorf("the busy check at %d is not before the restart decision at %d", busy, restart)
 	}
-}
-
-func sliceBetween(t *testing.T, src, from, to string) string {
-	t.Helper()
-	start := strings.Index(src, from)
-	if start < 0 {
-		t.Fatalf("%q not found", from)
-	}
-	end := strings.Index(src[start:], to)
-	if end < 0 {
-		t.Fatalf("%q not found after %q", to, from)
-	}
-	return src[start : start+end]
-}
-
-func readSource(t *testing.T, name string) string {
-	t.Helper()
-	b, err := os.ReadFile(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
-}
-
-func exitStatus(t *testing.T, code int) error {
-	t.Helper()
-	err := exec.Command("sh", "-c", "exit "+strconv.Itoa(code)).Run()
-	if err == nil {
-		t.Fatalf("sh -c 'exit %d' reported success", code)
-	}
-	return err
 }

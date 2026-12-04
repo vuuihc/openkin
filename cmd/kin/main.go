@@ -23,17 +23,13 @@ import (
 	"github.com/vuuihc/openkin/internal/store"
 )
 
-// version is reported by `kin version` and GET /api/version.
-// Overridable at link time: -ldflags "-X main.version=…"
+// version is overridable at link time via -ldflags "-X main.version=…".
 var version = "0.0.0-dev"
 
 const stateDirBusyExit = 75
 
-// errStateDirBusy carries that meaning through the supervisor: its child
-// refused to start, so the supervisor's own exit reports the same thing.
 var errStateDirBusy = errors.New("another kin daemon owns the state directory")
 
-// daemonExitCode maps a serve/supervise failure to the status a parent reads.
 func daemonExitCode(err error) int {
 	if errors.Is(err, daemonlock.ErrHeld) || errors.Is(err, errStateDirBusy) {
 		return stateDirBusyExit
@@ -41,89 +37,99 @@ func daemonExitCode(err error) int {
 	return 1
 }
 
+func withSignal(fn func(context.Context) error) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return fn(ctx)
+}
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func parseFlags(name string, args []string, bind func(*flag.FlagSet)) error {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	bind(fs)
+	return fs.Parse(args)
+}
+
+func withStore(fn func(*store.Store) error) error {
+	stateDir, err := remote.StateDir()
+	if err != nil {
+		return err
+	}
+	dbPath := filepath.Join(stateDir, "kin.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", dbPath, err)
+	}
+	defer st.Close()
+	return fn(st)
+}
+
 func main() {
 	if len(os.Args) < 2 {
 		usage(2)
 	}
+	var err error
 	switch os.Args[1] {
 	case "serve":
 		if err := server.Serve(version); err != nil {
 			fmt.Fprintf(os.Stderr, "kin serve: %v\n", err)
 			os.Exit(daemonExitCode(err))
 		}
+		return
 	case "supervise":
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		if err := runSupervise(ctx, os.Args[2:]); err != nil {
+		if err := withSignal(func(ctx context.Context) error { return runSupervise(ctx, os.Args[2:]) }); err != nil {
 			fmt.Fprintf(os.Stderr, "kin supervise: %v\n", err)
 			os.Exit(daemonExitCode(err))
 		}
+		return
 	case "token":
-		if err := runToken(os.Args[2:]); err != nil {
-			fmt.Fprintf(os.Stderr, "kin token: %v\n", err)
-			os.Exit(1)
-		}
-	case "approve-mcp":
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		if err := approvemcp.Run(ctx); err != nil {
-			fmt.Fprintf(os.Stderr, "kin approve-mcp: %v\n", err)
-			os.Exit(1)
-		}
-	case "mcp":
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		if err := runMCP(ctx, os.Args[2:]); err != nil {
-			fmt.Fprintf(os.Stderr, "kin mcp: %v\n", err)
-			os.Exit(1)
-		}
-	case "notify":
-		if err := runNotify(os.Args[2:]); err != nil {
-			fmt.Fprintf(os.Stderr, "kin notify: %v\n", err)
-			os.Exit(1)
-		}
-	case "export":
-		if err := runExport(os.Args[2:]); err != nil {
-			fmt.Fprintf(os.Stderr, "kin export: %v\n", err)
-			os.Exit(1)
-		}
-	case "hub":
-		if err := runHub(os.Args[2:]); err != nil {
-			fmt.Fprintf(os.Stderr, "kin hub: %v\n", err)
-			os.Exit(1)
-		}
-	case "health":
-		if err := runHealth(os.Args[2:]); err != nil {
-			fmt.Fprintf(os.Stderr, "kin health: %v\n", err)
-			os.Exit(1)
-		}
+		err = runToken(os.Args[2:])
 	case "version":
 		fmt.Println(version)
+		return
 	case "help", "-h", "--help":
 		usage(0)
 	default:
-		fmt.Fprintf(os.Stderr, "unknown command: %s\n", os.Args[1])
-		usage(2)
+		cmds := map[string]func([]string) error{
+			"approve-mcp": func([]string) error { return withSignal(approvemcp.Run) },
+			"mcp":         func(a []string) error { return withSignal(func(ctx context.Context) error { return runMCP(ctx, a) }) },
+			"notify":      runNotify,
+			"export":      runExport,
+			"hub":         runHub,
+			"health":      runHealth,
+		}
+		if fn, ok := cmds[os.Args[1]]; ok {
+			err = fn(os.Args[2:])
+		} else {
+			fmt.Fprintf(os.Stderr, "unknown command: %s\n", os.Args[1])
+			usage(2)
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "kin %s: %v\n", os.Args[1], err)
+		os.Exit(1)
 	}
 }
 
 func runHealth(args []string) error {
-	fs := flag.NewFlagSet("health", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	addr := fs.String("addr", "", "daemon base URL (default http://127.0.0.1:$KIN_PORT)")
-	if err := fs.Parse(args); err != nil {
+	var addr string
+	if err := parseFlags("health", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&addr, "addr", "", "daemon base URL (default http://127.0.0.1:$KIN_PORT)")
+	}); err != nil {
 		return err
 	}
-	base := strings.TrimRight(*addr, "/")
+	base := strings.TrimRight(addr, "/")
 	if base == "" {
-		port := os.Getenv("KIN_PORT")
-		if port == "" {
-			port = "7777"
-		}
-		base = "http://127.0.0.1:" + port
+		base = "http://127.0.0.1:" + envOr("KIN_PORT", "7777")
 	}
-	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Get(base + "/api/health")
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Get(base + "/api/health")
 	if err != nil {
 		return err
 	}
@@ -135,138 +141,82 @@ func runHealth(args []string) error {
 }
 
 func runMCP(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
 	stateDir, err := remote.StateDir()
 	if err != nil {
 		return err
 	}
-	defaultDaemon := os.Getenv("KIN_DAEMON")
-	if defaultDaemon == "" {
-		defaultDaemon = "http://127.0.0.1:7777"
-	}
-	defaultClient := os.Getenv("KIN_MCP_CLIENT")
-	if defaultClient == "" {
-		defaultClient = "stdio-client"
-	}
-	daemon := fs.String("daemon", defaultDaemon, "Kin daemon MCP URL")
-	client := fs.String("client", defaultClient, "MCP client identity for audit")
-	scopes := fs.String("scope", "read,write", "MCP scopes: read,write,admin")
-	if err := fs.Parse(args); err != nil {
+	var daemon, client, scopes string
+	if err := parseFlags("mcp", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&daemon, "daemon", envOr("KIN_DAEMON", "http://127.0.0.1:7777"), "Kin daemon MCP URL")
+		fs.StringVar(&client, "client", envOr("KIN_MCP_CLIENT", "stdio-client"), "MCP client identity for audit")
+		fs.StringVar(&scopes, "scope", "read,write", "MCP scopes: read,write,admin")
+	}); err != nil {
 		return err
 	}
 	token, err := remote.ReadToken(stateDir)
 	if err != nil {
 		return fmt.Errorf("read daemon token: %w", err)
 	}
-	return mcp.RunStdio(ctx, *daemon, token, *client, *scopes, os.Stdin, os.Stdout, os.Stderr)
+	return mcp.RunStdio(ctx, daemon, token, client, scopes, os.Stdin, os.Stdout, os.Stderr)
 }
 
 func runHub(args []string) error {
 	if len(args) < 1 {
 		return fmt.Errorf("usage: kin hub init [--email EMAIL] [--domain HOST] | kin hub login-link --email EMAIL [--domain HOST] | kin hub claim-code [--domain HOST] | kin hub accounts | kin hub reset-password --email EMAIL | kin hub invite [--domain HOST] | kin hub node-token [--domain HOST] [--label NAME] | kin hub backup --output PATH.zip | kin hub restore --input PATH.zip --yes")
 	}
-	switch args[0] {
-	case "init":
-		fs := flag.NewFlagSet("hub init", flag.ContinueOnError)
-		fs.SetOutput(os.Stderr)
-		email := fs.String("email", "", "the owner's sign-in address (omit to print a claim link)")
-		domain := fs.String("domain", "", "this hub's public hostname, used only to print the link")
-		name := fs.String("name", "", "display name for the owner account")
-		printURL := fs.Bool("print-url", false, "print only the URL, for scripts and agents")
-		if err := fs.Parse(args[1:]); err != nil {
-			return err
-		}
-		return server.RunHubInit(*email, *name, *domain, *printURL)
-	case "login-link":
-		fs := flag.NewFlagSet("hub login-link", flag.ContinueOnError)
-		fs.SetOutput(os.Stderr)
-		email := fs.String("email", "", "the account's sign-in address")
-		domain := fs.String("domain", "", "this hub's public hostname, used only to print the link")
-		printURL := fs.Bool("print-url", false, "print only the URL, for scripts and agents")
-		if err := fs.Parse(args[1:]); err != nil {
-			return err
-		}
-		return server.RunHubLoginLink(*email, *domain, *printURL)
-	case "claim-code":
-		fs := flag.NewFlagSet("hub claim-code", flag.ContinueOnError)
-		fs.SetOutput(os.Stderr)
-		domain := fs.String("domain", "", "this hub's public hostname, used only to print the link")
-		printURL := fs.Bool("print-url", false, "print only the URL, for scripts and agents")
-		if err := fs.Parse(args[1:]); err != nil {
-			return err
-		}
-		return server.RunHubClaimCode(*domain, *printURL)
-	case "accounts":
-		return server.RunHubAccounts()
-	case "reset-password":
-		fs := flag.NewFlagSet("hub reset-password", flag.ContinueOnError)
-		fs.SetOutput(os.Stderr)
-		email := fs.String("email", "", "the account's sign-in address")
-		if err := fs.Parse(args[1:]); err != nil {
-			return err
-		}
-		return server.RunHubResetPassword(*email)
-	case "invite":
-		fs := flag.NewFlagSet("hub invite", flag.ContinueOnError)
-		fs.SetOutput(os.Stderr)
-		domain := fs.String("domain", "", "this hub's public hostname, used only to print the link")
-		if err := fs.Parse(args[1:]); err != nil {
-			return err
-		}
-		return server.RunHubInvite(*domain)
-	case "node-token":
-		fs := flag.NewFlagSet("hub node-token", flag.ContinueOnError)
-		fs.SetOutput(os.Stderr)
-		domain := fs.String("domain", "", "this hub's public hostname, used only to print the command")
-		label := fs.String("label", "", "what to call the machine in the device list")
-		if err := fs.Parse(args[1:]); err != nil {
-			return err
-		}
-		return server.RunHubNodeToken(*label, *domain)
-	case "backup":
-		fs := flag.NewFlagSet("hub backup", flag.ContinueOnError)
-		fs.SetOutput(os.Stderr)
-		output := fs.String("output", "", "where the backup archive is written (0600)")
-		if err := fs.Parse(args[1:]); err != nil {
-			return err
-		}
-		return server.RunHubBackup(*output)
-	case "restore":
-		fs := flag.NewFlagSet("hub restore", flag.ContinueOnError)
-		fs.SetOutput(os.Stderr)
-		input := fs.String("input", "", "the backup archive to restore")
-		yes := fs.Bool("yes", false, "confirm the replace; there is no undo")
-		if err := fs.Parse(args[1:]); err != nil {
-			return err
-		}
-		return server.RunHubRestore(*input, *yes)
-	default:
+	var email, domain, name, label, output, input string
+	var printURL, yes bool
+	cmds := map[string]struct {
+		flags string
+		run   func() error
+	}{
+		"init":           {"email,domain,name,print-url", func() error { return server.RunHubInit(email, name, domain, printURL) }},
+		"login-link":     {"email,domain,print-url", func() error { return server.RunHubLoginLink(email, domain, printURL) }},
+		"claim-code":     {"domain,print-url", func() error { return server.RunHubClaimCode(domain, printURL) }},
+		"accounts":       {"", server.RunHubAccounts},
+		"reset-password": {"email", func() error { return server.RunHubResetPassword(email) }},
+		"invite":         {"domain", func() error { return server.RunHubInvite(domain) }},
+		"node-token":     {"domain,label", func() error { return server.RunHubNodeToken(label, domain) }},
+		"backup":         {"output", func() error { return server.RunHubBackup(output) }},
+		"restore":        {"input,yes", func() error { return server.RunHubRestore(input, yes) }},
+	}
+	cmd, ok := cmds[args[0]]
+	if !ok {
 		return fmt.Errorf("unknown hub subcommand %q (want: init, login-link, claim-code, accounts, reset-password, invite, node-token, backup, restore)", args[0])
 	}
+	sflags := map[string]*string{"email": &email, "domain": &domain, "name": &name, "label": &label, "output": &output, "input": &input}
+	bflags := map[string]*bool{"print-url": &printURL, "yes": &yes}
+	if err := parseFlags("hub "+args[0], args[1:], func(fs *flag.FlagSet) {
+		for _, f := range strings.Split(cmd.flags, ",") {
+			if dst := sflags[f]; dst != nil {
+				fs.StringVar(dst, f, "", f)
+			} else if dst := bflags[f]; dst != nil {
+				fs.BoolVar(dst, f, false, f)
+			}
+		}
+	}); err != nil {
+		return err
+	}
+	return cmd.run()
 }
 
 func runToken(args []string) error {
 	if len(args) < 1 {
 		return fmt.Errorf("usage: kin token rotate")
 	}
-	switch args[0] {
-	case "rotate":
-		stateDir, err := remote.StateDir()
-		if err != nil {
-			return err
-		}
-		tok, err := remote.RotateToken(stateDir)
-		if err != nil {
-			return err
-		}
-		fmt.Printf("token rotated: %s\n", remote.TokenFile(stateDir))
-		fmt.Printf("new token: %s\n", tok)
-		fmt.Println("A running daemon re-reads the token file per request; old token is invalid immediately.")
-		return nil
-	default:
+	if args[0] != "rotate" {
 		return fmt.Errorf("unknown token subcommand %q (want: rotate)", args[0])
 	}
+	stateDir, err := remote.StateDir()
+	if err != nil {
+		return err
+	}
+	tok, err := remote.RotateToken(stateDir)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("token rotated: %s\nnew token: %s\nA running daemon re-reads the token file per request; old token is invalid immediately.\n", remote.TokenFile(stateDir), tok)
+	return nil
 }
 
 func runNotify(args []string) error {
@@ -276,181 +226,106 @@ func runNotify(args []string) error {
 	if len(args) < 1 || args[0] != "test" {
 		return fmt.Errorf("usage: kin notify test | kin notify apns [flags]")
 	}
-	stateDir, err := remote.StateDir()
-	if err != nil {
-		return err
-	}
-	dbPath := filepath.Join(stateDir, "kin.db")
-	st, err := store.Open(dbPath)
-	if err != nil {
-		return fmt.Errorf("open %s: %w", dbPath, err)
-	}
-	defer st.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	client, err := apns.FromSettings(ctx, st)
-	if err != nil {
-		return fmt.Errorf("apns: %w (run `kin notify apns --key-file …`)", err)
-	}
-	sender := &notify.Sender{Store: st, Devices: st, APNs: client, SessionLive: st.AuthSessionLive}
-
-	payload := notify.Payload{
-		Title: "Kin test",
-		Body:  "Notification test from kin",
-		URL:   sender.DeepLink(ctx, "/settings"),
-		Kind:  "test",
-		ID:    "test",
-		// `kin notify test` is the operator asking every registered phone to
-		// ring; it is not work owned by one account.
-		Broadcast: true,
-	}
-	results := sender.Deliver(ctx, payload)
-	if len(results) == 0 {
-		fmt.Println("no registered iPhone devices (enable notifications in the app's settings)")
-		return fmt.Errorf("no devices registered")
-	}
-
-	anyOK := false
-	for _, r := range results {
-		if r.OK {
-			anyOK = true
-			fmt.Printf("%s %s: ok\n", r.Channel, r.Device)
-			continue
+	return withStore(func(st *store.Store) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := apns.FromSettings(ctx, st)
+		if err != nil {
+			return fmt.Errorf("apns: %w (run `kin notify apns --key-file …`)", err)
 		}
-		fmt.Printf("%s %s: failed: %s\n", r.Channel, r.Device, r.Error)
-	}
-	if !anyOK {
-		return fmt.Errorf("all devices failed")
-	}
-	return nil
+		sender := &notify.Sender{Store: st, Devices: st, APNs: client, SessionLive: st.AuthSessionLive}
+		results := sender.Deliver(ctx, notify.Payload{
+			Title: "Kin test", Body: "Notification test from kin",
+			URL: sender.DeepLink(ctx, "/settings"), Kind: "test", ID: "test", Broadcast: true,
+		})
+		if len(results) == 0 {
+			fmt.Println("no registered iPhone devices (enable notifications in the app's settings)")
+			return fmt.Errorf("no devices registered")
+		}
+		anyOK := false
+		for _, r := range results {
+			if r.OK {
+				anyOK = true
+				fmt.Printf("%s %s: ok\n", r.Channel, r.Device)
+			} else {
+				fmt.Printf("%s %s: failed: %s\n", r.Channel, r.Device, r.Error)
+			}
+		}
+		if !anyOK {
+			return fmt.Errorf("all devices failed")
+		}
+		return nil
+	})
 }
 
-// runNotifyAPNs configures the node's Apple push identity.
 func runNotifyAPNs(args []string) error {
-	fs := flag.NewFlagSet("notify apns", flag.ContinueOnError)
-	keyFile := fs.String("key-file", "", "path to the Apple .p8 signing key")
-	keyID := fs.String("key-id", "", "APNs key id (the file name suffix)")
-	teamID := fs.String("team-id", "", "Apple developer team id")
-	topic := fs.String("topic", "", "bundle id notifications are sent to")
-	env := fs.String("env", "production", "production or sandbox")
-	status := fs.Bool("status", false, "print whether credentials are configured")
-	clear := fs.Bool("clear", false, "remove the configured credentials")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	stateDir, err := remote.StateDir()
-	if err != nil {
-		return err
-	}
-	dbPath := filepath.Join(stateDir, "kin.db")
-	st, err := store.Open(dbPath)
-	if err != nil {
-		return fmt.Errorf("open %s: %w", dbPath, err)
-	}
-	defer st.Close()
-	ctx := context.Background()
-
-	if *clear {
-		if err := st.DeleteSettings(ctx,
-			apns.KeyKeyID, apns.KeyTeamID, apns.KeyPrivateKey, apns.KeyTopic, apns.KeyEnvironment,
-		); err != nil {
-			return err
-		}
-		fmt.Println("APNs credentials removed")
-		return nil
-	}
-	if *status {
-		topic, env, ok := apns.Status(ctx, st)
-		if !ok {
-			fmt.Println("APNs: not configured")
-			return nil
-		}
-		fmt.Printf("APNs: configured for %s (%s)\n", topic, env)
-		return nil
-	}
-	if *keyFile == "" || *keyID == "" || *teamID == "" || *topic == "" {
-		return fmt.Errorf("usage: kin notify apns --key-file AuthKey.p8 --key-id KEYID --team-id TEAMID --topic BUNDLE_ID [--env production]")
-	}
-	if *env != "production" && *env != "sandbox" {
-		return fmt.Errorf("--env must be production or sandbox")
-	}
-	raw, err := os.ReadFile(*keyFile)
-	if err != nil {
-		return err
-	}
-	key, err := apns.ParsePrivateKey(raw)
-	if err != nil {
-		return err
-	}
-	if _, err := apns.New(apns.Config{
-		KeyID: *keyID, TeamID: *teamID, Topic: *topic,
-		Environment: apns.Environment(*env), PrivateKey: key,
+	var keyFile, keyID, teamID, topic, env string
+	var status, clear bool
+	if err := parseFlags("notify apns", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&keyFile, "key-file", "", "path to the Apple .p8 signing key")
+		fs.StringVar(&keyID, "key-id", "", "APNs key id (the file name suffix)")
+		fs.StringVar(&teamID, "team-id", "", "Apple developer team id")
+		fs.StringVar(&topic, "topic", "", "bundle id notifications are sent to")
+		fs.StringVar(&env, "env", "production", "production or sandbox")
+		fs.BoolVar(&status, "status", false, "print whether credentials are configured")
+		fs.BoolVar(&clear, "clear", false, "remove the configured credentials")
 	}); err != nil {
 		return err
 	}
-	for key, value := range map[string]string{
-		apns.KeyKeyID:       *keyID,
-		apns.KeyTeamID:      *teamID,
-		apns.KeyPrivateKey:  string(raw),
-		apns.KeyTopic:       *topic,
-		apns.KeyEnvironment: *env,
-	} {
-		if err := st.SetSetting(ctx, key, value); err != nil {
+	return withStore(func(st *store.Store) error {
+		ctx := context.Background()
+		if clear {
+			if err := st.DeleteSettings(ctx, apns.KeyKeyID, apns.KeyTeamID, apns.KeyPrivateKey, apns.KeyTopic, apns.KeyEnvironment); err != nil {
+				return err
+			}
+			fmt.Println("APNs credentials removed")
+			return nil
+		}
+		if status {
+			if t, e, ok := apns.Status(ctx, st); ok {
+				fmt.Printf("APNs: configured for %s (%s)\n", t, e)
+			} else {
+				fmt.Println("APNs: not configured")
+			}
+			return nil
+		}
+		if keyFile == "" || keyID == "" || teamID == "" || topic == "" {
+			return fmt.Errorf("usage: kin notify apns --key-file AuthKey.p8 --key-id KEYID --team-id TEAMID --topic BUNDLE_ID [--env production]")
+		}
+		if env != "production" && env != "sandbox" {
+			return fmt.Errorf("--env must be production or sandbox")
+		}
+		raw, err := os.ReadFile(keyFile)
+		if err != nil {
 			return err
 		}
-	}
-	fmt.Printf("APNs configured for %s (%s)\n", *topic, *env)
-	return nil
+		key, err := apns.ParsePrivateKey(raw)
+		if err != nil {
+			return err
+		}
+		if _, err := apns.New(apns.Config{KeyID: keyID, TeamID: teamID, Topic: topic, Environment: apns.Environment(env), PrivateKey: key}); err != nil {
+			return err
+		}
+		for _, kv := range [][2]string{{apns.KeyKeyID, keyID}, {apns.KeyTeamID, teamID}, {apns.KeyPrivateKey, string(raw)}, {apns.KeyTopic, topic}, {apns.KeyEnvironment, env}} {
+			if err := st.SetSetting(ctx, kv[0], kv[1]); err != nil {
+				return err
+			}
+		}
+		fmt.Printf("APNs configured for %s (%s)\n", topic, env)
+		return nil
+	})
 }
 
 func usage(code int) {
 	fmt.Fprintf(os.Stderr, `kin — self-hosted agent console
-
 Usage:
-  kin serve [flags]   start the daemon
-  kin supervise       run the daemon with bounded crash recovery
-  kin token rotate    regenerate ~/.kin/token
-  kin notify test     send a test notification to registered iPhones
-  kin notify apns     configure the node's Apple push credentials
-  kin export --output <path.zip>
-  kin approve-mcp     stdio MCP server for Claude Code permission prompts
-  kin mcp              public MCP client bridge for local hosts
-  kin hub init        claim or sign in: print a claim or one-time sign-in link
-  kin hub login-link  mint a one-time sign-in link for an existing account
-  kin hub claim-code  print a fresh owner claim code for an unclaimed hub
-  kin hub accounts    list the sign-in addresses on this hub
-  kin hub reset-password --email EMAIL
-                      replace an account's password and print the new one
-  kin hub invite      mint a one-time invitation for a second person to join
-  kin hub node-token  mint a device token for another machine to run kin node
-  kin health          exit nonzero unless the daemon answers /api/health
-  kin version         print version
-  kin help            show this help
-
-Serve flags:
-  --port N              listen port (default 7777)
-  --role ROLE           standalone (default) or hub
-  --domain HOST         public hostname; required for --role hub
-  --acme-email ADDR     Let's Encrypt contact address for --role hub
-  --lan                 bind 0.0.0.0; print LAN QR
-  --tailscale           serve via tsnet node "kin"
-  --funnel              public HTTPS via Funnel (requires --tailscale)
-  --relay URL            connect through a user-owned WebSocket relay
-  --ts-control-url URL  Headscale/custom control server for tsnet
-  --hub URL             run turns for this Hub as well (makes this a Node)
-  --token TOKEN         device token for --hub; defaults to ~/.kin/node-token
-  --root PATH           an extra directory to run dispatched work in (repeatable)
-  --checkout-root PATH  where to keep repositories fetched for a remote console
-                        (default <state dir>/checkouts; "off" to fetch none)
-  --allow-yolo          let turns dispatched from --hub bypass agent permissions
-
-Environment:
-  KIN_STATE_DIR         state directory (default ~/.kin)
-
-Hub sign-in is configured through the environment:
-  KIN_OIDC_ISSUER, KIN_OIDC_CLIENT_ID, KIN_OIDC_CLIENT_SECRET,
-  KIN_OIDC_DISPLAY_NAME, KIN_OIDC_REDIRECT_URL, KIN_OIDC_BACKCHANNEL_ADDR
+  kin serve [flags] | supervise | token rotate | notify test|apns | export --output PATH.zip
+  kin approve-mcp | mcp | health | version | help
+  kin hub init|login-link|claim-code|accounts|reset-password|invite|node-token|backup|restore
+Serve flags: --port N (7777), --role standalone|hub, --domain HOST, --acme-email ADDR,
+  --lan, --tailscale, --funnel, --relay URL, --ts-control-url URL, --hub URL, --token TOKEN,
+  --root PATH (repeatable), --checkout-root PATH ("off" disables), --allow-yolo
+Env: KIN_STATE_DIR (~/.kin), KIN_OIDC_{ISSUER,CLIENT_ID,CLIENT_SECRET,DISPLAY_NAME,REDIRECT_URL,BACKCHANNEL_ADDR}
 `)
 	os.Exit(code)
 }

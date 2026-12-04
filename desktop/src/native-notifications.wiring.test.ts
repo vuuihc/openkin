@@ -1,64 +1,26 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import {
-  routeNotifyMessage,
-  type NotifyEvent,
-} from "./native-notifications.ts";
-
-// KIN-NOTIFY-001: the desktop channel is the node's own event bus.
+import { routeNotifyMessage, type NotifyEvent } from "./native-notifications.ts";
 
 function recorder() {
   const events: NotifyEvent[] = [];
-  return {
-    events,
-    sink: {
-      onNotify(ev: NotifyEvent) {
-        events.push(ev);
-      },
-    },
-  };
+  return { events, sink: { onNotify(ev: NotifyEvent) { events.push(ev); } } };
 }
 
 describe("routing a notify message into the shell", () => {
   it("hands the notifier the kind, id and link the node sent", () => {
     const { events, sink } = recorder();
-    const handled = routeNotifyMessage(
-      {
-        kind: "notify",
-        data: {
-          kind: "approval",
-          id: "appr-1",
-          url: "https://kin.example.com/tasks/01ABC?focus=appr-1",
-          title: "Fix the tests",
-          body: "Task 01ABC needs approval",
-          task_id: "01ABC",
-        },
-      },
-      sink,
-    );
-
-    assert.equal(handled, true);
-    assert.deepEqual(events, [
-      {
-        kind: "approval",
-        id: "appr-1",
-        url: "https://kin.example.com/tasks/01ABC?focus=appr-1",
-        title: "Fix the tests",
-        body: "Task 01ABC needs approval",
-        task_id: "01ABC",
-      },
-    ]);
+    const data = {
+      kind: "approval", id: "appr-1", url: "https://kin.example.com/tasks/01ABC?focus=appr-1",
+      title: "Fix the tests", body: "Task 01ABC needs approval", task_id: "01ABC",
+    };
+    assert.equal(routeNotifyMessage({ kind: "notify", data }, sink), true);
+    assert.deepEqual(events, [data]);
   });
 
   it("works with no APNs credential, device row, or provider involved", () => {
     const { events, sink } = recorder();
-    assert.equal(
-      routeNotifyMessage(
-        { kind: "notify", data: { kind: "task", id: "01ABC", url: "/tasks/01ABC", title: "Done", body: "Succeeded" } },
-        sink,
-      ),
-      true,
-    );
+    assert.equal(routeNotifyMessage({ kind: "notify", data: { kind: "task", id: "01ABC", url: "/tasks/01ABC", title: "Done", body: "Succeeded" } }, sink), true);
     assert.equal(events.length, 1);
   });
 

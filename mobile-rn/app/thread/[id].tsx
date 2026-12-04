@@ -11,15 +11,11 @@ import ListScreen from "../../src/screens/ListScreen";
 export default function ThreadRoute() {
   const router = useRouter();
   const width = useListWidth();
-  const { id, focus } = useLocalSearchParams<{
-    id: string | string[];
-    focus?: string | string[];
-  }>();
+  const { id, focus } = useLocalSearchParams<{ id: string | string[]; focus?: string | string[] }>();
   const taskId = Array.isArray(id) ? (id[0] ?? "") : (id ?? "");
   const focusId = Array.isArray(focus) ? (focus[0] ?? "") : (focus ?? "");
   const dropFocus = useCallback(() => {
-    if (focusId === "") return;
-    router.setParams({ focus: undefined });
+    if (focusId !== "") router.setParams({ focus: undefined });
   }, [focusId, router]);
   const split = splitFor(width).mode === "split";
   const [focusEpoch, setFocusEpoch] = useState(0);
@@ -27,12 +23,9 @@ export default function ThreadRoute() {
   useEffect(() => {
     if (seenTask.current === taskId) return;
     seenTask.current = taskId;
-    setFocusEpoch((epoch) => epoch + 1);
+    setFocusEpoch((e) => e + 1);
   }, [taskId]);
-  const settlePending = useCallback(() => {
-    setFocusEpoch((epoch) => epoch + 1);
-  }, []);
-
+  const settlePending = useCallback(() => setFocusEpoch((e) => e + 1), []);
   const leave = useCallback(() => {
     if (router.canGoBack()) router.back();
     else router.replace("/list");
@@ -40,47 +33,30 @@ export default function ThreadRoute() {
 
   useEffect(() => {
     if (!split) return;
-    const subscription = BackHandler.addEventListener(
-      "hardwareBackPress",
-      () => {
-        leave();
-        return true;
-      },
-    );
-    return () => subscription.remove();
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      leave();
+      return true;
+    });
+    return () => sub.remove();
   }, [leave, split]);
 
-  if (!split) {
-    return (
-      <ConversationScreen
-        focus={focusId === "" ? undefined : focusId}
-        onBack={leave}
-        onFocusConsumed={dropFocus}
-        taskId={taskId}
-      />
-    );
-  }
+  const conversation = (
+    <ConversationScreen
+      focus={focusId === "" ? undefined : focusId}
+      onBack={leave}
+      onFocusConsumed={dropFocus}
+      onPendingSettled={split ? settlePending : undefined}
+      onRunChanged={split ? settlePending : undefined}
+      taskId={taskId}
+    />
+  );
+  if (!split) return conversation;
 
   return (
     <SplitListLayout
-      conversation={
-        <ConversationScreen
-          focus={focusId === "" ? undefined : focusId}
-          onBack={leave}
-          onFocusConsumed={dropFocus}
-          onPendingSettled={settlePending}
-          onRunChanged={settlePending}
-          taskId={taskId}
-        />
-      }
+      conversation={conversation}
       emptyLabel={t("sessions.selectConversation")}
-      list={
-        <ListScreen
-          focusEpoch={focusEpoch}
-          onNeedsPairing={() => router.replace("/pair")}
-          onOpen={(next) => router.setParams({ id: next })}
-        />
-      }
+      list={<ListScreen focusEpoch={focusEpoch} onNeedsPairing={() => router.replace("/pair")} onOpen={(next) => router.setParams({ id: next })} />}
       selectedTaskId={taskId === "" ? null : taskId}
       width={width}
     />

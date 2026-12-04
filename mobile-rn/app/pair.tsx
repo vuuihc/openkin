@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -11,35 +11,22 @@ import {
   View,
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import {
-  SafeAreaInsetsContext,
-  type EdgeInsets,
-} from "react-native-safe-area-context";
+import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { pairing, type AppState } from "../src/auth/pairing";
 import { hubSignIn } from "../src/auth/hubSignIn";
 import { normalizeHubOrigin, type HubReason, type HubStatus } from "../src/auth/hub";
 import { t } from "../src/i18n";
+import { NO_INSETS } from "../src/native/insets";
 import { pairView } from "../src/screens/pairModel";
-import { useTheme } from "../src/theme/useTheme";
 import { radius, type Palette } from "../src/theme/tokens";
+import { useTheme } from "../src/theme/useTheme";
 
-const FRESH: AppState = {
-  route: "pairing",
-  reason: "none",
-  origin: null,
-  tasks: [],
-  display: null,
-};
+const FRESH: AppState = { route: "pairing", reason: "none", origin: null, tasks: [], display: null };
 
-/** A screen rendered without a provider has no notch to clear. */
-const NO_INSETS: EdgeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
-
-/** Every Hub refusal has a sentence; the transport reasons keep their names. */
 const HUB_REASON_KEYS: Record<HubReason, string> = {
   expired: "pairing.expired",
   rejected: "pairing.hubRejected",
   offline: "pairing.deviceOffline",
-  // A Hub is not a node: keep the shared generic sentence for its silence.
   unreachable: "pairing.unreachable",
   insecure: "pairing.hubInsecure",
   "no-accounts": "pairing.hubNoAccounts",
@@ -49,27 +36,18 @@ export default function PairScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const params = useLocalSearchParams<{
-    reason?: string | string[];
-    hub?: string | string[];
-  }>();
+  const params = useLocalSearchParams<{ reason?: string | string[]; hub?: string | string[] }>();
   const initialHub = typeof params.hub === "string" ? params.hub : "";
 
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
-  const [state, setState] = useState<AppState>(() => ({
-    ...FRESH,
-    reason: params.reason === "expired" ? "expired" : "none",
-  }));
-
+  const [state, setState] = useState<AppState>(() => ({ ...FRESH, reason: params.reason === "expired" ? "expired" : "none" }));
   const [hubTyped, setHubTyped] = useState(initialHub);
   const [hubStatus, setHubStatus] = useState<HubStatus | null>(null);
   const [hubBusy, setHubBusy] = useState(false);
   const [plaintextOrigin, setPlaintextOrigin] = useState<string | null>(null);
   const confirmed = useRef<string | null>(null);
-  const [hubReason, setHubReason] = useState<HubReason | null>(
-    params.reason === "expired" ? "expired" : null,
-  );
+  const [hubReason, setHubReason] = useState<HubReason | null>(params.reason === "expired" ? "expired" : null);
   const [hubErrorCode, setHubErrorCode] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -81,13 +59,10 @@ export default function PairScreen() {
   const inputRef = useRef<TextInputInstance>(null);
   const insets = useContext(SafeAreaInsetsContext) ?? NO_INSETS;
 
-  useEffect(
-    () => () => {
-      hubFlow.current += 1;
-      nodeFlow.current += 1;
-    },
-    [],
-  );
+  useEffect(() => () => {
+    hubFlow.current += 1;
+    nodeFlow.current += 1;
+  }, []);
 
   useEffect(() => {
     if (typeof params.hub === "string" && params.hub !== "") {
@@ -95,44 +70,32 @@ export default function PairScreen() {
       setHubStatus(null);
       setHubReason(null);
       setHubErrorCode(null);
-      // A different address is a different consent.
       confirmed.current = null;
       setPlaintextOrigin(null);
     }
   }, [params.hub]);
 
-  const reportFailure = useCallback((code: string | undefined) => {
-    setHubErrorCode(code ?? null);
-  }, []);
-
-  const runProbe = useCallback(
-    async (raw: string, allowInsecure: boolean) => {
-      const my = ++hubFlow.current;
-      setHubBusy(true);
-      setHubReason(null);
-      setHubErrorCode(null);
-      try {
-        const result = allowInsecure
-          ? await hubSignIn.probe(raw, { allowInsecure: true })
-          : await hubSignIn.probe(raw);
-        if (my !== hubFlow.current) return;
-        if (result.ok) {
-          setHubTyped(result.origin);
-          setHubStatus(result.status);
-          if (result.status.providers.length === 0 || result.status.needsBootstrap) {
-            setHubReason("no-accounts");
-          }
-        } else {
-          setHubReason(result.reason);
-        }
-      } catch {
-        if (my === hubFlow.current) setHubReason("unreachable");
-      } finally {
-        if (my === hubFlow.current) setHubBusy(false);
+  const runProbe = useCallback(async (raw: string, allowInsecure: boolean) => {
+    const my = ++hubFlow.current;
+    setHubBusy(true);
+    setHubReason(null);
+    setHubErrorCode(null);
+    try {
+      const result = allowInsecure ? await hubSignIn.probe(raw, { allowInsecure: true }) : await hubSignIn.probe(raw);
+      if (my !== hubFlow.current) return;
+      if (result.ok) {
+        setHubTyped(result.origin);
+        setHubStatus(result.status);
+        if (result.status.providers.length === 0 || result.status.needsBootstrap) setHubReason("no-accounts");
+      } else {
+        setHubReason(result.reason);
       }
-    },
-    [],
-  );
+    } catch {
+      if (my === hubFlow.current) setHubReason("unreachable");
+    } finally {
+      if (my === hubFlow.current) setHubBusy(false);
+    }
+  }, []);
 
   const probe = useCallback(() => {
     if (hubBusy || hubTyped.trim() === "") return;
@@ -147,31 +110,20 @@ export default function PairScreen() {
       setHubReason("insecure");
       return;
     }
-    if (confirmed.current === plaintext) {
-      void runProbe(plaintext, true);
-      return;
-    }
-    setPlaintextOrigin(plaintext);
+    if (confirmed.current === plaintext) void runProbe(plaintext, true);
+    else setPlaintextOrigin(plaintext);
   }, [hubBusy, hubTyped, runProbe]);
 
   const confirmPlaintext = useCallback(() => {
-    const origin = plaintextOrigin;
-    if (origin === null || hubBusy) return;
-    confirmed.current = origin;
+    if (plaintextOrigin === null || hubBusy) return;
+    confirmed.current = plaintextOrigin;
     setPlaintextOrigin(null);
-    void runProbe(origin, true);
+    void runProbe(plaintextOrigin, true);
   }, [hubBusy, plaintextOrigin, runProbe]);
 
   const signIn = useCallback(async () => {
     const origin = hubStatus?.origin ?? hubTyped;
-    if (
-      hubBusy ||
-      origin.trim() === "" ||
-      email.trim() === "" ||
-      password === ""
-    ) {
-      return;
-    }
+    if (hubBusy || origin.trim() === "" || email.trim() === "" || password === "") return;
     const my = ++hubFlow.current;
     setHubBusy(true);
     setHubReason(null);
@@ -179,9 +131,7 @@ export default function PairScreen() {
     try {
       const result =
         confirmed.current === origin
-          ? await hubSignIn.signInWithPassword(origin, email.trim(), password, {
-              allowInsecure: true,
-            })
+          ? await hubSignIn.signInWithPassword(origin, email.trim(), password, { allowInsecure: true })
           : await hubSignIn.signInWithPassword(origin, email.trim(), password);
       if (my !== hubFlow.current) return;
       if (result.ok) {
@@ -190,13 +140,13 @@ export default function PairScreen() {
         return;
       }
       setHubReason(result.reason);
-      reportFailure(result.errorCode);
+      setHubErrorCode(result.errorCode ?? null);
     } catch {
       if (my === hubFlow.current) setHubReason("unreachable");
     } finally {
       if (my === hubFlow.current) setHubBusy(false);
     }
-  }, [email, hubBusy, hubStatus, hubTyped, password, reportFailure, router]);
+  }, [email, hubBusy, hubStatus, hubTyped, password, router]);
 
   const submitNode = useCallback(async () => {
     if (busy || typed.trim() === "") return;
@@ -211,9 +161,7 @@ export default function PairScreen() {
         return;
       }
     } catch {
-      if (myFlow === nodeFlow.current) {
-        setState({ ...FRESH, reason: "rejected" });
-      }
+      if (myFlow === nodeFlow.current) setState({ ...FRESH, reason: "rejected" });
     } finally {
       if (myFlow === nodeFlow.current) setBusy(false);
     }
@@ -223,76 +171,48 @@ export default function PairScreen() {
   const nodeView = pairView(state, { busy, typed });
   const errorKey = hubErrorCode ? `account.errors.${hubErrorCode}` : "";
   const localizedError = errorKey ? t(errorKey) : "";
-  const reasonKey =
-    localizedError && localizedError !== errorKey
-      ? localizedError
-      : hubReason
-        ? t(HUB_REASON_KEYS[hubReason])
-        : null;
+  const reasonText =
+    localizedError && localizedError !== errorKey ? localizedError : hubReason ? t(HUB_REASON_KEYS[hubReason]) : null;
   const needsOwner = hubStatus?.needsBootstrap === true;
-  const passwordListed =
-    hubStatus !== null &&
-    !needsOwner &&
-    hubStatus.providers.some((provider) => provider.kind === "password");
-  const oidcOnly =
-    hubStatus !== null &&
-    !needsOwner &&
-    !passwordListed &&
-    hubStatus.providers.some((provider) => provider.kind === "oidc");
+  const passwordListed = hubStatus !== null && !needsOwner && hubStatus.providers.some((p) => p.kind === "password");
+  const oidcOnly = hubStatus !== null && !needsOwner && !passwordListed && hubStatus.providers.some((p) => p.kind === "oidc");
+  const signInDisabled = hubBusy || email.trim() === "" || password === "";
+
+  const field = (name: string, label: string, input: ReactNode) => (
+    <View style={styles.field} testID={`pair-field-${name}`}>
+      <Text style={styles.fieldLabel} testID={`pair-label-${name}`}>{label}</Text>
+      {input}
+    </View>
+  );
+
+  const primary = (label: string, onPress: () => void, testID: string, disabled: boolean, isBusy: boolean, a11yLabel?: string) => (
+    <Pressable
+      accessibilityLabel={a11yLabel}
+      accessibilityRole="button"
+      accessibilityState={{ busy: isBusy, disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={[styles.primary, disabled && styles.primaryDisabled]}
+      testID={testID}
+    >
+      <Text style={styles.primaryText}>{label}</Text>
+    </Pressable>
+  );
 
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-      style={styles.container}
-      testID="pair-root"
-    >
-      <ScrollView
-        contentContainerStyle={[
-          styles.form,
-          {
-            paddingTop: 24 + insets.top,
-            paddingBottom: 24 + insets.bottom,
-          },
-        ]}
-      >
+    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.container} testID="pair-root">
+      <ScrollView contentContainerStyle={[styles.form, { paddingTop: 24 + insets.top, paddingBottom: 24 + insets.bottom }]}>
         <Text style={styles.title}>{t("pairing.pairTitle")}</Text>
         <Text style={styles.hint}>{t("pairing.pairSubtitle")}</Text>
 
-        {/*
-          The signed two-option segment replaces the old text toggle. It is
-          state, not a route: switching never clears a typed address, email,
-          password or node link.
-        */}
         <View style={styles.segment} testID="pair-segment">
           {(["hub", "node"] as const).map((option) => {
             const selected = segment === option;
             return (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected }}
-                key={option}
-                onPress={() => setSegment(option)}
-                style={styles.segmentTouch}
-                testID={`pair-segment-${option}`}
-              >
-                <View
-                  style={[
-                    styles.segmentCapsule,
-                    selected && styles.segmentCapsuleSelected,
-                  ]}
-                  testID={`pair-segment-${option}-capsule`}
-                >
-                  <Text
-                    style={[
-                      styles.segmentText,
-                      selected && styles.segmentTextSelected,
-                    ]}
-                  >
-                    {t(
-                      option === "hub"
-                        ? "pairing.hubAccountSegment"
-                        : "pairing.nodeSegment",
-                    )}
+              <Pressable accessibilityRole="button" accessibilityState={{ selected }} key={option} onPress={() => setSegment(option)} style={styles.segmentTouch} testID={`pair-segment-${option}`}>
+                <View style={[styles.segmentCapsule, selected && styles.segmentCapsuleSelected]} testID={`pair-segment-${option}-capsule`}>
+                  <Text style={[styles.segmentText, selected && styles.segmentTextSelected]}>
+                    {t(option === "hub" ? "pairing.hubAccountSegment" : "pairing.nodeSegment")}
                   </Text>
                 </View>
               </Pressable>
@@ -302,10 +222,9 @@ export default function PairScreen() {
 
         {segment === "hub" ? (
           <>
-            <View style={styles.field} testID="pair-field-address">
-              <Text style={styles.fieldLabel} testID="pair-label-address">
-                {t("pairing.hubAddressLabel")}
-              </Text>
+            {field(
+              "address",
+              t("pairing.hubAddressLabel"),
               <TextInput
                 accessibilityLabel={t("pairing.hubPlaceholder")}
                 autoCapitalize="none"
@@ -313,83 +232,35 @@ export default function PairScreen() {
                 keyboardType="url"
                 onChangeText={(value) => {
                   setHubTyped(value);
-                  // A refused sign-in belongs to the address it was tried on.
                   setHubErrorCode(null);
                   setHubReason(null);
                   confirmed.current = null;
                   setPlaintextOrigin(null);
-                  if (hubStatus !== null && value !== hubStatus.origin) {
-                    setHubStatus(null);
-                  }
+                  if (hubStatus !== null && value !== hubStatus.origin) setHubStatus(null);
                 }}
-                onSubmitEditing={() => {
-                  void probe();
-                }}
+                onSubmitEditing={() => void probe()}
                 placeholder={t("pairing.hubPlaceholder")}
                 placeholderTextColor={colors.muted}
                 returnKeyType="go"
                 style={styles.input}
                 testID="pair-address"
                 value={hubTyped}
-              />
-            </View>
+              />,
+            )}
             {plaintextOrigin !== null ? (
-              <View
-                accessibilityRole="alert"
-                style={styles.warning}
-                testID="pair-insecure-card"
-              >
-                <Text style={styles.warningTitle}>
-                  {t("pairing.hubPlaintextTitle")}
-                </Text>
-                <Text style={styles.warningBody}>
-                  {t("pairing.hubPlaintextBody")}
-                </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={hubBusy}
-                  onPress={confirmPlaintext}
-                  style={[styles.primary, hubBusy && styles.primaryDisabled]}
-                  testID="pair-insecure-confirm"
-                >
-                  <Text style={styles.primaryText}>
-                    {t("pairing.hubPlaintextConfirm")}
-                  </Text>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => setPlaintextOrigin(null)}
-                  style={styles.secondaryAction}
-                  testID="pair-insecure-cancel"
-                >
-                  <Text style={styles.secondaryText}>
-                    {t("pairing.hubPlaintextCancel")}
-                  </Text>
+              <View accessibilityRole="alert" style={styles.warning} testID="pair-insecure-card">
+                <Text style={styles.warningTitle}>{t("pairing.hubPlaintextTitle")}</Text>
+                <Text style={styles.warningBody}>{t("pairing.hubPlaintextBody")}</Text>
+                {primary(t("pairing.hubPlaintextConfirm"), confirmPlaintext, "pair-insecure-confirm", hubBusy, false)}
+                <Pressable accessibilityRole="button" onPress={() => setPlaintextOrigin(null)} style={styles.secondaryAction} testID="pair-insecure-cancel">
+                  <Text style={styles.secondaryText}>{t("pairing.hubPlaintextCancel")}</Text>
                 </Pressable>
               </View>
             ) : null}
-            {/*
-              One primary action at a time: while the warning is up, 仍然继续
-              is the only one, and the address button returns if it is
-              cancelled.
-            */}
             {hubStatus === null ? (
-              plaintextOrigin === null ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ busy: hubBusy, disabled: hubBusy }}
-                  disabled={hubBusy}
-                  onPress={() => {
-                    void probe();
-                  }}
-                  style={[styles.primary, hubBusy && styles.primaryDisabled]}
-                  testID="pair-continue"
-                >
-                  <Text style={styles.primaryText}>
-                    {t(hubBusy ? "pairing.hubChecking" : "pairing.hubContinue")}
-                  </Text>
-                </Pressable>
-              ) : null
+              plaintextOrigin === null
+                ? primary(t(hubBusy ? "pairing.hubChecking" : "pairing.hubContinue"), () => void probe(), "pair-continue", hubBusy, hubBusy)
+                : null
             ) : (
               <View style={styles.section}>
                 <View style={styles.originRow}>
@@ -403,21 +274,16 @@ export default function PairScreen() {
                     }}
                     style={styles.secondaryAction}
                   >
-                    <Text style={styles.secondaryText}>
-                      {t("pairing.hubBack")}
-                    </Text>
+                    <Text style={styles.secondaryText}>{t("pairing.hubBack")}</Text>
                   </Pressable>
                 </View>
 
                 {passwordListed ? (
                   <>
-                    <Text style={styles.hint}>
-                      {t("pairing.hubPasswordHint")}
-                    </Text>
-                    <View style={styles.field} testID="pair-field-email">
-                      <Text style={styles.fieldLabel} testID="pair-label-email">
-                        {t("pairing.emailFieldLabel")}
-                      </Text>
+                    <Text style={styles.hint}>{t("pairing.hubPasswordHint")}</Text>
+                    {field(
+                      "email",
+                      t("pairing.emailFieldLabel"),
                       <TextInput
                         accessibilityLabel={t("account.emailLabel")}
                         autoCapitalize="none"
@@ -430,15 +296,11 @@ export default function PairScreen() {
                         testID="pair-email"
                         textContentType="username"
                         value={email}
-                      />
-                    </View>
-                    <View style={styles.field} testID="pair-field-password">
-                      <Text
-                        style={styles.fieldLabel}
-                        testID="pair-label-password"
-                      >
-                        {t("pairing.passwordFieldLabel")}
-                      </Text>
+                      />,
+                    )}
+                    {field(
+                      "password",
+                      t("pairing.passwordFieldLabel"),
                       <View style={styles.passwordRow}>
                         <TextInput
                           accessibilityLabel={t("account.passwordLabel")}
@@ -454,94 +316,41 @@ export default function PairScreen() {
                           value={password}
                         />
                         <Pressable
-                          accessibilityLabel={t(
-                            revealed
-                              ? "pairing.hidePassword"
-                              : "pairing.showPassword",
-                          )}
+                          accessibilityLabel={t(revealed ? "pairing.hidePassword" : "pairing.showPassword")}
                           accessibilityRole="button"
                           onPress={() => setRevealed((shown) => !shown)}
                           style={styles.reveal}
                           testID="pair-reveal"
                         >
-                          <Text style={styles.revealText}>
-                            {t(
-                              revealed
-                                ? "pairing.hidePassword"
-                                : "pairing.showPassword",
-                            )}
-                          </Text>
+                          <Text style={styles.revealText}>{t(revealed ? "pairing.hidePassword" : "pairing.showPassword")}</Text>
                         </Pressable>
-                      </View>
-                    </View>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityState={{
-                        busy: hubBusy,
-                        disabled:
-                          hubBusy || email.trim() === "" || password === "",
-                      }}
-                      disabled={
-                        hubBusy || email.trim() === "" || password === ""
-                      }
-                      onPress={() => {
-                        void signIn();
-                      }}
-                      style={[
-                        styles.primary,
-                        (hubBusy || email.trim() === "" || password === "") &&
-                          styles.primaryDisabled,
-                      ]}
-                      testID="pair-sign-in"
-                    >
-                      <Text style={styles.primaryText}>
-                        {t(
-                          hubBusy
-                            ? "pairing.hubSigningIn"
-                            : "pairing.hubSignIn",
-                        )}
-                      </Text>
-                    </Pressable>
+                      </View>,
+                    )}
+                    {primary(t(hubBusy ? "pairing.hubSigningIn" : "pairing.hubSignIn"), () => void signIn(), "pair-sign-in", signInDisabled, hubBusy)}
                   </>
                 ) : null}
-
-                {oidcOnly ? (
-                  <Text accessibilityRole="alert" style={styles.hint}>
-                    {t("pairing.hubOidcPending")}
-                  </Text>
-                ) : null}
-                {needsOwner ? (
-                  <Text accessibilityRole="alert" style={styles.reason}>
-                    {t("pairing.hubNeedsOwner")}
-                  </Text>
-                ) : null}
+                {oidcOnly ? <Text accessibilityRole="alert" style={styles.hint}>{t("pairing.hubOidcPending")}</Text> : null}
+                {needsOwner ? <Text accessibilityRole="alert" style={styles.reason}>{t("pairing.hubNeedsOwner")}</Text> : null}
               </View>
             )}
-
-            {reasonKey !== null &&
-            !(needsOwner && hubReason === "no-accounts") ? (
-              <Text accessibilityRole="alert" style={styles.reason}>
-                {reasonKey}
-              </Text>
+            {reasonText !== null && !(needsOwner && hubReason === "no-accounts") ? (
+              <Text accessibilityRole="alert" style={styles.reason}>{reasonText}</Text>
             ) : null}
           </>
         ) : (
           <View style={styles.section}>
             <Text style={styles.subtitle}>{t("pairing.hubNodeTitle")}</Text>
             <Text style={styles.hint}>{t("pairing.hint")}</Text>
-            <View style={styles.field} testID="pair-field-node">
-              <Text style={styles.fieldLabel} testID="pair-label-node">
-                {t("pairing.nodeLinkLabel")}
-              </Text>
+            {field(
+              "node",
+              t("pairing.nodeLinkLabel"),
               <TextInput
                 accessibilityLabel={t("pairing.hint")}
                 autoCapitalize="none"
                 autoCorrect={false}
                 keyboardType="url"
                 onChangeText={setTyped}
-                onSubmitEditing={() => {
-                  void submitNode();
-                }}
+                onSubmitEditing={() => void submitNode()}
                 placeholder={t("pairing.placeholder")}
                 placeholderTextColor={colors.muted}
                 ref={inputRef}
@@ -549,39 +358,11 @@ export default function PairScreen() {
                 style={styles.input}
                 testID="pair-node-link"
                 value={typed}
-              />
-            </View>
-            {nodeView.bodyKey !== null ? (
-              <Text accessibilityRole="alert" style={styles.reason}>
-                {t(nodeView.bodyKey)}
-              </Text>
-            ) : null}
-            <Pressable
-              accessibilityLabel={t(nodeView.actionKey)}
-              accessibilityRole="button"
-              accessibilityState={{ busy, disabled: !nodeView.canSubmit }}
-              disabled={!nodeView.canSubmit}
-              onPress={() => {
-                void submitNode();
-              }}
-              style={[
-                styles.primary,
-                !nodeView.canSubmit && styles.primaryDisabled,
-              ]}
-              testID="pair-submit"
-            >
-              <Text style={styles.primaryText}>{t(nodeView.actionKey)}</Text>
-            </Pressable>
-            {/*
-              R-rn-qr-pair — the node prints this link as a QR in --lan /
-              --tailscale mode. Scanning is the secondary way in; the paste box
-              above stays the fallback and keeps what was typed.
-            */}
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => router.push("/scan")}
-              style={styles.secondaryAction}
-            >
+              />,
+            )}
+            {nodeView.bodyKey !== null ? <Text accessibilityRole="alert" style={styles.reason}>{t(nodeView.bodyKey)}</Text> : null}
+            {primary(t(nodeView.actionKey), () => void submitNode(), "pair-submit", !nodeView.canSubmit, busy, t(nodeView.actionKey))}
+            <Pressable accessibilityRole="button" onPress={() => router.push("/scan")} style={styles.secondaryAction}>
               <Text style={styles.secondaryText}>{t("scan.open")}</Text>
             </Pressable>
           </View>
@@ -591,153 +372,36 @@ export default function PairScreen() {
   );
 }
 
-const makeStyles = (colors: Palette) => StyleSheet.create({
-  container: {
-    backgroundColor: colors.bg,
-    flex: 1,
-  },
-  form: {
-    alignSelf: "center",
-    flexGrow: 1,
-    gap: 12,
-    maxWidth: 420,
-    padding: 24,
-    width: "100%",
-  },
-  section: {
-    gap: 10,
-  },
-  title: {
-    color: colors.text,
-    fontSize: 28,
-    fontWeight: "700",
-  },
-  subtitle: {
-    color: colors.text,
-    fontSize: 18,
-    fontWeight: "600",
-  },
-  hint: {
-    color: colors.secondary,
-    fontSize: 15,
-  },
-  field: {
-    gap: 6,
-  },
-  fieldLabel: {
-    color: colors.secondary,
-    fontSize: 13,
-    fontWeight: "500",
-  },
-  input: {
-    borderColor: colors.hairlineStrong,
-    borderRadius: radius.bubble,
-    borderWidth: 1,
-    color: colors.text,
-    fontSize: 16,
-    minHeight: 44,
-    paddingHorizontal: 12,
-  },
-  passwordRow: {
-    position: "relative",
-  },
-  passwordInput: {
-    paddingRight: 64,
-  },
-  reveal: {
-    alignItems: "center",
-    bottom: 0,
-    justifyContent: "center",
-    minHeight: 44,
-    minWidth: 44,
-    paddingHorizontal: 8,
-    position: "absolute",
-    right: 4,
-    top: 0,
-  },
-  revealText: {
-    color: colors.blueInk,
-    fontSize: 13,
-  },
-  segment: {
-    backgroundColor: colors.fill,
-    borderRadius: 8,
-    flexDirection: "row",
-    padding: 2,
-  },
-  segmentTouch: {
-    flex: 1,
-    justifyContent: "center",
-    minHeight: 44,
-  },
-  segmentCapsule: {
-    alignItems: "center",
-    borderRadius: 7,
-    height: 32,
-    justifyContent: "center",
-  },
-  segmentCapsuleSelected: {
-    backgroundColor: colors.elevated,
-  },
-  segmentText: {
-    color: colors.muted,
-    fontSize: 13,
-  },
-  segmentTextSelected: {
-    color: colors.text,
-    fontWeight: "600",
-  },
-  reason: {
-    color: colors.redInk,
-    fontSize: 15,
-  },
-  warning: {
-    backgroundColor: colors.fill,
-    borderColor: colors.orangeInk,
-    borderRadius: 8,
-    borderWidth: 1,
-    gap: 10,
-    padding: 12,
-  },
-  warningTitle: {
-    color: colors.orangeInk,
-    fontSize: 16,
-    fontWeight: "600",
-  },
-  warningBody: {
-    color: colors.secondary,
-    fontSize: 15,
-  },
-  primary: {
-    alignItems: "center",
-    backgroundColor: colors.blue,
-    borderRadius: radius.card,
-    justifyContent: "center",
-    minHeight: 48,
-    paddingHorizontal: 16,
-  },
-  primaryDisabled: {
-    opacity: 0.5,
-  },
-  primaryText: {
-    color: colors.onBrand,
-    fontSize: 17,
-    fontWeight: "600",
-  },
-  secondaryAction: {
-    justifyContent: "center",
-    minHeight: 44,
-  },
-  secondaryText: {
-    color: colors.blueInk,
-    fontSize: 16,
-  },
-  originRow: {
-    gap: 4,
-  },
-  origin: {
-    color: colors.text,
-    fontSize: 15,
-    fontWeight: "600",
-  },
-});
+const makeStyles = (colors: Palette) =>
+  StyleSheet.create({
+    container: { backgroundColor: colors.bg, flex: 1 },
+    field: { gap: 6 },
+    fieldLabel: { color: colors.secondary, fontSize: 13, fontWeight: "500" },
+    form: { alignSelf: "center", flexGrow: 1, gap: 12, maxWidth: 420, padding: 24, width: "100%" },
+    hint: { color: colors.secondary, fontSize: 15 },
+    input: { borderColor: colors.hairlineStrong, borderRadius: radius.bubble, borderWidth: 1, color: colors.text, fontSize: 16, minHeight: 44, paddingHorizontal: 12 },
+    origin: { color: colors.text, fontSize: 15, fontWeight: "600" },
+    originRow: { gap: 4 },
+    passwordInput: { paddingRight: 64 },
+    passwordRow: { position: "relative" },
+    primary: { alignItems: "center", backgroundColor: colors.blue, borderRadius: radius.card, justifyContent: "center", minHeight: 48, paddingHorizontal: 16 },
+    primaryDisabled: { opacity: 0.5 },
+    primaryText: { color: colors.onBrand, fontSize: 17, fontWeight: "600" },
+    reason: { color: colors.redInk, fontSize: 15 },
+    reveal: { alignItems: "center", bottom: 0, justifyContent: "center", minHeight: 44, minWidth: 44, paddingHorizontal: 8, position: "absolute", right: 4, top: 0 },
+    revealText: { color: colors.blueInk, fontSize: 13 },
+    secondaryAction: { justifyContent: "center", minHeight: 44 },
+    secondaryText: { color: colors.blueInk, fontSize: 16 },
+    section: { gap: 10 },
+    segment: { backgroundColor: colors.fill, borderRadius: 8, flexDirection: "row", padding: 2 },
+    segmentCapsule: { alignItems: "center", borderRadius: 7, height: 32, justifyContent: "center" },
+    segmentCapsuleSelected: { backgroundColor: colors.elevated },
+    segmentText: { color: colors.muted, fontSize: 13 },
+    segmentTextSelected: { color: colors.text, fontWeight: "600" },
+    segmentTouch: { flex: 1, justifyContent: "center", minHeight: 44 },
+    subtitle: { color: colors.text, fontSize: 18, fontWeight: "600" },
+    title: { color: colors.text, fontSize: 28, fontWeight: "700" },
+    warning: { backgroundColor: colors.fill, borderColor: colors.orangeInk, borderRadius: 8, borderWidth: 1, gap: 10, padding: 12 },
+    warningBody: { color: colors.secondary, fontSize: 15 },
+    warningTitle: { color: colors.orangeInk, fontSize: 16, fontWeight: "600" },
+  });

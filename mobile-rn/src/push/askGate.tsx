@@ -1,8 +1,6 @@
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
-import { readSession, secureStoreBackend } from "../auth/tokenStore";
-import type { SecureBackend } from "../auth/tokenStore";
+import { readSession, secureStoreBackend, type SecureBackend } from "../auth/tokenStore";
 import { t } from "../i18n";
 import PushAskSheet, { type PushAskStatus } from "./ask";
 import { expoPushNotifications } from "./expoNotifications";
@@ -20,7 +18,6 @@ import {
 } from "./register";
 
 export type PushAskDeps = {
-  /** Tests inject an in-memory Keychain stand-in. */
   store?: SecureBackend;
   notifications?: PushNotificationPort;
   api?: PushApi;
@@ -28,32 +25,20 @@ export type PushAskDeps = {
   openSettings?: () => void;
 };
 
-export type PushAskGateProps = {
-  /** The paired node/Hub origin from the list route; null before pairing. */
-  origin: string | null;
-  /** Test seam; production resolves every dependency itself. */
-  deps?: PushAskDeps;
-};
+export type PushAskGateProps = { origin: string | null; deps?: PushAskDeps };
 
 type View = { visible: boolean; status: PushAskStatus; busy: boolean };
-
 const HIDDEN: View = { visible: false, status: "undetermined", busy: false };
 
-/** The three sheet states, from the controller's permission and status. */
-function askStatusOf(state: PushPublicState): PushAskStatus {
-  if (state.status === "failed") return "failed";
-  return state.permission === "denied" ? "denied" : "undetermined";
-}
+const askStatusOf = (state: PushPublicState): PushAskStatus =>
+  state.status === "failed" ? "failed" : state.permission === "denied" ? "denied" : "undetermined";
 
 export default function PushAskGate({ origin, deps }: PushAskGateProps) {
   const [view, setView] = useState<View>(HIDDEN);
   const depsRef = useRef(deps);
   depsRef.current = deps;
   const dismissed = useRef(false);
-  const controllers = useRef<{
-    store: SecureBackend;
-    registration: PushRegistration;
-  } | null>(null);
+  const controllers = useRef<{ store: SecureBackend; registration: PushRegistration } | null>(null);
 
   const apply = useCallback((state: PushPublicState) => {
     if (state.permission === "granted") {
@@ -61,10 +46,7 @@ export default function PushAskGate({ origin, deps }: PushAskGateProps) {
       return;
     }
     setView({
-      visible: isAskVisible({
-        permission: state.permission,
-        askDismissed: dismissed.current,
-      }),
+      visible: isAskVisible({ permission: state.permission, askDismissed: dismissed.current }),
       status: askStatusOf(state),
       busy: state.status === "registering",
     });
@@ -76,29 +58,23 @@ export default function PushAskGate({ origin, deps }: PushAskGateProps) {
       return;
     }
     let live = true;
-
     void (async () => {
       const injected = depsRef.current;
       const store = injected?.store ?? (await secureStoreBackend());
-      const notifications =
-        injected?.notifications ?? (await expoPushNotifications());
-      const api = injected?.api ?? nodePushApi;
+      const notifications = injected?.notifications ?? (await expoPushNotifications());
       if (!live) return;
 
       const registration = createPushRegistration({
         store,
         notifications,
-        api,
+        api: injected?.api ?? nodePushApi,
         appState: injected?.appState ?? AppState,
-        onChange: (state) => {
-          if (live) apply(state);
-        },
+        onChange: (state) => { if (live) apply(state); },
       });
       controllers.current = { store, registration };
 
       const session = await readSession(store);
       if (!live || session === null) return;
-
       const record = await readPushRecord(store);
       if (!live) return;
       dismissed.current = record?.askDismissed ?? false;
@@ -106,10 +82,7 @@ export default function PushAskGate({ origin, deps }: PushAskGateProps) {
       const state = await registration.probe({ session });
       if (!live) return;
       apply(state);
-
-      if (state.permission === "granted") {
-        void registration.register({ session });
-      }
+      if (state.permission === "granted") void registration.register({ session });
     })().catch(() => {
       if (live) setView(HIDDEN);
     });
@@ -124,23 +97,19 @@ export default function PushAskGate({ origin, deps }: PushAskGateProps) {
   const enable = useCallback(() => {
     const current = controllers.current;
     if (current === null) return;
-    setView((previous) => ({ ...previous, busy: true }));
+    setView((prev) => ({ ...prev, busy: true }));
     void (async () => {
       const session = await readSession(current.store);
-      if (session !== null) {
-        await current.registration.requestAndRegister({ session });
-      }
-      setView((previous) => ({ ...previous, busy: false }));
+      if (session !== null) await current.registration.requestAndRegister({ session });
+      setView((prev) => ({ ...prev, busy: false }));
     })();
   }, []);
 
   const dismiss = useCallback(() => {
     dismissed.current = true;
-    setView((previous) => ({ ...previous, visible: false }));
+    setView((prev) => ({ ...prev, visible: false }));
     const current = controllers.current;
-    if (current !== null) {
-      void dismissPushAsk(current.store).catch(() => undefined);
-    }
+    if (current !== null) void dismissPushAsk(current.store).catch(() => undefined);
   }, []);
 
   const openSettings = useCallback(() => {
@@ -149,13 +118,10 @@ export default function PushAskGate({ origin, deps }: PushAskGateProps) {
       injected();
       return;
     }
-    void import("expo-linking")
-      .then((Linking) => Linking.openSettings())
-      .catch(() => undefined);
+    void import("expo-linking").then((Linking) => Linking.openSettings()).catch(() => undefined);
   }, []);
 
   if (origin === null) return null;
-
   return (
     <PushAskSheet
       busy={view.busy}

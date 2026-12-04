@@ -1,15 +1,9 @@
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import type { Machine } from "../../../ui/src/lib/devices";
-import { readSession, secureStoreBackend, type Session } from "../auth/tokenStore";
+import { readStoredSession, type Session } from "../auth/tokenStore";
 import { t } from "../i18n";
-import {
-  createResumeController,
-  type AppStateLike,
-  type ResumeController,
-  type ResumeStatus,
-} from "../lifecycle/resume";
+import { createResumeController, type AppStateLike, type ResumeController, type ResumeStatus } from "../lifecycle/resume";
 import {
   createListController,
   filterGroups,
@@ -23,48 +17,28 @@ import {
   type ListViewState,
 } from "../list/listModel";
 import { readMachines } from "../start/machines";
-import {
-  buildStartDevices,
-  rememberStartHandoff,
-} from "../start/startModel";
+import { buildStartDevices, rememberStartHandoff } from "../start/startModel";
 import ConversationList from "./ConversationList";
 
 export const SEARCH_DEBOUNCE_MS = 200;
 
-function withKeptMatches(
-  view: ListSearchView,
-  kept: readonly DeviceGroup[],
-): ListSearchView {
-  if (view.status === "ready" || view.status === "idle") return view;
-  if (view.groups.length > 0 || kept.length === 0) return view;
+function withKeptMatches(view: ListSearchView, kept: readonly DeviceGroup[]): ListSearchView {
+  if (view.status === "ready" || view.status === "idle" || view.groups.length > 0 || kept.length === 0) return view;
   return { ...view, groups: [...kept] };
-}
-
-/** Read the paired node from the platform Keychain. */
-async function readStoredSession(): Promise<Session | null> {
-  return readSession(await secureStoreBackend());
 }
 
 export type ListScreenProps = {
   onOpen: (taskId: string) => void;
-  /** Open the new-conversation draft; a device id preselects it. */
   onStart?: (deviceId?: string) => void;
   onNeedsPairing: () => void;
-  /** Tests inject the Keychain read; production reads the paired session. */
   readSessionImpl?: () => Promise<Session | null>;
-  /** Tests inject a recording fetch. */
   fetchImpl?: typeof fetch;
   selfDeviceId?: string;
-  /** The device list, when the caller has one; headings fall back to the id. */
   machines?: readonly Machine[];
-  /** The shared relative-time formatter, injected like the web list's. */
   formatTime?: (at: number) => string;
-  /** The fold store; production keeps the reader's folds in memory for now. */
   store?: FoldStore;
   memory?: ListMemory;
-  /** The AppState emitter; production uses react-native's. Tests inject one. */
   appState?: AppStateLike;
-  /** Test seam; production uses the platform clock. */
   now?: () => number;
   focusEpoch?: number;
   returnFocusEpoch?: number;
@@ -110,96 +84,100 @@ export default function ListScreen({
   callbacks.current = { onOpen, onStart, onNeedsPairing };
   const options = useRef({ selfDeviceId, machines, formatTime, store });
   options.current = { selfDeviceId, machines, formatTime, store };
-  // The machines the draft hands to its route, kept beside the controller.
   const machinesRef = useRef<readonly Machine[]>(machines ?? []);
+  const refreshRef = useRef<() => void>(() => {});
 
-  const publish = useCallback((next: ListViewState) => {
-    const origin = sessionRef.current?.origin;
-    const page = next.status === "ready" || next.status === "empty";
-    if (
-      page &&
-      origin !== undefined &&
-      next.loadingOlder !== true &&
-      memoryRef.current.isCurrent(claimRef.current)
-    ) {
-      memoryRef.current.writeSnapshot(origin, next);
-    }
-    setState(next);
+  const syncHandoff = useCallback((view: ListViewState | null) => {
     rememberStartHandoff(
-      buildStartDevices(next.groups, next.tasks ?? [], machinesRef.current),
-      next.status, refreshRef.current,
+      buildStartDevices(view?.groups ?? [], view?.tasks ?? [], machinesRef.current),
+      view?.status ?? "loading",
+      refreshRef.current,
     );
   }, []);
 
+  const publish = useCallback(
+    (next: ListViewState) => {
+      const origin = sessionRef.current?.origin;
+      if (
+        (next.status === "ready" || next.status === "empty") &&
+        origin !== undefined &&
+        next.loadingOlder !== true &&
+        memoryRef.current.isCurrent(claimRef.current)
+      ) {
+        memoryRef.current.writeSnapshot(origin, next);
+      }
+      setState(next);
+      syncHandoff(next);
+    },
+    [syncHandoff],
+  );
+
   const stopSearchTimer = useCallback(() => {
-    if (searchTimer.current === null) return;
-    clearTimeout(searchTimer.current);
-    searchTimer.current = null;
+    if (searchTimer.current !== null) {
+      clearTimeout(searchTimer.current);
+      searchTimer.current = null;
+    }
   }, []);
 
-  const paintSearch = useCallback(
-    (controller: ListController, view: ListSearchView) => {
-      if (controllerRef.current !== controller) return;
-      if (queryRef.current.trim() === "") {
-        lastSearchGroups.current = [];
-        searchRef.current = null;
-        setSearch(null);
-        return;
-      }
-      if (queryRef.current.trim() !== view.query) return;
-      if (view.status === "ready" || view.status === "idle") {
-        lastSearchGroups.current = view.groups;
-      }
-      const painted = withKeptMatches(view, lastSearchGroups.current);
-      searchRef.current = painted;
-      setSearch(painted);
-    },
-    [],
-  );
+  const setSearchView = (view: ListSearchView | null) => {
+    searchRef.current = view;
+    setSearch(view);
+  };
+
+  const paintSearch = useCallback((controller: ListController, view: ListSearchView) => {
+    if (controllerRef.current !== controller) return;
+    if (queryRef.current.trim() === "") {
+      lastSearchGroups.current = [];
+      setSearchView(null);
+      return;
+    }
+    if (queryRef.current.trim() !== view.query) return;
+    if (view.status === "ready" || view.status === "idle") lastSearchGroups.current = view.groups;
+    setSearchView(withKeptMatches(view, lastSearchGroups.current));
+  }, []);
 
   const askSearch = useCallback(
     (term: string) => {
       const controller = controllerRef.current;
-      if (!controller) return;
       const trimmed = term.trim();
-      if (trimmed === "") return;
-      void controller
-        .search(trimmed)
-        .then((view) => paintSearch(controller, view));
-      if (queryRef.current.trim() !== trimmed) return;
-      const moment = withKeptMatches(
-        controller.searchState(),
-        lastSearchGroups.current,
-      );
-      searchRef.current = moment;
-      setSearch(moment);
+      if (!controller || trimmed === "") return;
+      void controller.search(trimmed).then((view) => paintSearch(controller, view));
+      if (queryRef.current.trim() === trimmed) {
+        setSearchView(withKeptMatches(controller.searchState(), lastSearchGroups.current));
+      }
     },
     [paintSearch],
   );
 
-  /** Clearing is not a search: no request, the page's rows and footer return. */
+  const scheduleProvisionalSearch = useCallback(
+    (term: string, groups: DeviceGroup[]) => {
+      setSearchView({ query: term, status: "idle", groups, error: null });
+      searchTimer.current = setTimeout(() => {
+        searchTimer.current = null;
+        askSearch(term);
+      }, SEARCH_DEBOUNCE_MS);
+    },
+    [askSearch],
+  );
+
   const clearSearch = useCallback(() => {
     stopSearchTimer();
     lastSearchGroups.current = [];
-    searchRef.current = null;
-    setSearch(null);
-    // The model drops any answer still on its way; nothing is sent for "".
+    setSearchView(null);
     void controllerRef.current?.search("");
   }, [stopSearchTimer]);
 
   useEffect(() => {
     let live = true;
-    let list: ListController | null = null;
     let resume: ResumeController | null = null;
     setBand(null);
-    setSearch(null);
-    searchRef.current = null;
+    setSearchView(null);
     lastSearchGroups.current = [];
     stopSearchTimer();
     const mine = memory.claim();
     claimRef.current = mine;
-    const read = readSessionImpl ?? readStoredSession;
-    void read()
+
+    void (readSessionImpl ?? readStoredSession)()
       .then(async (session) => {
         if (!live) return;
         if (session === null) {
@@ -208,30 +186,17 @@ export default function ListScreen({
         }
         sessionRef.current = session;
         setInsecure(session.kind === "hub" && session.insecure === true);
-        const {
-          selfDeviceId: declaredSelf,
-          machines: injectedMachines,
-          formatTime: clock,
-          store: folds,
-        } = options.current;
+        const { selfDeviceId: declaredSelf, machines: injectedMachines, formatTime: clock, store: folds } = options.current;
         const machinesAnswer =
           injectedMachines === undefined
-            ? await readMachines(session.origin, {
-                session,
-                fetchImpl,
-                timeoutMs: LIST_TIMEOUT_MS,
-              })
+            ? await readMachines(session.origin, { session, fetchImpl, timeoutMs: LIST_TIMEOUT_MS })
             : null;
         const devices = injectedMachines ?? machinesAnswer?.machines ?? [];
-        // The daemon names itself in /api/version; without it, the declared id.
-        const self =
-          declaredSelf !== "" ? declaredSelf : (machinesAnswer?.selfId ?? "");
+        const self = declaredSelf !== "" ? declaredSelf : (machinesAnswer?.selfId ?? "");
         machinesRef.current = devices;
         const cached = memory.readSnapshot(session.origin);
-        const restored =
-          cached !== null &&
-          (cached.status === "ready" || cached.status === "empty");
-        list = createListController({
+        const restored = cached !== null && (cached.status === "ready" || cached.status === "empty");
+        const list = createListController({
           origin: session.origin,
           session,
           selfDeviceId: self,
@@ -252,33 +217,15 @@ export default function ListScreen({
 
         const remembered = queryRef.current.trim();
         if (remembered !== "") {
-          const provisional: ListSearchView = {
-            query: remembered,
-            status: "idle",
-            groups: filterGroups(
-              restored && cached !== null ? cached.groups : [],
-              remembered,
-            ),
-            error: null,
-          };
-          searchRef.current = provisional;
-          setSearch(provisional);
-          searchTimer.current = setTimeout(() => {
-            searchTimer.current = null;
-            askSearch(remembered);
-          }, SEARCH_DEBOUNCE_MS);
+          scheduleProvisionalSearch(remembered, filterGroups(restored && cached !== null ? cached.groups : [], remembered));
         }
 
-        const mounted = list;
         resume = createResumeController({
           appState,
           refreshList: async () => {
-            const next = await mounted.load();
-            if (live && controllerRef.current === mounted) publish(next);
-            return {
-              ok: next.status !== "offline" && next.status !== "failed",
-              reason: next.error ?? undefined,
-            };
+            const next = await list.load();
+            if (live && controllerRef.current === list) publish(next);
+            return { ok: next.status !== "offline" && next.status !== "failed", reason: next.error ?? undefined };
           },
           getLastSeq: () => 0,
           onStatus: (status: ResumeStatus) => {
@@ -293,35 +240,23 @@ export default function ListScreen({
           now,
         });
         resumeRef.current = resume;
-
         if (restored) return;
-        return mounted.load().then((next) => {
-          if (!live || !memory.isCurrent(mine)) return;
-          publish(next);
+        return list.load().then((next) => {
+          if (live && memory.isCurrent(mine)) publish(next);
         });
       })
       .catch(() => {
         if (live) callbacks.current.onNeedsPairing();
       });
+
     return () => {
       live = false;
       controllerRef.current = null;
       resumeRef.current = null;
-      // A term scheduled by this mount must not reach a later one.
       stopSearchTimer();
       resume?.dispose();
-      list = null;
     };
-  }, [
-    readSessionImpl,
-    fetchImpl,
-    appState,
-    now,
-    memory,
-    publish,
-    askSearch,
-    stopSearchTimer,
-  ]);
+  }, [readSessionImpl, fetchImpl, appState, now, memory, publish, scheduleProvisionalSearch, stopSearchTimer]);
 
   const refresh = useCallback(() => {
     const controller = controllerRef.current;
@@ -329,10 +264,10 @@ export default function ListScreen({
     void controller.load().then((next) => {
       if (controllerRef.current !== controller) return;
       publish(next);
-      if (next.status === "offline" || next.status === "failed") return;
-      resumeRef.current?.invalidate();
+      if (next.status !== "offline" && next.status !== "failed") resumeRef.current?.invalidate();
     });
   }, [publish]);
+  refreshRef.current = refresh;
 
   const loadOlder = useCallback(() => {
     const controller = controllerRef.current;
@@ -342,16 +277,14 @@ export default function ListScreen({
     const started = controller.state();
     if (started !== before) publish(started);
     void pending.then((next) => {
-      if (controllerRef.current !== controller) return;
-      publish(next);
+      if (controllerRef.current === controller) publish(next);
     });
   }, [publish, query]);
 
   const toggleProject = useCallback(
     (deviceId: string, projectKey: string) => {
       const controller = controllerRef.current;
-      if (!controller) return;
-      publish(controller.toggleProject(deviceId, projectKey));
+      if (controller) publish(controller.toggleProject(deviceId, projectKey));
     },
     [publish],
   );
@@ -367,69 +300,32 @@ export default function ListScreen({
         clearSearch();
         return;
       }
-      const current = searchRef.current;
-      const groups =
-        current !== null && current.groups.length > 0
-          ? current.groups
-          : filterGroups(stateRef.current?.groups ?? [], term);
-      const provisional: ListSearchView = {
-        query: term,
-        status: "idle",
-        groups,
-        error: null,
-      };
-      searchRef.current = provisional;
-      setSearch(provisional);
-      searchTimer.current = setTimeout(() => {
-        searchTimer.current = null;
-        askSearch(term);
-      }, SEARCH_DEBOUNCE_MS);
+      const cur = searchRef.current;
+      scheduleProvisionalSearch(
+        term,
+        cur !== null && cur.groups.length > 0 ? cur.groups : filterGroups(stateRef.current?.groups ?? [], term),
+      );
     },
-    [askSearch, clearSearch, stopSearchTimer],
+    [clearSearch, scheduleProvisionalSearch, stopSearchTimer],
   );
 
-  /** The failed search's one control: ask the same term again, now. */
   const retrySearch = useCallback(() => {
     const term = queryRef.current.trim();
-    if (term === "") return;
-    askSearch(term);
+    if (term !== "") askSearch(term);
   }, [askSearch]);
-
-  /** Every ring move updates the row Back will put the reader on. */
-  const rememberFocus = useCallback((rowId: string) => {
-    memoryRef.current.write({ focusedRowId: rowId });
-  }, []);
-
-  /** Every scroll updates the place Back will restore. */
+  const rememberFocus = useCallback((rowId: string) => memoryRef.current.write({ focusedRowId: rowId }), []);
   const rememberOffset = useCallback((offset: number) => {
-    if (offset < 0) return;
-    memoryRef.current.write({ offset });
+    if (offset >= 0) memoryRef.current.write({ offset });
   }, []);
-
-  const open = useCallback((taskId: string) => {
-    callbacks.current.onOpen(taskId);
-  }, []);
-
-  const refreshRef = useRef(refresh);
-  refreshRef.current = refresh;
-
-  const start = useCallback((deviceId?: string) => {
-    const current = stateRef.current;
-    rememberStartHandoff(
-      buildStartDevices(
-        current?.groups ?? [],
-        current?.tasks ?? [],
-        machinesRef.current,
-      ),
-      current?.status ?? "loading",
-      refreshRef.current,
-    );
-    callbacks.current.onStart?.(deviceId);
-  }, []);
-
-  const retryResume = useCallback(() => {
-    resumeRef.current?.retry();
-  }, []);
+  const open = useCallback((taskId: string) => callbacks.current.onOpen(taskId), []);
+  const start = useCallback(
+    (deviceId?: string) => {
+      syncHandoff(stateRef.current);
+      callbacks.current.onStart?.(deviceId);
+    },
+    [syncHandoff],
+  );
+  const retryResume = useCallback(() => resumeRef.current?.retry(), []);
 
   const seenFocus = useRef(focusEpoch);
   useEffect(() => {
@@ -440,52 +336,27 @@ export default function ListScreen({
 
   const term = query.trim();
   const searchView: ListSearchView | undefined =
-    term === ""
-      ? undefined
-      : (search ?? { query: term, status: "idle", groups: [], error: null });
-
-  if (state === null) {
-    return (
-      <ConversationList
-        initialFocusId={initialFocusId}
-        insecure={insecure}
-        returnFocusEpoch={returnFocusEpoch}
-        onFocusChange={rememberFocus}
-        onOpen={open}
-        onQueryChange={changeQuery}
-        onStart={start}
-        onRefresh={refresh}
-        onScrollOffset={rememberOffset}
-        onSearchRetry={retrySearch}
-        onToggleProject={toggleProject}
-        query={query}
-        resume={band ? { status: band, onRetry: retryResume } : undefined}
-        search={searchView}
-        state={{ status: "loading", groups: [], error: null }}
-        t={t}
-      />
-    );
-  }
+    term === "" ? undefined : (search ?? { query: term, status: "idle", groups: [], error: null });
 
   return (
     <ConversationList
       initialFocusId={initialFocusId}
-      initialOffset={initialOffset}
+      initialOffset={state === null ? 0 : initialOffset}
       insecure={insecure}
-      returnFocusEpoch={returnFocusEpoch}
       onFocusChange={rememberFocus}
-      onLoadOlder={loadOlder}
+      onLoadOlder={state === null ? undefined : loadOlder}
       onOpen={open}
       onQueryChange={changeQuery}
-      onStart={start}
       onRefresh={refresh}
       onScrollOffset={rememberOffset}
       onSearchRetry={retrySearch}
+      onStart={start}
       onToggleProject={toggleProject}
       query={query}
       resume={band ? { status: band, onRetry: retryResume } : undefined}
+      returnFocusEpoch={returnFocusEpoch}
       search={searchView}
-      state={state}
+      state={state ?? { status: "loading", groups: [], error: null }}
       t={t}
     />
   );

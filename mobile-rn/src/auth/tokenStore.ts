@@ -1,4 +1,3 @@
-
 /** The one Keychain entry. Changing this name logs every installed phone out. */
 export const SESSION_KEY = "kin.session";
 
@@ -6,7 +5,6 @@ export type NodeSession = { kind: "node"; origin: string; token: string };
 export type HubSession = { kind: "hub"; origin: string; insecure?: true };
 export type Session = NodeSession | HubSession;
 
-/** The three calls the auth core needs; tests inject an in-memory stand-in. */
 export type SecureBackend = {
   getItemAsync(key: string): Promise<string | null>;
   setItemAsync(key: string, value: string): Promise<void>;
@@ -26,29 +24,30 @@ export async function secureStoreBackend(): Promise<SecureBackend> {
   return cached;
 }
 
-/** A stored node origin must be a plain http(s) origin. */
-export function isNodeOrigin(value: unknown): value is string {
-  if (typeof value !== "string" || value === "") return false;
-  let parsed: URL;
+export async function readStoredSession(fresh = false): Promise<Session | null> {
+  return readSession(await secureStoreBackend(), { fresh });
+}
+
+function parseUrl(value: unknown): URL | null {
+  if (typeof value !== "string" || value === "") return null;
   try {
-    parsed = new URL(value);
+    return new URL(value);
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function isNodeOrigin(value: unknown): value is string {
+  const parsed = parseUrl(value);
   return (
+    parsed !== null &&
     (parsed.protocol === "https:" || parsed.protocol === "http:") &&
-    parsed.origin === value.replace(/\/+$/, "")
+    parsed.origin === (value as string).replace(/\/+$/, "")
   );
 }
 
-/** A loopback host may use http; every other Hub must be https. */
 export function isLoopbackHost(host: string): boolean {
-  return (
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "[::1]" ||
-    host === "::1"
-  );
+  return host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1";
 }
 
 export function isHubOrigin(value: unknown): value is string {
@@ -57,58 +56,42 @@ export function isHubOrigin(value: unknown): value is string {
   return parsed.protocol === "https:" || isLoopbackHost(parsed.hostname);
 }
 
-/** A plaintext Hub origin off this machine: the cookie travels unencrypted. */
 function isPlaintextHubOrigin(value: unknown): value is string {
   if (!isNodeOrigin(value)) return false;
   const parsed = new URL(value);
   return parsed.protocol === "http:" && !isLoopbackHost(parsed.hostname);
 }
 
-function tokenOf(record: Record<string, unknown>): string | null {
-  return typeof record.token === "string" && record.token.trim() !== ""
-    ? record.token
-    : null;
+function normalizeSession(value: unknown): Session | null {
+  if (value === null || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  if (record.kind === "hub") {
+    const origin = record.origin;
+    if (isHubOrigin(origin)) return { kind: "hub", origin };
+    if (record.insecure === true && isPlaintextHubOrigin(origin)) {
+      return { kind: "hub", origin, insecure: true };
+    }
+    return null;
+  }
+  if (record.kind !== undefined && record.kind !== "node") return null;
+  if (!isNodeOrigin(record.origin)) return null;
+  if (typeof record.token !== "string" || record.token.trim() === "") return null;
+  return { kind: "node", origin: record.origin, token: record.token };
 }
 
 export function isSession(value: unknown): value is Session {
-  if (value === null || typeof value !== "object") return false;
-  const record = value as Record<string, unknown>;
-  if (record.kind === "hub") {
-    if (isHubOrigin(record.origin)) return true;
-    return record.insecure === true && isPlaintextHubOrigin(record.origin);
-  }
-  if (record.kind !== undefined && record.kind !== "node") return false;
-  return isNodeOrigin(record.origin) && tokenOf(record) !== null;
-}
-
-function normalizeSession(value: unknown): Session | null {
-  if (!isSession(value)) return null;
-  const record = value as Record<string, unknown>;
-  if (record.kind === "hub") {
-    const origin = record.origin as string;
-    return record.insecure === true && isPlaintextHubOrigin(origin)
-      ? { kind: "hub", origin, insecure: true }
-      : { kind: "hub", origin };
-  }
-  const token = tokenOf(record);
-  return token === null
-    ? null
-    : { kind: "node", origin: record.origin as string, token };
+  return normalizeSession(value) !== null;
 }
 
 const writtenSessions = new WeakMap<SecureBackend, Session>();
-
 const pendingReads = new WeakMap<SecureBackend, Promise<Session | null>>();
-
 const storeGenerations = new WeakMap<SecureBackend, number>();
 
-function generationOf(backend: SecureBackend): number {
-  return storeGenerations.get(backend) ?? 0;
-}
-
-function bumpGeneration(backend: SecureBackend): void {
-  storeGenerations.set(backend, generationOf(backend) + 1);
-}
+const bumpGeneration = (backend: SecureBackend): number => {
+  const next = (storeGenerations.get(backend) ?? 0) + 1;
+  storeGenerations.set(backend, next);
+  return next;
+};
 
 export async function readSession(
   backend: SecureBackend,
@@ -120,9 +103,17 @@ export async function readSession(
     const shared = pendingReads.get(backend);
     if (shared !== undefined) return shared;
   }
-  const generation = generationOf(backend);
-  const read = readKeychain(backend).then((session) =>
-    generationOf(backend) === generation
+  const generation = storeGenerations.get(backend) ?? 0;
+  const read = (async (): Promise<Session | null> => {
+    const raw = await backend.getItemAsync(SESSION_KEY);
+    if (raw === null) return null;
+    try {
+      return normalizeSession(JSON.parse(raw));
+    } catch {
+      return null;
+    }
+  })().then((session) =>
+    (storeGenerations.get(backend) ?? 0) === generation
       ? session
       : (writtenSessions.get(backend) ?? null),
   );
@@ -134,22 +125,7 @@ export async function readSession(
   }
 }
 
-async function readKeychain(backend: SecureBackend): Promise<Session | null> {
-  const raw = await backend.getItemAsync(SESSION_KEY);
-  if (raw === null) return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  return normalizeSession(parsed);
-}
-
-export async function writeSession(
-  session: Session,
-  backend: SecureBackend,
-): Promise<void> {
+export async function writeSession(session: Session, backend: SecureBackend): Promise<void> {
   writtenSessions.set(backend, session);
   pendingReads.delete(backend);
   bumpGeneration(backend);

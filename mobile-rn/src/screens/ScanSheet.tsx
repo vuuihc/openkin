@@ -3,8 +3,8 @@ import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from "react-n
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { scanDeadline } from "../auth/pairingScan";
-import { useTheme } from "../theme/useTheme";
 import { radius, type Palette } from "../theme/tokens";
+import { useTheme } from "../theme/useTheme";
 
 export type ScanSheetProps = {
   busy: boolean;
@@ -16,10 +16,7 @@ export type ScanSheetProps = {
   t: (key: string) => string;
 };
 
-/** KIN-MOBILE-001 R2: the camera lives only on the pushed scan route. */
-export default function ScanSheet({
-  busy, failureKey, onClose, onOpenSettings, onScanned, onRetry, t,
-}: ScanSheetProps) {
+export default function ScanSheet({ busy, failureKey, onClose, onOpenSettings, onScanned, onRetry, t }: ScanSheetProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [permission, requestPermission, getPermission] = useCameraPermissions({ get: false });
@@ -43,7 +40,10 @@ export default function ScanSheet({
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "active") refresh();
     });
-    return () => { visit.current += 1; subscription.remove(); };
+    return () => {
+      visit.current += 1;
+      subscription.remove();
+    };
   }, [getPermission]);
 
   useEffect(() => {
@@ -56,15 +56,22 @@ export default function ScanSheet({
     if (asking) return;
     const my = visit.current;
     setAsking(true);
-    try { await scanDeadline(requestPermission()); }
-    catch { if (visit.current === my) setMountError(true); }
-    finally { if (visit.current === my) setAsking(false); }
+    try {
+      await scanDeadline(requestPermission());
+    } catch {
+      if (visit.current === my) setMountError(true);
+    } finally {
+      if (visit.current === my) setAsking(false);
+    }
   }, [asking, requestPermission]);
 
   const settings = async () => {
     const my = visit.current;
-    try { await scanDeadline(Promise.resolve(onOpenSettings())); }
-    catch { if (visit.current === my) setMountError(true); }
+    try {
+      await scanDeadline(Promise.resolve(onOpenSettings()));
+    } catch {
+      if (visit.current === my) setMountError(true);
+    }
   };
 
   const button = (key: string, press: () => void, id: string, primary = false, disabled = false) => (
@@ -83,9 +90,7 @@ export default function ScanSheet({
   return (
     <ScrollView
       accessibilityViewIsModal
-      contentContainerStyle={[styles.root, {
-        paddingTop: 16 + (insets?.top ?? 0), paddingBottom: 16 + (insets?.bottom ?? 0),
-      }]}
+      contentContainerStyle={[styles.root, { paddingTop: 16 + (insets?.top ?? 0), paddingBottom: 16 + (insets?.bottom ?? 0) }]}
       style={styles.container}
       testID="scan-sheet"
     >
@@ -133,23 +138,18 @@ export default function ScanSheet({
   );
 }
 
-const makeStyles = (colors: Palette) => StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.bg },
-  root: { flexGrow: 1, gap: 12, paddingHorizontal: 24 },
-  header: { alignItems: "center", flexDirection: "row", gap: 12, justifyContent: "space-between" },
-  title: { color: colors.text, flexShrink: 1, fontSize: 22, fontWeight: "600" },
-  frame: {
-    backgroundColor: colors.elevated, borderColor: colors.hairlineStrong,
-    borderRadius: radius.card, borderWidth: 1, flex: 1, minHeight: 220, overflow: "hidden",
-  },
-  hint: { color: colors.secondary, fontSize: 16 },
-  reason: { color: colors.redInk, fontSize: 16 },
-  action: {
-    alignItems: "center", backgroundColor: colors.green, borderRadius: 8,
-    justifyContent: "center", minHeight: 44, minWidth: 44, paddingHorizontal: 16,
-  },
-  dimmed: { opacity: 0.5 },
-  actionText: { color: colors.onStatus, fontSize: 16, fontWeight: "600" },
-  secondaryAction: { justifyContent: "center", minHeight: 44, minWidth: 44 },
-  secondaryText: { color: colors.greenInk, fontSize: 16 },
-});
+const makeStyles = (colors: Palette) =>
+  StyleSheet.create({
+    action: { alignItems: "center", backgroundColor: colors.green, borderRadius: 8, justifyContent: "center", minHeight: 44, minWidth: 44, paddingHorizontal: 16 },
+    actionText: { color: colors.onStatus, fontSize: 16, fontWeight: "600" },
+    container: { backgroundColor: colors.bg, flex: 1 },
+    dimmed: { opacity: 0.5 },
+    frame: { backgroundColor: colors.elevated, borderColor: colors.hairlineStrong, borderRadius: radius.card, borderWidth: 1, flex: 1, minHeight: 220, overflow: "hidden" },
+    header: { alignItems: "center", flexDirection: "row", gap: 12, justifyContent: "space-between" },
+    hint: { color: colors.secondary, fontSize: 16 },
+    reason: { color: colors.redInk, fontSize: 16 },
+    root: { flexGrow: 1, gap: 12, paddingHorizontal: 24 },
+    secondaryAction: { justifyContent: "center", minHeight: 44, minWidth: 44 },
+    secondaryText: { color: colors.greenInk, fontSize: 16 },
+    title: { color: colors.text, flexShrink: 1, fontSize: 22, fontWeight: "600" },
+  });

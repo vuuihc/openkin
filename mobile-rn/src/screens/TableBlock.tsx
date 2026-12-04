@@ -1,60 +1,31 @@
-
 import { useMemo } from "react";
-import {
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
-import { useTheme } from "../theme/useTheme";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import type { Palette } from "../theme/tokens";
+import { useTheme } from "../theme/useTheme";
 
-/** Room for a cell's padding plus a little breathing space. */
 const CELL_CHROME = 24;
-/** One character at the cell's 14pt, in points. */
 const CHAR_WIDTH = 8;
 const MIN_CELL_WIDTH = 72;
 const MAX_CELL_WIDTH = 240;
 
-function columnWidths(header: string[], rows: string[][]): number[] {
-  return header.map((cell, column) => {
-    let longest = cell.length;
-    for (const row of rows) {
-      longest = Math.max(longest, (row[column] ?? "").length);
-    }
-    return Math.min(
-      MAX_CELL_WIDTH,
-      Math.max(MIN_CELL_WIDTH, longest * CHAR_WIDTH + CELL_CHROME),
-    );
+const columnWidths = (header: string[], rows: string[][]): number[] =>
+  header.map((cell, col) => {
+    const longest = rows.reduce((max, row) => Math.max(max, (row[col] ?? "").length), cell.length);
+    return Math.min(MAX_CELL_WIDTH, Math.max(MIN_CELL_WIDTH, longest * CHAR_WIDTH + CELL_CHROME));
   });
-}
 
-export type TableBlockProps = {
-  header: string[];
-  rows: string[][];
-  /** This table's index among its message's tables (the testID suffix). */
-  index: number;
-};
+export type TableBlockProps = { header: string[]; rows: string[][]; index: number };
 
 export function TableBlock({ header, rows, index }: TableBlockProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const widths = columnWidths(header, rows);
   return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator
-      style={styles.scroller}
-      testID={`conversation:table:${index}`}
-    >
+    <ScrollView horizontal showsHorizontalScrollIndicator style={styles.scroller} testID={`conversation:table:${index}`}>
       <View style={styles.table}>
         <View style={[styles.row, styles.headerRow]}>
           {header.map((cell, column) => (
-            <Text
-              accessibilityRole="header"
-              key={column}
-              style={[styles.cell, styles.headerCell, { width: widths[column] }]}
-            >
+            <Text accessibilityRole="header" key={column} style={[styles.cell, styles.headerCell, { width: widths[column] }]}>
               {cell}
             </Text>
           ))}
@@ -62,12 +33,7 @@ export function TableBlock({ header, rows, index }: TableBlockProps) {
         {rows.map((row, rowIndex) => (
           <View key={rowIndex} style={styles.row}>
             {row.map((cell, column) => (
-              <Text
-                key={column}
-                style={[styles.cell, { width: widths[column] }]}
-              >
-                {cell}
-              </Text>
+              <Text key={column} style={[styles.cell, { width: widths[column] }]}>{cell}</Text>
             ))}
           </View>
         ))}
@@ -76,33 +42,12 @@ export function TableBlock({ header, rows, index }: TableBlockProps) {
   );
 }
 
-const makeStyles = (colors: Palette) => StyleSheet.create({
-  cell: {
-    color: colors.secondary,
-    flexShrink: 0,
-    fontSize: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  headerCell: {
-    color: colors.text,
-    fontWeight: "600",
-  },
-  headerRow: {
-    backgroundColor: colors.fill,
-  },
-  row: {
-    borderBottomColor: colors.hairlineStrong,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    flexDirection: "row",
-  },
-  scroller: {
-    flexGrow: 0,
-  },
-  table: {
-    borderColor: colors.hairlineStrong,
-    borderRadius: 8,
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: "hidden",
-  },
-});
+const makeStyles = (colors: Palette) =>
+  StyleSheet.create({
+    cell: { color: colors.secondary, flexShrink: 0, fontSize: 14, paddingHorizontal: 12, paddingVertical: 8 },
+    headerCell: { color: colors.text, fontWeight: "600" },
+    headerRow: { backgroundColor: colors.fill },
+    row: { borderBottomColor: colors.hairlineStrong, borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: "row" },
+    scroller: { flexGrow: 0 },
+    table: { borderColor: colors.hairlineStrong, borderRadius: 8, borderWidth: StyleSheet.hairlineWidth, overflow: "hidden" },
+  });

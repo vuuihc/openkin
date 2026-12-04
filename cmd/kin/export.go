@@ -2,11 +2,13 @@ package main
 
 import (
 	"archive/zip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,105 +37,56 @@ func runExport(args []string) error {
 		return fmt.Errorf("open database: %w", err)
 	}
 	defer st.Close()
-
 	tmp, err := os.MkdirTemp("", "kin-export-*")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	if err := st.ExportDirectory(nilContext{}, tmp); err != nil {
+	if err := st.ExportDirectory(context.Background(), tmp); err != nil {
 		return err
 	}
-	if err := store.CopyOwnedTree(filepath.Join(stateDir, "artifacts"), filepath.Join(tmp, "artifacts"), 64<<20); err != nil {
-		return fmt.Errorf("copy artifacts: %w", err)
+	for _, dir := range []string{"artifacts", "projects"} {
+		if err := store.CopyOwnedTree(filepath.Join(stateDir, dir), filepath.Join(tmp, dir), 64<<20); err != nil {
+			return fmt.Errorf("copy %s: %w", dir, err)
+		}
 	}
-	if err := store.CopyOwnedTree(filepath.Join(stateDir, "projects"), filepath.Join(tmp, "projects"), 64<<20); err != nil {
-		return fmt.Errorf("copy projects: %w", err)
-	}
-
+	fsys := os.DirFS(tmp)
 	manifest := exportManifest{Version: 1, CreatedAt: time.Now().UnixMilli(), Files: map[string]string{}}
-	if err := filepath.Walk(tmp, func(path string, info os.FileInfo, walkErr error) error {
-		if walkErr != nil || info.IsDir() {
+	if err := fs.WalkDir(fsys, ".", func(rel string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() {
 			return walkErr
 		}
-		rel, err := filepath.Rel(tmp, path)
+		f, err := fsys.Open(rel)
 		if err != nil {
 			return err
 		}
-		sum, err := fileSHA256(path)
-		if err != nil {
+		defer f.Close()
+		h := sha256.New()
+		if _, err := io.Copy(h, f); err != nil {
 			return err
 		}
-		manifest.Files[filepath.ToSlash(rel)] = sum
+		manifest.Files[rel] = hex.EncodeToString(h.Sum(nil))
 		return nil
 	}); err != nil {
 		return err
 	}
-	manifestData, err := json.MarshalIndent(manifest, "", "  ")
+	data, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(tmp, "manifest.json"), append(manifestData, '\n'), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(tmp, "manifest.json"), append(data, '\n'), 0o600); err != nil {
 		return err
 	}
-	return zipDirectory(tmp, args[1])
-}
-
-// nilContext is sufficient for the bounded local export; Store accepts a
-// context so callers can add cancellation without changing the file format.
-type nilContext struct{}
-
-func (nilContext) Deadline() (time.Time, bool) { return time.Time{}, false }
-func (nilContext) Done() <-chan struct{}       { return nil }
-func (nilContext) Err() error                  { return nil }
-func (nilContext) Value(any) any               { return nil }
-
-func fileSHA256(path string) (string, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
-	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
-}
-
-func zipDirectory(root, output string) error {
-	if err := os.MkdirAll(filepath.Dir(output), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(args[1]), 0o700); err != nil {
 		return err
 	}
-	file, err := os.OpenFile(output, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	out, err := os.OpenFile(args[1], os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
-	archive := zip.NewWriter(file)
-	err = filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
-		if walkErr != nil || info.IsDir() {
-			return walkErr
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		entry, err := archive.Create(filepath.ToSlash(rel))
-		if err != nil {
-			return err
-		}
-		src, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		_, copyErr := io.Copy(entry, src)
-		closeErr := src.Close()
-		if copyErr != nil {
-			return copyErr
-		}
-		return closeErr
-	})
+	defer out.Close()
+	archive := zip.NewWriter(out)
+	err = archive.AddFS(fsys)
 	if closeErr := archive.Close(); err == nil {
 		err = closeErr
 	}

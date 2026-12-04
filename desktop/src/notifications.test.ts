@@ -1,56 +1,31 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  approvalPath,
-  NotifyDeduper,
-  notifyKey,
-  notifyHasDecisionActions,
-  notifyOpenPath,
-  parseNotifyEvent,
-  safeNotifyPath,
-  shouldAnnounceNotify,
+  approvalPath, NotifyDeduper, notifyKey, notifyHasDecisionActions,
+  notifyOpenPath, parseNotifyEvent, safeNotifyPath, shouldAnnounceNotify,
 } from "./native-notifications.ts";
-import {
-  Notifier,
-  type NotificationCallbacks,
-  type NotificationHandle,
-  type NotificationOptions,
-} from "./notifications.ts";
-
-// KIN-NOTIFY-001: the desktop shell's notification policy.
+import { Notifier, type NotificationCallbacks, type NotificationHandle, type NotificationOptions } from "./notifications.ts";
 
 describe("parsing the node's notify event", () => {
   const event = {
-    kind: "approval",
-    id: "appr-1",
-    url: "https://kin.example.com/tasks/01ABC?focus=appr-1",
-    title: "Fix the tests",
-    body: "Task 01ABC needs approval",
-    task_id: "01ABC",
+    kind: "approval", id: "appr-1", url: "https://kin.example.com/tasks/01ABC?focus=appr-1",
+    title: "Fix the tests", body: "Task 01ABC needs approval", task_id: "01ABC",
   };
 
-  it("keeps the fields the shell needs", () => {
-    assert.deepEqual(parseNotifyEvent(event), event);
-  });
+  it("keeps the fields the shell needs", () => assert.deepEqual(parseNotifyEvent(event), event));
 
   it("drops an unknown kind instead of displaying it", () => {
-    assert.equal(parseNotifyEvent({ ...event, kind: "system_exec" }), null);
-    assert.equal(parseNotifyEvent({ ...event, kind: undefined }), null);
+    for (const kind of ["system_exec", undefined]) assert.equal(parseNotifyEvent({ ...event, kind }), null);
   });
 
   it("drops an event that names nothing", () => {
-    assert.equal(parseNotifyEvent({ ...event, id: "" }), null);
-    assert.equal(parseNotifyEvent({ ...event, id: 42 }), null);
-    assert.equal(parseNotifyEvent(null), null);
-    assert.equal(parseNotifyEvent("notify"), null);
+    for (const bad of [{ ...event, id: "" }, { ...event, id: 42 }, null, "notify"]) {
+      assert.equal(parseNotifyEvent(bad), null);
+    }
   });
 
   it("clips text so a node cannot fill the screen with one banner", () => {
-    const parsed = parseNotifyEvent({
-      ...event,
-      title: "t".repeat(1000),
-      body: "b".repeat(5000),
-    });
+    const parsed = parseNotifyEvent({ ...event, title: "t".repeat(1000), body: "b".repeat(5000) });
     assert.equal(parsed?.title.length, 200);
     assert.equal(parsed?.body.length, 600);
   });
@@ -64,69 +39,35 @@ describe("parsing the node's notify event", () => {
 
 describe("deciding whether a banner is worth it", () => {
   const approval = {
-    kind: "approval" as const,
-    id: "appr-1",
-    url: "/tasks/01ABC?focus=appr-1",
-    title: "Approval needed",
-    body: "",
-    task_id: "01ABC",
+    kind: "approval" as const, id: "appr-1", url: "/tasks/01ABC?focus=appr-1",
+    title: "Approval needed", body: "", task_id: "01ABC",
   };
 
   it("stays quiet only for the task on screen in the focused window", () => {
-    assert.equal(
-      shouldAnnounceNotify(approval, { focused: true, viewingTaskId: "01ABC" }),
-      false,
-    );
-    assert.equal(
-      shouldAnnounceNotify(approval, { focused: true, viewingTaskId: "01OTHER" }),
-      true,
-    );
-    assert.equal(
-      shouldAnnounceNotify(approval, { focused: false, viewingTaskId: "01ABC" }),
-      true,
-    );
+    for (const [focused, viewingTaskId, want] of [[true, "01ABC", false], [true, "01OTHER", true], [false, "01ABC", true]] as const) {
+      assert.equal(shouldAnnounceNotify(approval, { focused, viewingTaskId }), want);
+    }
   });
 
   it("announces a task-less event even while the window is focused", () => {
-    assert.equal(
-      shouldAnnounceNotify(
-        { ...approval, kind: "quota", task_id: undefined },
-        { focused: true, viewingTaskId: "01ABC" },
-      ),
-      true,
-    );
+    assert.equal(shouldAnnounceNotify({ ...approval, kind: "quota", task_id: undefined }, { focused: true, viewingTaskId: "01ABC" }), true);
   });
 });
 
 describe("deduping the same event", () => {
   it("shows one banner per kind and target", () => {
     const dedupe = new NotifyDeduper();
-    const event = {
-      kind: "approval" as const,
-      id: "appr-1",
-      url: "/tasks/01ABC?focus=appr-1",
-      title: "Approval needed",
-      body: "",
-    };
+    const event = { kind: "approval" as const, id: "appr-1", url: "/tasks/01ABC?focus=appr-1", title: "Approval needed", body: "" };
     assert.equal(dedupe.remember(event), true);
     assert.equal(dedupe.remember(event), false);
     assert.equal(dedupe.remember({ ...event, id: "appr-2" }), true);
     assert.equal(notifyKey(event), "approval:appr-1");
-
     dedupe.forget("approval", "appr-1");
     assert.equal(dedupe.remember(event), true);
   });
 
   it("treats a new state of the same target as news", () => {
-    const waiting = {
-      kind: "quota" as const,
-      id: "t1",
-      url: "/tasks/t1",
-      title: "Waiting for provider quota",
-      body: "",
-      task_id: "t1",
-      status: "waiting",
-    };
+    const waiting = { kind: "quota" as const, id: "t1", url: "/tasks/t1", title: "Waiting for provider quota", body: "", task_id: "t1", status: "waiting" };
     assert.equal(notifyKey(waiting), "quota:t1:waiting");
     assert.notEqual(notifyKey(waiting), notifyKey({ ...waiting, status: "resumed" }));
     const dedupe = new NotifyDeduper();
@@ -137,31 +78,16 @@ describe("deduping the same event", () => {
 
   it("stays bounded on a long-lived shell", () => {
     const dedupe = new NotifyDeduper();
-    const event = (i: number) => ({
-      kind: "task" as const,
-      id: `t${i}`,
-      url: "",
-      title: "",
-      body: "",
-    });
-    for (let i = 0; i < NotifyDeduper.MAX_SEEN; i++) {
-      assert.equal(dedupe.remember(event(i)), true);
-    }
-    assert.equal(dedupe.remember(event(NotifyDeduper.MAX_SEEN)), true);
-    assert.equal(dedupe.remember(event(0)), true);
-    assert.equal(dedupe.remember(event(NotifyDeduper.MAX_SEEN)), false);
+    const ev = (i: number) => ({ kind: "task" as const, id: `t${i}`, url: "", title: "", body: "" });
+    for (let i = 0; i < NotifyDeduper.MAX_SEEN; i++) assert.equal(dedupe.remember(ev(i)), true);
+    assert.equal(dedupe.remember(ev(NotifyDeduper.MAX_SEEN)), true);
+    assert.equal(dedupe.remember(ev(0)), true);
+    assert.equal(dedupe.remember(ev(NotifyDeduper.MAX_SEEN)), false);
   });
 
   it("forgets every state of one target", () => {
     const dedupe = new NotifyDeduper();
-    const waiting = {
-      kind: "quota" as const,
-      id: "t1",
-      url: "",
-      title: "",
-      body: "",
-      status: "waiting",
-    };
+    const waiting = { kind: "quota" as const, id: "t1", url: "", title: "", body: "", status: "waiting" };
     dedupe.remember(waiting);
     dedupe.forget("quota", "t1");
     assert.equal(dedupe.remember(waiting), true);
@@ -170,40 +96,27 @@ describe("deduping the same event", () => {
 
 describe("opening the event's link", () => {
   const origin = "https://kin.example.com";
+  const taskEvent = { kind: "task" as const, id: "01ABC", url: "", title: "", body: "", task_id: "01ABC" };
 
   it("keeps a known console path and its focus", () => {
-    assert.equal(safeNotifyPath("/tasks/01ABC?focus=appr-1", origin), "/tasks/01ABC?focus=appr-1");
-    assert.equal(safeNotifyPath("/tasks/01ABC", origin), "/tasks/01ABC");
+    for (const path of ["/tasks/01ABC?focus=appr-1", "/tasks/01ABC"]) assert.equal(safeNotifyPath(path, origin), path);
   });
 
   it("takes the path out of the node's absolute link, wherever it points", () => {
-    assert.equal(
-      safeNotifyPath("https://kin.example.com/tasks/01ABC?from=push", origin),
-      "/tasks/01ABC?from=push",
-    );
-    assert.equal(
-      safeNotifyPath("https://kin.example.com/tasks/01ABC?focus=a1", "http://127.0.0.1:7777"),
-      "/tasks/01ABC?focus=a1",
-    );
+    assert.equal(safeNotifyPath("https://kin.example.com/tasks/01ABC?from=push", origin), "/tasks/01ABC?from=push");
+    assert.equal(safeNotifyPath("https://kin.example.com/tasks/01ABC?focus=a1", "http://127.0.0.1:7777"), "/tasks/01ABC?focus=a1");
   });
 
   it("falls back to the conversation list for anything else", () => {
-    for (const url of [
-      "https://evil.example/admin?focus=a1",
-      "javascript:alert(1)",
-      "file:///etc/passwd",
-      "/admin",
-      "/inbox?focus=a1",
-      "",
-    ]) {
+    for (const url of ["https://evil.example/admin?focus=a1", "javascript:alert(1)", "file:///etc/passwd", "/admin", "/inbox?focus=a1", ""]) {
       assert.equal(safeNotifyPath(url, origin), "/sessions", url);
     }
   });
 
   it("still opens an absolute known route when the console origin is unknown", () => {
-    assert.equal(safeNotifyPath("https://kin.example.com/tasks/01ABC"), "/tasks/01ABC");
-    assert.equal(safeNotifyPath("https://evil.example/tasks/01ABC"), "/tasks/01ABC");
-    assert.equal(safeNotifyPath("/tasks/01ABC"), "/tasks/01ABC");
+    for (const url of ["https://kin.example.com/tasks/01ABC", "https://evil.example/tasks/01ABC", "/tasks/01ABC"]) {
+      assert.equal(safeNotifyPath(url), "/tasks/01ABC");
+    }
   });
 
   it("opens a tray approval in its conversation, or the list without one", () => {
@@ -211,35 +124,22 @@ describe("opening the event's link", () => {
     assert.equal(approvalPath("appr-1"), "/sessions");
   });
 
-  const taskEvent = {
-    kind: "task" as const,
-    id: "01ABC",
-    url: "",
-    title: "",
-    body: "",
-    task_id: "01ABC",
-  };
-
   it("opens the task an event names when its link is missing or unusable", () => {
-    assert.equal(notifyOpenPath(taskEvent), "/tasks/01ABC");
-    assert.equal(notifyOpenPath({ ...taskEvent, url: "javascript:alert(1)" }), "/tasks/01ABC");
-    assert.equal(notifyOpenPath({ ...taskEvent, url: "https://evil.example/admin" }), "/tasks/01ABC");
+    for (const url of ["", "javascript:alert(1)", "https://evil.example/admin"]) {
+      assert.equal(notifyOpenPath({ ...taskEvent, url }), "/tasks/01ABC");
+    }
   });
 
   it("keeps a destination the node did write, even when the event names a task", () => {
-    assert.equal(notifyOpenPath({ ...taskEvent, url: "/sessions" }), "/sessions");
-    assert.equal(notifyOpenPath({ ...taskEvent, url: "/routines" }), "/routines");
-    assert.equal(
-      notifyOpenPath({ ...taskEvent, url: "/tasks/01ABC?focus=appr-1" }),
-      "/tasks/01ABC?focus=appr-1",
-    );
+    for (const url of ["/sessions", "/routines", "/tasks/01ABC?focus=appr-1"]) {
+      assert.equal(notifyOpenPath({ ...taskEvent, url }), url);
+    }
   });
 
   it("never turns a task id into anything but a task path", () => {
-    for (const taskId of ["../settings", "a/b", "a b", "javascript:alert(1)", ""]) {
-      assert.equal(notifyOpenPath({ ...taskEvent, task_id: taskId }), "/sessions", taskId);
+    for (const taskId of ["../settings", "a/b", "a b", "javascript:alert(1)", "", undefined]) {
+      assert.equal(notifyOpenPath({ ...taskEvent, task_id: taskId }), "/sessions", String(taskId));
     }
-    assert.equal(notifyOpenPath({ ...taskEvent, task_id: undefined }), "/sessions");
   });
 });
 
@@ -258,33 +158,15 @@ class FakeNotification {
   closeCount = 0;
   private clickHandler?: () => void;
   private actionHandler?: (event: unknown, index: number) => void;
-
-  constructor(options: NotificationOptions) {
-    this.options = options;
-  }
-
+  constructor(options: NotificationOptions) { this.options = options; }
   on(event: string, listener: (...args: unknown[]) => void): void {
     if (event === "click") this.clickHandler = listener as () => void;
-    if (event === "action") {
-      this.actionHandler = listener as (event: unknown, index: number) => void;
-    }
+    if (event === "action") this.actionHandler = listener as (event: unknown, index: number) => void;
   }
-
-  show(): void {
-    this.showCount += 1;
-  }
-
-  close(): void {
-    this.closeCount += 1;
-  }
-
-  emitClick(): void {
-    this.clickHandler?.();
-  }
-
-  emitAction(index: number): void {
-    this.actionHandler?.(null, index);
-  }
+  show(): void { this.showCount += 1; }
+  close(): void { this.closeCount += 1; }
+  emitClick(): void { this.clickHandler?.(); }
+  emitAction(index: number): void { this.actionHandler?.(null, index); }
 }
 
 function fakeNotifier(cb: Partial<NotificationCallbacks> = {}) {
@@ -292,22 +174,15 @@ function fakeNotifier(cb: Partial<NotificationCallbacks> = {}) {
   const opened: string[] = [];
   const decisions: Array<{ id: string; decision: string }> = [];
   const notifier = new Notifier(
-    {
-      openPath: (path) => opened.push(path),
-      getToken: () => "test-token",
-      ...cb,
-    },
+    { openPath: (path) => opened.push(path), getToken: () => "test-token", ...cb },
     {
       createNotification: (options) => {
-        const notification = new FakeNotification(options);
-        created.push(notification);
-        return notification as unknown as NotificationHandle;
+        const n = new FakeNotification(options);
+        created.push(n);
+        return n as unknown as NotificationHandle;
       },
       isSupported: () => true,
-      decideApproval: async (_token, id, decision) => {
-        decisions.push({ id, decision });
-        return {};
-      },
+      decideApproval: async (_token, id, decision) => { decisions.push({ id, decision }); return {}; },
     },
   );
   return { notifier, created, opened, decisions };
@@ -315,79 +190,44 @@ function fakeNotifier(cb: Partial<NotificationCallbacks> = {}) {
 
 describe("showing a notification", () => {
   const approval = {
-    kind: "approval" as const,
-    id: "appr-1",
-    url: "https://kin.example.com/tasks/01ABC?focus=appr-1",
-    title: "Fix the login bug",
-    body: "Task 01ABC needs approval",
-    task_id: "01ABC",
+    kind: "approval" as const, id: "appr-1", url: "https://kin.example.com/tasks/01ABC?focus=appr-1",
+    title: "Fix the login bug", body: "Task 01ABC needs approval", task_id: "01ABC",
+  };
+  const quota = {
+    kind: "quota" as const, id: "t1", url: "/tasks/t1", title: "Waiting for provider quota",
+    body: "", task_id: "t1", status: "waiting",
   };
 
   it("shows the node's text once and opens a console path on click", () => {
-    const { notifier, created, opened } = fakeNotifier({
-      origin: () => "http://127.0.0.1:7777",
-    });
+    const { notifier, created, opened } = fakeNotifier({ origin: () => "http://127.0.0.1:7777" });
     notifier.onNotify(approval);
     assert.equal(created.length, 1);
     assert.equal(created[0]?.options.title, "Fix the login bug");
     assert.equal(created[0]?.options.body, "Task 01ABC needs approval");
     assert.equal(created[0]?.options.urgency, "critical");
     assert.equal(created[0]?.showCount, 1);
-
     created[0]?.emitClick();
     assert.deepEqual(opened, ["/tasks/01ABC?focus=appr-1"]);
   });
 
   it("opens the task a banner names when its link is missing", () => {
-    const { notifier, created, opened } = fakeNotifier({
-      origin: () => "http://127.0.0.1:7777",
-    });
-    notifier.onNotify({
-      kind: "task",
-      id: "01ABC",
-      url: "",
-      title: "Write the report — Completed",
-      body: "Completed",
-      task_id: "01ABC",
-    });
-
+    const { notifier, created, opened } = fakeNotifier({ origin: () => "http://127.0.0.1:7777" });
+    notifier.onNotify({ kind: "task", id: "01ABC", url: "", title: "Write the report — Completed", body: "Completed", task_id: "01ABC" });
     created[0]?.emitClick();
     assert.deepEqual(opened, ["/tasks/01ABC"]);
   });
 
   it("still opens the list for an event that names neither a task nor a path", () => {
     const { notifier, created, opened } = fakeNotifier();
-    notifier.onNotify({
-      kind: "task",
-      id: "01ABC",
-      url: "",
-      title: "Something finished",
-      body: "",
-    });
-
+    notifier.onNotify({ kind: "task", id: "01ABC", url: "", title: "Something finished", body: "" });
     created[0]?.emitClick();
     assert.deepEqual(opened, ["/sessions"]);
   });
 
   it("keeps a link the node did write, even when the event also names a task", () => {
     const { notifier, created, opened } = fakeNotifier();
-    notifier.onNotify({
-      kind: "routine",
-      id: "r1",
-      url: "/routines",
-      title: "Routine report",
-      body: "",
-      task_id: "01ABC",
-    });
-    notifier.onNotify({
-      kind: "approval",
-      id: "appr-1",
-      url: "/tasks/01ABC?focus=appr-1",
-      title: "Approval needed",
-      body: "",
-      task_id: "01ABC",
-    });
-
+    notifier.onNotify({ kind: "routine", id: "r1", url: "/routines", title: "Routine report", body: "", task_id: "01ABC" });
+    notifier.onNotify({ kind: "approval", id: "appr-1", url: "/tasks/01ABC?focus=appr-1", title: "Approval needed", body: "", task_id: "01ABC" });
     created[0]?.emitClick();
     created[1]?.emitClick();
     assert.deepEqual(opened, ["/routines", "/tasks/01ABC?focus=appr-1"]);
@@ -395,30 +235,14 @@ describe("showing a notification", () => {
 
   it("names the path it opened in the shell log", (t) => {
     const log = t.mock.method(console, "log");
-    const { notifier } = fakeNotifier({
-      origin: () => "http://127.0.0.1:7777",
-    });
-    notifier.onNotify({
-      kind: "task",
-      id: "01ABC",
-      url: "https://kin.example.com/tasks/01ABC",
-      title: "Write the report — Completed",
-      body: "Completed",
-      task_id: "01ABC",
-    });
-
-    const lines = log.mock.calls.map((call) => String(call.arguments[0]));
-    assert.ok(
-      lines.some((line) => line.includes("path=/tasks/01ABC")),
-      `the shell log does not name the path it opened: ${lines.join(" | ")}`,
-    );
+    const { notifier } = fakeNotifier({ origin: () => "http://127.0.0.1:7777" });
+    notifier.onNotify({ kind: "task", id: "01ABC", url: "https://kin.example.com/tasks/01ABC", title: "Write the report — Completed", body: "Completed", task_id: "01ABC" });
+    const lines = log.mock.calls.map((c) => String(c.arguments[0]));
+    assert.ok(lines.some((line) => line.includes("path=/tasks/01ABC")), `the shell log does not name the path it opened: ${lines.join(" | ")}`);
   });
 
   it("stays quiet only for the task already on screen", () => {
-    const { notifier, created } = fakeNotifier({
-      isFocused: () => true,
-      viewingTaskId: () => "01ABC",
-    });
+    const { notifier, created } = fakeNotifier({ isFocused: () => true, viewingTaskId: () => "01ABC" });
     notifier.onNotify(approval);
     assert.equal(created.length, 0, "the task is on screen in the focused window");
     notifier.onNotify({ ...approval, id: "appr-2", task_id: "01OTHER" });
@@ -427,13 +251,9 @@ describe("showing a notification", () => {
 
   it("does not turn an event seen on screen into a later banner", () => {
     let focused = true;
-    const { notifier, created } = fakeNotifier({
-      isFocused: () => focused,
-      viewingTaskId: () => "01ABC",
-    });
+    const { notifier, created } = fakeNotifier({ isFocused: () => focused, viewingTaskId: () => "01ABC" });
     notifier.onNotify(approval);
     assert.equal(created.length, 0);
-
     focused = false;
     notifier.onNotify(approval);
     assert.equal(created.length, 0);
@@ -441,15 +261,6 @@ describe("showing a notification", () => {
 
   it("does not rebroadcast one state but does show the next", () => {
     const { notifier, created } = fakeNotifier();
-    const quota = {
-      kind: "quota" as const,
-      id: "t1",
-      url: "/tasks/t1",
-      title: "Waiting for provider quota",
-      body: "",
-      task_id: "t1",
-      status: "waiting",
-    };
     notifier.onNotify(quota);
     notifier.onNotify(quota);
     assert.equal(created.length, 1);
@@ -457,8 +268,6 @@ describe("showing a notification", () => {
     assert.equal(created.length, 2);
     assert.equal(created[0]?.closeCount, 1);
     assert.equal(created[1]?.closeCount, 0);
-
-    // A different target is a different slot and stays.
     notifier.onNotify({ ...quota, id: "t2", task_id: "t2" });
     assert.equal(created[2]?.showCount, 1);
     assert.equal(created[2]?.options.title, "Waiting for provider quota");
@@ -468,9 +277,7 @@ describe("showing a notification", () => {
 
   it("closes the banner it forgets when the slot map is full", () => {
     const { notifier, created } = fakeNotifier();
-    for (let i = 0; i <= Notifier.MAX_SHOWN; i++) {
-      notifier.onNotify({ ...approval, id: `appr-${i}`, task_id: `task-${i}` });
-    }
+    for (let i = 0; i <= Notifier.MAX_SHOWN; i++) notifier.onNotify({ ...approval, id: `appr-${i}`, task_id: `task-${i}` });
     assert.equal(created.length, Notifier.MAX_SHOWN + 1);
     assert.equal(created[0]?.closeCount, 1);
     assert.equal(created[1]?.closeCount, 0);
@@ -478,22 +285,9 @@ describe("showing a notification", () => {
 
   it("takes the old state away even when the new one is on screen", () => {
     let viewing: string | null = null;
-    const { notifier, created } = fakeNotifier({
-      isFocused: () => true,
-      viewingTaskId: () => viewing,
-    });
-    const quota = {
-      kind: "quota" as const,
-      id: "t1",
-      url: "/tasks/t1",
-      title: "Waiting for provider quota",
-      body: "",
-      task_id: "t1",
-      status: "waiting",
-    };
+    const { notifier, created } = fakeNotifier({ isFocused: () => true, viewingTaskId: () => viewing });
     notifier.onNotify(quota);
     assert.equal(created.length, 1);
-
     viewing = "t1";
     notifier.onNotify({ ...quota, status: "resumed", title: "Provider quota available" });
     assert.equal(created.length, 1);
@@ -517,10 +311,7 @@ describe("showing a notification", () => {
       notifier.onNotify({ ...approval, id: "appr-2" });
       created[1]?.emitAction(1);
       await new Promise((resolve) => setImmediate(resolve));
-      assert.deepEqual(decisions, [
-        { id: "appr-1", decision: "approved" },
-        { id: "appr-2", decision: "denied" },
-      ]);
+      assert.deepEqual(decisions, [{ id: "appr-1", decision: "approved" }, { id: "appr-2", decision: "denied" }]);
     },
   );
 });

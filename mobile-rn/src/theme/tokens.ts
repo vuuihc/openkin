@@ -127,20 +127,22 @@ export const palette: Record<Scheme, Palette> = {
   },
 };
 
-export function wash(color: string, alpha: number): string {
+export function rgbChannels(color: string): [number, number, number] {
   const hex = /^#([0-9a-f]{6})$/i.exec(color);
-  let channels: [number, number, number];
   if (hex) {
     const n = parseInt(hex[1]!, 16);
-    channels = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-  } else {
-    const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color);
-    if (!rgb) {
-      throw new Error(`${color} is not a palette colour wash() can tint`);
-    }
-    channels = [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
   }
-  return `rgba(${channels[0]}, ${channels[1]}, ${channels[2]}, ${alpha})`;
+  const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color);
+  if (!rgb) {
+    throw new Error(`${color} is not a palette colour wash() can tint`);
+  }
+  return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+}
+
+export function wash(color: string, alpha: number): string {
+  const [r, g, b] = rgbChannels(color);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 export const scrim = "rgba(0, 0, 0, 0.35)";
