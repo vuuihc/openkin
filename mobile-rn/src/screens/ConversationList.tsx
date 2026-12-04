@@ -25,9 +25,16 @@ import { focusNode } from "../a11y/focus";
 import { isDisconnected } from "../api/transport";
 import { headerTopInset } from "../native/insets";
 import { useTheme } from "../theme/useTheme";
-import { palette, type, wash, type Palette } from "../theme/tokens";
+import {
+  palette,
+  type,
+  wash,
+  type Palette,
+  type Scheme,
+} from "../theme/tokens";
 import { isRowKey, moveRow, openRow } from "../list/listKeys";
 import { rowMark, type RowMark as RowMarkState } from "../list/rowMark";
+import { useSplitSelection } from "../layout/splitSelection";
 import type {
   ConversationRow,
   DeviceGroup,
@@ -60,6 +67,57 @@ export const PRESSED_BG = palette.light.fillStrong;
  * so the 56pt height does not move.
  */
 export const FOCUS_RING = palette.light.focusRing;
+
+/**
+ * The selected row's tint (KIN-MOBILE-001 R3, KIN-CONTINUE-007). The signed
+ * 820 frame paints the open row in its light blue selected fill:
+ * `wash(blue, 0.08)` over the white row is rgb(235, 245, 255), within three
+ * RGB units of the signed value. Dark takes a stronger wash so the tint reads
+ * on the dark page while the title keeps >12:1 and the meta line >4.5:1
+ * contrast (proven in the selection suite). Below 768 the split publishes no
+ * selection, so the phone stack paints as before.
+ */
+export const SELECTED_WASH_ALPHA: Record<Scheme, number> = {
+  light: 0.08,
+  dark: 0.22,
+};
+
+/** The palette's two colour spellings, as channels. */
+function channelsOf(color: string): [number, number, number] {
+  const hex = /^#([0-9a-f]{6})$/i.exec(color);
+  if (hex) {
+    const n = parseInt(hex[1]!, 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color);
+  if (!rgb) {
+    throw new Error(`${color} is not a palette colour the row fill can composite`);
+  }
+  return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+}
+
+/**
+ * The selected row's opaque fill. A row style replaces its background rather
+ * than layering over it, so a translucent `wash()` would let the page grey
+ * show through and land ~30 RGB units off the signed fill; compositing the
+ * wash over the row's own base keeps the signed value in both schemes.
+ */
+export function selectedRowFill(colors: Palette, scheme: Scheme): string {
+  const washed = wash(colors.blue, SELECTED_WASH_ALPHA[scheme]);
+  const rgba = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(washed);
+  if (!rgba) throw new Error("wash() returned an unreadable fill");
+  const alpha = Number(rgba[4]);
+  const over: [number, number, number] = [
+    Number(rgba[1]),
+    Number(rgba[2]),
+    Number(rgba[3]),
+  ];
+  const under = channelsOf(colors.bg);
+  const painted = [0, 1, 2].map((i) =>
+    Math.round(over[i]! * alpha + under[i]! * (1 - alpha)),
+  );
+  return `rgb(${painted[0]}, ${painted[1]}, ${painted[2]})`;
+}
 
 /** The list header band, and the bottom tab bar the list sits above. */
 export const LIST_HEADER_HEIGHT = 110;
@@ -433,8 +491,12 @@ export default function ConversationList({
   // missing provider is a device that reports none, exactly as the
   // conversation header reads it (`ConversationView.tsx:776`).
   const insets = useContext(SafeAreaInsetsContext) ?? NO_INSETS;
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { colors, scheme } = useTheme();
+  const styles = useMemo(() => makeStyles(colors, scheme), [colors, scheme]);
+  // The split's open conversation, or null outside split mode. The list is an
+  // opaque node to `SplitListLayout`, so the context is the one seam that
+  // carries the pane's id to the rows (KIN-MOBILE-001 R3).
+  const splitSelection = useSplitSelection();
   // A query is its own flow (KIN-MOBILE-001 §2 搜索): the container hands the
   // node's search view down, or — for a pure caller that only narrows the
   // page — no search at all. The project headings a search opened are not the
@@ -821,6 +883,9 @@ export default function ConversationList({
             ? t("sessions.pendingApprovals", { count: row.pending })
             : null;
         const focused = row.id === focusedId;
+        // The split's open conversation (KIN-MOBILE-001 R3): a fill plus a
+        // spoken selected state. Distinct from `focused`, the keyboard ring.
+        const selected = row.id === splitSelection;
         // The design's shape + colour mark (KIN-MOBILE-002 R3): decorative,
         // because the row's spoken name already carries the status word.
         const mark = rowMark(row);
@@ -836,6 +901,7 @@ export default function ConversationList({
               .filter(Boolean)
               .join(" · ")}
             accessibilityRole="button"
+            accessibilityState={selected ? { selected: true } : undefined}
             ref={(node) => {
               if (node === null) {
                 rowRefs.current.delete(row.id);
@@ -860,6 +926,7 @@ export default function ConversationList({
               styles.row,
               firstEntry && styles.groupFirst,
               lastEntry && styles.groupLast,
+              selected && styles.rowSelected,
               pressed && styles.rowPressed,
               focused && styles.rowFocused,
             ]}
@@ -1055,7 +1122,7 @@ export default function ConversationList({
   );
 }
 
-const makeStyles = (colors: Palette) => StyleSheet.create({
+const makeStyles = (colors: Palette, scheme: Scheme) => StyleSheet.create({
   screen: {
     // The window backdrop: grouped surfaces sit on it, the rows on `bg`.
     backgroundColor: colors.page,
@@ -1378,6 +1445,12 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   rowPressed: {
     backgroundColor: colors.fillStrong,
+  },
+  rowSelected: {
+    // The split's open conversation: the signed blue fill, painted under the
+    // pressed step so a held row still answers the finger. It sets no
+    // geometry, so the 44pt floor and the group's corners do not move.
+    backgroundColor: selectedRowFill(colors, scheme),
   },
   rowFocused: {
     // A ring on the row's own box: the fixed height absorbs the border, so
