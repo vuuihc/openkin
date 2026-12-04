@@ -3,7 +3,7 @@
     "label": "capture refuses the approvals and usage journeys, so neither surface can be walked (R-rn-visual-craft-surfaces)",
     "file": "scripts/rn-capture.sh",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_approvals_and_usage_journeys_are_accepted_and_named",
-    "old": "case \"$JOURNEY\" in list|thread|thread-focus|keyboard|approvals|usage) ;; *) precondition 'journey: choose list, thread, thread-focus, keyboard, approvals or usage' ;; esac",
+    "old": "case \"$JOURNEY\" in list|thread|thread-focus|keyboard|approvals|usage|run-settings) ;; *) precondition 'journey: choose list, thread, thread-focus, keyboard, approvals, usage or run-settings' ;; esac",
     "new": "case \"$JOURNEY\" in list|thread|thread-focus|keyboard) ;; *) precondition 'journey: choose list, thread, thread-focus or keyboard' ;; esac"
   },
   {
@@ -206,7 +206,7 @@
     "label": "capture refuses the thread-focus journey, so a push landing can never be walked",
     "file": "scripts/rn-capture.sh",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_capture_accepts_a_thread_focus_journey CaptureTests.test_each_flow_fits_its_journeys_maestro_bound",
-    "old": "case \"$JOURNEY\" in list|thread|thread-focus|keyboard|approvals|usage) ;; *) precondition 'journey: choose list, thread, thread-focus, keyboard, approvals or usage' ;; esac",
+    "old": "case \"$JOURNEY\" in list|thread|thread-focus|keyboard|approvals|usage|run-settings) ;; *) precondition 'journey: choose list, thread, thread-focus, keyboard, approvals, usage or run-settings' ;; esac",
     "new": "case \"$JOURNEY\" in list|thread|keyboard|approvals|usage) ;; *) precondition 'journey: choose list, thread, keyboard, approvals or usage' ;; esac"
   },
   {
@@ -311,7 +311,7 @@
     "label": "capture refuses the keyboard journey, so the 继续问 keyboard evidence can never be walked",
     "file": "scripts/rn-capture.sh",
     "test": "python3 -B scripts/rn-capture.test.py CaptureTests.test_keyboard_journey_is_accepted_and_named",
-    "old": "case \"$JOURNEY\" in list|thread|thread-focus|keyboard|approvals|usage) ;; *) precondition 'journey: choose list, thread, thread-focus, keyboard, approvals or usage' ;; esac",
+    "old": "case \"$JOURNEY\" in list|thread|thread-focus|keyboard|approvals|usage|run-settings) ;; *) precondition 'journey: choose list, thread, thread-focus, keyboard, approvals, usage or run-settings' ;; esac",
     "new": "case \"$JOURNEY\" in list|thread|thread-focus|approvals|usage) ;; *) precondition 'journey: choose list, thread, thread-focus, approvals or usage' ;; esac"
   },
   {
