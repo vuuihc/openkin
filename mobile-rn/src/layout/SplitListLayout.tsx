@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import type { ReactNode } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { splitFor } from "./split";
+import { SplitSelectionProvider } from "./splitSelection";
 import { useTheme } from "../theme/useTheme";
 import type { Palette } from "../theme/tokens";
 
@@ -48,20 +49,29 @@ export default function SplitListLayout({
 
   return (
     <View style={[styles.root, split && styles.row]} testID="list-layout">
-      <View
-        style={[
-          styles.listColumn,
-          // `flex: 1` would put `flexBasis: 0` on the row's main axis and
-          // override the signed width, so the split column opts out of both
-          // grow and shrink and takes the width below.
-          split
-            ? { flexGrow: 0, flexShrink: 0, width: layout.listWidth }
-            : styles.stackColumn,
-        ]}
-        testID={split ? "list-split-column" : "list-stack-column"}
-      >
-        {list}
-      </View>
+      {/*
+        The provider stays mounted in both modes with `null` below 768: the
+        list column keeps one host tree, so crossing the boundary on rotation
+        does not remount the list (and lose its scroll), and the phone stack
+        is never marked. In split mode the list learns the id the right pane
+        is keyed by, so the open row can show it (KIN-MOBILE-001 R3).
+      */}
+      <SplitSelectionProvider value={split ? selectedTaskId : null}>
+        <View
+          style={[
+            styles.listColumn,
+            // `flex: 1` would put `flexBasis: 0` on the row's main axis and
+            // override the signed width, so the split column opts out of both
+            // grow and shrink and takes the width below.
+            split
+              ? { flexGrow: 0, flexShrink: 0, width: layout.listWidth }
+              : styles.stackColumn,
+          ]}
+          testID={split ? "list-split-column" : "list-stack-column"}
+        >
+          {list}
+        </View>
+      </SplitSelectionProvider>
       {split ? (
         <>
           <View style={styles.divider} />
