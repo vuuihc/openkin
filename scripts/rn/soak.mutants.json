@@ -271,5 +271,12 @@
     "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_a_blind_baseline_is_not_reported_as_a_closed_transcript",
     "old": "        self.assertNotIn(\"transcript was not open\", \" \".join(verdict[\"reasons\"]))",
     "new": "        self.assertIn(\"transcript was not open\", \" \".join(verdict[\"reasons\"]))"
+  },
+  {
+    "label": "9c a screenshot-only failure is read as a blind hierarchy poll",
+    "file": "scripts/rn/soak.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_a_blind_baseline_is_not_reported_as_a_closed_transcript",
+    "old": "            seen = [\n                sample\n                for sample in baseline_samples\n                if not sample.get(\"error\") or sample.get(\"texts\")\n            ]",
+    "new": "            seen = [sample for sample in baseline_samples if not sample.get(\"error\")]"
   }
 ]

@@ -373,7 +373,11 @@ def classify(soak):
             # during the baseline, while the transcript was on screen. Reading
             # those empty samples as a closed transcript sends the operator to
             # the wrong surface; name the blind baseline instead.
-            seen = [sample for sample in baseline_samples if not sample.get("error")]
+            seen = [
+                sample
+                for sample in baseline_samples
+                if not sample.get("error") or sample.get("texts")
+            ]
             if not seen:
                 reasons.append(
                     f"the baseline was blind: none of {len(baseline_samples)} "

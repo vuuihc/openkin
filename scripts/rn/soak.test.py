@@ -339,6 +339,26 @@ class SoakClassifierTests(unittest.TestCase):
                 sample["texts"] = ["conversation:composer"]
         self.assert_red(payload, "transcript was not open")
 
+        # A screenshot failure is not a failed hierarchy poll: when the tree
+        # was captured and carries the answer, that sample still establishes
+        # the baseline even though the screenshot write itself failed.
+        payload = fixture()
+        for sample in payload["samples"]:
+            if sample["t_s"] < disrupted:
+                sample["texts"] = []
+                sample["error"] = "hierarchy failed or timed out"
+        sample = next(
+            sample for sample in payload["samples"] if sample["t_s"] == 100
+        )
+        sample["texts"] = [
+            "conversation:composer",
+            f"{MARKER}: a long answer for the pane",
+            f"{MARKER}: a long answer for the pane",
+        ]
+        sample["error"] = "screenshot failed"
+        verdict = self.assert_ok(payload)
+        self.assertNotIn("baseline was blind", " ".join(verdict["reasons"]))
+
     def test_the_ten_minute_run_covers_the_planned_phases(self):
         self.assert_red(fixture(duration=590), "ten-minute floor")
         self.assert_red(fixture(blips=1), "short blip")
