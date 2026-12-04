@@ -1,9 +1,0 @@
-[
-  {
-    "label": "the permission layer never claims the sheet layer",
-    "file": "ui/src/components/chat/RunConfigSheet.tsx",
-    "test": "cd ui && VITEST_MAX_WORKERS=2 npx vitest run src/components/chat/RunConfigSheet.dom.test.tsx",
-    "old": "            initialFocusId={mode}\n            placement=\"above\"\n            width={288}\n            // The portaled permission panel must join the sheet's keyboard ring.\n            sheetLayer",
-    "new": "            initialFocusId={mode}\n            placement=\"above\"\n            width={288}\n            // The portaled permission panel must join the sheet's keyboard ring."
-  }
-]

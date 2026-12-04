@@ -1,9 +1,0 @@
-[
-  {
-    "label": "a background conversation's player keeps playing",
-    "file": "ui/src/components/task/TaskPanels.tsx",
-    "test": "cd ui && VITEST_MAX_WORKERS=1 npx vitest run src/components/task/TaskPanels.dom.test.tsx -t \"a player stops when its conversation leaves\"",
-    "old": "              active={active}\n              openPath={workspaceOpenPath}",
-    "new": "              active\n              openPath={workspaceOpenPath}"
-  }
-]
