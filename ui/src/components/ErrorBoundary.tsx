@@ -5,21 +5,11 @@ type Props = {
   children: ReactNode;
   /** Optional compact fallback for nested trees. `null` means "render nothing". */
   fallback?: ReactNode;
-  /**
-   * Forget a caught error when this value changes. A surface that cannot show
-   * a retry button — the floating card's `null` fallback is the case — is
-   * otherwise wedged until something remounts the boundary.
-   */
   resetKey?: unknown;
 };
 
 type State = { error: Error | null };
 
-/**
- * Root/feature error boundary. Without this, any render throw unmounts the
- * whole React tree → blank main pane (often perceived as a "white screen"
- * right after a request triggers a re-render with bad event/task data).
- */
 export default class ErrorBoundary extends Component<Props, State> {
   state: State = { error: null };
 
@@ -41,9 +31,6 @@ export default class ErrorBoundary extends Component<Props, State> {
 
   render() {
     if (this.state.error) {
-      // `undefined` means "not supplied"; `null` means "supplied, and it is
-      // nothing". A floating surface that must vanish on a bad payload passes
-      // `null` and needs it to render nothing, not the full-page panel.
       if (this.props.fallback !== undefined) return this.props.fallback;
       const message = this.state.error.message || t("task.loadFailed");
       return (

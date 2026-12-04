@@ -10,10 +10,6 @@ type Props = {
   wait?: TaskLimitWait | null;
   hostAgentId: string;
   agents: AgentInfo[];
-  /**
-   * Whether this task's pane is the one on screen. The host keeps recent tasks
-   * mounted and hides the rest, so a card can be on a pane nobody is looking at.
-   */
   active?: boolean;
   focused?: boolean;
   busy?: string | null;
@@ -59,10 +55,6 @@ export default function LimitCard({
   const terminal = status === "continued" || status === "switched" || status === "dismissed";
   const waiting = status === "waiting";
 
-  // The countdown is read at render. Nothing here acts on it — `remain` only
-  // picks between "continue now" and "continue early" — so the tick can stop
-  // while the card is on a pane the user has navigated away from, and picks up
-  // again on the render that brings them back.
   useEffect(() => {
     if (terminal || !active) return;
     const id = window.setInterval(() => setNowTick((n) => n + 1), 1000);
@@ -131,8 +123,6 @@ export default function LimitCard({
         ) : (
           <div className="mt-3 flex flex-wrap items-center gap-2">
             {waiting ? (
-              // Exactly one filled action at a time: while waiting it is
-              // continue, otherwise it is wait (TASTE 6).
               <Button
                 variant="approve"
                 disabled={Boolean(busy)}

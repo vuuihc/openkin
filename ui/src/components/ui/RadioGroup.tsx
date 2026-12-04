@@ -20,16 +20,6 @@ const GROUP_CLASS = "flex min-h-11 items-stretch rounded-xl bg-kin-elevated p-1"
 const OPTION_CLASS =
   "min-h-11 rounded-lg px-3 text-body focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kin-focus-ring disabled:cursor-not-allowed disabled:opacity-60";
 
-/**
- * A segmented single choice: three to five mutually exclusive options in one
- * row (TASTE 5), with radio semantics and one tab stop.
- *
- * Kin owns the contract — controlled `value`, arrow keys that move the
- * selection *and* the focus with wrap-around, Home/End, disabled options
- * skipped, one Tab stop — and the caller owns the words and the layout. This
- * is not a tab strip: `role="radio"` / `aria-checked` are the point, which is
- * exactly what `Tabs` cannot carry, and it is not an overlay (TASTE 16).
- */
 export default function RadioGroup<T extends string | number>({
   value,
   onChange,
@@ -39,8 +29,6 @@ export default function RadioGroup<T extends string | number>({
 }: RadioGroupProps<T>) {
   const buttons = useRef(new Map<T, HTMLButtonElement | null>());
 
-  // The checked option is the tab stop; an unknown or disabled `value` hands
-  // the single stop to the first enabled option instead.
   const checked = options.find((option) => option.value === value && !option.disabled);
   const stop = checked ?? options.find((option) => !option.disabled);
 
@@ -55,8 +43,6 @@ export default function RadioGroup<T extends string | number>({
     const isEdge = key === "Home" || key === "End";
     if (!isArrow && !isEdge) return;
 
-    // The focused button is where the reader is; fall back to the checked one
-    // if the event came from anywhere else (there is no other focusable node).
     const target = event.target instanceof HTMLElement ? event.target : null;
     let currentIndex = options.findIndex((option) => buttons.current.get(option.value) === target);
     if (currentIndex === -1) {

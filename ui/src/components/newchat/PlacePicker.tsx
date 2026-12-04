@@ -42,16 +42,6 @@ function directoryCandidate(query: string): string {
   return "";
 }
 
-/**
- * Where the work runs: one machine, one directory on it.
- *
- * The card above asks how the run happens; this row is the other question, so
- * it sits under the card instead of inside the run surface. Opening it groups
- * projects by machine — the frame's shape — and doubles as a directory field:
- * typing an absolute path offers it for the machine the row currently names.
- * The value is always a pair, so a path from another machine can never travel
- * alone.
- */
 export default function PlacePicker({
   machines,
   value,
@@ -67,8 +57,6 @@ export default function PlacePicker({
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
-  // The empty id names this machine — `findMachine` maps only real ids — so the
-  // row can say "This machine" instead of leaving the name blank.
   const selected =
     value.machineId === ""
       ? machines.find((machine) => machine.isSelf)
@@ -157,9 +145,6 @@ export default function PlacePicker({
       */}
       <Popover
         open={open && wide}
-        // `Popover` only asks to close. Focus follows an outside press on its
-        // own, and the layer restores it to the trigger on Escape, so this must
-        // not pull it back to the trigger as well.
         onOpenChange={() => close(false)}
         triggerRef={triggerRef}
         label={tr("newChat.placeTitle")}
@@ -217,11 +202,6 @@ function PlacePanel({
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    // On desktop (`wide`), `Popover` already focuses the first focusable
-    // element (`searchRef`) once anchored; a delayed focus there races
-    // immediate ArrowDown navigation. Keep the 20 ms beat only for the
-    // phone `Sheet` (whose 0 ms panel focus would otherwise win), and do
-    // not pull focus back if the user already moved into the option list.
     if (wide) return;
     const timer = window.setTimeout(() => {
       if (listRef.current?.contains(document.activeElement)) return;
@@ -276,11 +256,7 @@ function PlacePanel({
     }
     if (event.key === "Enter") {
       event.preventDefault();
-      // Nothing typed, nothing chosen: a bare Enter on the auto-focused field
-      // must not silently move the place to whatever row happens to be first.
       if (!query.trim()) return;
-      // The typed directory is the first row when there is one, so the field
-      // and the keyboard reach the same option by the same click.
       listRef.current?.querySelector<HTMLButtonElement>("[data-place-option]")?.click();
     }
   }
@@ -328,8 +304,6 @@ function PlacePanel({
         onKeyDown={onListKeyDown}
       >
         {directory ? (
-          // A row in the option list, not an action button: the facade's
-          // button typography and centred flex would corrupt the row.
           // eslint-disable-next-line kin/no-raw-button -- an option row in the listbox
           <button
             type="button"

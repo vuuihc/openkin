@@ -1,12 +1,5 @@
 import type { SheetOption } from "../components/ui/SheetSelect";
 
-/**
- * The label a directory chip shows on one line.
- *
- * A full path is a column, not a chip: the last segment is what a person
- * recognizes, and the two chip surfaces are narrow. An empty value has no
- * label; the root is its own name.
- */
 export function directoryLabel(cwd: string): string {
   const trimmed = cwd.trim();
   if (!trimmed) return "";
@@ -25,17 +18,6 @@ function trailingSegments(cwd: string, depth: number): string {
   return parts.slice(Math.max(0, parts.length - depth)).join("/");
 }
 
-/**
- * The directory filter's options: one row per distinct working directory,
- * labelled by its last segment.
- *
- * Two projects can both sit in a directory called `one`. Labelling both
- * "one" would make the filter a choice between two identical rows, so a
- * colliding pair grows the shortest trailing suffix that tells them apart —
- * `alpha/one` and `beta/one`, not the whole path, which would push the
- * distinguishing segment off a narrow chip. Empty values are not directories;
- * duplicates are one option, not two.
- */
 export function directoryOptions(cwds: string[]): SheetOption[] {
   const unique = [...new Set(cwds.map((cwd) => cwd.trim()).filter(Boolean))];
   const labels = unique.map((cwd) => ({ cwd, label: directoryLabel(cwd) }));
@@ -55,8 +37,6 @@ export function directoryOptions(cwds: string[]): SheetOption[] {
     }
     return { id: cwd, label: trailingSegments(cwd, depth) };
   });
-  // Stable alphabetical order so the menu does not move between loads, with
-  // the path as the tie-break for labels that still read the same.
   options.sort((a, b) => {
     if (a.label !== b.label) return a.label < b.label ? -1 : 1;
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;

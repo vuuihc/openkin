@@ -15,10 +15,6 @@ export function isOpaqueAgentSessionTitle(title: string, externalRef: string): b
   return value.length === 0 || value === externalRef.trim() || opaqueTitlePattern.test(value);
 }
 
-/**
- * Keep provider IDs available as metadata without using them as the primary
- * label when an older index row has no human-readable title.
- */
 export function displayAgentSessionTitle(
   session: Pick<AgentSession, "agent_id" | "external_ref" | "project_label" | "title">,
   fallback: string,

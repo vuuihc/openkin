@@ -20,7 +20,6 @@ import {
   type WorkspaceFileResponse,
   type WorkspaceGeneration,
 } from "../../api/client";
-import { t } from "../../i18n";
 import { useT } from "../../i18n/react";
 import {
   changedFilesFromDiff,
@@ -80,52 +79,23 @@ import { previewKind, workspaceErrorMessage } from "./workspacePreview";
 import { lensForPick } from "../../lib/workspaceLens";
 import { isImeKeyEvent } from "../../lib/ime";
 import { overlayOwnsKeyboard } from "../../lib/overlayOwnsKeyboard";
+import { readStorage, writeStorage } from "../../lib/safeStorage";
 import { useAppStore } from "../../store/appStore";
 
-// CodeViewer is the only thing that pulls in monaco-editor, which is by far the
-// heaviest dependency in the bundle: the editor plus five language workers.
-// Importing it statically put all of that in the entry chunk, so opening the
-// console on a phone downloaded a code editor before it could show a session
-// list. Split out and loaded once a file is opened, the way MermaidBlock
-// already handles mermaid.
 const CodeViewer = lazy(() => import("./CodeViewer"));
 
 type Props = {
   taskId: string;
   cwd: string;
-  /**
-   * Whether this panel's conversation is the one on screen.
-   *
-   * The host keeps recently visited conversations mounted and hides the rest,
-   * so a player left mounted in a background conversation would keep playing
-   * its audio with nothing on screen to pause it. Everything else in the panel
-   * is inert while hidden; media is the one thing that keeps running, so only
-   * media is unmounted.
-   */
   active?: boolean;
   openPath?: string | null;
   /** Bumps each time the user re-opens a path (even the same one). */
   openNonce?: number;
-  /**
-   * A file the reader picked *inside* the panel (a tree row, a changed row, a
-   * comment on another file). The page owns the address and writes it; the
-   * link-arrival pulse above never reports, or an arrival would push the entry
-   * it just landed on.
-   */
   onSelectPath?: (path: string) => void;
-  /**
-   * Bumps when an applied link says `panel=files` with no `file`: Back from a
-   * file onto the list. The panel drops the file it was showing, on a phone to
-   * the list pane. It is not the panel's own state — a selection is — so only
-   * the address can ask for it.
-   */
   showListNonce?: number;
   onClose?: () => void;
   /** Task event stream — used to reconstruct edit diffs for highlighting. */
   events?: TaskEvent[];
-  /**
-   * Optional precomputed changed-file list. When omitted, derived from events.
-   */
   changedFiles?: ChangedFile[];
   /** Currently selected workspace generation ID (null = source / current project). */
   selectedWorkspaceId?: string | null;
@@ -136,59 +106,14 @@ type Props = {
   reviewActions?: boolean;
   onDiscardAll?: () => void | Promise<void>;
   actionsBusy?: boolean;
-  /**
-   * Opens the file finder, for a console that has one.
-   *
-   * The shortcut is the desktop's; this button is how a phone reaches the same
-   * surface, next to the two lenses it searches past.
-   */
   onFindFile?: () => void;
-  /**
-   * KIN-RESULT-003: send one ordinary follow-up into this conversation. The
-   * page owns the send path (pending bubble, queue-vs-interrupt, failure
-   * toast); the tray never calls the API itself.
-   */
   onSendFollowUp?: (text: string) => Promise<void>;
-  /**
-   * Which of the panel's surfaces is in front.
-   *
-   * The pull request and publish are the panel's third and fourth tabs, not
-   * sheets of their own: they are drawn in this same container, under this same
-   * strip, behind this same close. The page owns that address (`panel: "pr"` /
-   * `panel: "publish"`), so this is read here and never written.
-   */
   surface?: "files" | "pr" | "publish";
-  /**
-   * The pull-request body, drawn when `surface` is `"pr"`.
-   *
-   * Passed in rather than imported so this panel stays about files; the page
-   * hands it the read-only pane it already owns.
-   */
   prPane?: ReactNode;
-  /**
-   * The publish body, drawn when `surface` is `"publish"`.
-   *
-   * Passed in for the same reason as `prPane`: the panel owns the strip, the
-   * container and the close; the page owns what publishing is.
-   */
   publishPane?: ReactNode;
   /** The PR tab was picked: the page opens the pull-request surface. */
   onOpenPr?: () => void;
-  /**
-   * The publish tab was picked: the page opens the publish surface.
-   *
-   * Defining it is what puts the tab in the strip. Omitted means this console
-   * has nothing to publish here — the session runs on the machine showing the
-   * page, where the person can push the branch themselves, and the Hub refuses
-   * the write for exactly that reason — and a control that could only ever be
-   * refused is worse than no control.
-   */
   onOpenPublish?: () => void;
-  /**
-   * A lens tab was picked while the PR or publish was in front: the page
-   * returns the panel to its files surface. The lens pick is already recorded;
-   * this only moves the address.
-   */
   onShowFiles?: () => void;
 };
 
@@ -201,22 +126,7 @@ const SIDEBAR_WIDTH_KEY = "kin.workspace.sidebarWidth";
 const DEFAULT_SIDEBAR_WIDTH = 320;
 const MIN_SIDEBAR_WIDTH = 200;
 const MAX_SIDEBAR_WIDTH = 560;
-/**
- * The narrowest container that can hold both panes.
- *
- * The split is asked of the panel's own width, not the viewport's: the same
- * component is a 380px column beside the conversation on a wide screen and the
- * whole screen on a phone, so `md:` is the wrong question — a 380px column at
- * a 1280px viewport would take a 320px sidebar and leave the viewer 54px.
- * Below this the two panes stack and the back button returns.
- */
 const SPLIT_MIN_WIDTH = 640;
-/**
- * How long a burst of file-touching events is allowed to settle before the
- * source view asks the machine for git's answer. Long enough that one turn's
- * edits are one question, short enough that the list is there by the time
- * somebody looks up from the transcript.
- */
 const SOURCE_CHANGES_DEBOUNCE_MS = 400;
 
 type DragState = {
@@ -233,15 +143,10 @@ type WorkspaceGenerationResource = {
 };
 
 function readStoredSidebarWidth(): number {
-  try {
-    const raw = localStorage.getItem(SIDEBAR_WIDTH_KEY);
-    if (!raw) return DEFAULT_SIDEBAR_WIDTH;
-    const n = Number(raw);
-    if (!Number.isFinite(n)) return DEFAULT_SIDEBAR_WIDTH;
-    return clampSidebarWidth(n);
-  } catch {
-    return DEFAULT_SIDEBAR_WIDTH;
-  }
+  const raw = readStorage("local", SIDEBAR_WIDTH_KEY);
+  if (!raw) return DEFAULT_SIDEBAR_WIDTH;
+  const n = Number(raw);
+  return Number.isFinite(n) ? clampSidebarWidth(n) : DEFAULT_SIDEBAR_WIDTH;
 }
 
 function clampSidebarWidth(value: number, containerWidth?: number): number {
@@ -253,11 +158,6 @@ function clampSidebarWidth(value: number, containerWidth?: number): number {
   return Math.min(max, Math.max(MIN_SIDEBAR_WIDTH, Math.round(value)));
 }
 
-/**
- * Full-panel workspace browser: sticky dual-pane layout.
- * Left = changed-files list or full tree (switchable);
- * Right = file / diff viewer. Switching files never leaves the dual pane.
- */
 export default function WorkspacePanel({
   taskId,
   cwd,
@@ -284,12 +184,7 @@ export default function WorkspacePanel({
   onOpenPublish,
   onShowFiles,
 }: Props) {
-  useT();
   const tr = useT();
-  // Which lens is in front: a pick made for this exact place, else the default.
-  // The pick is store state rather than local, so anything that means "show me
-  // the changes" can name the lens instead of opening the panel and trusting the
-  // default to agree — see `lib/workspaceLens`.
   const lensPick = useAppStore((s) => s.lensPick);
   const pickWorkspaceLens = useAppStore((s) => s.pickWorkspaceLens);
   const generationRefreshKey = workspaceLifecycleRefreshKey(events, currentWorkspaceId);
@@ -307,30 +202,20 @@ export default function WorkspacePanel({
 
   useEffect(() => {
     let cancelled = false;
-    setGenerationResource({
-      taskId,
-      refreshKey: generationRefreshKey,
-      generations: [],
-      loading: true,
-    });
+    const setGen = (nextGenerations: WorkspaceGeneration[], nextLoading: boolean) =>
+      setGenerationResource({
+        taskId,
+        refreshKey: generationRefreshKey,
+        generations: nextGenerations,
+        loading: nextLoading,
+      });
+    setGen([], true);
     listTaskWorkspaces(taskId)
-      .then((nextGenerations) => {
-        if (cancelled) return;
-        setGenerationResource({
-          taskId,
-          refreshKey: generationRefreshKey,
-          generations: nextGenerations,
-          loading: false,
-        });
+      .then((next) => {
+        if (!cancelled) setGen(next, false);
       })
       .catch(() => {
-        if (cancelled) return;
-        setGenerationResource({
-          taskId,
-          refreshKey: generationRefreshKey,
-          generations: [],
-          loading: false,
-        });
+        if (!cancelled) setGen([], false);
       });
     return () => {
       cancelled = true;
@@ -343,24 +228,13 @@ export default function WorkspacePanel({
   );
   const viewedWorkspaceId = workspaceView.kind === "generation" ? workspaceView.workspaceId : null;
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
-  // KIN-RESULT-003: comments belong to this conversation, not to the open file.
-  // The anchors are data (path + hunk header + quote + line), so switching
-  // files, closing the panel or reloading never loses where a comment points.
-  // Part 2 re-anchors them against a fresh diff; nothing here assumes the
-  // line numbers are still right.
   const [diffComments, setDiffComments] = useState<DiffComment[]>(() => readDiffComments(taskId));
-  // Part 2: where each comment points in the fresh diff, as the viewer last
-  // reported it. Display state only — the saved anchors are never rewritten.
   const [commentAnchors, setCommentAnchors] = useState<Record<string, CommentAnchorState>>({});
   const [commentsTask, setCommentsTask] = useState(taskId);
   const [commentTarget, setCommentTarget] = useState<DiffAnchor | null>(null);
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [commentsCollapsed, setCommentsCollapsed] = useState(false);
-  // The send confirmation outlives the tray: clearing the list unmounts the
-  // rows, so the acknowledgement has to live here rather than inside it.
   const [commentsSent, setCommentsSent] = useState(false);
-  // KIN-RESULT-003 §6: the most recent delete stays undoable — the comment
-  // and the position it held. One slot: another delete replaces it.
   const [commentUndo, setCommentUndo] = useState<{
     comment: DiffComment;
     index: number;
@@ -371,26 +245,13 @@ export default function WorkspacePanel({
     path?: string;
   } | null>(null);
   const commentFocusNonce = useRef(0);
-  // The last diff line the person was on, so Esc from the tray returns there
-  // rather than to the top of the file.
   const lastDiffLineRef = useRef(1);
-  // Below `md` the panel is one pane at a time: the list, then a full-height
-  // file. Stacking them left a diff with roughly half a phone screen while the
-  // list that led to it held the rest. On md+ both panes are shown side by side
-  // and this only remembers which one a phone would be looking at.
   const [phoneView, setPhoneView] = useState<"list" | "file">("list");
   const [file, setFile] = useState<TaskWorkspaceFileResponse | WorkspaceFileResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // A table is a reading view; the source is one click away, and that click is
-  // the whole state. Reset by opening another file or place.
   const [tableAsCode, setTableAsCode] = useState(false);
-  // The same one-click state for an HTML file: its page, or its source. Reset
-  // with the table's, so opening another file starts at the page again.
   const [htmlAsCode, setHtmlAsCode] = useState(false);
-  // Reopening a file is a request to look again. The text read answers by
-  // fetching, but an image or a download fetches in its own effect, so it needs
-  // something that changes even when the path does not.
   const [previewNonce, setPreviewNonce] = useState(0);
   const [dismissedPaths, setDismissedPaths] = useState<Set<string>>(() => new Set());
   const [genDiffFiles, setGenDiffFiles] = useState<ChangedFile[]>([]);
@@ -401,16 +262,9 @@ export default function WorkspacePanel({
     truncated: boolean;
   } | null>(null);
   const requestRef = useRef(0);
-  // The pane the phone is looking at and the two elements focus follows when it
-  // changes: the way back, and the list the file was opened from.
   const asideRef = useRef<HTMLElement | null>(null);
   const backRef = useRef<HTMLButtonElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
-  // Where focus goes when this panel closes: the control the reader pressed to
-  // open it. Captured once, on mount, and only when that control is outside
-  // the panel — an element inside would be unmounted by the same close. No
-  // capture (a deep link opened the panel, or focus was on <body>) means no
-  // guess: closing leaves focus where the platform puts it.
   const returnFocusRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const active = document.activeElement;
@@ -423,23 +277,13 @@ export default function WorkspacePanel({
   const sidebarWidthRef = useRef(sidebarWidth);
   const dragRef = useRef<DragState | null>(null);
   const panesRef = useRef<HTMLDivElement>(null);
-  // Whether this panel's container is wide enough for both panes. Measured on
-  // the element rather than read from the viewport: inside `PanelSurface`'s
-  // 380px column the viewport is wide while the panel is not. The initial
-  // answer is "wide" — the no-layout fallback `useMinWidth` also uses — and the
-  // layout effect corrects it before the first paint.
   const [panesWide, setPanesWide] = useState(true);
   useLayoutEffect(() => {
-    // The PR and publish surfaces draw no panes, so the first files render has
-    // to measure then — measuring only on mount would leave a panel that opened
-    // on another surface claiming a split layout it never had.
     if (surface !== "files") return;
     const el = panesRef.current;
     if (!el) return;
     const apply = () => {
       const width = el.clientWidth;
-      // Zero means nothing has been laid out (or the platform cannot
-      // measure); keep the wide answer instead of flashing the phone shape.
       setPanesWide(width === 0 || width >= SPLIT_MIN_WIDTH);
     };
     apply();
@@ -451,13 +295,10 @@ export default function WorkspacePanel({
 
   sidebarWidthRef.current = sidebarWidth;
 
-  const persistSidebarWidth = useCallback((value: number) => {
-    try {
-      localStorage.setItem(SIDEBAR_WIDTH_KEY, String(value));
-    } catch {
-      // best-effort
-    }
-  }, []);
+  const persistSidebarWidth = useCallback(
+    (value: number) => writeStorage("local", SIDEBAR_WIDTH_KEY, String(value)),
+    [],
+  );
 
   const updateSidebarWidth = useCallback(
     (value: number, persist = false) => {
@@ -502,10 +343,6 @@ export default function WorkspacePanel({
     };
   }, [taskId, viewedWorkspaceId]);
 
-  // A signal that changes when the agent reports touching a file, rather than on
-  // every token of a streamed answer. The source fetch below is a `git status`
-  // run by the machine holding the checkout — cheap, but not something to ask
-  // for once per token.
   const mutationKey = useMemo(() => {
     const files = changedFilesProp ?? extractChangedFiles(events ?? []);
     let newest = 0;
@@ -515,14 +352,6 @@ export default function WorkspacePanel({
     return `${files.length}:${newest}`;
   }, [changedFilesProp, events]);
 
-  // Fetch the live changes of a shared checkout, which is what the source view
-  // shows: git's own answer about the task's directory, asked afresh as the
-  // agent reports work. The event stream's reconstruction of the same thing is
-  // what the agent said it touched — a good record, and not what the checkout
-  // looks like — so it is the fallback here rather than the source.
-  //
-  // The debounce is what keeps that honest without being expensive: an agent
-  // writing twenty files in a burst asks once, not twenty times.
   useEffect(() => {
     if (viewedWorkspaceId) return;
     let cancelled = false;
@@ -537,9 +366,6 @@ export default function WorkspacePanel({
           });
         })
         .catch(() => {
-          // The last answer stands, and before any answer the event stream's
-          // list is what there is. A checkout git cannot describe — not a
-          // repository, or a machine that is away — is not an empty checkout.
         });
     }, SOURCE_CHANGES_DEBOUNCE_MS);
     return () => {
@@ -549,8 +375,6 @@ export default function WorkspacePanel({
   }, [taskId, viewedWorkspaceId, mutationKey]);
 
   const changedFiles = useMemo(() => {
-    // Whatever the API last answered with is the source of truth: a generation's
-    // diff when one is in view, git's own list for a shared checkout.
     if (viewedWorkspaceId && genDiffLoaded) return genDiffFiles;
     const mine = sourceChangesFor(sourceChanges, taskId);
     if (!viewedWorkspaceId && mine) {
@@ -590,24 +414,9 @@ export default function WorkspacePanel({
     setDismissedPaths(new Set());
   }, [changedFilesKey]);
 
-  // The two lenses are one panel seen two ways, so the lens is a property of the
-  // place being looked at, not of the panel instance: `workspaceViewKey` is that
-  // place, and it is what makes switching generation forget a manual pick while
-  // coming back to a place finds it again.
   const viewKey = workspaceViewKey(workspaceView);
   const lens = lensForPick(lensPick, taskId, viewKey, hasChanges);
 
-  // A round begins at the user message that asked for it; the daemon's
-  // `round_changed` record names the same seq as `to_seq` on worktree tasks.
-  // What the current round touched is read from the file tools after that
-  // boundary — the same source the round card uses for the newest round,
-  // because no closing record exists for it yet (and shared checkouts write no
-  // record at all). See `currentRoundPaths`.
-  //
-  // The panel's list is the checkout's live answer, so a scope can only narrow
-  // it to paths the round names. "Branch" and "uncommitted" as further scopes
-  // would be this same list under another word, which is why they are not
-  // offered (the precedent is `RunConfigSheet`'s deliberately absent effort).
   const [turnOnly, setTurnOnly] = useState(false);
   const turnFiles = useMemo(() => {
     const paths = currentRoundPaths(events);
@@ -621,17 +430,11 @@ export default function WorkspacePanel({
       return key !== null && wanted.has(key);
     });
   }, [cwd, events, visibleChangedFiles]);
-  // A scope that cannot change the list is worse than none: only offer the
-  // round when it covers some, but not all, of what the list shows. The
-  // snapshot view is excluded because a generation's diff is not this task's
-  // current round — "this round" is a fact about the checkout, not a snapshot.
   const scopeAvailable =
     !viewedWorkspaceId &&
     turnFiles !== null &&
     turnFiles.length > 0 &&
     turnFiles.length < visibleChangedFiles.length;
-  // A scope that stopped being available must not re-apply itself when it
-  // comes back: only a press turns the round filter on.
   useEffect(() => {
     if (!scopeAvailable) setTurnOnly(false);
   }, [scopeAvailable]);
@@ -641,46 +444,23 @@ export default function WorkspacePanel({
 
   const loadFile = useCallback(
     async (path: string) => {
-      // Two things feed the viewer and they speak different dialects: the tree
-      // names files relative to the workspace, and the change list carries what
-      // the tool reported — claude-code and the ACP adapters report absolute
-      // paths. The file API is rooted at the workspace and refuses an absolute
-      // one, so a change row opened the file as a 400 and printed the daemon's
-      // complaint instead. Inside the workspace the two forms name the same
-      // file; anything else is not readable here and says so.
       const readPath = toWorkspaceRelativePath(cwd, path);
-      // Bumped before the early return too: a request still in flight must not
-      // land on top of the refusal and draw a file the reader did not open.
       const reqID = ++requestRef.current;
       setSelectedPath(path);
       setTableAsCode(false);
       setHtmlAsCode(false);
-      // Every way into a file ends here — the change list, the tree, quick-open,
-      // the changed-files bar. A phone shows the file from now on, including
-      // the path this refuses: the refusal is the viewer's answer and belongs
-      // where the file would have been.
       setPhoneView("file");
-      // The row or control that asked for the file is off the phone's screen
-      // now, so the browser would drop focus to <body> and the next Tab would
-      // start at the top of the page behind this panel. At md+ the back control
-      // is not drawn and `focus()` on a hidden element does nothing, which is
-      // right there: the list never left.
       requestAnimationFrame(() => backRef.current?.focus());
       if (!readPath) {
         setFile(null);
         setLoading(false);
-        setError(t("workspace.viewer.readFailed"));
+        setError(tr("workspace.viewer.readFailed"));
         return;
       }
       setLoading(true);
       setError(null);
       const kind = previewKind(readPath);
       if (kind === "image" || kind === "binary" || kind === "media") {
-        // These are not read as text: an image is not UTF-8 and the daemon
-        // refuses it, a binary has nothing to show in an editor, and a
-        // recording is played from its bytes. The viewer fetches them itself,
-        // which is also what keeps a large file out of memory until it is
-        // drawn — or saved.
         setFile(null);
         setLoading(false);
         setPreviewNonce((nonce) => nonce + 1);
@@ -693,39 +473,20 @@ export default function WorkspacePanel({
       } catch (err) {
         if (requestRef.current !== reqID) return;
         setFile(null);
-        setError(workspaceErrorMessage(err, t("workspace.viewer.readFailed")));
+        setError(workspaceErrorMessage(err, tr("workspace.viewer.readFailed")));
       } finally {
         if (requestRef.current === reqID) {
           setLoading(false);
         }
       }
     },
-    [cwd, taskId, workspaceView],
+    [cwd, taskId, tr, workspaceView],
   );
 
-  // The parent's "open this file" is a one-shot command, not a condition, and
-  // the path plus the nonce the parent bumps is its identity. It has to be
-  // consumed once: `loadFile` takes a new identity whenever the workspace view
-  // does — a generation refresh hands back a fresh `generations` array while it
-  // loads — and re-running the command then would drag a reader who pressed
-  // Back straight into the file again, or reopen a file the new checkout does
-  // not have.
   const handledPulseRef = useRef<{ path: string; nonce: number | undefined } | null>(null);
 
-  /**
-   * Every way a person picks a file in this panel: report it, then load it.
-   *
-   * Deliberately not inside `loadFile`: the arrival pulse below ends there too,
-   * and an arrival is the address talking, not the reader. Reporting one would
-   * push the entry the reader just landed on.
-   */
   const selectFile = useCallback(
     (path: string) => {
-      // The page answers a pick by writing the address, and that prop change
-      // re-fires the arrival pulse below. Record the pick as already handled
-      // first — keyed by the workspace-relative form the page writes, which is
-      // what the pulse will see — or the file is read twice and the first
-      // answer thrown away.
       handledPulseRef.current = {
         path: toWorkspaceRelativePath(cwd, path) ?? path,
         nonce: openNonce,
@@ -736,9 +497,6 @@ export default function WorkspacePanel({
     [cwd, loadFile, onSelectPath, openNonce],
   );
 
-  // A different conversation is a different tray. Reading and persisting are
-  // separate effects so a load for the new task can never be overwritten by
-  // the previous task's comments in the same commit.
   useEffect(() => {
     if (commentsTask === taskId) return;
     setDiffComments(readDiffComments(taskId));
@@ -800,9 +558,6 @@ export default function WorkspacePanel({
     [commentTarget, focusDiffLine],
   );
 
-  // The viewer reports after every diff update. Merge by id so a report for
-  // one file never drops what another file's diff taught us, and return the
-  // same object when nothing moved so a repeated report cannot re-render.
   const reanchorCommentsForViewer = useCallback((results: ReanchoredComment[]) => {
     setCommentAnchors((current) => {
       let next: Record<string, CommentAnchorState> | null = null;
@@ -820,16 +575,10 @@ export default function WorkspacePanel({
 
   const jumpToComment = useCallback(
     (comment: DiffComment) => {
-      // A comment may point into another file of the same conversation. Open it
-      // first; the reveal request waits in CodeViewer until that diff mounts.
-      // A jump is a selection like any other click, so the page hears about it.
       if (comment.path !== selectedPath) {
         onSelectPath?.(comment.path);
         void loadFile(comment.path);
       }
-      // The resolved line is display state: the saved anchor stays untouched,
-      // but jumping to a line number the rerun invalidated would land on the
-      // wrong code.
       const line = commentAnchors[comment.id]?.line ?? comment.line;
       lastDiffLineRef.current = line;
       focusDiffLine(line, comment.path);
@@ -842,8 +591,6 @@ export default function WorkspacePanel({
       const index = diffComments.findIndex((comment) => comment.id === id);
       const comment = diffComments[index];
       if (!comment) return;
-      // Deletion is immediate; the slot keeps the row and its place so the
-      // undo can put it back between the same neighbours.
       setCommentUndo({ comment, index });
       setDiffComments((current) => current.filter((item) => item.id !== id));
     },
@@ -861,8 +608,6 @@ export default function WorkspacePanel({
   }, []);
 
   const editComment = useCallback((id: string, text: string) => {
-    // Words only: id, path, hunk header, quote, line and createdAt stay, so
-    // the row keeps pointing at the same code and the storage effect saves it.
     setDiffComments((current) =>
       current.map((comment) => (comment.id === id ? { ...comment, text } : comment)),
     );
@@ -870,12 +615,10 @@ export default function WorkspacePanel({
 
   const sendComments = useCallback(async () => {
     if (!onSendFollowUp) throw new Error("follow-up send is not wired");
-    // One ordinary message: the page's own follow-up path builds the pending
-    // bubble, applies queue-vs-interrupt, and reports a failure.
     const message = formatDiffCommentsMessage(
       diffComments,
-      t("workspace.comments.messageIntro"),
-      t("workspace.comments.blankLine"),
+      tr("workspace.comments.messageIntro"),
+      tr("workspace.comments.blankLine"),
     );
     await onSendFollowUp(message);
     // Only after the send resolved: a rejection leaves every comment in place.
@@ -884,29 +627,27 @@ export default function WorkspacePanel({
     // A sent set cannot be resurrected by an undo that outlived it.
     setCommentUndo(null);
     writeDiffComments(taskId, []);
-  }, [diffComments, onSendFollowUp, taskId]);
+  }, [diffComments, onSendFollowUp, taskId, tr]);
 
-  useEffect(() => {
+  const resetFileSelection = useCallback(() => {
     requestRef.current += 1;
     setSelectedPath(null);
-    // A different place is a different list: a phone that was reading a file
-    // from the old one starts from the list again.
     setPhoneView("list");
     setFile(null);
     setLoading(false);
     setError(null);
     setTableAsCode(false);
+  }, []);
+
+  useEffect(() => {
+    resetFileSelection();
     setGenDiffFiles([]);
     setSourceChanges(null);
-    // A different place is a different list, and a scope over the old one says
-    // nothing about it.
     setTurnOnly(false);
-  }, [cwd, taskId, workspaceView.kind, workspaceView.workspaceId]);
+  }, [cwd, taskId, workspaceView.kind, workspaceView.workspaceId, resetFileSelection]);
 
   useEffect(() => {
     if (!openPath) {
-      // No pulse pending. Clearing here keeps the dedupe local to this ref
-      // rather than leaning on the panel unmounting when it closes.
       handledPulseRef.current = null;
       return;
     }
@@ -916,34 +657,14 @@ export default function WorkspacePanel({
     void loadFile(openPath);
   }, [openPath, openNonce, loadFile]);
 
-  // An applied link that says `panel=files` with no `file` is the list. Back
-  // onto it must drop the file the panel was showing — on a phone the list is
-  // the whole visible answer — and it must not re-read anything: the file was
-  // the entry the reader left. The page bumps this for that case alone; a
-  // selection is the panel's own state and never comes through here. Clearing
-  // state that is already clear is a no-op, so a first open of the list is one.
-  // Seeded with the mount value: the page passes its counter from the first
-  // render, and a from-scratch arrival (`?panel=files&file=…`) mounts with the
-  // file pulse already in flight. Bumping on that mount value would cancel the
-  // arrival read and land the reader on the list instead. Only a nonce that
-  // changes after mount clears.
   const handledShowListRef = useRef<number | null>(showListNonce ?? null);
   useEffect(() => {
     if (showListNonce === undefined) return;
     if (handledShowListRef.current === showListNonce) return;
     handledShowListRef.current = showListNonce;
-    requestRef.current += 1;
-    setSelectedPath(null);
-    setPhoneView("list");
-    setFile(null);
-    setLoading(false);
-    setError(null);
-    setTableAsCode(false);
-  }, [showListNonce]);
+    resetFileSelection();
+  }, [showListNonce, resetFileSelection]);
 
-  // What the viewer shows comes from the file's name, and the bytes of an
-  // image or a download come from the byte routes rather than the text one.
-  // The path is workspace-relative, the same form `loadFile` reads with.
   const preview = selectedPath ? previewKind(selectedPath) : "text";
   const fileBytes = useMemo(() => {
     if (!selectedPath || (preview !== "image" && preview !== "binary" && preview !== "media"))
@@ -956,31 +677,21 @@ export default function WorkspacePanel({
     };
   }, [selectedPath, preview, cwd, workspaceView, taskId]);
 
-  /**
-   * Where the undrawable file lives, for the desktop "Open in…" menu.
-   *
-   * The menu joins a workspace-relative path onto a local root, so it only
-   * exists when there is one: without a root or a path inside it, the menu
-   * renders nothing. A generation view is left out too — its bytes route names
-   * the generation while `openIn` would point the app at the checkout `cwd`,
-   * opening the wrong copy. The desktop hint that promises the menu is gated on
-   * this same value, so the copy never offers a control that is not drawn.
-   */
+  const normalizedFile = useMemo(() => normalizeFileResponse(file), [file]);
+
   const binaryOpenIn = useMemo(() => {
     if (workspaceView.kind === "generation" || !selectedPath) return null;
     const relativePath = toWorkspaceRelativePath(cwd, selectedPath);
-    const root = normalizeFileResponse(file)?.root || cwd;
+    const root = normalizedFile?.root || cwd;
     if (!relativePath || !root) return null;
     return toAbsoluteWorkspacePath(root, relativePath) ? { root, relativePath } : null;
-  }, [workspaceView, selectedPath, cwd, file]);
+  }, [workspaceView, selectedPath, cwd, normalizedFile]);
 
   const diff: FileDiffSnippet | null = useMemo(() => {
     if (!selectedPath || !events || events.length === 0) return null;
     return extractFileDiff(events, selectedPath);
   }, [events, selectedPath]);
 
-  // When we have a str_replace snippet and the live file, reconstruct a better
-  // original by reverse-applying the replacement against the current content.
   const enrichedDiff = useMemo(() => {
     if (!diff) return null;
     if (diff.source === "str_replace" && file?.content && diff.original && diff.modified) {
@@ -1006,9 +717,6 @@ export default function WorkspacePanel({
     return diff;
   }, [diff, file]);
 
-  // Focus after the file pane yields to the list: the row that opened the file
-  // when the list still knows it, otherwise the lens tab, so focus lands inside
-  // the list rather than on <body>.
   const focusFileList = useCallback((preferredRow?: HTMLElement | null) => {
     requestAnimationFrame(() => {
       const aside = asideRef.current;
@@ -1022,16 +730,6 @@ export default function WorkspacePanel({
     });
   }, []);
 
-  // Back to the list. The button that had focus leaves the screen with the
-  // pane, so focus goes to the row that opened the file — the place the reader
-  // left off — and that row is scrolled back into view, because hiding the pane
-  // also reset the list's scroll.
-  //
-  // The address names the open file, so it must stop naming it: hand the page
-  // the workspace root, which is this panel's "no file" value (`.` resolves
-  // to the list link, not a file the checkout can open). Without that, a
-  // refresh, a shared link or a Forward reopens the file the reader just left.
-  // `selectFile` is deliberately not used: the reader is not picking the root.
   const goBackToFiles = () => {
     setPhoneView("list");
     // The page's list-address arrival clears selection before the next frame.
@@ -1040,9 +738,6 @@ export default function WorkspacePanel({
     focusFileList(preferredRow);
   };
 
-  // Close means close and hand the keyboard back. The header's close button
-  // used to drop focus to <body> when the panel unmounted, so the next Tab
-  // started at the top of the page behind it.
   const restoreTriggerFocus = useCallback(() => {
     const target = returnFocusRef.current;
     if (target?.isConnected) target.focus();
@@ -1053,12 +748,6 @@ export default function WorkspacePanel({
     restoreTriggerFocus();
   }, [onClose, restoreTriggerFocus]);
 
-  // The strip is drawn in a different parent on each surface, so a switch
-  // unmounts the tab that had focus and the browser drops focus to <body>:
-  // the keyboard loses the panel, and Escape (which needs focus inside it)
-  // stops closing. When that happened, put focus back on the selected tab;
-  // a switch made from a control outside the panel keeps the reader there,
-  // and so does the first mount.
   const surfaceRef = useRef(surface);
   useEffect(() => {
     if (surfaceRef.current === surface) return;
@@ -1071,20 +760,11 @@ export default function WorkspacePanel({
     return () => window.cancelAnimationFrame(frame);
   }, [surface]);
 
-  // Escape unwinds exactly one layer, and only from inside this one: the panel
-  // is an inspector column, not a modal, so a handler on its root is the
-  // "focus is in the visible layer" rule. A window listener would steal the
-  // key from the page the reader is actually in (TASTE 16). Layers above keep
-  // their own Escape; so do controls that already claimed it (the diff-comment
-  // box and the comments tray both preventDefault + stopPropagation).
   const handlePanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Escape") return;
     if (isImeKeyEvent(event.nativeEvent)) return;
     if (event.defaultPrevented) return;
     if (overlayOwnsKeyboard()) return;
-    // The stacked file pane's Escape belongs to the file view; the PR and
-    // publish tabs have no list behind them, so there Escape is the panel's
-    // close.
     if (surface === "files" && phoneView === "file" && !panesWide && selectedPath) {
       event.preventDefault();
       goBackToFiles();
@@ -1095,31 +775,13 @@ export default function WorkspacePanel({
     closePanel();
   };
 
-  // A scope that leaves the open file out is a contradiction: the list says
-  // the file is not part of what this round changed, while its viewer and its
-  // keep/discard controls stay live. Close it and go back to the list the
-  // scope just narrowed — on a phone that is the whole visible answer to the
-  // press. Focus is only rescued when the close took it with it (the back
-  // control unmounted, or the file was opened by a pulse); a press on the
-  // scope control keeps focus where the reader put it.
   useEffect(() => {
     if (!showingTurn || !selectedPath || !turnFiles) return;
     if (turnFiles.some((file) => file.path === selectedPath)) return;
-    requestRef.current += 1;
-    setSelectedPath(null);
-    setFile(null);
-    setLoading(false);
-    setError(null);
-    setTableAsCode(false);
-    const focusLost = !document.activeElement || document.activeElement === document.body;
-    setPhoneView("list");
-    if (focusLost) focusFileList();
-  }, [showingTurn, turnFiles, selectedPath, focusFileList]);
+    resetFileSelection();
+    if (!document.activeElement || document.activeElement === document.body) focusFileList();
+  }, [showingTurn, turnFiles, selectedPath, focusFileList, resetFileSelection]);
 
-  // One strip, drawn by whichever surface is in front: beside the list under
-  // the files surface, above the PR and publish bodies under their tabs. The
-  // finder is an action beside the tabs and never a tab of its own; the close
-  // is the container's one close, and it says what it closes.
   const strip = (
     <Tabs
       items={[
@@ -1131,12 +793,7 @@ export default function WorkspacePanel({
           disabled: !hasChanges,
         },
         { id: "files", label: tr("workspace.tabFiles") },
-        // The pull request is a surface of this panel, so it is a tab of the
-        // one strip — not a control beside it and not a second sheet.
         { id: "pr", label: tr("pr.title"), disabled: !onOpenPr },
-        // Publish is the fourth tab, and it exists only where publishing does:
-        // the page omits the handler for a checkout this Hub holds, and a tab
-        // that could only ever be refused is worse than no tab.
         ...(onOpenPublish ? [{ id: "publish", label: tr("publish.title") }] : []),
       ]}
       value={surface === "pr" ? "pr" : surface === "publish" ? "publish" : lens}
@@ -1151,9 +808,6 @@ export default function WorkspacePanel({
         }
         if (id === "changes" || id === "files") {
           pickWorkspaceLens(taskId, viewKey, id);
-          // Choosing a lens while another surface is in front is also choosing
-          // the files surface, and only the page can move the address to agree.
-          // The pick above is what the panel opens on (TASTE 15).
           if (surface !== "files") onShowFiles?.();
         }
       }}
@@ -1191,27 +845,25 @@ export default function WorkspacePanel({
     </Button>
   );
 
-  // The PR and publish surfaces: the same container, strip and close as the
-  // lenses, with the page's pane as the content. An early return rather than a
-  // branch inside the markup, so the files surface below stays exactly the
-  // markup it was: one tab switch is a different surface, not a different
-  // panel.
-  if (surface !== "files") {
-    return (
-      <div
-        ref={rootRef}
-        onKeyDown={handlePanelKeyDown}
-        className="h-full min-h-0 flex flex-col bg-[var(--kin-inspector)]"
-      >
-        <div className="flex-none flex items-center gap-1 border-b border-[var(--kin-hairline)] px-2 py-1.5">
-          {strip}
-          {finderAction}
-          {closeAction}
-        </div>
-        <div className="min-w-0 flex-1 min-h-0">{surface === "pr" ? prPane : publishPane}</div>
-      </div>
-    );
-  }
+  const endSidebarDrag = (
+    event: React.PointerEvent<HTMLDivElement>,
+    checkId: boolean,
+  ) => {
+    if (checkId) {
+      const drag = dragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+    }
+    dragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    persistSidebarWidth(sidebarWidthRef.current);
+  };
+
+  const dismissSelected = () => {
+    if (!selectedPath) return;
+    setDismissedPaths((prev) => new Set(prev).add(selectedPath));
+  };
 
   return (
     <div
@@ -1219,6 +871,17 @@ export default function WorkspacePanel({
       onKeyDown={handlePanelKeyDown}
       className="h-full min-h-0 flex flex-col bg-[var(--kin-inspector)]"
     >
+      {surface !== "files" ? (
+        <>
+          <div className="flex-none flex items-center gap-1 border-b border-[var(--kin-hairline)] px-2 py-1.5">
+            {strip}
+            {finderAction}
+            {closeAction}
+          </div>
+          <div className="min-w-0 flex-1 min-h-0">{surface === "pr" ? prPane : publishPane}</div>
+        </>
+      ) : (
+        <>
       <div className="flex-none flex items-center gap-2 border-b border-[var(--kin-hairline)] px-3 py-2">
         {/* The narrow container's way back to the list. A wide container shows
             both panes at once, so there is nothing to go back to and the
@@ -1281,8 +944,6 @@ export default function WorkspacePanel({
         <aside
           ref={asideRef}
           className={[
-            // One pane at a time while stacked: the list gets the whole height
-            // until a file is opened, then it steps aside.
             phoneView === "file" && !panesWide ? "hidden" : "flex",
             "flex-col min-h-0 border-[var(--kin-hairline)] bg-[var(--kin-fill)]",
             panesWide
@@ -1291,9 +952,6 @@ export default function WorkspacePanel({
           ].join(" ")}
           style={
             {
-              // Not a `--kin-*` token: this one is a per-element measurement the
-              // user drags, set on the element itself. The token namespace is
-              // only for values that come from `design/theme.css`.
               ["--ws-sidebar" as string]: `${sidebarWidth}px`,
             } as CSSProperties
           }
@@ -1331,42 +989,30 @@ export default function WorkspacePanel({
                 {tr("chat.evidence.files", { count: summaryFiles.length })}
               </span>
               {scopeAvailable && (
-                // Two scopes, one pressed: a switch, not a second strip. The
-                // words are the tab's own (`workspace.tabChanges`, "changes")
-                // and the round card's (`chat.evidence.title`, "what this round
-                // changed"), so the control names exactly the two things it
-                // switches between — and does not invent a second word for
-                // "changes" on the same line.
-                // A segmented pair on a phone — the prototype's larger scope
-                // presentation, with the 44px floor intact — and the compact
-                // pair on a wide container, where the line is one row beside
-                // the list it filters.
                 <span className="ml-auto flex flex-none items-center gap-0.5 rounded-lg bg-kin-elevated/50 p-0.5 md:rounded-md md:bg-transparent md:p-0">
-                  <Button
-                    variant="quiet"
-                    aria-pressed={!showingTurn}
-                    onClick={() => setTurnOnly(false)}
-                    className={[
-                      "rounded-md px-3 py-1.5 text-body md:px-2 md:py-0.5 md:text-caption",
-                      showingTurn ? "text-kin-muted!" : "bg-kin-elevated! shadow-e1",
-                    ].join(" ")}
-                  >
-                    {tr("workspace.tabChanges")}
-                  </Button>
-                  <Button
-                    variant="quiet"
-                    aria-pressed={showingTurn}
-                    onClick={() => setTurnOnly(true)}
-                    // The round's files come from the file tools, which is the
-                    // same source and the same caveat the round card states.
-                    title={tr("chat.evidence.scope")}
-                    className={[
-                      "rounded-md px-3 py-1.5 text-body md:px-2 md:py-0.5 md:text-caption",
-                      showingTurn ? "bg-kin-elevated! shadow-e1" : "text-kin-muted!",
-                    ].join(" ")}
-                  >
-                    {tr("chat.evidence.title")}
-                  </Button>
+                  {(
+                    [
+                      { turn: false, label: tr("workspace.tabChanges") },
+                      { turn: true, label: tr("chat.evidence.title"), title: tr("chat.evidence.scope") },
+                    ] as const
+                  ).map((item) => {
+                    const activeBtn = showingTurn === item.turn;
+                    return (
+                      <Button
+                        key={String(item.turn)}
+                        variant="quiet"
+                        aria-pressed={activeBtn}
+                        title={"title" in item ? item.title : undefined}
+                        onClick={() => setTurnOnly(item.turn)}
+                        className={[
+                          "rounded-md px-3 py-1.5 text-body md:px-2 md:py-0.5 md:text-caption",
+                          activeBtn ? "bg-kin-elevated! shadow-e1" : "text-kin-muted!",
+                        ].join(" ")}
+                      >
+                        {item.label}
+                      </Button>
+                    );
+                  })}
                 </span>
               )}
             </div>
@@ -1374,10 +1020,6 @@ export default function WorkspacePanel({
           {lens === "changes" &&
             !viewedWorkspaceId &&
             sourceChangesFor(sourceChanges, taskId)?.truncated === true && (
-              // A list that stopped early has to say so: a machine caps how many
-              // changes it will describe at once, and the rest of them are not
-              // "no changes". It belongs to the changes tab, not to the panel:
-              // the tree has its own answer and its own notice.
               <div className="flex-none px-3 py-1.5 text-caption text-kin-muted border-b border-[var(--kin-hairline)]">
                 {tr("workspace.changed.truncated")}
               </div>
@@ -1427,37 +1069,20 @@ export default function WorkspacePanel({
             if (!drag || drag.pointerId !== event.pointerId) return;
             updateSidebarWidth(drag.startWidth + (event.clientX - drag.startX));
           }}
-          onPointerUp={(event) => {
-            const drag = dragRef.current;
-            if (!drag || drag.pointerId !== event.pointerId) return;
-            dragRef.current = null;
-            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-              event.currentTarget.releasePointerCapture(event.pointerId);
-            }
-            persistSidebarWidth(sidebarWidthRef.current);
-          }}
-          onPointerCancel={(event) => {
-            dragRef.current = null;
-            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-              event.currentTarget.releasePointerCapture(event.pointerId);
-            }
-            persistSidebarWidth(sidebarWidthRef.current);
-          }}
+          onPointerUp={(event) => endSidebarDrag(event, true)}
+          onPointerCancel={(event) => endSidebarDrag(event, false)}
           onKeyDown={(event) => {
             const step = event.shiftKey ? 32 : 12;
-            if (event.key === "ArrowLeft") {
-              event.preventDefault();
-              updateSidebarWidth(sidebarWidthRef.current - step, true);
-            } else if (event.key === "ArrowRight") {
-              event.preventDefault();
-              updateSidebarWidth(sidebarWidthRef.current + step, true);
-            } else if (event.key === "Home") {
-              event.preventDefault();
-              updateSidebarWidth(MIN_SIDEBAR_WIDTH, true);
-            } else if (event.key === "End") {
-              event.preventDefault();
-              updateSidebarWidth(MAX_SIDEBAR_WIDTH, true);
-            }
+            const widthActions: Record<string, number> = {
+              ArrowLeft: sidebarWidthRef.current - step,
+              ArrowRight: sidebarWidthRef.current + step,
+              Home: MIN_SIDEBAR_WIDTH,
+              End: MAX_SIDEBAR_WIDTH,
+            };
+            const target = widthActions[event.key];
+            if (target === undefined) return;
+            event.preventDefault();
+            updateSidebarWidth(target, true);
           }}
           onDoubleClick={() => updateSidebarWidth(DEFAULT_SIDEBAR_WIDTH, true)}
         />
@@ -1466,170 +1091,132 @@ export default function WorkspacePanel({
           data-pane="viewer"
           className={[
             panesWide || phoneView === "file" ? "flex" : "hidden",
-            // The pane is a fixed share of the screen; nothing inside it paints
-            // past its bottom edge. The tray below the diff is `flex-none`, so
-            // this is the belt to that pair of braces.
             "flex-1 min-w-0 min-h-0 overflow-hidden bg-[var(--kin-bg)] flex-col",
           ].join(" ")}
         >
           <div className="flex-1 min-h-0 flex flex-col">
-            {selectedPath && error && !loading ? (
-              // A read that failed is the viewer's answer, and the only action
-              // that can change it is reading the same file again. The retry is
-              // offered only for a path this panel can actually ask for: an
-              // absolute path outside the checkout is refused before any
-              // request, and a button that could only repeat that refusal would
-              // be a lie.
-              <FilePaneNotice
-                kind="error"
-                action={
-                  toWorkspaceRelativePath(cwd, selectedPath) ? (
-                    <Button
-                      variant="secondary"
-                      onClick={() => loadFile(selectedPath)}
-                      className="min-h-11 px-3 text-body"
-                    >
-                      {tr("workspace.viewer.retry")}
-                    </Button>
-                  ) : undefined
-                }
-              >
-                {error}
-              </FilePaneNotice>
-            ) : selectedPath && preview === "image" && fileBytes ? (
-              <ImagePreview
-                key={`${selectedPath}:${previewNonce}`}
-                name={selectedPath}
-                previewURL={fileBytes.preview}
-                downloadURL={fileBytes.download}
-              />
-            ) : selectedPath && preview === "media" && fileBytes ? (
-              // A player is the one thing in this panel that keeps running
-              // while its conversation is off screen: the host hides a visited
-              // conversation rather than unmounting it, so the panel stops the
-              // playback here. Coming back mounts a fresh player, paused at
-              // zero on the same bytes.
-              active ? (
-                <MediaPreview
-                  key={`${selectedPath}:${previewNonce}`}
-                  name={selectedPath}
-                  previewURL={fileBytes.preview}
-                  downloadURL={fileBytes.download}
-                  openIn={binaryOpenIn ?? undefined}
-                  // A path this panel cannot ask for has no honest retry; the
-                  // refusal happened before any request.
-                  canRetry={Boolean(toWorkspaceRelativePath(cwd, selectedPath))}
-                />
-              ) : null
-            ) : selectedPath && preview === "binary" && fileBytes ? (
-              <DownloadPreview
-                key={`${selectedPath}:${previewNonce}`}
-                name={selectedPath}
-                downloadURL={fileBytes.download}
-                // The rail reports absolute paths; the menu joins a
-                // workspace-relative one onto the root and refuses absolute
-                // inputs, so `binaryOpenIn` converts the path first and is
-                // null whenever the menu cannot be drawn.
-                message={tr(
-                  isKinDesktop() && binaryOpenIn
-                    ? "workspace.viewer.binaryHintDesktop"
-                    : "workspace.viewer.binaryHint",
-                )}
-                openIn={binaryOpenIn ?? undefined}
-              />
-            ) : selectedPath && preview === "table" && !tableAsCode ? (
-              <DelimitedTablePane
-                path={selectedPath}
-                content={file?.content ?? null}
-                loading={loading}
-                error={error}
-                truncated={file?.truncated ?? false}
-                onShowCode={() => setTableAsCode(true)}
-              />
-            ) : selectedPath && preview === "text" && isHtmlPath(selectedPath) && !htmlAsCode ? (
-              <HtmlPreviewPane
-                path={selectedPath}
-                content={file?.content ?? null}
-                size={file?.size ?? null}
-                openRoot={normalizeFileResponse(file)?.root || cwd}
-                loading={loading}
-                error={error}
-                truncated={file?.truncated ?? false}
-                onShowCode={() => setHtmlAsCode(true)}
-              />
-            ) : selectedPath ? (
-              <>
-                {preview === "text" && isHtmlPath(selectedPath) && (
-                  // The same left-aligned pill as the preview's header, beside
-                  // CodeViewer rather than a bordered bar of its own: on a phone
-                  // a third divider above the editor's header read as one more
-                  // stacked bar before the first line of code.
-                  <div className="flex-none px-3 pt-2">
-                    <HtmlViewToggle
-                      view="code"
-                      onChange={(view) => setHtmlAsCode(view === "code")}
-                    />
+            {(() => {
+              if (!selectedPath) {
+                return (
+                  <div className="h-full flex items-center justify-center text-strong leading-5 text-kin-muted px-6 text-center">
+                    {tr("workspace.viewer.empty")}
                   </div>
-                )}
-                <div className="flex-1 min-h-0 min-w-0">
-                  <Suspense fallback={<ViewerLoading />}>
-                    <CodeViewer
-                      path={selectedPath}
-                      file={normalizeFileResponse(file)}
-                      loading={loading}
-                      error={error}
-                      diff={enrichedDiff}
-                      cwd={cwd}
-                      taskId={taskId}
-                      workspaceId={
-                        workspaceView.kind === "generation" ? workspaceView.workspaceId : null
-                      }
-                      editable={workspaceView.editable}
-                      onSaved={(updated) => setFile(updated)}
-                      reviewActions={
-                        workspaceView.editable && reviewActions && Boolean(selectedPath)
-                      }
-                      // While comments are queued the tray's send is the surface's
-                      // one filled action; keep steps back to a bordered peer.
-                      reviewPrimary={diffComments.length === 0}
-                      actionsBusy={actionsBusy}
-                      onKeep={() => {
-                        if (!selectedPath) return;
-                        setDismissedPaths((prev) => {
-                          const next = new Set(prev);
-                          next.add(selectedPath);
-                          return next;
-                        });
-                      }}
-                      onDiscard={() => {
-                        if (!selectedPath) return;
-                        setDismissedPaths((prev) => {
-                          const next = new Set(prev);
-                          next.add(selectedPath);
-                          return next;
-                        });
-                      }}
-                      onCommentLine={(anchor) => {
-                        lastDiffLineRef.current = anchor.line;
-                        setCommentTarget(anchor);
-                        setCommentsCollapsed(false);
-                      }}
-                      comments={diffComments}
-                      onCommentsReanchored={reanchorCommentsForViewer}
-                      focusLine={commentFocus}
+                );
+              }
+              if (error && !loading) {
+                return (
+                  <FilePaneNotice
+                    kind="error"
+                    action={
+                      toWorkspaceRelativePath(cwd, selectedPath) ? (
+                        <Button
+                          variant="secondary"
+                          onClick={() => loadFile(selectedPath)}
+                          className="min-h-11 px-3 text-body"
+                        >
+                          {tr("workspace.viewer.retry")}
+                        </Button>
+                      ) : undefined
+                    }
+                  >
+                    {error}
+                  </FilePaneNotice>
+                );
+              }
+              const previewKey = `${selectedPath}:${previewNonce}`;
+              if (fileBytes) {
+                if (preview === "image") {
+                  return <ImagePreview key={previewKey} name={selectedPath} previewURL={fileBytes.preview} downloadURL={fileBytes.download} />;
+                }
+                if (preview === "media") {
+                  return active ? (
+                    <MediaPreview
+                      key={previewKey}
+                      name={selectedPath}
+                      previewURL={fileBytes.preview}
+                      downloadURL={fileBytes.download}
+                      openIn={binaryOpenIn ?? undefined}
+                      canRetry={Boolean(toWorkspaceRelativePath(cwd, selectedPath))}
                     />
-                  </Suspense>
-                </div>
-              </>
-            ) : (
-              // Rendering the empty state here rather than inside CodeViewer keeps
-              // the editor chunk off the wire for the common case of opening the
-              // panel before picking a file — which is what the header's Files
-              // button does.
-              <div className="h-full flex items-center justify-center text-strong leading-5 text-kin-muted px-6 text-center">
-                {tr("workspace.viewer.empty")}
-              </div>
-            )}
+                  ) : null;
+                }
+                if (preview === "binary") {
+                  return (
+                    <DownloadPreview
+                      key={previewKey}
+                      name={selectedPath}
+                      downloadURL={fileBytes.download}
+                      message={tr(isKinDesktop() && binaryOpenIn ? "workspace.viewer.binaryHintDesktop" : "workspace.viewer.binaryHint")}
+                      openIn={binaryOpenIn ?? undefined}
+                    />
+                  );
+                }
+              }
+              if (preview === "table" && !tableAsCode) {
+                return (
+                  <DelimitedTablePane
+                    path={selectedPath}
+                    content={file?.content ?? null}
+                    loading={loading}
+                    error={error}
+                    truncated={file?.truncated ?? false}
+                    onShowCode={() => setTableAsCode(true)}
+                  />
+                );
+              }
+              if (preview === "text" && isHtmlPath(selectedPath) && !htmlAsCode) {
+                return (
+                  <HtmlPreviewPane
+                    path={selectedPath}
+                    content={file?.content ?? null}
+                    size={file?.size ?? null}
+                    openRoot={normalizedFile?.root || cwd}
+                    loading={loading}
+                    error={error}
+                    truncated={file?.truncated ?? false}
+                    onShowCode={() => setHtmlAsCode(true)}
+                  />
+                );
+              }
+              return (
+                <>
+                  {preview === "text" && isHtmlPath(selectedPath) && (
+                    <div className="flex-none px-3 pt-2">
+                      <HtmlViewToggle view="code" onChange={(view) => setHtmlAsCode(view === "code")} />
+                    </div>
+                  )}
+                  <div className="flex-1 min-h-0 min-w-0">
+                    <Suspense fallback={<ViewerLoading />}>
+                      <CodeViewer
+                        path={selectedPath}
+                        file={normalizedFile}
+                        loading={loading}
+                        error={error}
+                        diff={enrichedDiff}
+                        cwd={cwd}
+                        taskId={taskId}
+                        workspaceId={workspaceView.kind === "generation" ? workspaceView.workspaceId : null}
+                        editable={workspaceView.editable}
+                        onSaved={(updated) => setFile(updated)}
+                        reviewActions={workspaceView.editable && reviewActions && Boolean(selectedPath)}
+                        reviewPrimary={diffComments.length === 0}
+                        actionsBusy={actionsBusy}
+                        onKeep={dismissSelected}
+                        onDiscard={dismissSelected}
+                        onCommentLine={(anchor) => {
+                          lastDiffLineRef.current = anchor.line;
+                          setCommentTarget(anchor);
+                          setCommentsCollapsed(false);
+                        }}
+                        comments={diffComments}
+                        onCommentsReanchored={reanchorCommentsForViewer}
+                        focusLine={commentFocus}
+                      />
+                    </Suspense>
+                  </div>
+                </>
+              );
+            })()}
           </div>
           {/* The comment box docks over the bottom of the diff, then the tray
               of everything saved for this conversation. Both are ordinary
@@ -1675,6 +1262,8 @@ export default function WorkspacePanel({
           )}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }
@@ -1684,8 +1273,6 @@ function ViewerLoading() {
   const t = useT();
   return (
     <div
-      // The chunk fetch is a real wait, and it replaced a node Monaco used to
-      // render immediately; without this a screen reader gets silence.
       role="status"
       className="flex flex-1 items-center justify-center gap-2 text-strong text-kin-muted"
     >
@@ -1713,33 +1300,11 @@ function normalizeFileResponse(
   };
 }
 
-/**
- * One path as the checkout names it, or null when it is outside it.
- *
- * Tools report absolute paths and git reports workspace-relative ones; the
- * panel holds both, so a scope compares them in the one form that is the same
- * file either way. Suffix matching is deliberately not used: "README.md" would
- * then also match "docs/README.md", which the round never touched.
- */
 function workspacePathKey(cwd: string, path: string): string | null {
   const relative = toWorkspaceRelativePath(cwd, path);
   return relative && relative !== "." ? relative : null;
 }
 
-/**
- * The paths the current round touched, or null when the stream carries no turn
- * boundary to scope to.
- *
- * A round begins at the user message that asked for it. On an isolated worktree
- * the daemon checkpoints at that same seq, and the record it writes names it as
- * `to_seq` — but only for the round *before* the one now running, and only on a
- * worktree task at all. So the boundary is whichever is newest: a user message
- * of the round in front, or a record's `to_seq` (a shared checkout writes no
- * record, and a worktree's first round has none yet). The round's own changes
- * are then what the file tools reported after that seq; the record's file list
- * is not read, because it describes the previous round — which is also why its
- * 200-file cap cannot make this scope under-report.
- */
 function currentRoundPaths(events: TaskEvent[] | undefined): string[] | null {
   if (!events || events.length === 0) return null;
   let boundary: number | null = null;

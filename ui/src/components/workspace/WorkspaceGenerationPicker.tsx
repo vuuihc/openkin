@@ -12,19 +12,6 @@ type Props = {
   onChange: (id: string | null) => void;
 };
 
-/**
- * Dropdown picker for workspace generations.
- * Shows "Workspace N" entries plus a "Current project" (source) option.
- * Displays lifecycle badge (active, integrated, released, blocked).
- *
- * The list is the console's shared `Menu` on the shared `Popover` layer, not a
- * private copy of it: the portal, viewport anchoring, outside-pointer and
- * Escape dismissal, focus moving in and back to the chip, and the layer that
- * owns the keyboard while it is open all belong to that facade. What remains
- * here is the domain mapping — which generation is checked, and what choosing
- * one means. The trigger keeps its own shape: the chip names the workspace the
- * viewer is showing and draws that generation's lifecycle pill.
- */
 export default function WorkspaceGenerationPicker({
   generations,
   loading,
@@ -93,8 +80,6 @@ export default function WorkspaceGenerationPicker({
           {
             id: "source",
             label: t("workspace.generation.source"),
-            // The consequence stays in the row's text content, so it is part
-            // of the name a reader hears as they move through the choices.
             description: t("workspace.generation.readOnly"),
             checked: selectedId === null,
             onSelect: () => onChange(null),
@@ -107,8 +92,6 @@ export default function WorkspaceGenerationPicker({
             onSelect: () => onChange(gen.id),
           })),
         ]}
-        // A radio menu opens on the row that is set: the arrow keys then move
-        // from the current choice instead of from the top of the list.
         initialFocusId={selectedId ?? "source"}
         placement="below"
         align="left"
@@ -117,46 +100,40 @@ export default function WorkspaceGenerationPicker({
   );
 }
 
+const GEN_STATE_META: Record<string, { badge: string; labelKey: string }> = {
+  active: { badge: "bg-kin-blue/15 text-kin-blue-ink", labelKey: "workspace.generation.stateActive" },
+  ready: { badge: "bg-kin-blue/15 text-kin-blue-ink", labelKey: "workspace.generation.stateReady" },
+  integrated: {
+    badge: "bg-kin-green/15 text-kin-green-ink",
+    labelKey: "workspace.generation.stateIntegrated",
+  },
+  released: {
+    badge: "bg-kin-green/15 text-kin-green-ink",
+    labelKey: "workspace.generation.stateReleased",
+  },
+  merge_blocked: {
+    badge: "bg-kin-orange/15 text-kin-orange-ink",
+    labelKey: "workspace.generation.stateBlocked",
+  },
+  finalize_blocked: {
+    badge: "bg-kin-orange/15 text-kin-orange-ink",
+    labelKey: "workspace.generation.stateBlocked",
+  },
+  orphaned: {
+    badge: "bg-kin-red/15 text-kin-red-ink",
+    labelKey: "workspace.generation.stateOrphaned",
+  },
+  legacy_pending: { badge: "bg-kin-muted/15 text-kin-muted", labelKey: "workspace.generation.stateLegacy" },
+};
+
 function stateBadgeClass(state: string): string {
-  switch (state) {
-    case "active":
-    case "ready":
-      return "bg-kin-blue/15 text-kin-blue-ink";
-    case "integrated":
-    case "released":
-      return "bg-kin-green/15 text-kin-green-ink";
-    case "merge_blocked":
-    case "finalize_blocked":
-      return "bg-kin-orange/15 text-kin-orange-ink";
-    case "orphaned":
-      return "bg-kin-red/15 text-kin-red-ink";
-    default:
-      return "bg-kin-muted/15 text-kin-muted";
-  }
+  return GEN_STATE_META[state]?.badge ?? "bg-kin-muted/15 text-kin-muted";
 }
 
 function stateLabel(
   state: string,
   t: (key: string, params?: Record<string, string | number | null | undefined>) => string,
 ): string {
-  switch (state) {
-    case "active":
-      return t("workspace.generation.stateActive");
-    case "ready":
-      return t("workspace.generation.stateReady");
-    case "integrated":
-      return t("workspace.generation.stateIntegrated");
-    case "released":
-      return t("workspace.generation.stateReleased");
-    case "merge_blocked":
-      return t("workspace.generation.stateBlocked");
-    case "finalize_blocked":
-      return t("workspace.generation.stateBlocked");
-    case "orphaned":
-      return t("workspace.generation.stateOrphaned");
-    case "legacy_pending":
-      return t("workspace.generation.stateLegacy");
-    default:
-      return state;
-  }
+  const key = GEN_STATE_META[state]?.labelKey;
+  return key ? t(key) : state;
 }

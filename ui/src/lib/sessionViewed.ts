@@ -1,5 +1,7 @@
 /** Client-only: which terminal sessions the user has already opened. */
 
+import { readFiniteNumberMap, writeStorage } from "./safeStorage";
+
 const STORAGE_KEY = "kin_session_viewed";
 const EVENT = "kin:session-viewed";
 
@@ -21,27 +23,11 @@ function emit(): void {
 }
 
 function readMap(): ViewedMap {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out: ViewedMap = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof v === "number" && Number.isFinite(v) && k) out[k] = v;
-    }
-    return out;
-  } catch {
-    return {};
-  }
+  return readFiniteNumberMap("local", STORAGE_KEY);
 }
 
 function writeMap(map: ViewedMap): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
-  } catch {
-    // ignore quota / private mode
-  }
+  writeStorage("local", STORAGE_KEY, JSON.stringify(map));
   emit();
 }
 
@@ -72,10 +58,6 @@ export function isSessionViewed(taskId: string): boolean {
   return readMap()[taskId] != null;
 }
 
-/**
- * Mark a session as viewed (clears the green completion dot).
- * No-op if already viewed.
- */
 export function markSessionViewed(taskId: string, at = Date.now()): void {
   if (!taskId) return;
   const map = readMap();
@@ -84,10 +66,6 @@ export function markSessionViewed(taskId: string, at = Date.now()): void {
   writeMap(map);
 }
 
-/**
- * Clear viewed state so a re-run of the same session can show the green
- * completion dot again after the next terminal success.
- */
 export function clearSessionViewed(taskId: string): void {
   if (!taskId) return;
   const map = readMap();
@@ -101,23 +79,12 @@ export function getViewedSessionIds(): string[] {
   return Object.keys(readMap());
 }
 
-/**
- * Status-dot class for a sidebar session row.
- * - waiting_approval: steady orange — the row is the entry
- * - running / queued: blue pulse
- * - failed: red
- * - succeeded (unviewed): green
- * - succeeded (viewed) / canceled: none
- */
 export function sessionStatusDotClass(status: string, viewed: boolean): string | null {
   if (status === "failed") return "bg-kin-red";
   if (status === "canceled") return null;
   if (status === "succeeded") {
     return viewed ? null : "bg-kin-green";
   }
-  // A request that needs the reader is not a run in progress. The floating
-  // pill yields to a row it would cover (FloatingApproval), so on the
-  // conversation list the row is the way in and has to say so itself.
   if (status === "waiting_approval") return "bg-kin-orange";
   // running | queued | …
   return "bg-kin-blue animate-pulse";

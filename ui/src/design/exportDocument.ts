@@ -1,19 +1,3 @@
-/**
- * The stylesheet of an exported transcript.
- *
- * Not tokens, and the reason is that this is not our document: `formatSharedHTML`
- * builds a file that is downloaded, opened from the file system and mailed
- * around, with the console's CSS nowhere in sight, so it has to carry its own
- * values and it has to be readable on its own. It is fixed to the light scheme
- * (`color-scheme: light`) for the same reason — the export has no theme
- * attribute to switch on, and a shared transcript that renders dark for one
- * reader and light for another is not a document.
- *
- * It lives under `design/` because that is the one directory allowed to spell a
- * colour — see `theme.css`'s header. The string is interpolated into the
- * `</style>` block verbatim, so its whitespace is part of the output;
- * `shareExport.test.ts` holds the document it produces.
- */
 export const EXPORT_STYLESHEET = `
     :root { color-scheme: light; }
     * { box-sizing: border-box; }

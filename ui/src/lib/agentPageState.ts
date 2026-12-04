@@ -1,23 +1,3 @@
-/**
- * What the agents console remembers between visits, and what it deliberately
- * does not.
- *
- * The catalog is curated by a person: a product enters only after the connect
- * confirmation, and leaving the page must not quietly re-add the products it
- * left out (KIN-AGENTS-001 steps 1, 4 and 7). The daemon has no setting for
- * this and the story forbids adding one, so the list lives in this browser.
- * That is a real limit — the same machine seen from another browser starts from
- * its own seed — and the seed is the products Kin can host, which is the set
- * the new-chat picker already offered.
- *
- * Precise empty states matter here: "never stored" (`null`) seeds the catalog,
- * while "stored empty" (`[]`) is a person who removed everything and must stay
- * removed. Collapsing the two would resurrect agents on every reload.
- *
- * Everything is convenience, never a source of truth: reads and writes are
- * guarded because private windows and blocked storage throw, and a miss costs
- * one seeded first paint.
- */
 
 export type UsageDays = 7 | 30 | 90;
 
@@ -71,12 +51,6 @@ function writeRaw(key: string, value: string, storage: Store | null): void {
   }
 }
 
-/**
- * The stored catalog, or null when this console has never stored one.
- *
- * An empty array is an answer ("every product was removed") and is returned as
- * such; only a missing or unreadable entry is null.
- */
 export function readConnectedFamilies(storage: Store | null = store()): string[] | null {
   const raw = readRaw(CONNECTED_KEY, storage);
   if (raw === null) return null;
@@ -130,17 +104,24 @@ export function writeAgentPagePrefs(
   writeRaw(PREFS_KEY, JSON.stringify(prefs), storage);
 }
 
-/**
- * When this console first saw an agent waiting on its daily limit.
- *
- * The limits API reports today's usage and the start of the day, not the moment
- * the limit was crossed, so "waiting for 12 minutes" has no server timestamp to
- * stand on. What the console can honestly say is how long *it* has watched the
- * agent wait, keyed by the limit period so tomorrow starts over. A reload keeps
- * the observation; a different browser does not.
- */
 function quotaKey(agent: string, periodStart: string): string {
   return `${agent}|${periodStart}`;
+}
+
+function readQuotaMap(storage: Store | null): Record<string, number> {
+  const raw = readRaw(QUOTA_KEY, storage);
+  if (!raw) return {};
+  try {
+    const candidate = JSON.parse(raw) as unknown;
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return {};
+    const parsed: Record<string, number> = {};
+    for (const [key, value] of Object.entries(candidate)) {
+      if (typeof value === "number" && value > 0) parsed[key] = value;
+    }
+    return parsed;
+  } catch {
+    return {};
+  }
 }
 
 export function readQuotaWaitSince(
@@ -148,16 +129,7 @@ export function readQuotaWaitSince(
   periodStart: string,
   storage: Store | null = store(),
 ): number | null {
-  const raw = readRaw(QUOTA_KEY, storage);
-  if (raw === null) return null;
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
-    if (!parsed || typeof parsed !== "object") return null;
-    const value = parsed[quotaKey(agent, periodStart)];
-    return typeof value === "number" && value > 0 ? value : null;
-  } catch {
-    return null;
-  }
+  return readQuotaMap(storage)[quotaKey(agent, periodStart)] ?? null;
 }
 
 export function writeQuotaWaitSince(
@@ -166,23 +138,8 @@ export function writeQuotaWaitSince(
   at: number,
   storage: Store | null = store(),
 ): void {
-  const raw = readRaw(QUOTA_KEY, storage);
-  let parsed: Record<string, number> = {};
-  try {
-    const candidate = raw ? (JSON.parse(raw) as unknown) : null;
-    if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
-      for (const [key, value] of Object.entries(candidate)) {
-        if (typeof value === "number" && value > 0) parsed[key] = value;
-      }
-    }
-  } catch {
-    parsed = {};
-  }
+  const parsed = readQuotaMap(storage);
   parsed[quotaKey(agent, periodStart)] = at;
-  // The map is one entry per agent per day; keeping a week of them is plenty
-  // and stops a long-lived console from growing it forever. Evict the oldest
-  // observation, not the oldest key: an agent that has waited for days holds
-  // an early key and is exactly the entry still being read.
   const keys = Object.keys(parsed);
   if (keys.length > 40) {
     keys.sort((a, b) => parsed[a] - parsed[b]);

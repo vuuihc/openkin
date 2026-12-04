@@ -14,20 +14,25 @@ import {
 import Sheet from "../mobile/Sheet";
 import Button from "../ui/Button";
 
+const CACHE_STATUS_KEY: Record<string, string> = {
+  unsupported: "usage.cacheUnsupported",
+  unknown: "usage.cacheUnknown",
+  mixed: "usage.cacheMixed",
+};
+
+const FILL_META: Record<ContextFill["level"], { bar: string; ink: string; hintKey?: string }> = {
+  full: { bar: "bg-kin-red", ink: "text-kin-red-ink", hintKey: "usage.contextFull" },
+  warn: { bar: "bg-kin-orange", ink: "text-kin-orange-ink", hintKey: "usage.contextNearFull" },
+  ok: { bar: "bg-kin-blue", ink: "text-kin-secondary" },
+};
+
 type Props = {
   usage: TaskUsage | null;
   loading: boolean;
-  /** strip = chat-column chip; card = side-rail panel; phone = a trigger in
-   *  the composer footer opening a sheet (the reference keeps usage in a
-   *  popover at the input, not a bar across the transcript). */
   variant?: "strip" | "card" | "phone";
   className?: string;
 };
 
-/**
- * Task usage summary. Default strip sits above the transcript;
- * card variant docks into the session side rail.
- */
 export default function TaskUsageSummary({ usage, loading, variant = "strip", className }: Props) {
   const tr = useT();
   const [open, setOpen] = useState(false);
@@ -64,16 +69,11 @@ export default function TaskUsageSummary({ usage, loading, variant = "strip", cl
   const state = cacheState(usage.cache_status, usage.cache_hit_rate ?? null);
   const coverage = cacheCoverageLabel(usage.cache_coverage);
   const cacheTokensKnown = state === "reported" || state === "mixed";
-  const statusText =
-    state === "unsupported"
-      ? tr("usage.cacheUnsupported")
-      : state === "unknown"
-        ? tr("usage.cacheUnknown")
-        : state === "mixed"
-          ? tr("usage.cacheMixed")
-          : coverage
-            ? tr("usage.coverage", { coverage })
-            : tr("usage.cacheReported");
+  const statusText = CACHE_STATUS_KEY[state]
+    ? tr(CACHE_STATUS_KEY[state])
+    : coverage
+      ? tr("usage.coverage", { coverage })
+      : tr("usage.cacheReported");
 
   const totalTokens = formatTokenCount(usage.tokens_in + usage.tokens_out);
   const spend = formatCost(usage.cost_usd);
@@ -93,12 +93,6 @@ export default function TaskUsageSummary({ usage, loading, variant = "strip", cl
       : null;
 
   const toggleText = open ? tr("usage.hideDetails") : tr("usage.showDetails");
-  /**
-   * The strip's whole row is one button whose visible text is several spans.
-   * The facade derives a name from string children only, so the name is
-   * spelled here from the same values the row draws — a screen reader must not
-   * lose the totals (TASTE 18) just because the layout needs spans.
-   */
   const disclosureName = [
     tr("usage.taskSummary"),
     totalTokens,
@@ -112,55 +106,69 @@ export default function TaskUsageSummary({ usage, loading, variant = "strip", cl
     .filter(Boolean)
     .join(" ");
 
+  const metrics = [
+    { label: tr("usage.tokens"), value: totalTokens },
+    {
+      label: tr("usage.spend"),
+      value: costBadge ? `${spend} (${costBadge.label})` : spend,
+      title: costBadge?.title,
+    },
+    {
+      label: tr("usage.inputOutput"),
+      value: `${formatTokenCount(usage.tokens_in)} / ${formatTokenCount(usage.tokens_out)}`,
+    },
+    { label: tr("usage.cacheHitRate"), value: cacheHit },
+  ];
+
+  const detailItems = [
+    {
+      label: tr("usage.cacheRead"),
+      value: cacheTokensKnown ? formatTokenCount(usage.cache_read_tokens) : "—",
+    },
+    {
+      label: tr("usage.cacheWrite"),
+      value: cacheTokensKnown ? formatTokenCount(usage.cache_write_tokens) : "—",
+    },
+    { label: tr("usage.reasoningOutput"), value: formatTokenCount(usage.reasoning_output_tokens) },
+    { label: tr("usage.requests"), value: String(usage.request_count) },
+  ];
+
   const details = (
     <div className="space-y-2.5">
       <ContextMeter fill={contextFill(usage.context, usage.context_window)} dense={isCard} />
       <dl className="grid grid-cols-2 gap-1.5">
-        <Metric
-          label={tr("usage.tokens")}
-          value={formatTokenCount(usage.tokens_in + usage.tokens_out)}
-          dense={isCard}
-        />
-        <Metric
-          label={tr("usage.spend")}
-          value={
-            costBadge
-              ? `${formatCost(usage.cost_usd)} (${costBadge.label})`
-              : formatCost(usage.cost_usd)
-          }
-          title={costBadge?.title}
-          dense={isCard}
-        />
-        <Metric
-          label={tr("usage.inputOutput")}
-          value={`${formatTokenCount(usage.tokens_in)} / ${formatTokenCount(usage.tokens_out)}`}
-          dense={isCard}
-        />
-        <Metric
-          label={tr("usage.cacheHitRate")}
-          value={cacheRateLabel(state, usage.cache_hit_rate ?? null)}
-          dense={isCard}
-        />
+        {metrics.map((m) => (
+          <Metric key={m.label} label={m.label} value={m.value} title={m.title} dense={isCard} />
+        ))}
       </dl>
       <p className="text-caption leading-ui text-kin-muted" role="status">
         {statusText}
       </p>
       <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-caption">
-        <Detail
-          label={tr("usage.cacheRead")}
-          value={cacheTokensKnown ? formatTokenCount(usage.cache_read_tokens) : "—"}
-        />
-        <Detail
-          label={tr("usage.cacheWrite")}
-          value={cacheTokensKnown ? formatTokenCount(usage.cache_write_tokens) : "—"}
-        />
-        <Detail
-          label={tr("usage.reasoningOutput")}
-          value={formatTokenCount(usage.reasoning_output_tokens)}
-        />
-        <Detail label={tr("usage.requests")} value={String(usage.request_count)} />
+        {detailItems.map((d) => (
+          <Detail key={d.label} label={d.label} value={d.value} />
+        ))}
       </dl>
     </div>
+  );
+
+  const spendAndBadge = (badgeMargin: string) => (
+    <>
+      {usage.cost_usd != null ? (
+        <>
+          <span className="text-kin-muted"> · </span>
+          <span>{spend}</span>
+        </>
+      ) : null}
+      {costBadge ? (
+        <span
+          className={`${badgeMargin} text-micro font-semibold uppercase tracking-label text-kin-muted`}
+          title={costBadge.title}
+        >
+          ({costBadge.label})
+        </span>
+      ) : null}
+    </>
   );
 
   if (isCard) {
@@ -179,26 +187,10 @@ export default function TaskUsageSummary({ usage, loading, variant = "strip", cl
               {/* An unknown cost is left out rather than drawn as an em dash:
                   "6.4k · —" reads as a broken value, and the details grid
                   below is where "unknown" belongs. */}
-              {usage.cost_usd != null ? (
-                <>
-                  <span className="text-kin-muted"> · </span>
-                  <span>{spend}</span>
-                </>
-              ) : null}
-              {costBadge ? (
-                <span
-                  className="ml-1 text-micro font-semibold uppercase tracking-label text-kin-muted"
-                  title={costBadge.title}
-                >
-                  ({costBadge.label})
-                </span>
-              ) : null}
+              {spendAndBadge("ml-1")}
             </div>
           </div>
           <Button
-            // `default` keeps its surface in the components layer, so these
-            // utilities override it deterministically; a `quiet` variant's own
-            // `text-kin-text` is emitted after `text-kin-muted` and would win.
             variant="default"
             aria-expanded={open}
             aria-controls={detailsID}
@@ -235,10 +227,6 @@ export default function TaskUsageSummary({ usage, loading, variant = "strip", cl
     return (
       <>
         <Button
-          // `default` keeps its surface in the components layer, so the
-          // utilities below override it deterministically — the same reason
-          // SessionRow's icon trigger is not `quiet`. A `quiet` fill would race
-          // the open state's `--kin-fill-strong` in the utilities layer.
           variant="default"
           onClick={() => setOpen(true)}
           aria-haspopup="dialog"
@@ -246,8 +234,6 @@ export default function TaskUsageSummary({ usage, loading, variant = "strip", cl
           aria-label={`${tr("usage.taskSummary")}${tr("common.labelSeparator")}${total}`}
           title={tr("usage.openPhone")}
           className={[
-            // 44pt like the face it rides beside: a smaller target in the
-            // same row would be the one control a thumb keeps missing.
             "flex h-11 min-w-11 flex-none items-center justify-center rounded-lg px-2 py-0 text-caption font-medium tabular-nums",
             open ? "bg-[var(--kin-fill-strong)] text-kin-text" : "bg-transparent text-kin-muted",
             "hover:brightness-100",
@@ -287,11 +273,6 @@ export default function TaskUsageSummary({ usage, loading, variant = "strip", cl
           aria-controls={detailsID}
           aria-label={disclosureName}
           onClick={() => setOpen((value) => !value)}
-          // Astryx wraps every child in its own label span, and that span is a
-          // content-sized flex item, so `w-full` alone would resolve to the
-          // text's own width and leave the toggle beside the totals. The
-          // descendant widths are the same idiom MachineBrowser and AreaNav
-          // use to open the facade's wrappers up to the row.
           className="flex w-full items-center justify-start gap-2 rounded-xl px-3 py-1.5 text-left [&>span]:w-full [&>span>span]:w-full"
         >
           {/* One child owns the flex line: loose spans would render inline in
@@ -303,20 +284,7 @@ export default function TaskUsageSummary({ usage, loading, variant = "strip", cl
             </span>
             <span className="flex-1 min-w-0 truncate text-body tabular-nums text-kin-secondary">
               <span className="text-kin-text font-medium">{totalTokens}</span>
-              {usage.cost_usd != null ? (
-                <>
-                  <span className="text-kin-muted"> · </span>
-                  <span>{spend}</span>
-                </>
-              ) : null}
-              {costBadge ? (
-                <span
-                  className="ml-1 align-middle text-micro font-semibold uppercase tracking-label text-kin-muted"
-                  title={costBadge.title}
-                >
-                  ({costBadge.label})
-                </span>
-              ) : null}
+              {spendAndBadge("ml-1 align-middle")}
               {cacheHit && cacheHit !== "—" ? (
                 <>
                   <span className="text-kin-muted"> · </span>
@@ -342,36 +310,11 @@ export default function TaskUsageSummary({ usage, loading, variant = "strip", cl
   );
 }
 
-/**
- * How full the model's context window is.
- *
- * The bar answers the question the rest of the sheet cannot — the totals only
- * grow, so a long session looks expensive but not *nearly out of room*. It is
- * drawn only when both halves are known (a request has reported its input and
- * the model's window is in the price table); otherwise it is absent rather
- * than drawn full or empty, because either would be an invented answer.
- *
- * At and above the warning thresholds the fill stops being decoration: it
- * turns orange, then red, and one sentence says what that means for the next
- * turn. That sentence is the only advice the sheet gives anywhere.
- */
 function ContextMeter({ fill, dense }: { fill: ContextFill | null; dense?: boolean }) {
   const tr = useT();
   if (!fill) return null;
-  const barClass =
-    fill.level === "full" ? "bg-kin-red" : fill.level === "warn" ? "bg-kin-orange" : "bg-kin-blue";
-  const inkClass =
-    fill.level === "full"
-      ? "text-kin-red-ink"
-      : fill.level === "warn"
-        ? "text-kin-orange-ink"
-        : "text-kin-secondary";
-  const hint =
-    fill.level === "full"
-      ? tr("usage.contextFull")
-      : fill.level === "warn"
-        ? tr("usage.contextNearFull")
-        : null;
+  const { bar: barClass, ink: inkClass, hintKey } = FILL_META[fill.level];
+  const hint = hintKey ? tr(hintKey) : null;
   return (
     <div className="space-y-1">
       <div className="flex items-baseline justify-between gap-2 text-caption tabular-nums">
@@ -392,8 +335,6 @@ function ContextMeter({ fill, dense }: { fill: ContextFill | null; dense?: boole
         aria-label={tr("usage.context")}
         aria-valuemin={0}
         aria-valuemax={100}
-        // Clamped for the same reason the bar is: assistive tech should hear
-        // "full", not a value past the maximum it was told about.
         aria-valuenow={Math.min(100, fill.percent)}
         aria-valuetext={`${formatTokenCount(fill.tokens)} / ${formatTokenCount(fill.window)}`}
         className={[

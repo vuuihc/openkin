@@ -1,8 +1,3 @@
-/**
- * Time formatting shared by the routines page. Three surfaces show the same
- * wall clock — the next-due line in the editor, the routine list row and a run
- * card — so the format lives here once instead of being copied per component.
- */
 export function formatWhen(ms?: number | null): string {
   if (!ms) return "—";
   try {

@@ -1,10 +1,3 @@
-/**
- * The fields the fold reads — declared here, not imported from `../api/client`.
- * That module is the browser client (zustand, fetch state); ADR 0036 §2 lets the
- * RN bundle import this file in place, and the RN typecheck must not walk the web
- * client (`scripts/check.sh`'s mobile-rn job installs mobile-rn's deps only).
- * The web's `UsageRow` and the node's generated schema both satisfy this shape.
- */
 export type UsageRowLike = {
   date: string;
   tasks: number;
@@ -29,23 +22,10 @@ export type UsageInterval = {
   requests: number;
   /** Cost per day, ascending, for the daily chart. */
   byDay: [string, number][];
-  /**
-   * The interval produced no rows at all. A quiet interval is not "$0.00 spent"
-   * — it is a question with no activity behind it, and the console says "no
-   * usage in this range" instead of drawing a zero (KIN-AGENTS-001 step 2).
-   */
   empty: boolean;
   cacheStatus: CacheStatus;
 };
 
-/**
- * Fold one interval's usage rows into the four headline numbers.
- *
- * Kept beside the other usage arithmetic because the "empty" distinction is a
- * property of the rows, not of the sum: summing an empty list and summing a
- * list whose entries really cost nothing produce the same zero, and only the
- * first is allowed to read as "nothing happened".
- */
 export function summarizeUsage(rows: readonly UsageRowLike[] | null | undefined): UsageInterval {
   const list = rows ?? [];
   let cost = 0;
@@ -166,24 +146,9 @@ export type ContextFill = {
   level: "ok" | "warn" | "full";
 };
 
-/**
- * Where the meter changes meaning: room left, nearly full, full.
- *
- * Thresholds are on the percentage, not the fraction, so the number on screen
- * and the colour beside it can never disagree — 159,999 of 200,000 draws "80%",
- * and 80% is the line.
- */
 export const CONTEXT_WARN_PERCENT = 80;
 export const CONTEXT_FULL_PERCENT = 95;
 
-/**
- * How full the context window is, or null when the answer is not knowable.
- *
- * Null covers both halves of "not knowable": no request has reported an input
- * count yet (a task with no completed turn) and a model whose window the price
- * table does not carry. Drawing a denominator-free bar in either case would
- * make an unknown look like an empty window.
- */
 export function contextFill(
   context: { tokens?: number | null } | null | undefined,
   window: number | null | undefined,

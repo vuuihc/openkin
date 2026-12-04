@@ -1,18 +1,3 @@
-/**
- * A compact preview of what one tool call changed in one file.
- *
- * The before/after pair this draws from is reconstructed from the tool payload
- * (see `extractFileDiff` in `changedFiles.ts`), so it is not a diff of the file
- * on disk and must not read like one: a `write` says nothing about what it
- * replaced, a `str_replace` only knows the block it was handed. The workspace
- * and PR panels are where the authoritative diff lives; this is here so a phone
- * looking at the conversation does not have to go looking for it.
- *
- * The other reason this is line-based rather than an editor: Monaco's DiffEditor
- * would give the payload the same weight as a real diff, and a best-effort
- * reconstruction presented side-by-side in a real editable-looking surface is
- * exactly the impression the paragraph above is trying to avoid.
- */
 
 export type PreviewLineType = "add" | "del" | "ctx";
 
@@ -42,15 +27,6 @@ function splitPayloadLines(text: string): string[] {
   return parts;
 }
 
-/**
- * The middle of a change: the lines the two sides do not share, with the ones
- * they share kept in place.
- *
- * The quadratic walk is bounded rather than trusted: a payload can be a whole
- * file, and asking for an LCS over two large blocks costs more than the preview
- * is worth. Past the bound the block form is used — every removed line, then
- * every added one — which is less readable and never wrong.
- */
 function middleDiff(original: string[], modified: string[]): PreviewLine[] {
   const lines: PreviewLine[] = [];
   if (original.length * modified.length > 20_000) {
@@ -59,8 +35,6 @@ function middleDiff(original: string[], modified: string[]): PreviewLine[] {
     return lines;
   }
 
-  // table[i][j] = length of the longest common subsequence of the suffixes
-  // starting at i and j.
   const table: number[][] = Array.from({ length: original.length + 1 }, () =>
     new Array<number>(modified.length + 1).fill(0),
   );
@@ -93,14 +67,6 @@ function middleDiff(original: string[], modified: string[]): PreviewLine[] {
   return lines;
 }
 
-/**
- * The preview for one before/after pair, or null when there is nothing to show.
- *
- * Null rather than an empty preview, so the caller has one question to ask
- * ("is there a preview?") instead of two, and a card never renders a box with
- * nothing in it. Identical text is the case this answers: a payload that
- * replaces a block with itself changed nothing.
- */
 export function previewFromTexts(
   original: string,
   modified: string,
@@ -113,10 +79,6 @@ export function previewFromTexts(
   const before = splitPayloadLines(original);
   const after = splitPayloadLines(modified);
 
-  // Trim the ends both sides share: a whole-file payload and a patch that
-  // carries its own context would otherwise spend the preview on lines that did
-  // not change. Whatever is left is the change with `context` lines of its
-  // surroundings.
   let start = 0;
   while (start < before.length && start < after.length && before[start] === after[start]) {
     start += 1;

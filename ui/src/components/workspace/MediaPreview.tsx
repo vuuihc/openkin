@@ -32,15 +32,6 @@ type Props = {
   canRetry: boolean;
 };
 
-/**
- * A recording, a soundtrack or a short video, played where the editor would be.
- *
- * The bytes go through the image preview's route into a blob URL: the daemon
- * serves media as an `application/octet-stream` attachment, so a direct
- * `<video src>` would download rather than play. The browser decides whether
- * the container decodes; when it cannot, a retry would read the same bytes to
- * the same decoder, so the pane names the format and stops.
- */
 export default function MediaPreview({ name, previewURL, downloadURL, openIn, canRetry }: Props) {
   const t = useT();
   const coarse = useCoarsePointer();
@@ -121,6 +112,44 @@ export default function MediaPreview({ name, previewURL, downloadURL, openIn, ca
     </div>
   );
 
+  const renderBody = () => {
+    if (state.status === "ready") {
+      const MediaTag = kind === "video" ? "video" : "audio";
+      return (
+        <div className="flex-1 min-h-0 overflow-auto flex items-center justify-center p-4 bg-[var(--kin-bg)]">
+          <MediaTag
+            ref={captureNode as never}
+            src={state.url}
+            controls
+            preload="metadata"
+            aria-label={displayName}
+            onError={markUnsupported}
+            className={kind === "video" ? "max-w-full max-h-full rounded-md shadow-e1" : "w-full"}
+          />
+        </div>
+      );
+    }
+    const notices: Record<Exclude<MediaState["status"], "ready">, { kind: "loading" | "empty" | "error"; text: string; act?: Parameters<typeof actions>[0] }> = {
+      loading: { kind: "loading", text: t("workspace.viewer.mediaReading") },
+      empty: { kind: "empty", text: t("workspace.viewer.mediaEmpty"), act: { download: true } },
+      "too-large": { kind: "error", text: t("workspace.viewer.mediaTooLarge"), act: { download: true } },
+      remote: { kind: "error", text: t("workspace.viewer.mediaRemote") },
+      timeout: { kind: "error", text: t("workspace.viewer.mediaTimeout"), act: { retry: true, download: true } },
+      failed: { kind: "error", text: state.status === "failed" ? state.message : "", act: { retry: canRetry, download: true } },
+      unsupported: {
+        kind: "error",
+        text: t("workspace.viewer.mediaUnsupported", { ext: fileExtension(name) }),
+        act: { download: true, openIn: true },
+      },
+    };
+    const notice = notices[state.status];
+    return (
+      <FilePaneNotice kind={notice.kind} action={notice.act ? actions(notice.act) : undefined}>
+        {notice.text}
+      </FilePaneNotice>
+    );
+  };
+
   return (
     <div className="flex-1 min-h-0 flex flex-col">
       <div
@@ -142,55 +171,7 @@ export default function MediaPreview({ name, previewURL, downloadURL, openIn, ca
           )}
         </div>
       </div>
-      {state.status === "loading" ? (
-        <FilePaneNotice kind="loading">{t("workspace.viewer.mediaReading")}</FilePaneNotice>
-      ) : state.status === "empty" ? (
-        <FilePaneNotice kind="empty" action={actions({ download: true })}>
-          {t("workspace.viewer.mediaEmpty")}
-        </FilePaneNotice>
-      ) : state.status === "too-large" ? (
-        <FilePaneNotice kind="error" action={actions({ download: true })}>
-          {t("workspace.viewer.mediaTooLarge")}
-        </FilePaneNotice>
-      ) : state.status === "remote" ? (
-        <FilePaneNotice kind="error">{t("workspace.viewer.mediaRemote")}</FilePaneNotice>
-      ) : state.status === "timeout" ? (
-        <FilePaneNotice kind="error" action={actions({ retry: true, download: true })}>
-          {t("workspace.viewer.mediaTimeout")}
-        </FilePaneNotice>
-      ) : state.status === "failed" ? (
-        <FilePaneNotice kind="error" action={actions({ retry: canRetry, download: true })}>
-          {state.message}
-        </FilePaneNotice>
-      ) : state.status === "unsupported" ? (
-        <FilePaneNotice kind="error" action={actions({ download: true, openIn: true })}>
-          {t("workspace.viewer.mediaUnsupported", { ext: fileExtension(name) })}
-        </FilePaneNotice>
-      ) : (
-        <div className="flex-1 min-h-0 overflow-auto flex items-center justify-center p-4 bg-[var(--kin-bg)]">
-          {kind === "video" ? (
-            <video
-              ref={captureNode}
-              src={state.url}
-              controls
-              preload="metadata"
-              aria-label={displayName}
-              onError={markUnsupported}
-              className="max-w-full max-h-full rounded-md shadow-e1"
-            />
-          ) : (
-            <audio
-              ref={captureNode}
-              src={state.url}
-              controls
-              preload="metadata"
-              aria-label={displayName}
-              onError={markUnsupported}
-              className="w-full"
-            />
-          )}
-        </div>
-      )}
+      {renderBody()}
     </div>
   );
 }

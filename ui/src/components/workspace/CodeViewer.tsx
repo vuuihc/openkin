@@ -33,6 +33,7 @@ import {
   type ReanchoredComment,
 } from "./diffCommentAnchor";
 import OpenInMenu from "./OpenInMenu";
+import { SegmentedToggle } from "./FilePreview";
 import "./monacoSetup";
 
 type Props = {
@@ -46,11 +47,6 @@ type Props = {
   cwd?: string;
   /** Show keep/discard controls for the open file. */
   reviewActions?: boolean;
-  /**
-   * Whether keep is this surface's one filled action. False while the comment
-   * tray is showing: the tray's send is then the next step, and two solid
-   * primaries side by side make neither of them read as primary.
-   */
   reviewPrimary?: boolean;
   onKeep?: () => void;
   onDiscard?: () => void;
@@ -63,23 +59,10 @@ type Props = {
   editable?: boolean;
   /** Called with the server response after a successful save. */
   onSaved?: (updated: TaskWorkspaceFileResponse | WorkspaceFileResponse) => void;
-  /**
-   * KIN-RESULT-003: called with the anchor of a changed diff line the person
-   * wants to comment. Supplying it is what turns on the gutter affordance.
-   */
   onCommentLine?: (anchor: DiffAnchor) => void;
-  /**
-   * KIN-RESULT-003 part 2: the conversation's saved comments. The viewer owns
-   * the live diff, so it reports where each one points after a rerun; the page
-   * remembers the answer and never rewrites the saved anchors themselves.
-   */
   comments?: readonly DiffComment[];
   /** Called after every diff update with the saved comments' current lines. */
   onCommentsReanchored?: (results: ReanchoredComment[]) => void;
-  /**
-   * Reveal, highlight and focus a modified line. The nonce makes the same line
-   * requestable twice (jump, then back again after the box closes).
-   */
   focusLine?: { line: number; nonce: number; path?: string } | null;
 };
 
@@ -102,6 +85,8 @@ const EDITOR_OPTIONS = {
 };
 
 const MD_EXT_RE = /\.(md|mdx|markdown|mkd|mkdn|mdown)$/i;
+const HEADER_BTN_CLASS =
+  "md:h-auto! md:min-h-0 md:py-1 md:px-2 text-caption [&>span>span]:flex [&>span>span]:items-center [&>span>span]:gap-2";
 
 function isMarkdownPath(filePath: string | null | undefined): boolean {
   if (!filePath) return false;
@@ -141,8 +126,6 @@ export default function CodeViewer({
   const serverContent = file?.content ?? "";
   const saveRef = useRef<(() => void) | null>(null);
   const diffEditorRef = useRef<MonacoEditor.IStandaloneDiffEditor | null>(null);
-  // KIN-RESULT-003: the comment entry and the tray's jump share this editor
-  // state. Line changes come from Monaco's own diff, never a second algorithm.
   const [diffLineChanges, setDiffLineChanges] = useState<MonacoEditor.ILineChange[] | null>(null);
   const [diffTrailingGhostLine, setDiffTrailingGhostLine] = useState<number | null>(null);
   const [cursorLine, setCursorLine] = useState(1);
@@ -152,23 +135,14 @@ export default function CodeViewer({
   const flashTimerRef = useRef<number | null>(null);
   const pendingFocusRef = useRef<{ line: number; nonce: number } | null>(null);
   const appliedFocusNonceRef = useRef(0);
-  // The editor is mounted asynchronously, and it remounts on every layout or
-  // path change. These refs keep the latest closure reachable from the
-  // instance that eventually mounts.
   const revealLineRef = useRef<(line: number) => boolean>(() => false);
   const requestCommentRef = useRef<(line: number) => void>(() => {});
   const onCommentLineRef = useRef(onCommentLine);
   onCommentLineRef.current = onCommentLine;
-  // Re-anchoring is reported from the mounted diff instance. Like the comment
-  // entry, the latest comments and callback stay reachable through refs — the
-  // mount effect's deps must not grow, or Monaco remounts on every render.
   const commentsRef = useRef(comments);
   commentsRef.current = comments;
   const onCommentsReanchoredRef = useRef(onCommentsReanchored);
   onCommentsReanchoredRef.current = onCommentsReanchored;
-  // The mount callback is created once per Monaco instance; a comment request
-  // that arrives later must anchor to the file that is open now, not the one
-  // that was open when the instance mounted.
   const pathRef = useRef(path);
   pathRef.current = path;
 
@@ -184,8 +158,6 @@ export default function CodeViewer({
     setCursorLine(1);
   }, [path]); // eslint-disable-line react-hooks/exhaustive-deps -- only on path change
 
-  // Keep draft in sync when server content refreshes for the same path
-  // (e.g. after agent write) and the user has not started editing.
   useEffect(() => {
     if (saveState === "idle" || saveState === "saved") {
       setDraft(serverContent);
@@ -217,8 +189,6 @@ export default function CodeViewer({
     modified.revealLineInCenter(line);
     modified.setPosition({ lineNumber: line, column: 1 });
     modified.focus();
-    // The flash is the "this is the one you asked for" mark; it is temporary
-    // on purpose, so it never reads as a saved comment of its own.
     flashRef.current?.clear();
     flashRef.current = modified.createDecorationsCollection([
       {
@@ -236,13 +206,8 @@ export default function CodeViewer({
   }, []);
   revealLineRef.current = revealLine;
 
-  // A tray jump or a closed comment box asks for a line. The editor may still
-  // be loading (the file read, the diff computation), so the request waits in
-  // the mount path instead of being dropped.
   useEffect(() => {
     if (!focusLine || focusLine.nonce === appliedFocusNonceRef.current) return;
-    // A comment may live in another file: wait for that file's diff instead of
-    // revealing the same line number in whatever happens to be open now.
     if (focusLine.path && focusLine.path !== path) return;
     pendingFocusRef.current = focusLine;
     if (revealLine(focusLine.line)) {
@@ -256,31 +221,18 @@ export default function CodeViewer({
       diffEditorRef.current = editor;
       monacoRef.current = monaco;
       const modified = editor.getModifiedEditor();
-      // The auto-select below is an opening gesture, not a rule: it runs when
-      // this Monaco instance first reports changes and never moves the cursor
-      // again.
       let autoSelected = false;
 
       const applyLineChanges = () => {
         const changes = editor.getLineChanges();
         setDiffLineChanges(changes ?? []);
         const model = modified.getModel();
-        // KIN-RESULT-003: a file that ends in a newline has one more, empty
-        // model line. That line is not a place in the file — a comment there
-        // would quote nothing and point past the content — so it gets no
-        // glyph, no keyboard entry and no enabled header action. Blank lines
-        // *inside* the content stay commentable insertion points.
         const trailingGhostLine =
           model !== null && model.getLineContent(model.getLineCount()) === ""
             ? model.getLineCount()
             : null;
         setDiffTrailingGhostLine(trailingGhostLine);
         const isTrailingGhostLine = (line: number) => line === trailingGhostLine;
-        // Opening a diff puts the cursor on its first changed line. On a phone
-        // there is no hover for the disabled comment action's title to explain
-        // itself, and the person should not have to guess which line counts as
-        // changed before the button will do anything. Once per mounted diff,
-        // and only when the cursor is not already on a change.
         if (!autoSelected && changes && changes.length > 0) {
           autoSelected = true;
           const first = changes.find((change) => change.modifiedEndLineNumber !== 0);
@@ -290,10 +242,6 @@ export default function CodeViewer({
             modified.setPosition({ lineNumber: first.modifiedStartLineNumber, column: 1 });
           }
         }
-        // Where do the saved comments point in this diff? The viewer is the
-        // only place holding the live modified model and the line changes; the
-        // answer is display state, so nothing saved is rewritten here. A null
-        // diff is "not computed yet", not "everything is stale".
         const report = onCommentsReanchoredRef.current;
         const saved = commentsRef.current;
         if (report && saved && saved.length > 0 && changes && changes.length > 0) {
@@ -309,8 +257,6 @@ export default function CodeViewer({
           }
         }
         if (!onCommentLineRef.current) return;
-        // A comment glyph on every changed line: the entry is on the line, not
-        // in a menu that makes the person describe where they are.
         glyphsRef.current?.clear();
         glyphsRef.current = modified.createDecorationsCollection(
           (changes ?? [])
@@ -340,8 +286,6 @@ export default function CodeViewer({
       const requestComment = (line: number | undefined) => {
         const changes = editor.getLineChanges();
         const model = modified.getModel();
-        // `path` guards that the mounted instance had a file; the anchor takes
-        // the path that is open now.
         const currentPath = pathRef.current;
         if (!line || !path || !currentPath || !model || !onCommentLineRef.current) return;
         // The empty line after the file's last newline is not commentable.
@@ -361,9 +305,6 @@ export default function CodeViewer({
         if (event.target.type !== monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) return;
         requestComment(event.target.position?.lineNumber);
       });
-      // ⌥C / Alt+C: the keyboard way to the same box, on the line the cursor
-      // is already on. A rerun re-anchors saved comments through the diff
-      // listener above; this command only opens the box.
       modified.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.KeyC, () => {
         requestComment(modified.getPosition()?.lineNumber);
       });
@@ -417,8 +358,6 @@ export default function CodeViewer({
     }
   }, [taskId, workspaceId, path, draft, saveState, onSaved]);
 
-  // Keep the ⌘S/Ctrl+S command pointed at the latest save closure without
-  // re-registering it on every keystroke.
   saveRef.current = doSave;
 
   const onEditorMount = useCallback((editor: unknown, monaco: Monaco) => {
@@ -436,11 +375,7 @@ export default function CodeViewer({
       readOnly: true,
       renderIndicators: true,
       ignoreTrimWhitespace: false,
-      // The gutter is the line-level comment entry; it only exists when the
-      // page has somewhere to put a comment.
       glyphMargin: Boolean(onCommentLine),
-      // Monaco derives the glyph column from lineHeight. Give each finger
-      // target its own row so adjacent comments never overlap.
       ...(coarseCommentEntries ? { lineHeight: 44 } : {}),
     }),
     [diffLayout, onCommentLine, coarseCommentEntries],
@@ -459,18 +394,17 @@ export default function CodeViewer({
   const isMd = isMarkdownPath(path);
   // Markdown preview is only available in plain (non-diff) view.
   const showMdPreview = isMd && !useDiff && mdView === "preview" && Boolean(file);
-  // Editing is only offered in the plain file view. Diffs stay read-only, and a
-  // truncated file must not be saved or we would clobber the unseen tail.
-  // Markdown preview mode is also non-editable (switch to Code to edit).
   const canEdit = Boolean(
     editable && taskId && file && !useDiff && !file.truncated && !(isMd && mdView === "preview"),
   );
-  // Keep the last good file mounted while a new path loads so Monaco is not
-  // disposed/recreated on every navigation. Only blank the editor on hard error
-  // with no content, or first open before any content arrives.
   const showEditor = (Boolean(file) || useDiff) && (!error || loading);
   const showError = Boolean(error) && !loading;
   const showInitialLoading = loading && !file && !useDiff;
+  const editorLoading = (
+    <div className="h-full flex items-center justify-center text-strong leading-5 text-kin-muted">
+      {t("workspace.viewer.loading")}
+    </div>
+  );
   const openRoot = file?.root || cwd || "";
   const cursorOnChangedLine = isChangedLine(diffLineChanges, cursorLine);
   const cursorOnCommentableLine = cursorOnChangedLine && cursorLine !== diffTrailingGhostLine;
@@ -534,32 +468,39 @@ export default function CodeViewer({
             </span>
           )}
           <div className="ml-auto flex flex-none items-center justify-end gap-2">
-            {reviewActions && path && (
-              <>
+            {reviewActions &&
+              path &&
+              (
+                [
+                  {
+                    variant: "secondary" as const,
+                    onClick: onDiscard,
+                    hint: t("workspace.changed.discardHint"),
+                    label: t("workspace.changed.discard"),
+                    icon: <IconX size={12} />,
+                  },
+                  {
+                    variant: reviewPrimary ? ("default" as const) : ("secondary" as const),
+                    onClick: onKeep,
+                    hint: t("workspace.changed.keepHint"),
+                    label: t("workspace.changed.keep"),
+                    icon: <IconCheck size={12} />,
+                  },
+                ] as const
+              ).map((action) => (
                 <Button
-                  variant="secondary"
+                  key={action.label}
+                  variant={action.variant}
                   disabled={actionsBusy}
-                  onClick={() => onDiscard?.()}
-                  title={t("workspace.changed.discardHint")}
-                  aria-label={t("workspace.changed.discard")}
-                  className="md:h-auto! md:min-h-0 md:py-1 md:px-2 text-caption [&>span>span]:flex [&>span>span]:items-center [&>span>span]:gap-2"
+                  onClick={() => action.onClick?.()}
+                  title={action.hint}
+                  aria-label={action.label}
+                  className={HEADER_BTN_CLASS}
                 >
-                  <IconX size={12} />
-                  {t("workspace.changed.discard")}
+                  {action.icon}
+                  {action.label}
                 </Button>
-                <Button
-                  variant={reviewPrimary ? "default" : "secondary"}
-                  disabled={actionsBusy}
-                  onClick={() => onKeep?.()}
-                  title={t("workspace.changed.keepHint")}
-                  aria-label={t("workspace.changed.keep")}
-                  className="md:h-auto! md:min-h-0 md:py-1 md:px-2 text-caption [&>span>span]:flex [&>span>span]:items-center [&>span>span]:gap-2"
-                >
-                  <IconCheck size={12} />
-                  {t("workspace.changed.keep")}
-                </Button>
-              </>
-            )}
+              ))}
             {canEdit && (
               <>
                 {saveState === "error" && saveError && (
@@ -580,7 +521,7 @@ export default function CodeViewer({
                       ? t("workspace.viewer.saving")
                       : t("workspace.viewer.save")
                   }
-                  className="md:h-auto! md:min-h-0 md:py-1 md:px-2 text-caption [&>span>span]:flex [&>span>span]:items-center [&>span>span]:gap-2"
+                  className={HEADER_BTN_CLASS}
                 >
                   <IconCheck size={12} />
                   {saveState === "saving"
@@ -595,42 +536,15 @@ export default function CodeViewer({
             a plain file view from paying for the row's margin. */}
         <div className="mt-1 flex flex-wrap items-center gap-2 empty:hidden">
           {useDiff && (
-            <div
-              className="flex items-center gap-0.5 rounded-md border border-[var(--kin-hairline)] bg-[var(--kin-fill)] p-0.5"
-              role="group"
-              aria-label={t("workspace.viewer.diffLayout")}
-            >
-              {/* A pressed toggle, not a filled action: the quiet weight keeps
-                  the pair's wash and the state inks override its own with `!`. */}
-              <Button
-                variant="quiet"
-                onClick={() => setDiffLayout("inline")}
-                aria-pressed={diffLayout === "inline"}
-                title={t("workspace.viewer.diffInline")}
-                className={[
-                  "h-auto! px-1.5 py-0.5 rounded text-caption",
-                  diffLayout === "inline"
-                    ? "bg-kin-blue/15! text-kin-blue-ink!"
-                    : "text-kin-muted! hover:text-kin-text! hover:bg-[var(--kin-fill-strong)]!",
-                ].join(" ")}
-              >
-                {t("workspace.viewer.diffInline")}
-              </Button>
-              <Button
-                variant="quiet"
-                onClick={() => setDiffLayout("sideBySide")}
-                aria-pressed={diffLayout === "sideBySide"}
-                title={t("workspace.viewer.diffSideBySide")}
-                className={[
-                  "h-auto! px-1.5 py-0.5 rounded text-caption",
-                  diffLayout === "sideBySide"
-                    ? "bg-kin-blue/15! text-kin-blue-ink!"
-                    : "text-kin-muted! hover:text-kin-text! hover:bg-[var(--kin-fill-strong)]!",
-                ].join(" ")}
-              >
-                {t("workspace.viewer.diffSideBySide")}
-              </Button>
-            </div>
+            <SegmentedToggle
+              value={diffLayout}
+              onChange={setDiffLayout}
+              ariaLabel={t("workspace.viewer.diffLayout")}
+              options={[
+                { value: "inline", label: t("workspace.viewer.diffInline"), title: t("workspace.viewer.diffInline") },
+                { value: "sideBySide", label: t("workspace.viewer.diffSideBySide"), title: t("workspace.viewer.diffSideBySide") },
+              ]}
+            />
           )}
           {useDiff && (
             <div
@@ -638,33 +552,27 @@ export default function CodeViewer({
               role="group"
               aria-label={t("workspace.viewer.diffNav")}
             >
-              <Button
-                variant="quiet"
-                onClick={() => goToHunk("previous")}
-                title={t("workspace.viewer.prevHunk")}
-                aria-label={t("workspace.viewer.prevHunk")}
-                className="h-auto! p-1 rounded text-kin-muted! hover:text-kin-text! hover:bg-[var(--kin-fill-strong)]!"
-              >
-                {/* Chevron points right by default; rotate for up/down. */}
-                <IconChevron size={13} className="-rotate-90" />
-              </Button>
-              <Button
-                variant="quiet"
-                onClick={() => goToHunk("next")}
-                title={t("workspace.viewer.nextHunk")}
-                aria-label={t("workspace.viewer.nextHunk")}
-                className="h-auto! p-1 rounded text-kin-muted! hover:text-kin-text! hover:bg-[var(--kin-fill-strong)]!"
-              >
-                <IconChevron size={13} className="rotate-90" />
-              </Button>
+              {(
+                [
+                  { target: "previous", label: t("workspace.viewer.prevHunk"), rotate: "-rotate-90" },
+                  { target: "next", label: t("workspace.viewer.nextHunk"), rotate: "rotate-90" },
+                ] as const
+              ).map((nav) => (
+                <Button
+                  key={nav.target}
+                  variant="quiet"
+                  onClick={() => goToHunk(nav.target)}
+                  title={nav.label}
+                  aria-label={nav.label}
+                  className="h-auto! p-1 rounded text-kin-muted! hover:text-kin-text! hover:bg-[var(--kin-fill-strong)]!"
+                >
+                  {/* Chevron points right by default; rotate for up/down. */}
+                  <IconChevron size={13} className={nav.rotate} />
+                </Button>
+              ))}
             </div>
           )}
           {useDiff && onCommentLine && (
-            // The same action as the line's glyph, reachable without a mouse:
-            // a phone taps the line first, then this button. The diff opens
-            // with the cursor already on its first changed line, so the entry
-            // is usable on a touch screen; the disabled title stays as the
-            // explanation for the cursor having moved off a change since.
             <Button
               variant="quiet"
               className="h-auto! px-2 py-1 text-caption"
@@ -681,40 +589,23 @@ export default function CodeViewer({
             </Button>
           )}
           {isMd && !useDiff && file && (
-            <div
-              className="flex items-center gap-0.5 rounded-md border border-[var(--kin-hairline)] bg-[var(--kin-fill)] p-0.5"
-              role="group"
-              aria-label={t("workspace.viewer.mdView")}
-            >
-              <Button
-                variant="quiet"
-                onClick={() => setMdView("preview")}
-                aria-pressed={mdView === "preview"}
-                title={t("workspace.viewer.preview")}
-                className={[
-                  "h-auto! px-1.5 py-0.5 rounded text-caption",
-                  mdView === "preview"
-                    ? "bg-kin-blue/15! text-kin-blue-ink!"
-                    : "text-kin-muted! hover:text-kin-text! hover:bg-[var(--kin-fill-strong)]!",
-                ].join(" ")}
-              >
-                {t("workspace.viewer.preview")}
-              </Button>
-              <Button
-                variant="quiet"
-                onClick={() => setMdView("code")}
-                aria-pressed={mdView === "code"}
-                title={t("workspace.viewer.code")}
-                className={[
-                  "h-auto! px-1.5 py-0.5 rounded text-caption",
-                  mdView === "code"
-                    ? "bg-kin-blue/15! text-kin-blue-ink!"
-                    : "text-kin-muted! hover:text-kin-text! hover:bg-[var(--kin-fill-strong)]!",
-                ].join(" ")}
-              >
-                {t("workspace.viewer.code")}
-              </Button>
-            </div>
+            <SegmentedToggle
+              value={mdView}
+              onChange={setMdView}
+              ariaLabel={t("workspace.viewer.mdView")}
+              options={[
+                {
+                  value: "preview",
+                  label: t("workspace.viewer.preview"),
+                  title: t("workspace.viewer.preview"),
+                },
+                {
+                  value: "code",
+                  label: t("workspace.viewer.code"),
+                  title: t("workspace.viewer.code"),
+                },
+              ]}
+            />
           )}
           <OpenInMenu root={openRoot} relativePath={path} />
         </div>
@@ -755,11 +646,7 @@ export default function CodeViewer({
               modified={modifiedContent}
               options={diffOptions}
               onMount={onDiffMount}
-              loading={
-                <div className="h-full flex items-center justify-center text-strong leading-5 text-kin-muted">
-                  {t("workspace.viewer.loading")}
-                </div>
-              }
+              loading={editorLoading}
             />
           </MonacoSafe>
         )}
@@ -779,11 +666,7 @@ export default function CodeViewer({
               onChange={canEdit ? (next) => setDraft(next ?? "") : undefined}
               onMount={canEdit ? onEditorMount : undefined}
               options={canEdit ? { ...EDITOR_OPTIONS, readOnly: false } : EDITOR_OPTIONS}
-              loading={
-                <div className="h-full flex items-center justify-center text-strong leading-5 text-kin-muted">
-                  {t("workspace.viewer.loading")}
-                </div>
-              }
+              loading={editorLoading}
             />
           </MonacoSafe>
         )}
@@ -794,28 +677,6 @@ export default function CodeViewer({
 
 type DiffEditorProps = ComponentProps<typeof DiffEditor>;
 
-/**
- * `@monaco-editor/react@4.7.0` unmounts a diff editor by disposing both text
- * models and then the widget (`P()` in the package's dist/index.js):
- *
- *   function P() {
- *     let i = p.current?.getModel();
- *     R || i?.original?.dispose();   // keepCurrentOriginalModel
- *     j || i?.modified?.dispose();   // keepCurrentModifiedModel
- *     p.current?.dispose();          // the DiffEditorWidget, last
- *   }
- *
- * monaco 0.52.2 reports `TextModel got disposed before DiffEditorWidget model
- * got reset` when a model the widget still holds is disposed, and the report
- * escapes as a page error: a cleanup throw is outside `MonacoSafe`, which is a
- * render error boundary. So the viewer keeps both models alive through the
- * widget's own teardown and disposes them here, after detaching them from the
- * widget with `setModel(null)` — React runs a deleted tree's cleanups
- * parent-first, so this can run before the diff editor's own cleanup, and
- * detaching first makes the order irrelevant. A layout or path remount
- * unmounts this component (its `key`), so it takes the same path as closing
- * the panel.
- */
 function OwnedDiffEditor({ onMount, ...props }: DiffEditorProps) {
   const editorRef = useRef<MonacoEditor.IStandaloneDiffEditor | null>(null);
   const modelsRef = useRef<MonacoEditor.IDiffEditorModel | null>(null);
@@ -828,15 +689,11 @@ function OwnedDiffEditor({ onMount, ...props }: DiffEditorProps) {
       modelsRef.current = null;
       if (!models) return;
       try {
-        // `setModel(null)` only detaches (monaco.d.ts: "safe ... to simply
-        // detach"), so the widget no longer watches these models for disposal.
         editor?.setModel(null);
       } catch {
         // The widget is already gone; its own cleanup left the models alone.
       }
       for (const model of [models.original, models.modified]) {
-        // One owner, one dispose. A model already gone must not throw from a
-        // cleanup — there is nothing above it but the page.
         if (model.isDisposed()) continue;
         try {
           model.dispose();
@@ -885,33 +742,27 @@ class MonacoSafe extends Component<
   }
 }
 
+const EXT_LANGUAGES: readonly (readonly [string[], string])[] = [
+  [[".tsx", ".ts"], "typescript"],
+  [[".jsx", ".js", ".mjs", ".cjs"], "javascript"],
+  [[".go"], "go"],
+  [[".rs"], "rust"],
+  [[".py"], "python"],
+  [[".json"], "json"],
+  [[".md", ".mdx", ".markdown"], "markdown"],
+  [[".css"], "css"],
+  [[".html"], "html"],
+  [[".xml"], "xml"],
+  [[".java"], "java"],
+  [[".kt"], "kotlin"],
+  [[".sh", ".bash", ".zsh"], "shell"],
+  [[".yml", ".yaml"], "yaml"],
+  [[".sql"], "sql"],
+  [[".toml"], "toml"],
+  [[".ini"], "ini"],
+];
+
 function languageForPath(filePath: string): string {
   const name = filePath.toLowerCase();
-  if (name.endsWith(".tsx")) return "typescript";
-  if (name.endsWith(".ts")) return "typescript";
-  if (name.endsWith(".jsx")) return "javascript";
-  if (name.endsWith(".js") || name.endsWith(".mjs") || name.endsWith(".cjs")) {
-    return "javascript";
-  }
-  if (name.endsWith(".go")) return "go";
-  if (name.endsWith(".rs")) return "rust";
-  if (name.endsWith(".py")) return "python";
-  if (name.endsWith(".json")) return "json";
-  if (name.endsWith(".md") || name.endsWith(".mdx") || name.endsWith(".markdown")) {
-    return "markdown";
-  }
-  if (name.endsWith(".css")) return "css";
-  if (name.endsWith(".html")) return "html";
-  if (name.endsWith(".xml")) return "xml";
-  if (name.endsWith(".java")) return "java";
-  if (name.endsWith(".kt")) return "kotlin";
-  if (name.endsWith(".sh") || name.endsWith(".bash") || name.endsWith(".zsh")) {
-    return "shell";
-  }
-  if (name.endsWith(".yml") || name.endsWith(".yaml")) return "yaml";
-  if (name.endsWith(".sql")) return "sql";
-  if (name.endsWith(".toml")) return "toml";
-  if (name.endsWith(".ini")) return "ini";
-  if (name.endsWith(".txt")) return "plaintext";
-  return "plaintext";
+  return EXT_LANGUAGES.find(([exts]) => exts.some((ext) => name.endsWith(ext)))?.[1] ?? "plaintext";
 }

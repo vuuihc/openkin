@@ -40,22 +40,12 @@ export function toLocalInputValue(d: Date): string {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-/**
- * The instant on the clock the schedule itself is read in.
- *
- * A rule written in another zone is edited as that zone's wall clock, so the
- * next-run line has to use the same face or the form shows 09:00 in the field
- * and another hour in the sentence under it. A zone-less rule ("" — the
- * daemon's own clock) has no face to borrow and stays on the reader's.
- */
 function formatRuleInstant(ms: number, zone?: string | null): string {
   const date = new Date(ms);
   if (!zone) return date.toLocaleString();
   try {
     return date.toLocaleString(undefined, { timeZone: zone });
   } catch {
-    // A zone name this browser does not know should not blank the line; the
-    // hint above still names it, and the reader's clock is a true instant.
     return date.toLocaleString();
   }
 }
@@ -68,26 +58,9 @@ type Props = {
   /** datetime-local string; empty = run ASAP (next tick). */
   nextRunLocal: string;
   onNextRunLocalChange: (v: string) => void;
-  /**
-   * A wall-clock rule, or null for an interval routine. The two controls are
-   * exclusive: one select decides which, and only the fields that kind needs
-   * are drawn.
-   */
   rule: RoutineRule | null;
   onRuleChange: (rule: RoutineRule | null) => void;
-  /**
-   * The zone the rule's time is expressed in. Null/undefined means the
-   * browser's — the case for every new routine. A name is a rule written in
-   * that zone; "" is a rule stored with no zone, which the daemon fires on its
-   * own local clock. The hint names whichever it is, because the time input
-   * shows that zone's wall clock rather than the reader's.
-   */
   ruleZone?: string | null;
-  /**
-   * The next run the daemon computes for this rule, in ms. Null/undefined
-   * while there is no rule, the request is in flight, or it failed — the form
-   * shows nothing rather than a guess.
-   */
   nextRunPreview?: number | null;
   disabled?: boolean;
   /** Compact single-row layout for composer footer. */
@@ -100,15 +73,6 @@ function selectValue(rule: RoutineRule | null, intervalSecs: number): string {
   return `interval:${intervalSecs}`;
 }
 
-/**
- * Repeat + timing, shared by New Chat (routine mode) and Routines create.
- *
- * One select answers "how often", and the row below it asks only for what that
- * answer needs: an interval routine needs a first run, a clock rule needs a
- * time of day (plus days, when the rule names them), and a one-off needs an
- * instant. Keeping them in one control is what stops "every day" from meaning
- * both "24 hours from the last run" and "at 09:00" in the same form.
- */
 export default function RoutineScheduleFields({
   intervalSecs,
   onIntervalChange,
@@ -173,8 +137,6 @@ export default function RoutineScheduleFields({
     }
   }
 
-  // The four kinds that name a time of day. A step rule has no clock to edit
-  // and a one-off owns an instant instead.
   const clockRule =
     rule &&
     (rule.kind === "daily" ||
@@ -287,8 +249,6 @@ export default function RoutineScheduleFields({
                       aria-pressed={on}
                       aria-label={tr(`routines.weekday${d}`)}
                       onClick={() => {
-                        // At least one day has to stay chosen: an empty weekly
-                        // rule is one the daemon would refuse to store.
                         const next = on
                           ? clockRule.weekdays.filter((x) => x !== d)
                           : [...clockRule.weekdays, d];

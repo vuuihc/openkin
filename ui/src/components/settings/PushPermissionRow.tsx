@@ -15,21 +15,6 @@ import {
 import { useAppStore } from "../../store/appStore";
 import Button from "../ui/Button";
 
-/**
- * The one notification control the console keeps after R0b-3.
- *
- * The Notifications settings tab is gone: the console does not list devices,
- * send test pushes, or configure APNs any more. What remains is the single
- * thing the system settings app cannot do for us — iOS only adds Kin to
- * Settings → Notifications after the app has called `requestAuthorization`
- * once, and that call has to come from a tap. So this row appears only inside
- * the iPhone shell, and only until the permission is granted; a granted phone
- * registers itself on launch (see `syncNativePush` in NotificationTaps), and
- * a denied one is pointed at the system settings that own the switch.
- *
- * It renders nothing on the Mac and in a browser: there is no APNs plugin, and
- * macOS notifications are the desktop shell's own.
- */
 const clientApi: NativePushApi = { registerPushDevice, deletePushDevice };
 
 export type PushPermissionRowProps = {
@@ -46,8 +31,6 @@ export function PushPermissionRow({
   const [permission, setPermission] = useState<NativePushPermission | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  // The re-read listeners below are installed once; they must see a failure
-  // that happened after they were created.
   const failedRef = useRef(false);
   const noteFailed = (value: boolean) => {
     failedRef.current = value;
@@ -61,10 +44,6 @@ export function PushPermissionRow({
       .permission()
       .then((result) => {
         if (cancelled) return;
-        // A granted phone hides this row, so an install that never recorded a
-        // node row (cleared storage, or a registration that failed on another
-        // page) has no other place to notice. Ask the silent sync to make one;
-        // if it cannot, surface the retry instead of hiding a broken state.
         if (result.status === "granted" && !rememberedNativeDevice()) {
           void syncNativePush(plugin, api)
             .then((saved) => {
@@ -84,9 +63,6 @@ export function PushPermissionRow({
     };
   }, [plugin]);
 
-  // Returning from the system settings app does not remount the console; the
-  // permission the reader just changed is the one thing this row must not keep
-  // showing from before.
   useEffect(() => {
     if (!plugin) return;
     const reread = () => {
@@ -97,9 +73,6 @@ export function PushPermissionRow({
             setPermission(result.status);
             return;
           }
-          // The tap got the grant, but the node call after it failed and the
-          // row stayed up with its retry message. Finish that registration
-          // without asking again, and stay visible until a row exists.
           void syncNativePush(plugin, api)
             .then((saved) => {
               if (!saved) return;
@@ -123,9 +96,6 @@ export function PushPermissionRow({
   }, [plugin, api]);
 
   if (!plugin || permission === null) return null;
-  // Granted with no failure is the quiet case. A granted phone whose
-  // registration failed keeps this row (and its retry) until a row exists —
-  // otherwise a focus re-read would hide the only sign that push is off.
   if (permission === "granted" && !failed && !busy) return null;
 
   const enable = async () => {

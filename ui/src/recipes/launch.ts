@@ -13,10 +13,6 @@ export type LaunchRecipeOptions = {
   title?: string;
 };
 
-/**
- * Render a prompt recipe and create a normal task (ADR 0013).
- * Project One-Pager digest is injected server-side when project_id/cwd resolve.
- */
 export async function launchRecipe(opts: LaunchRecipeOptions): Promise<Task> {
   const recipe = getRecipe(opts.id);
   const prompt = renderRecipe(recipe.promptTemplate, opts.ctx).trim();

@@ -20,77 +20,27 @@ import {
   SWIPE_TOLERANCE_PX,
 } from "../../lib/swipeGesture";
 import { registerSheetExit } from "../../lib/sheetExit";
+import { focusableWithin, trapTabFocus } from "../../lib/overlayOwnsKeyboard";
 import Button from "../ui/Button";
 
-/**
- * The phone's one modal surface.
- *
- * This replaces three hand-written sheets that each had their own scrim,
- * radius, safe-area arithmetic and focus handling — and each got a different
- * subset of them right. A sheet is a platform shape, so it is written once:
- * grabber, centred title, a scroll body, an optional footer, escape/scrim to
- * close, focus into the panel and back to the opener, and the bottom inset
- * re-applied because a `position: fixed` box escapes the shell's `.safe-pad`.
- *
- * It is deliberately not Ionic's `IonModal`. Ionic's modal would bring its own
- * encapsulated styles and its own dismissal choreography; the console's sheets
- * sit inside a themed surface (panel colour, hairlines, the console typeface)
- * and the one thing Ionic would add — swipe-to-dismiss — is written here, in
- * the same pointer vocabulary as the drawer, because the two gestures must
- * feel like one hand.
- */
 export type SheetProps = {
   open: boolean;
   onClose: () => void;
   /** Accessible name and the visible heading. Omit for a body-only sheet. */
   title?: string;
   subtitle?: ReactNode;
-  /**
-   * A fixed row under the title, above the scroll body. Content that names the
-   * surface (an agent, its status, its own close control) belongs here: the
-   * body scrolls beneath it, so those controls never leave the screen.
-   */
   header?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
   /** Extra classes on the panel (a wider max-height, a test hook). */
   className?: string;
   bodyClassName?: string;
-  /**
-   * Keep a coarse-pointer tablet's sheet visible above the phone breakpoint:
-   * a capped, centred panel instead of a stretched bottom card, and no
-   * breakpoint dismissal while it opts out.
-   */
   anyWidth?: boolean;
-  /**
-   * Show the pull-down grabber. A fine-pointer host has no pull gesture, so a
-   * sheet that stays visible at desktop widths opts out rather than showing a
-   * touch handle over a mouse-driven dialog. The title stays the drag handle
-   * for a touch screen at any width.
-   */
   grip?: boolean;
-  /**
-   * A centred desktop dialog at wide widths while keeping the bottom sheet on
-   * a phone. It dismisses through the same history entry as every other
-   * sheet, so layout and navigation retain one lifecycle.
-   */
   dialog?: boolean;
-  /**
-   * Called once the sheet is gone *and* its history entry is behind us. A
-   * caller that wants to navigate after a row must wait for this: navigating
-   * while the entry is still current strands it behind the new route, and the
-   * next Back lands on the same screen twice.
-   */
   onCloseComplete?: () => void;
 };
 
-const FOCUSABLE =
-  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-/*
- * Nested sheets share the window-level Escape and Back listeners. Track the
- * open order so only the sheet in front answers either gesture.
- */
 let sheetStack: symbol[] = [];
 const sheetSubscribers = new Set<() => void>();
 
@@ -98,44 +48,23 @@ function publishSheets(): void {
   for (const notify of sheetSubscribers) notify();
 }
 
-export function subscribeSheets(notify: () => void): () => void {
+function subscribeSheets(notify: () => void): () => void {
   sheetSubscribers.add(notify);
   return () => {
     sheetSubscribers.delete(notify);
   };
 }
 
-/** Whether the real mounted sheet stack owns another surface's gestures. */
-export function sheetCount(): number {
-  return sheetStack.length;
-}
-
 function topSheetId(): symbol | null {
   return sheetStack[sheetStack.length - 1] ?? null;
 }
 
-/**
- * The state a sheet's history entry copies from the page beneath it.
- *
- * Everything except the page's leave sentinel. A sheet is a surface of the
- * current screen, not a departure from it: an entry carrying `kinLeaveGuard`
- * would read to `lib/leaveGuard` as the sentinel itself, so a shortcut pressed
- * over the sheet would pop the sheet instead of unwinding to the page, and the
- * sentinel would be stranded under the next screen. The sentinel still sits
- * below this entry and is found again when the sheet closes.
- */
 function sheetHistoryBase(): Record<string, unknown> {
   const base = { ...((window.history.state ?? {}) as Record<string, unknown>) };
   delete base.kinLeaveGuard;
   return base;
 }
 
-/**
- * A layer that floats above the sheet but is portaled out of it (so the
- * sheet's scrollport cannot clip it) announces itself here: the sheet then
- * keeps Tab inside both, stops claiming `aria-modal` over a subtree it does
- * not contain, and gives Back to the layer first.
- */
 export function useSheetLayer(open: boolean, dismiss: () => void): void {
   const dismissRef = useRef(dismiss);
   useEffect(() => {
@@ -171,9 +100,6 @@ export default function Sheet({
     () => topSheetId() === id.current,
     () => false,
   );
-  // The parent re-renders on every keystroke in some sheets (the composer's
-  // controls), and an effect that depended on `onClose` would tear down and
-  // re-run on each of those — restoring focus to the opener mid-typing.
   const onCloseRef = useRef(onClose);
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -183,15 +109,6 @@ export default function Sheet({
     onCloseCompleteRef.current = onCloseComplete;
   }, [onCloseComplete]);
 
-  /*
-   * Pull-down dismissal.
-   *
-   * The grabber and title are always a handle. The body is one only while it
-   * is scrolled to the top: once it has content above the fold, a downward
-   * drag belongs to the scroll, not to the sheet, and stealing it would make
-   * the list feel stuck. Movement is judged with the drawer's tolerance and
-   * fling rules, so a pull and a swipe-through read the same.
-   */
   const gripRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef(0);
@@ -209,12 +126,7 @@ export default function Sheet({
   const closeTimer = useRef<number | null>(null);
   const [dragY, setDragY] = useState(0);
   const [dragging, setDragging] = useState(false);
-  // The entry animation would override the finger's transform for its 200ms
-  // and then replay when a spring-back re-adds the class, so a sheet opened
-  // by a pull never carries it.
   const [gestureDriven, setGestureDriven] = useState(false);
-  // The dismissal effect is keyed on `open` alone: re-running it because a
-  // media query changed would give the history entry back and push a new one.
   const applyDragY = (next: number) => {
     dragRef.current = next;
     setDragY(next);
@@ -238,16 +150,6 @@ export default function Sheet({
     };
   }, []);
 
-  /*
-   * A downward pull on the body is a scroll gesture as far as the browser is
-   * concerned, and `touch-action` cannot change after the finger has landed.
-   * At the top there is nothing to scroll, but iOS still starts an overscroll
-   * and cancels the pointer stream. Preventing that one native move (only
-   * downward, only from the top) hands the gesture to the pointer handlers
-   * above without taking away the upward swipe that does scroll the body.
-   * React attaches touch listeners passively at the root, so this one is
-   * registered directly.
-   */
   useEffect(() => {
     if (!open) return;
     const body = bodyRef.current;
@@ -353,8 +255,6 @@ export default function Sheet({
       onCloseRef.current();
       return;
     }
-    // Let the panel finish travelling down before the parent unmounts it;
-    // the scrim is already fading with the same value.
     applyDragY(panelHeight);
     closeTimer.current = window.setTimeout(() => {
       closeTimer.current = null;
@@ -366,39 +266,15 @@ export default function Sheet({
     if (!open) return;
     sheetStack = [...sheetStack, id.current];
     publishSheets();
-    // A departure from outside the sheet (a notification tap) closes it first
-    // and waits for this handle, so the destination is never pushed while the
-    // sheet's own history entry is still current.
     const exit = registerSheetExit(() => onCloseRef.current());
     restoreRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    // A frame, not synchronously: the panel is mounted in this commit, and
-    // focusing before the browser has laid it out scrolls the *page* to it.
     const focusTimer = window.setTimeout(() => panelRef.current?.focus(), 0);
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         if (topSheetId() !== id.current) return;
-        // One Escape, one layer.
-        //
-        // This listener is on `window` in the capture phase, so it runs before
-        // anything the sheet contains, and several rows open their own
-        // popover: team dispatch (`role="dialog"`), the branch filter
-        // (`role="listbox"`), the folder browser (a focused dialog in a
-        // portal). Each closes itself on Escape, and each is opened *without*
-        // moving focus into it, so the event target is usually still the
-        // trigger. Two tests, because one is not enough:
-        //
-        //   - where the event came from: a portaled dialog keeps focus, and
-        //     only the target can say the sheet is not the top layer;
-        //   - what is open inside the panel: an unfocused popover is invisible
-        //     to the target test, and closing the sheet under it left the next
-        //     Escape with nothing to close.
         const target = event.target as Element | null;
         const origin = target?.closest?.('[role="dialog"], [role="listbox"]');
-        // A layer owned by the sheet may be portaled out of the panel: the run
-        // settings' option layers leave the scrollport so the sheet's body
-        // cannot clip them. They still count as open inside, or the first
-        // Escape would close the sheet under the options.
         const openInside =
           panelRef.current?.querySelector('[role="dialog"], [role="listbox"]') ||
           document.querySelector("[data-sheet-layer]");
@@ -407,52 +283,23 @@ export default function Sheet({
         onCloseRef.current();
         return;
       }
-      if (event.key !== "Tab" || !panelRef.current) return;
-      // A light trap: a modal that lets Tab walk into the page behind it is a
-      // modal only visually. Without focusable children the panel keeps focus.
-      const items = [
-        ...Array.from(panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)),
-        // A portaled layer is not inside the panel, but it is still part of
-        // this modal: Tab walking out of it into the page behind would leave
-        // the layer floating over a screen the keyboard had moved on from.
-        ...Array.from(document.querySelectorAll<HTMLElement>("[data-sheet-layer]")).flatMap(
-          (layer) => Array.from(layer.querySelectorAll<HTMLElement>(FOCUSABLE)),
-        ),
-      ];
-      if (items.length === 0) {
-        event.preventDefault();
-        panelRef.current.focus();
-        return;
-      }
-      const first = items[0]!;
-      const last = items[items.length - 1]!;
-      const active = document.activeElement;
-      if (!event.shiftKey && active === last) {
-        event.preventDefault();
-        first.focus();
-      } else if (event.shiftKey && (active === first || active === panelRef.current)) {
-        event.preventDefault();
-        last.focus();
-      }
+      if (!panelRef.current) return;
+      trapTabFocus(panelRef.current, event, {
+        extraItems: Array.from(
+          document.querySelectorAll<HTMLElement>("[data-sheet-layer]"),
+        ).flatMap((layer) => focusableWithin(layer)),
+      });
     };
     window.addEventListener("keydown", onKeyDown, true);
-    // Back is the phone's other way out. The sheet owns one history entry; a
-    // layer on top registers with `backStack`, so the first Back closes the
-    // layer and the sheet keeps its entry for the next one.
     const marker = `kin-sheet-${Date.now()}-${Math.random()}`;
     const base = sheetHistoryBase();
     window.history.pushState({ ...base, kinSheet: marker }, "");
     let closedByBack = false;
     const onPopState = () => {
-      // Closing a sheet opens by itself traverses back to the entry below it.
-      // The sheet below sees this same event while its own marker is current;
-      // that event spent the entry above it and must leave it open.
       const current = window.history.state as { kinSheet?: string } | null;
       if (current?.kinSheet === marker) return;
       if (topSheetId() !== id.current) return;
       if (dismissTopLayer()) {
-        // The layer is gone but the sheet stayed; put the entry back so the
-        // next Back still has something to close.
         window.history.pushState({ ...base, kinSheet: marker }, "");
         return;
       }
@@ -466,11 +313,6 @@ export default function Sheet({
       window.clearTimeout(focusTimer);
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("popstate", onPopState);
-      // A sheet closed by its own controls gives the entry back, so Back keeps
-      // meaning "leave this page" instead of walking through a sheet the
-      // reader already put away. Closed-by-Back already consumed it. The walk
-      // is asynchronous, so a caller that navigates (an action-sheet row) is
-      // told only when the entry is gone.
       const current = window.history.state as { kinSheet?: string } | null;
       if (!closedByBack && current?.kinSheet === marker) {
         window.addEventListener(
@@ -490,12 +332,6 @@ export default function Sheet({
     };
   }, [open]);
 
-  /*
-   * A sheet that is not explicitly persistent is hidden at `md`. If a tablet
-   * disconnects its coarse pointer while the sheet is open, the breakpoint can
-   * already be true at the rerender, so checking only future media changes
-   * would leave an invisible modal eating keys.
-   */
   useEffect(() => {
     if (!open || anyWidth || dialog || typeof window.matchMedia !== "function") return;
     const media = window.matchMedia("(min-width: 768px)");
@@ -536,8 +372,6 @@ export default function Sheet({
         ref={panelRef}
         // eslint-disable-next-line kin/no-raw-overlay-role -- the phone sheet is itself the overlay primitive below `md`
         role="dialog"
-        // A portaled layer is not in this subtree; claiming `aria-modal` while
-        // it is up would tell a screen reader the layer does not exist.
         aria-modal={layers > 0 || !sheetOnTop ? undefined : true}
         aria-label={title}
         tabIndex={-1}

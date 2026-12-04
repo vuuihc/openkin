@@ -1,12 +1,5 @@
 import type { Approval, TaskEvent } from "../api/client";
 
-/**
- * The card the console holds for an event that is waiting on the user.
- *
- * Answering it is a request, so the card is the console's to build. What travels
- * with the anchor is this: which request it answers, so the card can be matched
- * to the transcript position it was asked at.
- */
 export type PendingRef = { kind: "approval" | "question"; id: string };
 
 /** One card waiting on the user, and where in the conversation it was asked. */
@@ -17,16 +10,6 @@ export type PendingEntry = {
   seq: number | null;
 };
 
-/**
- * Reading order, which is also keyboard order.
- *
- * `j` / `k` walk this list, so it has to be the order the eye walks the
- * transcript: by the event each card was asked at, oldest first. A card whose
- * event has scrolled out of the loaded window has no place in the conversation
- * to sit at — it is rendered at the end of the stream — so it sorts last. Two
- * cards with no anchor keep the order the server listed them in rather than
- * swapping on every render.
- */
 export function orderPending<T extends PendingEntry>(entries: T[]): T[] {
   return entries
     .map((entry, index) => ({ entry, index }))
@@ -74,16 +57,6 @@ function decisionOf(value: unknown): Approval["decision"] | null {
     : null;
 }
 
-/**
- * The answers already in the transcript, rebuilt as approvals.
- *
- * The pending list only carries what is still waiting, so a conversation
- * reloaded after a decision — or watched from another device — used to show
- * the request and no outcome. The event stream has both halves: the request
- * carries the tool body, the decision carries what was chosen. Joined by
- * `approval_id`, they describe the same card the reader answered on the other
- * device, which is the point ("the same result, not a second pending card").
- */
 export function decidedApprovalsFromEvents(events: TaskEvent[]): Approval[] {
   const { requested, decided } = approvalEvents(events);
   const out: Approval[] = [];
@@ -111,16 +84,6 @@ export function decidedApprovalsFromEvents(events: TaskEvent[]): Approval[] {
   return out;
 }
 
-/**
- * The decided cards a pane should draw: the answers the stream remembers, plus
- * the ones this pane just gave (which the stream has not delivered yet).
- *
- * A locally retained answer wins over its event copy: it is the full row the
- * daemon returned, including a decision timestamp the event's version may lack.
- * Anything the live approval list still returns is dropped here — that list is
- * the authority while it lists the row, and drawing both would be two cards for
- * one decision.
- */
 export function mergeDecidedApprovals(
   live: readonly Approval[],
   retained: Record<string, Approval>,

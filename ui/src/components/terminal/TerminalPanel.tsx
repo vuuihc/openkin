@@ -22,12 +22,6 @@ type Props = {
   open: boolean;
   cwd: string;
   onClose: () => void;
-  /**
-   * Why this shell is not in the directory the page is about. The panel is a
-   * local shell; when the selected task runs on another machine its cwd is a
-   * path on *that* machine, and opening a same-named local directory would be a
-   * quiet lie about what the terminal is looking at.
-   */
   notice?: string | null;
 };
 
@@ -35,10 +29,6 @@ type SessionWithConnection = TerminalSession & {
   connectionStatus: "connecting" | "connected" | "disconnected";
 };
 
-/**
- * Full-screen terminal overlay (same shell pattern as the workspace/files panel).
- * Lives inside the main content column so the app sidebar stays visible.
- */
 export default function TerminalPanel({ open, cwd, onClose, notice }: Props) {
   const tr = useT();
   const [hasOpened, setHasOpened] = useState(false);
@@ -174,8 +164,6 @@ export default function TerminalPanel({ open, cwd, onClose, notice }: Props) {
     (id: string) => {
       autoCreateAttemptedRef.current = true;
       setCloseError(null);
-      // Optimistically drop the tab so close feels instant; process teardown
-      // can take up to the backend SIGTERM→SIGKILL grace period.
       setSessions((previous) => {
         const removedIndex = previous.findIndex((session) => session.id === id);
         const remaining = previous.filter((session) => session.id !== id);
@@ -230,9 +218,6 @@ export default function TerminalPanel({ open, cwd, onClose, notice }: Props) {
   const canCreate = !creatingSession && profiles.length > 0 && sessions.length < 8;
   const defaultCreateId = defaultProfileId || profiles[0]?.id || "";
 
-  // Keep the component mounted after first open so PTY sockets survive toggles.
-  // That is also why the surface is told it is closed rather than not rendered:
-  // see `PanelSurface`'s `hidden`.
   if (!hasOpened) return null;
 
   return (

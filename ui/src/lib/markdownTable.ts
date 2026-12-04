@@ -1,11 +1,3 @@
-/**
- * The markdown table seam both surfaces run.
- *
- * ADR 0036 §5: a second copy of a parser is the defect. The phone mirrored the
- * console's predicates and row walk by copying them, and the copies drifted —
- * the phone drew a fenced code sample as a table. Both surfaces now call this
- * one DOM-free implementation, which React Native imports by relative path.
- */
 
 export type ParsedTable = {
   header: string[];
@@ -34,12 +26,6 @@ export function splitTableRow(line: string): string[] {
   return t.split("|").map((c) => c.trim());
 }
 
-/**
- * Parse a table whose header row is `lines[i]`, or null when that line does not
- * start one. A table is a pipe row with a GFM divider directly under it; the
- * divider is consumed and never becomes a body row, and body rows pad with `""`
- * or trim to the header's width so the columns stay stable.
- */
 export function parseTable(lines: string[], i: number): ParsedTable | null {
   if (i < 0 || i >= lines.length) return null;
   if (!isTableRow(lines[i]) || i + 1 >= lines.length || !isTableDivider(lines[i + 1])) {
@@ -57,11 +43,6 @@ export function parseTable(lines: string[], i: number): ParsedTable | null {
   return { header, rows, next: j };
 }
 
-/**
- * One flag per line: true for a ``` fence line, every line inside it and its
- * closing fence. An unterminated fence marks every remaining line, which is
- * what the console's block walk does.
- */
 export function fenceLines(lines: string[]): boolean[] {
   const fenced = lines.map(() => false);
   let i = 0;

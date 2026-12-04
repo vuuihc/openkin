@@ -13,21 +13,6 @@ export type BatchDeleteOutcome = {
   failed: string[];
 };
 
-/**
- * Deleting conversations from the phone list.
- *
- * A delete here is permanent — there is no archive to restore it from — so
- * every path asks first, with the title of the one being deleted, and a row
- * only leaves the list after the daemon has said it is gone: the list drops it
- * through the same `task_deleted` message a delete from the session itself
- * publishes, so every surface agrees. The conversation's scroll position and
- * unsent draft go with it, the way the session page's own delete clears them.
- *
- * A batch reports how many actually went. One failure does not undo the
- * others, and a summary that claimed "all" after a partial failure would be a
- * lie about what is still there — so the failed ids come back too, and the
- * caller can leave exactly those selected for a retry.
- */
 export function useSessionDeletion() {
   const t = useT();
   const pushToast = useAppStore((s) => s.pushToast);
@@ -41,9 +26,6 @@ export function useSessionDeletion() {
   /** Asks, deletes one conversation, and drops its row. Returns whether it went. */
   const deleteOne = useCallback(
     async (task: { id: string; title?: string | null }): Promise<boolean> => {
-      // The row hands over the name it draws, which may have gone stale while
-      // the confirm box was opening; `taskDisplayTitle` re-reads the local
-      // rename first so the prompt quotes the name the person just saw.
       const title = taskDisplayTitle({ id: task.id, title: task.title ?? "", prompt: "" });
       if (!window.confirm(t("task.deleteConfirm") + (title ? `\n\n${title}` : ""))) {
         return false;
@@ -64,10 +46,6 @@ export function useSessionDeletion() {
     [t, pushToast, forget],
   );
 
-  /**
-   * Asks once for the whole selection, then deletes each. Returns what went
-   * and what did not, or null when the person declined.
-   */
   const deleteMany = useCallback(
     async (ids: readonly string[]): Promise<BatchDeleteOutcome | null> => {
       if (ids.length === 0) return { deleted: 0, failed: [] };
@@ -82,9 +60,6 @@ export function useSessionDeletion() {
           forget(ids[index]);
           return;
         }
-        // Only the rows the daemon confirmed are dropped: a `task_deleted` for
-        // one that survived would hide a session that is still there. The id
-        // comes back so the caller can leave just those rows selected.
         failed.push(ids[index]);
         if (firstError === null && result.reason instanceof Error && result.reason.message) {
           firstError = result.reason.message;

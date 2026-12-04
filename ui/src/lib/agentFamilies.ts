@@ -1,13 +1,3 @@
-/**
- * One product, several implementations.
- *
- * The daemon registers a native adapter and an ACP client for the same agent,
- * and a generic CLI entry for whatever else is on PATH. All three are real ways
- * to run the same product, and a picker that lists them side by side is asking
- * a person to choose a transport they have never heard of. This module is the
- * one place that knows which ids are the same product and which transport is
- * worth showing when they are.
- */
 
 export type AgentTransport = "native" | "acp" | "cli";
 
@@ -30,11 +20,6 @@ export function agentFamily(id: string, explicit?: string): string {
   return FAMILIES[key] ?? key;
 }
 
-/**
- * How an agent is driven. The `-acp` suffix is the daemon's own convention for
- * its ACP clients (the native and ACP ids were deliberately kept distinct), and
- * a native adapter is the preferred form of a family when both are installed.
- */
 export function agentTransport(id: string, explicit?: string, kind?: string): AgentTransport {
   const named = (explicit || "").trim().toLowerCase();
   if (named === "native" || named === "acp" || named === "cli") return named;
@@ -56,15 +41,6 @@ type Variant = {
   installed?: boolean;
 };
 
-/**
- * One entry per family, in first-seen order.
- *
- * Within a family an available entry beats an unavailable one; among equals an
- * installed entry beats one this machine does not have, then the preferred
- * transport wins (`native`, then `acp`, then `cli`). An unavailable duplicate
- * is dropped rather than shown: two rows that both say "not installed" are the
- * same fact twice.
- */
 export function collapseAgentVariants<T extends Variant>(agents: T[]): T[] {
   const best = new Map<string, T>();
   const order: string[] = [];

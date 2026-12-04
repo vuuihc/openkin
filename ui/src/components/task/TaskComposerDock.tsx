@@ -18,26 +18,6 @@ type ComposerProps = ComponentProps<typeof Composer>;
 type PermissionPickerProps = ComponentProps<typeof PermissionModePicker>;
 type ModelPickerProps = ComponentProps<typeof ModelPicker>;
 
-/**
- * The conversation's bottom band: the waiting-on-you strip and the composer.
- * One run-config face — the chip that names the agent, the model and the
- * permission mode — rides on the composer's own control row at every width.
- * What the session is (folder, repository, branch, machine) is disclosed
- * inside the sheet or panel the chip opens, not as a second strip beside the
- * message.
- *
- * Extracted from `TaskDetailPage` unchanged so the page's state, handlers and
- * lifecycle logic can be read — and later edited — without scrolling past the
- * markup of a band that only draws what the page tells it. It owns no state
- * and fetches nothing itself: every value and callback below is the page's.
- *
- * The outer div keeps `data-kin-bottom-chrome`, a contract with the shell's
- * floating surfaces: this band is everything the page pins to the bottom, so
- * an overlay that has to stay clear of it measures this instead of guessing a
- * height. Only the pane on screen marks itself — the session host keeps cached
- * conversations mounted but hidden, and their bands have no box to measure.
- * See FloatingApproval.
- */
 export type TaskComposerDockProps = {
   /** Whether this pane is the one on screen; hides the bottom-chrome marker otherwise. */
   active: boolean;
@@ -78,14 +58,6 @@ export type TaskComposerDockProps = {
   waitingCount: number;
   /** The oldest waiting entry is an approval, so the band can offer the decision. */
   pendingIsApproval: boolean;
-  /**
-   * That approval's card is inside the transcript's viewport right now.
-   *
-   * The band keeps its row either way — it is the locator for a card that may
-   * be a screen or two above the fold. But the card carries Approve and Deny
-   * itself, and a second Approve under it would be two primaries for one
-   * decision. The page measures this on the card, not on the scroll offset.
-   */
   pendingCardOnScreen: boolean;
   /** That approval is already being answered; the dock's Approve waits with it. */
   pendingApprovalBusy: boolean;
@@ -96,11 +68,6 @@ export type TaskComposerDockProps = {
   unseen?: number;
   /** Return the transcript to the newest output (the page's own handler). */
   showNewest?: () => void;
-  /**
-   * A follow-up this page queued behind the running round is still waiting.
-   * It is a row in the bottom lane, above the composer — never a toast over
-   * the box the person is about to use again.
-   */
   queuedGuide?: boolean;
 };
 
@@ -128,9 +95,6 @@ export default function TaskComposerDock({
   composerPermissionMode,
   onComposerPermissionChange,
   taskAgentModels,
-  // `taskAgentModelSource` and `taskAgentModelStatus` stay on the props because
-  // the page still supplies them; the run sheet's model row reads the catalog
-  // itself and does not need the old strip's freshness hint.
   taskPermissionModes,
   transcriptModel,
   usage,
@@ -147,8 +111,6 @@ export default function TaskComposerDock({
   queuedGuide = false,
 }: TaskComposerDockProps) {
   const tr = useT();
-  // Usage rides the footer whenever the side rail is absent (<1600); the
-  // trigger must be mounted there, not merely unhidden below `md`.
   const rail = useMinWidth(1600);
 
   return (
@@ -190,17 +152,6 @@ export default function TaskComposerDock({
       </div>
       <div className="max-w-conversation mx-auto space-y-1.5">
         {waitingCount > 0 && pendingIsApproval ? (
-          /*
-            A decision, within reach of the composer. In a long conversation
-            the inline card can be a screen or two above the fold, and the
-            strip that only scrolled to it still made the reader leave the
-            message they were writing. The row always names the decision and
-            says how many more are queued behind it, and it scrolls to the
-            card; the Approve rides with it only while that card is off
-            screen. With the card visible, its own Approve and Deny are the
-            only decision controls — the row is a locator, not a second
-            primary — and either way the page decides through one path.
-          */
           <div className="flex items-center gap-2 rounded-xl border border-kin-orange/40 bg-kin-orange/15 px-3 py-2">
             <IconAlert className="w-4 h-4 flex-none text-kin-orange-ink" />
             <span className="min-w-0 flex-1 truncate text-subtitle font-medium text-kin-orange-ink">
@@ -222,8 +173,6 @@ export default function TaskComposerDock({
             )}
           </div>
         ) : waitingCount > 0 ? (
-          // A question needs its card's own form; the band can only take the
-          // reader to it.
           <Button
             variant="secondary"
             aria-label={tr("task.waitingOnYou", { count: String(waitingCount) })}
@@ -256,23 +205,9 @@ export default function TaskComposerDock({
           onAttachmentsChange={onAttachmentsChange}
           onSubmit={onSubmit}
           onStop={onStop}
-          // One run-config entry at every width, on the composer's own control
-          // row. The chip names the three settings that affect the next
-          // message; the sheet or panel it opens owns them and the facts that
-          // describe the session (folder, repository, branch, machine). A
-          // second strip of controls beside the message was the crowded edge
-          // of this card, and the door closes with the pane it belongs to.
           footerWide
           footer={
             active ? (
-              // The face and the usage chip are buttons on the composer's
-              // control row, and the row is allowed to shrink around them. At
-              // 768 the 44px attach/send targets leave this strip ~100px, and
-              // an unfloored `min-w-0` face truncated to 26.6px wide (measured
-              // by J17) — a miss for a thumb even though its height stayed 44.
-              // Floor the width; the face's label ellipsizes and the full value
-              // stays in its accessible name. At 1100 the strip has room and
-              // nothing moves.
               <div className="flex min-w-0 flex-1 items-center gap-1 [&>button]:min-w-11">
                 <RunConfigControl
                   agentName={hostAgentName}
@@ -310,10 +245,6 @@ export default function TaskComposerDock({
                         control={
                           <BranchPicker
                             cwd={task.cwd}
-                            // The task's cwd is on the machine that runs it, so
-                            // these branches are that machine's — not this
-                            // one's, which for the same repository would read
-                            // plausibly and be wrong.
                             device={task.executing_device_id}
                             locked
                             compact
@@ -324,8 +255,6 @@ export default function TaskComposerDock({
                         <RunConfigSheetRow
                           label={tr("newChat.rowMachine")}
                           control={
-                            // Without this row the path above reads as a
-                            // directory on the machine showing it.
                             <span
                               className="inline-flex min-w-0 items-center gap-1 text-caption text-kin-secondary"
                               title={tr("machine.remoteHint", { name: machine.text })}

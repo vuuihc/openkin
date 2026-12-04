@@ -1,14 +1,3 @@
-/**
- * A routine's wall-clock rule, as the console lets a user pick it.
- *
- * The daemon stores the rule as JSON and the scheduler fires on it; this module
- * is the one place that writes and reads that shape on the client, so the form,
- * the create call and the list chip cannot disagree about it.
- *
- * `once` carries no instant here: the form already has one date-time control,
- * and which field it feeds depends on the chosen kind. `serializeRoutineRule`
- * is where that choice becomes the JSON the daemon sees.
- */
 export type RoutineRule =
   | { kind: "daily"; hour: number; minute: number }
   | { kind: "weekdays"; hour: number; minute: number }
@@ -18,23 +7,8 @@ export type RoutineRule =
   | { kind: "hours"; every: number }
   | { kind: "once" };
 
-/** The kinds a user can pick, in the order the form offers them. */
-export const ROUTINE_RULE_KINDS = [
-  "daily",
-  "weekdays",
-  "weekly",
-  "monthly",
-  "hours",
-  "minutes",
-  "once",
-] as const;
+/** A rule describing when a recurring routine should run. */
 
-/**
- * Steps for the "every few hours / minutes" rules. These are exactly the steps
- * the daemon accepts — the hour divisors up to half a day, and the five-minute
- * marks — so a value the form can draw is a value the daemon will store, and a
- * stored rule always has an option to show.
- */
 export const ROUTINE_HOUR_STEPS = [1, 2, 3, 4, 6, 8, 12] as const;
 export const ROUTINE_MINUTE_STEPS = [5, 10, 15, 20, 30] as const;
 
@@ -63,30 +37,20 @@ function isKnownTimeZone(zone: string): boolean {
   }
 }
 
-/**
- * The zone a stored rule is expressed in.
- *
- *   null  — no readable rule (or one naming a zone this platform cannot load)
- *   ""    — a rule that names no zone, which the daemon reads as its own local
- *           zone. A save must keep it zone-less rather than stamp the browser's.
- *   name  — that zone.
- *
- * The rule's hour and minute mean "this wall clock in that zone". An editor in
- * another zone must keep the name: converting the clock would be wrong for a
- * rule that repeats, because the offset between the zones changes with the
- * other zone's daylight saving, and a weekly rule has no single instant to
- * convert.
- */
-export function ruleTimeZone(raw: string | null | undefined): string | null {
+function parseRuleJson(raw: string | null | undefined): Record<string, unknown> | null {
   if (!raw || !raw.trim()) return null;
-  let data: unknown;
   try {
-    data = JSON.parse(raw);
+    const data: unknown = JSON.parse(raw);
+    return data && typeof data === "object" ? (data as Record<string, unknown>) : null;
   } catch {
     return null;
   }
-  if (!data || typeof data !== "object") return null;
-  const zone = (data as Record<string, unknown>).time_zone;
+}
+
+export function ruleTimeZone(raw: string | null | undefined): string | null {
+  const data = parseRuleJson(raw);
+  if (!data) return null;
+  const zone = data.time_zone;
   if (zone === undefined || zone === null || zone === "") return "";
   if (typeof zone !== "string") return null;
   const trimmed = zone.trim();
@@ -94,14 +58,6 @@ export function ruleTimeZone(raw: string | null | undefined): string | null {
   return isKnownTimeZone(trimmed) ? trimmed : null;
 }
 
-/**
- * The settings value for a rule, or "" for an interval routine.
- *
- * `onceAt` is the date-time the form holds for a one-off; it is only read when
- * the rule is a one-off, because that is the only kind that needs an instant.
- * `zone` is the zone the hour/minute are expressed in — the browser's for a new
- * rule, the stored one when an edit keeps a rule that was written elsewhere.
- */
 export function serializeRoutineRule(
   rule: RoutineRule | null,
   onceAt: number | null,
@@ -130,10 +86,6 @@ export function serializeRoutineRule(
   return JSON.stringify(base);
 }
 
-/**
- * One clock field, defaulted the way the daemon defaults it: a missing value is
- * zero, but a present one must be the integer the Go struct can decode.
- */
 function clockField(row: Record<string, unknown>, key: string, max: number): number | null {
   const v = row[key];
   if (v === undefined || v === null) return 0;
@@ -159,33 +111,15 @@ function dayList(
   return days;
 }
 
-/**
- * The step of a minutes/hours rule: one of the values the daemon accepts, which
- * are the same values the form draws. Membership rather than a range check, so
- * the two sides cannot drift apart.
- */
 function stepField(kind: "minutes" | "hours", raw: unknown): number | null {
   if (typeof raw !== "number" || !Number.isInteger(raw)) return null;
   const steps: readonly number[] = kind === "minutes" ? ROUTINE_MINUTE_STEPS : ROUTINE_HOUR_STEPS;
   return steps.includes(raw) ? raw : null;
 }
 
-/**
- * Read a stored rule back. Anything the daemon would refuse to fire is null —
- * the form then shows the routine as interval-only, which is what the scheduler
- * would do with an unreadable rule anyway, and a save clears it instead of
- * holding the row in a state that never runs.
- */
 export function parseRoutineRule(raw: string | null | undefined): RoutineRule | null {
-  if (!raw || !raw.trim()) return null;
-  let data: unknown;
-  try {
-    data = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (!data || typeof data !== "object") return null;
-  const row = data as Record<string, unknown>;
+  const row = parseRuleJson(raw);
+  if (!row) return null;
   const kind = row.kind;
   const zone = row.time_zone;
   if (zone !== undefined && zone !== null && zone !== "") {
@@ -235,13 +169,6 @@ export function formatRuleTime(rule: RoutineRule): string {
   return `${pad(rule.hour)}:${pad(rule.minute)}`;
 }
 
-/**
- * The rule in one line, for the list.
- *
- * The wording lives in the locale files; this only decides which key and which
- * parameters. A rule with no text (a one-off) returns null, because the list
- * already shows its next run and repeating it would say nothing new.
- */
 export function describeRoutineRule(
   rule: RoutineRule | null,
   tr: (key: string, params?: Record<string, string | number>) => string,
@@ -269,10 +196,6 @@ export function describeRoutineRule(
   }
 }
 
-/**
- * The date-time a one-off should default to: the next top of the hour, in the
- * shape a `datetime-local` input wants.
- */
 export function defaultOnceLocalValue(from = new Date()): string {
   const d = new Date(from);
   d.setMinutes(0, 0, 0);

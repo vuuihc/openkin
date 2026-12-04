@@ -1,18 +1,3 @@
-/**
- * The standard iOS activity indicator: twelve spokes 30° apart, each a short
- * rounded bar with a fixed descending opacity, ticking around the centre.
- *
- * It is the wait surface for a conversation whose detail has not answered
- * (both the list-row entry and the no-row cold entry). The owner overruled
- * the boot screen's K tile here (2026-11-19): the in-console wait should read
- * as the familiar iOS spinner, not repeat the launch identity. The boot
- * splash in `ui/index.html` is untouched.
- *
- * The motion lives in `index.css`: one full turn in twelve `steps(12, end)`
- * ticks — a smooth sweep loses the iOS read — and `prefers-reduced-motion`
- * stops it while keeping the wheel visible. The wheel is `aria-hidden`; the
- * call site's status role carries the accessible name.
- */
 
 const SPOKES = 12;
 const LEAD_OPACITY = 1;

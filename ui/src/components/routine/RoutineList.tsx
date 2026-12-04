@@ -41,19 +41,10 @@ export type RoutineListProps = {
   onToggle: (routine: Routine) => void;
   onDelete: (routine: Routine) => void;
   onLoadMore: () => void;
-  /**
-   * Extra content under the selected row — the phone layout's link to the one
-   * run list. The page owns that link; the list only leaves room for it.
-   */
   renderRowExtra?: (routine: Routine) => ReactNode;
   tr: Translate;
 };
 
-/**
- * The routines list: search, one row per routine with its badges and next-due
- * line, and the way to create when the machine has none. Controlled in both
- * directions — the page owns the query, the selection and every request.
- */
 export default function RoutineList({
   routines,
   query,
@@ -92,9 +83,6 @@ export default function RoutineList({
     { id: "", label: tr("routines.filterAllDirs") },
     ...directories,
   ];
-  // A `?cwd=` that is no longer among this machine's routines still filters.
-  // Naming it beats showing the raw path as a "value" with no option behind
-  // it, and the empty result it produces is the honest answer.
   const cwdInOptions = directories.some((option) => option.id === cwd);
   return (
     <section className="min-w-0">
@@ -131,9 +119,6 @@ export default function RoutineList({
         />
       </div>
       {routines.length === 0 ? (
-        // One surface, two answers: a machine with no routines at all invites
-        // creating one; a filtered list that matched nothing invites clearing
-        // the filter. An empty list no longer means there are no routines.
         <div className="rounded-2xl border border-dashed border-[var(--kin-hairline-strong)] px-6 py-10 text-center">
           {filterActive ? (
             <>
@@ -164,10 +149,6 @@ export default function RoutineList({
         <ul className="space-y-2.5">
           {routines.map((r) => {
             const selectedHere = selectedId === r.id;
-            // The arrival cue is a separate affordance from selection: green
-            // (made) rather than blue (open), and never `aria-pressed`. It
-            // outranks the selected tone only because a row cannot be both the
-            // one just made and the one opened before it existed.
             const justCreated = !!justCreatedId && justCreatedId === r.id;
             return (
               <li

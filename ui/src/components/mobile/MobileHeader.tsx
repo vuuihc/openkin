@@ -1,21 +1,6 @@
 import type { ReactNode } from "react";
 import { IconChevron } from "../icons";
 
-/**
- * The phone's nav bar.
- *
- * Three columns — 44px of leading control, a title that takes the rest, 44px
- * of trailing control — because that is what keeps a centred title actually
- * centred: a plain flex row shifts it left or right by however much the two
- * control clusters differ in width, which is what every screen with one extra
- * trailing button used to do.
- *
- * The bar is glass and it owns the top safe-area inset. Exactly one element on
- * a phone may own that inset, or the notch is spent twice (a title pushed down
- * the screen) or not at all (a title under the sensor housing). A page that
- * draws its own header therefore renders this component rather than a bare
- * `<header>`; the shell leaves the inset to it.
- */
 export type MobileHeaderProps = {
   leading?: ReactNode;
   title?: ReactNode;
@@ -24,17 +9,7 @@ export type MobileHeaderProps = {
   subtitle?: ReactNode;
   /** The bar's own bottom hairline. Off when it floats over a canvas. */
   bordered?: boolean;
-  /**
-   * Whether the bar's title is *the* page heading. False on routes whose page
-   * already renders its own `<h1>` (a project's name, a session's title) —
-   * the bar then shows a plain span, so the screen keeps exactly one heading.
-   */
   heading?: boolean;
-  /**
-   * Whether the bar spends the top safe-area inset. False when something
-   * above it already owns the notch — the shell's reconnect strip on a
-   * session page — so the phone reserves the inset exactly once.
-   */
   topInset?: boolean;
   className?: string;
 };
@@ -82,13 +57,6 @@ export default function MobileHeader({
   );
 }
 
-/**
- * One 44pt square control in a header. `accent` is for the one action that
- * moves the screen forward (back, close, new); `muted` is for the rest.
- *
- * The negative margins are deliberate: the button's hit box is 44px, but the
- * glyph should sit on the bar's own gutter, not 12px inside it.
- */
 export function MobileHeaderButton({
   label,
   onClick,
@@ -101,11 +69,6 @@ export function MobileHeaderButton({
   onClick?: () => void;
   children: ReactNode;
   tone?: "accent" | "muted";
-  /**
-   * A small state dot in the corner, for a control that says what is behind it.
-   * Decoration only: a dot cannot be read out, so the control's `label` is where
-   * the state has to be said.
-   */
   dot?: "waiting" | "unread" | null;
   className?: string;
 }) {
@@ -134,8 +97,6 @@ export function MobileHeaderButton({
   );
 }
 
-/** The trailing chevron a drill-in row carries. Exported so rows and headers
- * agree on its size. */
 export function MobileChevron() {
   return <IconChevron size={14} className="shrink-0 text-kin-muted" />;
 }

@@ -39,43 +39,12 @@ import Button from "../ui/Button";
 
 type Props = {
   taskId: string;
-  /**
-   * Whether this task's pane is the one on screen. The host keeps recent tasks
-   * mounted and hides the rest, so a panel can be open and invisible.
-   */
   active?: boolean;
-  /**
-   * The machine this task runs on, when that is not the machine showing the
-   * page. The read behind every row was made by that machine, so this is what
-   * says where the work is before anything has been read (see absentRepoLabel)
-   * and what gives the panel something to ask about at all (shouldAskForRead).
-   */
   elsewhere?: Elsewhere;
   onClose?: () => void;
-  /**
-   * Drawn as the pull-request tab of the workspace panel rather than as a
-   * surface of its own.
-   *
-   * The container then owns the skin, the tab strip and the one close button,
-   * so this pane renders its body only: a second `PanelSurface` inside the
-   * workspace panel would be two landmarks at one z-index, and a second close
-   * would be two controls for one act.
-   */
   embedded?: boolean;
 };
 
-/**
- * Pull-request state for a task's branch, read-only.
- *
- * Reading is a cache lookup, so the panel's job is to be honest about the age of
- * what it shows: a number with no "last seen" would read as live, and a failed
- * read that blanked the card would lose the pull request the user came here to
- * find. The one action that spends rate limit is the explicit refresh.
- *
- * `snapshot.gh` is deliberately not rendered. The user-facing part of a
- * degraded read is the sentence in `notice`; which binary was missing is an
- * implementation detail they cannot act on from this screen.
- */
 export default function PullRequestPanel({
   taskId,
   active = true,
@@ -93,9 +62,6 @@ export default function PullRequestPanel({
     (err: unknown) => {
       if (err instanceof ApiError) {
         if (err.status === 503) return tr("pr.unavailable");
-        // Querying is operator-only while reading is not, so a member who owns
-        // the task can reach this screen and still be refused the one button
-        // that spends rate limit.
         if (err.status === 403) return tr("pr.forbidden");
       }
       return err instanceof Error ? err.message : String(err);
@@ -103,10 +69,6 @@ export default function PullRequestPanel({
     [tr],
   );
 
-  // Which read is allowed to publish. The panel's first read and a refresh the
-  // user asked for while it was still running can both be in flight, and the
-  // answer to the older one is not the newer state: without this, a refresh that
-  // just fetched a pull request can be erased by the read that started before it.
   const latest = useRef(0);
 
   const load = useCallback(
@@ -122,9 +84,6 @@ export default function PullRequestPanel({
         if (signal?.aborted || !mine()) return;
         setError(describe(err));
       } finally {
-        // The panel's first paint is what this flag is about, not whether this
-        // particular read won: a read superseded by the refresh still settles
-        // the question of whether there is anything to wait for.
         if (!signal?.aborted) setLoading(false);
       }
     },
@@ -138,14 +97,6 @@ export default function PullRequestPanel({
     return () => controller.abort();
   }, [load]);
 
-  // The age is computed while rendering, so a panel left open would go on
-  // saying "just now" about an observation that is hours old.
-  //
-  // Only while the panel is on screen: a task the user navigated away from
-  // stays mounted and hidden, and eight hidden panels ticking once a second is
-  // a re-render per second of DOM nobody is looking at. Coming back re-renders
-  // this panel, which is what makes the age correct again the moment it is
-  // visible.
   const [, setTick] = useState(0);
   useEffect(() => {
     if (!active) return;
@@ -153,11 +104,6 @@ export default function PullRequestPanel({
     return () => clearInterval(id);
   }, [active]);
 
-  // Escape closes, as it does for the console's other overlays.
-  //
-  // Only the pane on screen and only when no floating layer owns the keyboard:
-  // recent tasks stay mounted and hidden, and a menu or sheet drawn over this
-  // pane is the reader's Escape target, not the panel underneath it.
   useEffect(() => {
     if (!active || !onClose) return;
     const onKey = (event: KeyboardEvent) => {
@@ -169,9 +115,6 @@ export default function PullRequestPanel({
     return () => window.removeEventListener("keydown", onKey);
   }, [active, onClose]);
 
-  // Options rather than a positional flag: this is handed to `onClick`
-  // elsewhere, and a stray event object must not be able to mean "implicit" and
-  // silence the answer the user is waiting for.
   const onRefresh = useCallback(
     async (options?: { implicit?: boolean }) => {
       const implicit = options?.implicit === true;
@@ -181,25 +124,12 @@ export default function PullRequestPanel({
       try {
         const next = await refreshTaskPullRequest(taskId);
         if (seq !== latest.current) return;
-        // Landing, this is the newest answer there is, so the reads that raced
-        // it are moot: they were answered from the cache this replaced, and
-        // letting one publish afterwards would put the older card back and
-        // throw away what the user just spent rate limit on.
         latest.current += 1;
         setSnapshot(next);
         setError(null);
       } catch (err) {
         if (seq !== latest.current) return;
-        // Same on the way out: a read that raced a failed refresh would clear
-        // the sentence explaining why there is nothing new to show.
         latest.current += 1;
-        // An ask the user did not make reports nothing to the user. Querying is
-        // operator-only, so on a paired phone the one this panel fires on open
-        // is refused outright — and a red line saying "only the owner can query
-        // GitHub" on a screen nobody asked anything of is noise they cannot act
-        // on. A failed attempt is not hidden by this: it is written to the
-        // branch's own row, and the row's `last_error` is where this panel reads
-        // it from on the next look.
         if (!implicit) setError(describe(err));
       } finally {
         setBusy(false);
@@ -208,29 +138,11 @@ export default function PullRequestPanel({
     [taskId, describe],
   );
 
-  // A branch nobody has ever looked at gets one query, asked once per open.
-  //
-  // Nothing else would ask it. Reading is a cache lookup, and the daemon's
-  // background pass only walks pull requests that already exist — a branch with
-  // no pull request has nothing that changes on its own. So without this, a
-  // first look at every unpublished branch would sit on "not checked yet" until
-  // the user found the refresh button, which is precisely the moment they are
-  // asking the question. One request for a branch that has no row of its own;
-  // an answer that does exist, however old, is shown as it is, with its age.
-  //
-  // Which cases those are is `shouldAskForRead`'s to say, including the one this
-  // panel cannot see for itself: a task on another machine whose branch has not
-  // been recorded yet still has a checkout, and asking is how its branch arrives.
-  //
-  // Not asking leaves the question open rather than marking it asked, so a
-  // workspace that arrives later still gets its one query.
   const asked = useRef(false);
   useEffect(() => {
     if (asked.current) return;
     if (!shouldAskForRead(snapshot, elsewhere)) return;
     asked.current = true;
-    // Implicit: whatever this refresh has to say about itself, it says to the
-    // row, not to the user (see `onRefresh`).
     void onRefresh({ implicit: true });
   }, [snapshot, elsewhere, onRefresh]);
 
@@ -306,8 +218,6 @@ export default function PullRequestPanel({
               <Loading />
             ) : null
           ) : !lead ? (
-            // Asking is what this branch needs, and while that request is out
-            // "not checked yet" would read as a settled answer.
             busy ? (
               <Checking />
             ) : (
@@ -352,9 +262,6 @@ export default function PullRequestPanel({
     </>
   );
 
-  // Embedded is the workspace panel's PR tab: the container draws the skin,
-  // the strip and the one close, so this pane draws neither. Still a flex
-  // column, so the header holds still and the body is what scrolls.
   if (embedded) return <div className="h-full min-h-0 flex flex-col">{body}</div>;
 
   return (
@@ -364,12 +271,6 @@ export default function PullRequestPanel({
   );
 }
 
-/**
- * The line that stands in for an answer while a query is running.
- *
- * It exists so that "not checked yet" is not shown while the question is still
- * open, which reads as a settled answer.
- */
 function Checking() {
   const tr = useT();
   return (
@@ -393,13 +294,6 @@ function Loading() {
 /** How many reviews the card lists before folding the rest into one line. */
 const REVIEWS_SHOWN = 5;
 
-/**
- * The reviews the cached snapshot carries, under the checks.
- *
- * `null` and `[]` are different answers and get different sentences: never
- * read, versus read and found none. The cap is a render rule because the panel
- * has to stay scannable; nothing is dropped from the cache.
- */
 function Reviews({ reviews }: { reviews: Review[] | null }) {
   const tr = useT();
   if (reviews === null) {
@@ -408,8 +302,6 @@ function Reviews({ reviews }: { reviews: Review[] | null }) {
   if (reviews.length === 0) {
     return <p className="mt-2 text-caption text-kin-muted">{tr("pr.reviewsNone")}</p>;
   }
-  // The daemon stores reviews oldest-first, so keep the tail: the newest
-  // approval or change request is the one a person is looking for.
   const shown = reviews.slice(-REVIEWS_SHOWN);
   return (
     <ul className="mt-2 divide-y divide-[var(--kin-hairline)] border-t border-[var(--kin-hairline)] text-caption">
@@ -427,8 +319,6 @@ function Reviews({ reviews }: { reviews: Review[] | null }) {
             )}
           </div>
           {review.body && (
-            // Three lines keeps the card scannable; the title carries the rest
-            // for a hover, and the pull request link is one click away.
             <p className="mt-0.5 line-clamp-3 text-kin-muted" title={review.body}>
               {review.body}
             </p>
@@ -477,10 +367,6 @@ function ObservationCard({ lead, busy }: { lead: PullRequestObservation; busy: b
               <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-kin-muted">
                 <span>{stateLabel(tr, lead)}</span>
                 {lead.base_branch && lead.head_branch && (
-                  // Branch names are `kin/task/<id>/g<N>`, so the source branch
-                  // can be wider than a phone: truncate that side only. The
-                  // target starting with `→` is the smaller, more important
-                  // half — where the change lands — and never gets cut off.
                   <span className="flex min-w-0 max-w-full items-baseline gap-1 font-mono">
                     <span className="truncate">{lead.head_branch}</span>
                     <span className="flex-none">→ {lead.base_branch}</span>
@@ -515,10 +401,6 @@ function ObservationCard({ lead, busy }: { lead: PullRequestObservation; busy: b
         {lead.observed_at !== undefined ? (
           <span>
             {tr("pr.lastSeen", {
-              // Age against the real clock, never against the row's own
-              // attempt: measuring from there makes every answer look like it
-              // arrived just now, which is the one thing this line exists to
-              // prevent.
               when: formatRelativeTime(lead.observed_at),
             })}
           </span>

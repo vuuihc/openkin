@@ -1,23 +1,3 @@
-/**
- * The workspace panel's place in the address:
- * `/tasks/<id>?panel=files&file=<path>` or `/tasks/<id>?panel=pr`.
- *
- * The panel has three states sharing one URL shape — conversation (no keys),
- * file list (`panel=files`), one file (`panel=files&file=…`) — and a fourth
- * surface, the pull-request tab (`panel=pr`), which may carry the file the
- * panel remembers. The query belongs to whoever reads it, so this module edits
- * the raw search string as bytes: a neighbouring `%20`, a literal `+`, an
- * unrelated parameter and its position are preserved exactly.
- * `URLSearchParams.toString()` is the wrong tool here: it re-encodes every
- * value it did not have to touch (`%20` becomes `+`), so a link with a space in
- * its filename would change under the reader's feet.
- *
- * The `file` value is untrusted input: it comes from a pasted or forwarded
- * link, and the page resolves whatever it is handed against the task's
- * checkout. It is decoded once and refused unless it is a clean repo-relative
- * path, so an absolute path that happens to sit inside the checkout can never
- * be mistaken for a relative one.
- */
 
 export type WorkspacePanel = "files" | "pr";
 
@@ -25,10 +5,6 @@ export type WorkspaceLink = {
   panel: WorkspacePanel;
   /** A clean repo-relative path, remembered behind PR, or null when absent. */
   file: string | null;
-  /**
-   * The address itself named the panel. A lone `file` is stale — it names no
-   * panel, so it opens nothing and the caller drops it.
-   */
   explicit: boolean;
 };
 
@@ -59,14 +35,6 @@ function decode(raw: string | null): string | null {
   }
 }
 
-/**
- * A path the page may resolve against the checkout, or null.
- *
- * Refused: empty, dot/-dot segments, empty segments (`a//b`), absolute paths,
- * drive letters and URI schemes, backslashes (a Windows separator is an escape
- * on every other host), control characters, and surrounding whitespace. A
- * Unicode filename is fine.
- */
 function cleanRelativePath(value: string | null): string | null {
   if (value === null) return null;
   if (value === "" || value !== value.trim()) return null;
@@ -85,8 +53,6 @@ export function parseWorkspaceLink(search: string): WorkspaceLink | null {
   const panel = segments.find((segment) => segment.decodedKey === "panel");
   const file = segments.find((segment) => segment.decodedKey === "file");
   if (!panel) {
-    // Only an explicit panel value opens it. A bare `file` is a leftover from a
-    // previous state, not an instruction.
     return file ? { panel: "files", file: null, explicit: false } : null;
   }
   const value = decode(panel.value);
@@ -115,8 +81,6 @@ export function patchWorkspaceLink(
 ): string {
   const segments = segmentsOf(search);
   const panel = segments.find((segment) => segment.decodedKey === "panel");
-  // `panel` is shared with other surfaces. When it names one of theirs, the
-  // query is not ours to rewrite.
   const value = panel ? decode(panel.value) : null;
   if (panel && value !== "files" && value !== "pr") return search;
 
@@ -136,8 +100,6 @@ export function patchWorkspaceLink(
       if (next?.file != null) {
         parts.push(keepOrWrite(segment, "file", next.file));
       } else if (next?.panel === "pr") {
-        // The PR tab remembers the file without opening it: switching surfaces
-        // keeps the reader's place, so the pair stays exactly as it was.
         parts.push(segment.raw);
       }
       continue;

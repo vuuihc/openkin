@@ -1,15 +1,5 @@
 import type { PreviewLine } from "../lib/diffPreview";
 
-/**
- * A before/after pair drawn as lines: removals, additions, and the unchanged
- * lines around them.
- *
- * One renderer for both places a change is shown before it is real — the
- * approval card, where it is still a request, and the round evidence card, where
- * it is something the agent already did. They are the same question asked at
- * different times ("what would this change" / "what did this change"), so they
- * should not be able to drift apart in appearance.
- */
 export default function PreviewLines({
   lines,
   className = "",

@@ -23,22 +23,6 @@ function statusKey(status: string): string {
   }
 }
 
-/**
- * The plan, with what each worker is doing under it.
- *
- * The rows come from `workerActivity`, which is where the two fact sources meet;
- * this file only draws them. One row of the plan is open at a time, and the one
- * that opens on its own is whichever is still working — a panel whose whole
- * point is answering "what is happening now" cannot put that behind a tap. A
- * settled row folds to its one line, so a finished plan stays the height it
- * always was.
- *
- * The width is the chat column's (`max-w-conversation`, 720px) with the chat
- * column's own padding, because that is what this is: the first thing inside the
- * transcript's scroll area, not a page-level panel. It used to carry a
- * `max-w-[760px]` of its own, which put its border 20px outside every bubble
- * above and below it.
- */
 export default function WorkerTimeline({
   rows,
   onOpenPath,
@@ -50,17 +34,11 @@ export default function WorkerTimeline({
   onOpenPath?: (path: string) => void;
   /** Whether the checkout can open a path; absent means every path can. */
   canOpenPath?: (path: string) => boolean;
-  /**
-   * Stops one worker without touching the rest of the turn. Absent when the
-   * caller cannot cancel (the task is settled, or the surface is read-only).
-   */
   onStop?: (row: WorkerRow) => void;
   /** The row whose stop request is in flight, so its button can say so. */
   stoppingKey?: string | null;
 }) {
   const tr = useT();
-  // undefined = the reader has not touched the list, so the live row shows;
-  // null = every row folded shut on purpose; a key = that row is pinned open.
   const [pinned, setPinned] = useState<string | null | undefined>(undefined);
   const [openStep, setOpenStep] = useState<string | null>(null);
   if (rows.length === 0) return null;
@@ -132,15 +110,9 @@ export default function WorkerTimeline({
                     )}
                     <span className="tabular-nums">{tr(statusKey(row.status))}</span>
                     {onStop && row.status === "running" && (
-                      // A sibling of the expand button, not a child: a button
-                      // inside a button is invalid, and the tap that stops a
-                      // worker must not also fold its row open.
                       <button
                         type="button"
                         onClick={() => onStop(row)}
-                        // One stop at a time: the page ignores a second tap,
-                        // so every stop says so instead of silently doing
-                        // nothing while another request is in flight.
                         disabled={stoppingKey !== null}
                         className="min-h-11 rounded-lg border border-[var(--kin-hairline)] px-2.5 text-strong text-kin-secondary outline-none hover:bg-[var(--kin-fill-strong)] hover:text-kin-text focus-visible:ring-2 focus-visible:ring-kin-focus-ring disabled:opacity-50"
                       >
@@ -156,10 +128,6 @@ export default function WorkerTimeline({
                       <ToolStepRow
                         key={tool.key}
                         tool={tool}
-                        // Numbered from where the drawn window starts, not from 1: the
-                        // window is the tail of the run, so with 6 calls and 4 drawn the
-                        // rows are calls 3-6 and numbering them 1-4 would put the wrong
-                        // number next to every one of them.
                         index={hidden + idx + 1}
                         open={openStep === tool.key}
                         onToggle={() => setOpenStep((cur) => (cur === tool.key ? null : tool.key))}

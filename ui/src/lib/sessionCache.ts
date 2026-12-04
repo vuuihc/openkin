@@ -1,7 +1,7 @@
 /** In-memory helpers for Chrome-tab style session keep-alive. */
 
 /** How many recently opened sessions stay mounted. */
-export const MAX_CACHED_SESSIONS = 8;
+const MAX_CACHED_SESSIONS = 8;
 
 /** Move taskId to front; drop oldest past max. Empty id is a no-op. */
 export function touchSessionCache(

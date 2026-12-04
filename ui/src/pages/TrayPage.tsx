@@ -10,10 +10,6 @@ import { IconFile, IconKin } from "../components/icons";
 import { useAppStore } from "../store/appStore";
 import { displayUserPrompt } from "../lib/attachments";
 
-/**
- * Menu-bar tray popover (design 2a) — 360×480 control-center panel.
- * Loaded by Electron as a frameless window; also works as /tray in the browser.
- */
 export default function TrayPage() {
   const tr = useT();
   const pending = usePendingResources();
@@ -118,22 +114,22 @@ export default function TrayPage() {
                       </div>
                     )}
                     <div className="flex gap-1.5 mt-2.5">
-                      <Button
-                        variant="approve"
-                        disabled={!!busy[a.id]}
-                        onClick={() => void decide(a.id, "approved")}
-                        className="flex-1 py-1.5"
-                      >
-                        {busy[a.id] === "approved" ? "…" : tr("chat.approve")}
-                      </Button>
-                      <Button
-                        variant="deny"
-                        disabled={!!busy[a.id]}
-                        onClick={() => void decide(a.id, "denied")}
-                        className="flex-1 py-1.5"
-                      >
-                        {busy[a.id] === "denied" ? "…" : tr("chat.deny")}
-                      </Button>
+                      {(
+                        [
+                          ["approved", "approve", "chat.approve"],
+                          ["denied", "deny", "chat.deny"],
+                        ] as const
+                      ).map(([decision, variant, labelKey]) => (
+                        <Button
+                          key={decision}
+                          variant={variant}
+                          disabled={!!busy[a.id]}
+                          onClick={() => void decide(a.id, decision)}
+                          className="flex-1 py-1.5"
+                        >
+                          {busy[a.id] === decision ? "…" : tr(labelKey)}
+                        </Button>
+                      ))}
                     </div>
                   </div>
                 );
@@ -151,9 +147,6 @@ export default function TrayPage() {
         ) : (
           <div className="space-y-1.5">
             {running.map((t) => (
-              // A full-row navigation target, not an action button: the whole
-              // card is the hit area the facade's control shape does not draw.
-              // eslint-disable-next-line kin/no-raw-button -- a full-row row hit area
               <button
                 key={t.id}
                 type="button"
@@ -193,7 +186,6 @@ export default function TrayPage() {
             </div>
             <div className="space-y-0.5">
               {doneToday.map((t) => (
-                // eslint-disable-next-line kin/no-raw-button -- a full-row row hit area
                 <button
                   key={t.id}
                   type="button"

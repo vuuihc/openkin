@@ -1,5 +1,12 @@
 /** Project preferences shared by both list shells: sort mode, pins, archive, local recency. */
 
+import {
+  readFiniteNumberMap,
+  readStorage,
+  readStringList,
+  writeStorage,
+} from "./safeStorage";
+
 export type ProjectSortMode = "active" | "created";
 
 const SORT_KEY = "kin_project_sort_mode";
@@ -34,54 +41,25 @@ function normCwd(cwd: string): string {
 }
 
 export function getProjectSortMode(): ProjectSortMode {
-  try {
-    const v = localStorage.getItem(SORT_KEY);
-    if (v === "active" || v === "created") return v;
-  } catch {
-    // ignore
-  }
-  return "active";
+  const v = readStorage("local", SORT_KEY);
+  return v === "active" || v === "created" ? v : "active";
 }
 
 export function setProjectSortMode(mode: ProjectSortMode): void {
-  try {
-    localStorage.setItem(SORT_KEY, mode);
-  } catch {
-    // ignore
-  }
+  writeStorage("local", SORT_KEY, mode);
   emit();
 }
 
-function readStringList(key: string): string[] {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (Array.isArray(parsed)) return parsed.filter((x): x is string => typeof x === "string");
-    return [];
-  } catch {
-    return [];
-  }
-}
-
-function writeStringList(key: string, list: string[]): void {
-  try {
-    localStorage.setItem(key, JSON.stringify(list));
-  } catch {
-    // ignore quota / private mode
-  }
+function writeList(key: string, list: string[]): void {
+  writeStorage("local", key, JSON.stringify(list));
   emit();
 }
 
 /** Pinned project cwds. Order = pin rank. */
 export function getPinnedProjects(): string[] {
-  return readStringList(PINNED_KEY);
+  return readStringList("local", PINNED_KEY);
 }
 
-/**
- * Toggle pinned state. Returns true if now pinned, false if unpinned.
- * Appending to the end of the pin list, so newest pin gets lowest rank.
- */
 export function toggleProjectPinned(cwd: string): boolean {
   if (!cwd) return false;
   const key = normCwd(cwd);
@@ -89,36 +67,30 @@ export function toggleProjectPinned(cwd: string): boolean {
   const idx = list.findIndex((p) => normCwd(p) === key);
   if (idx >= 0) {
     list.splice(idx, 1);
-    writeStringList(PINNED_KEY, list);
+    writeList(PINNED_KEY, list);
     return false;
   }
-  // Unarchive when pinning.
-  if (isProjectArchived(cwd)) {
-    setProjectArchived(cwd, false);
-  }
+  if (isProjectArchived(cwd)) setProjectArchived(cwd, false);
   list.push(cwd);
-  writeStringList(PINNED_KEY, list);
+  writeList(PINNED_KEY, list);
   return true;
 }
 
 /** Archived (hidden from main sidebar) project cwds. */
 export function getArchivedProjects(): string[] {
-  return readStringList(ARCHIVED_KEY);
+  return readStringList("local", ARCHIVED_KEY);
 }
 
-/** Last local open/touch time per normalized cwd. The conversation list reads
- *  it so opening an old project brings its heading forward without changing
- *  the task's own timestamps. */
 export function getProjectLastInteracted(): Record<string, number> {
-  return readLastInteractedMap();
+  return readFiniteNumberMap("local", INTERACT_KEY, normCwd);
 }
 
-export function isProjectArchived(cwd: string): boolean {
+function isProjectArchived(cwd: string): boolean {
   const key = normCwd(cwd);
   return getArchivedProjects().some((p) => normCwd(p) === key);
 }
 
-export function setProjectArchived(cwd: string, archived: boolean): void {
+function setProjectArchived(cwd: string, archived: boolean): void {
   if (!cwd) return;
   const key = normCwd(cwd);
   const list = getArchivedProjects();
@@ -126,20 +98,17 @@ export function setProjectArchived(cwd: string, archived: boolean): void {
   if (archived) {
     if (idx < 0) list.push(cwd);
     // Archiving clears pin so it does not reappear at top after restore surprises.
-    const pins = getPinnedProjects().filter((p) => normCwd(p) !== key);
-    if (pins.length !== getPinnedProjects().length) {
-      try {
-        localStorage.setItem(PINNED_KEY, JSON.stringify(pins));
-      } catch {
-        // ignore
-      }
+    const pins = getPinnedProjects();
+    const filtered = pins.filter((p) => normCwd(p) !== key);
+    if (filtered.length !== pins.length) {
+      writeStorage("local", PINNED_KEY, JSON.stringify(filtered));
     }
   } else if (idx >= 0) {
     list.splice(idx, 1);
   } else {
     return;
   }
-  writeStringList(ARCHIVED_KEY, list);
+  writeList(ARCHIVED_KEY, list);
 }
 
 export function archiveProject(cwd: string): void {
@@ -150,85 +119,26 @@ export function unarchiveProject(cwd: string): void {
   setProjectArchived(cwd, false);
 }
 
-function readLastInteractedMap(): Record<string, number> {
-  try {
-    const raw = localStorage.getItem(INTERACT_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out: Record<string, number> = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof v === "number" && Number.isFinite(v) && k) out[normCwd(k)] = v;
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-function writeLastInteractedMap(map: Record<string, number>): void {
-  try {
-    localStorage.setItem(INTERACT_KEY, JSON.stringify(map));
-  } catch {
-    // ignore
-  }
-  emit();
-}
-
-/**
- * Bump the top-level project lastInteractedAt timestamp for the given cwd.
- * Used when the user navigates to a project via cover page or opens a session
- * outside the sidebar (so the sidebar re-orders on next render).
- */
 export function touchProject(cwd: string, at = Date.now()): void {
   if (!cwd) return;
   const key = normCwd(cwd);
-  const map = readLastInteractedMap();
+  const map = getProjectLastInteracted();
   if ((map[key] ?? 0) >= at) return;
   map[key] = at;
-  writeLastInteractedMap(map);
-}
-
-function readSessionLastInteractedMap(): Record<string, number> {
-  try {
-    const raw = localStorage.getItem(SESSION_INTERACT_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out: Record<string, number> = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof v === "number" && Number.isFinite(v) && k) out[k] = v;
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-function writeSessionLastInteractedMap(map: Record<string, number>): void {
-  // Cap growth: keep the most recent SESSION_INTERACT_MAX entries.
-  let entries = Object.entries(map);
-  if (entries.length > SESSION_INTERACT_MAX) {
-    entries.sort((a, b) => b[1] - a[1]);
-    entries = entries.slice(0, SESSION_INTERACT_MAX);
-    map = Object.fromEntries(entries);
-  }
-  try {
-    localStorage.setItem(SESSION_INTERACT_KEY, JSON.stringify(map));
-  } catch {
-    // ignore quota / private mode
-  }
+  writeStorage("local", INTERACT_KEY, JSON.stringify(map));
   emit();
 }
 
-/**
- * Bump a session's last-interact time so same-project sessions reorder by recency.
- * Used when the user opens a session or a follow-up/run updates it.
- */
 export function touchSession(taskId: string, at = Date.now()): void {
   if (!taskId) return;
-  const map = readSessionLastInteractedMap();
+  let map = readFiniteNumberMap("local", SESSION_INTERACT_KEY);
   if ((map[taskId] ?? 0) >= at) return;
   map[taskId] = at;
-  writeSessionLastInteractedMap(map);
+  const entries = Object.entries(map);
+  if (entries.length > SESSION_INTERACT_MAX) {
+    entries.sort((a, b) => b[1] - a[1]);
+    map = Object.fromEntries(entries.slice(0, SESSION_INTERACT_MAX));
+  }
+  writeStorage("local", SESSION_INTERACT_KEY, JSON.stringify(map));
+  emit();
 }

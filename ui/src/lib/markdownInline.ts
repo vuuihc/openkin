@@ -1,13 +1,3 @@
-/**
- * The inline markdown seam both surfaces run (KIN-MOBILE-002 R4b).
- *
- * `Markdown.tsx` used to tokenise inline runs inside its own `inline()`; the
- * tokenizer moved here so the phone draws the same runs instead of carrying a
- * second parse (ADR 0036 §5; `markdownBlocks.ts` did the same for blocks).
- * DOM-free, so React Native can import it by relative path. A link whose href
- * is unsafe keeps its label and loses its href: the web still draws its span,
- * and the phone draws a plain label.
- */
 
 export type InlineToken = {
   kind: "text" | "strong" | "em" | "code" | "link";
@@ -19,10 +9,6 @@ export type InlineToken = {
 
 const INLINE_RE = /(\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|\*[^*]+\*|_[^_]+_|\[[^\]]+\]\([^)]+\))/g;
 
-/**
- * The href spellings the console will draw as a link. Everything else
- * (`javascript:`, `data:`, a bare scheme) degrades to its label.
- */
 export function isSafeHref(href: string): boolean {
   return /^(https?:|mailto:|\/|#)/i.test(href) || href.startsWith("./") || href.startsWith("../");
 }

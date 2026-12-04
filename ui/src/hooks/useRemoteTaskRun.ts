@@ -8,20 +8,6 @@ import {
 } from "../api/client";
 import { highestContiguousSeq, mergeEventsBySeq } from "../lib/eventStream";
 
-/**
- * One run that lives on another machine, kept current while it is open.
- *
- * The Hub cannot push another machine's task updates: its WebSocket carries the
- * tasks this daemon owns, and a routine run is a row in the machine's store.
- * So the page polls the machine through the Hub while the run is not finished
- * — the same "HTTP is the truth, realtime is an accelerant" rule ADR 0024 sets
- * for the session feed. A finished run is read once and not polled again.
- *
- * The transcript is read after the highest *contiguous* seq, not the highest
- * one seen: a gap means an event has not arrived yet, and asking from before it
- * is how the gap closes. Merging by seq keeps a late answer from duplicating a
- * row that already landed.
- */
 export type RemoteTaskRun = {
   task: Task | null;
   events: TaskEvent[];
@@ -72,14 +58,9 @@ export function useRemoteTaskRun(device: string, id: string): RemoteTaskRun {
     };
 
     const load = async () => {
-      // One read at a time: a slow answer must not stack a second poll on top
-      // of it, or a machine that is merely slow gets a queue of questions.
       if (running || !live) return;
       running = true;
       try {
-        // Read the status before the transcript. Once a run is terminal, drain
-        // every remaining page at this cursor so a final reply cannot be
-        // omitted merely because the events snapshot won the race.
         const task = await getMachineTask(device, id);
         let page: TaskEvent[] = [];
         do {
@@ -97,12 +78,7 @@ export function useRemoteTaskRun(device: string, id: string): RemoteTaskRun {
         if (!isTerminal(task.status)) schedule(POLL_MS);
       } catch (e) {
         if (!live) return;
-        // Keep whatever the page already has: a poll that failed after a good
-        // answer is not a reason to blank a run the reader is looking at.
         setState((prev) => ({ ...prev, error: e }));
-        // A machine that went away comes back; a page left open waits for it
-        // rather than making the reader reload. A failed first read shows the
-        // error immediately and still retries behind it.
         schedule(RETRY_MS);
       } finally {
         running = false;

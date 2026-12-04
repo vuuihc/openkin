@@ -8,11 +8,6 @@ import SearchSelect from "../ui/SearchSelect";
 import TextInput from "../ui/TextInput";
 import { SettingsTabPanel } from "./SettingsPrimitives";
 
-/**
- * The page's one agent-catalog read, as the default-agent row renders it.
- * `failed` may still carry the last good list (`agentList`), which stays
- * visible and selectable; only an empty failed list closes the picker.
- */
 export type AgentCatalogStatus = "loading" | "ready" | "failed";
 
 export function providerDisplayName(provider: ProviderEntry): string {
@@ -101,9 +96,6 @@ export function ProviderSettingsSection({
   const navigate = useNavigate();
   const location = useLocation();
 
-  // The stored default may be installed but not runnable right now. It is
-  // still the value this row holds, so it stays in the list — with its state —
-  // instead of falling off and leaving the trigger to print a bare id.
   const runnable = runnableAgents(agentList);
   const storedDefault = agentList.find((agent) => agent.id === agentDefault);
   const agentChoices = sortAgentCatalog(
@@ -128,8 +120,6 @@ export function ProviderSettingsSection({
   const currentAgentLabel = agentOptions.find((option) => option.id === agentDefault)?.label;
   const agentCatalogLoading = agentCatalogStatus === "loading";
   const agentCatalogFailed = agentCatalogStatus === "failed";
-  // An empty failed read has nothing truthful to offer. A failed refresh that
-  // kept the last good list is still openable: that list did arrive.
   const agentPickerDisabled = agentCatalogLoading || (agentCatalogFailed && agentList.length === 0);
 
   return (
@@ -363,8 +353,6 @@ export function ProviderSettingsSection({
             variant="field"
             label={tr("settings.provider.defaultAgent")}
             value={agentDefault}
-            // A known agent is named by its own option, never by the raw id:
-            // the closed trigger must use the same name the list does.
             display={currentAgentLabel}
             disabled={agentPickerDisabled}
             options={agentOptions}
@@ -399,10 +387,6 @@ export function ProviderSettingsSection({
           {agentList.some((agent) => !agent.available) ? (
             <Link
               to="/agents"
-              // Agent Ops is a phone destination of its own, so it replaces
-              // settings rather than stacking on top of it: Back is one step
-              // to the list (KIN-CONTINUE-002). Settings answers for unsaved
-              // edits first, through the page's leave guard.
               onClick={(event) => onGuardedLinkClick(event, navigate, location, "/agents")}
               className="inline-flex min-h-11 touch-floor items-center text-caption text-kin-blue-ink hover:underline sm:min-h-0 sm:mt-1"
             >

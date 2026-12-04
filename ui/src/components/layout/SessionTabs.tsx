@@ -4,28 +4,6 @@ import type { TabMark } from "../../lib/sessionSwitcher";
 import { neighbourTab, tabStopId } from "../../lib/sessionTabs";
 import { IconX } from "../icons";
 
-/**
- * The open sessions, as a strip of tabs above the chat.
- *
- * Desktop only, and that is a decision rather than an oversight: on a 390px
- * screen a strip of tabs is a second navigation layer over the session list the
- * phone already has, and the phone's list has room for names. It stays in the
- * tree below `md` — hidden, mounted, and cheap — so nothing about the phone's
- * layout changes (P3 plan §2.6).
- *
- * The keyboard model is the terminal strip's (`TerminalTabs`): one tab is
- * tabbable, the arrows select the next one and wrap, `Delete` closes. Two things
- * it adds. `Alt`+arrows move the tab itself instead of the cursor — reordering is
- * keyboard-only in P3 (pointer dragging is a phone-shaped problem and belongs to
- * P3b), so every tab carries the shortcut in its tooltip: a keyboard feature with
- * no visible hint is not a feature. And closing hands focus to the tab that takes
- * over, because the button that had focus is the one being removed.
- *
- * Which tab is the tabbable one is `tabStopId`'s: the active one, or the first
- * when the strip is drawn with no session in front (`/sessions`, `/new`) — a
- * strip of `tabIndex={-1}` is one Tab walks past.
- */
-
 export type SessionTab = {
   id: string;
   label: string;
@@ -58,8 +36,6 @@ export default function SessionTabs({ tabs, activeId, onSelect, onClose, onMove 
   const tabRefs = useRef(new Map<string, HTMLButtonElement>());
   const activeRef = useRef<HTMLButtonElement | null>(null);
 
-  // The strip scrolls, and the active tab can be off the right edge — the one
-  // tab that must be findable without scrolling for it.
   useEffect(() => {
     activeRef.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [activeId, tabs.length]);
@@ -67,9 +43,6 @@ export default function SessionTabs({ tabs, activeId, onSelect, onClose, onMove 
   // Only rendered with at least one tab, so there is always something to focus.
   if (tabs.length === 0) return null;
 
-  // The ids, for the two questions the strip asks about order rather than about
-  // what to draw: which tab takes focus when one closes, and which one is the
-  // strip's tab stop.
   const order = tabs.map((t) => t.id);
   const stopId = tabStopId(order, activeId);
 
@@ -79,10 +52,6 @@ export default function SessionTabs({ tabs, activeId, onSelect, onClose, onMove 
     const step = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
     if (step === 0) {
       if (e.key === "Delete" || e.key === "Backspace") {
-        // The closed tab's button is the one with focus, so without this the
-        // next keystroke goes to <body> — the strip stops answering the arrows
-        // its own tooltip advertises. The successor is the same tab the parent
-        // navigates to (`neighbourTab`), so focus and the session agree.
         const heir = neighbourTab(order, tabId);
         onClose(tabId);
         if (heir) requestAnimationFrame(() => tabRefs.current.get(heir)?.focus());
@@ -90,9 +59,6 @@ export default function SessionTabs({ tabs, activeId, onSelect, onClose, onMove 
       }
       return;
     }
-    // Alt moves the tab, the plain arrow moves the cursor: the two operations
-    // are one keystroke apart on purpose, because they are the same gesture
-    // (left/right) at two scopes (which tab is current, where it sits).
     if (e.altKey) {
       onMove(tabId, step);
       requestAnimationFrame(() => tabRefs.current.get(tabId)?.focus());
@@ -115,12 +81,6 @@ export default function SessionTabs({ tabs, activeId, onSelect, onClose, onMove 
       {tabs.map((tab) => {
         const isActive = tab.id === activeId;
         return (
-          /*
-            The cap is a text cap, not a container step: a session's name is a
-            sentence, and one long prompt would otherwise push every other tab
-            off the strip. `max-w-*` rather than a ladder name, for the reason
-            tailwind.config.ts gives under the width steps.
-          */
           <div
             key={tab.id}
             className={`relative flex max-w-[220px] items-center border-r border-[var(--kin-hairline)] ${

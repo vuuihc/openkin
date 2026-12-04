@@ -34,16 +34,11 @@ export default function UserQuestionCard({ question, focused, busy, onAnswer }: 
     onAnswer({ selected, other_text: otherText.trim() });
   }
 
-  // Number keys 1–9 toggle options; Enter submits when the card is focused
-  // and the event is not already handled by a form control.
   useEffect(() => {
     if (!focused || busy) return;
     function onKey(e: KeyboardEvent) {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) {
-        // A form control owns its own keys. The Other input's `onKeyDown`
-        // already submits on Enter; answering here as well would send the same
-        // answer twice whenever this card is the focused one.
         return;
       }
       if (e.key >= "1" && e.key <= "9") {
@@ -54,12 +49,6 @@ export default function UserQuestionCard({ question, focused, busy, onAnswer }: 
           toggle(opt.label);
         }
       } else if (e.key === "Enter") {
-        // Enter belongs to whatever control the person is standing on. A button
-        // or a link activates on Enter, and this listener is on `window`, so
-        // `preventDefault` here would cancel that activation and answer the
-        // question instead. Reachable because a notification arms this card
-        // through `?focus=…`, and the conversation around it is full of
-        // buttons.
         const ownsEnter =
           t instanceof Element && t.closest("button, a[href], select, [role='button']") !== null;
         if (ownsEnter) return;
@@ -76,11 +65,6 @@ export default function UserQuestionCard({ question, focused, busy, onAnswer }: 
     <div
       className={[
         "rounded-xl animate-slideIn overflow-hidden",
-        // Focused means "this is the one your notification named" — the same
-        // claim `ApprovalCard` draws, so it is drawn the same way: the app's
-        // blue, a 2px edge and a badge. An edge in the card's own orange was
-        // tried and is the wrong signal: a card nobody named already has an
-        // orange border, and thickening it leaves the eye comparing widths.
         focused
           ? "border-2 border-kin-blue ring ring-kin-blue/20"
           : "border border-kin-orange/55 shadow-e2",
@@ -118,9 +102,6 @@ export default function UserQuestionCard({ question, focused, busy, onAnswer }: 
                 <Button
                   variant="secondary"
                   disabled={Boolean(busy)}
-                  // The tile holds a number, a label and a description; the
-                  // option's own label is the name a reader should hear, and
-                  // the description stays reachable as its description.
                   aria-label={opt.label}
                   aria-describedby={
                     opt.description ? `${question.id}-option-${idx}-description` : undefined
@@ -128,8 +109,6 @@ export default function UserQuestionCard({ question, focused, busy, onAnswer }: 
                   aria-pressed={on}
                   onClick={() => toggle(opt.label)}
                   className={[
-                    // The tile keeps its own edge, fill and left alignment;
-                    // `secondary` supplies only the bordered peer's layer.
                     "w-full justify-start px-3 py-2 text-left text-body font-normal",
                     on
                       ? "border-kin-orange bg-kin-orange/15 text-kin-orange-ink"
@@ -181,8 +160,6 @@ export default function UserQuestionCard({ question, focused, busy, onAnswer }: 
               }
             }}
             placeholder={tr("question.otherPlaceholder")}
-            // The typed answer is the user's own words, not the card's status
-            // message — orange ink is for what the card is *saying*.
             className="w-full rounded-lg border border-[var(--kin-hairline)] bg-kin-fill px-3 py-2 text-strong text-kin-text placeholder:text-kin-muted focus:border-kin-orange/50 focus:outline-none focus:ring-1 focus:ring-kin-focus-ring"
           />
         </div>

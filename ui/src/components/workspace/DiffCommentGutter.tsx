@@ -17,15 +17,6 @@ export type DiffCommentGutterProps = {
   returnFocus?: () => void;
 };
 
-/**
- * KIN-RESULT-003 — the comment box docked under the diff.
- *
- * Deliberately not an inline Monaco widget: the same box is the phone's
- * full-width sheet and the Mac dock, so it renders as ordinary React next to
- * the editor. It names its anchor (path, hunk header, quoted line) so the
- * person never has to remember which line they are talking about, and it keeps
- * the draft on Esc instead of eating it.
- */
 export default function DiffCommentGutter({
   anchor,
   initialDraft = "",

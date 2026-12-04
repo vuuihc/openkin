@@ -1,11 +1,3 @@
-/**
- * Parse @agent directives from a user prompt.
- *
- * Single:
- *   "@codex fix the tests" → { agents: ["codex"], steps: [...], prompt cleaned }
- * Multi (host orchestrates workers):
- *   "调研 X，@claude 做实验 @codex 验收" → multiple steps, keep raw for backend
- */
 
 const ALIASES: Record<string, string> = {
   kin: "kin",
@@ -19,17 +11,6 @@ const ALIASES: Record<string, string> = {
   xai: "grok",
 };
 
-/**
- * Ordered mention patterns (longer first).
- *
- * The lookahead is what keeps an inserted file path from being read as a
- * delegation: `@claude-code/notes.md` and `@codex.go` are files the composer's
- * `@` menu can insert, and their first segment happens to name an agent. A
- * token that continues into a name or a path — another name character, `/`,
- * `[`, or a dot and more name — is a path, and the name characters are listed
- * so the engine cannot backtrack to a shorter prefix that passes. A
- * sentence-ending `@codex.` is still a mention: nothing follows the stop.
- */
 const MENTION_RE =
   /@([a-zA-Z][a-zA-Z0-9_-]*)(?:\[([a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,127})\])?(?![\w/[-]|\.[\w-])/g;
 
@@ -142,35 +123,25 @@ export function mentionHints(availableIds: string[], hostId?: string): string[] 
   return hints;
 }
 
-export function agentDisplayName(id: string): string {
-  switch (id) {
-    case "kin":
-      return "Kin";
-    case "claude-code":
-      return "Claude Code";
-    case "codex":
-      return "Codex";
-    case "droid":
-      return "Droid";
-    case "workbuddy":
-      return "WorkBuddy";
-    case "trae":
-      return "TRAE";
-    case "doubao":
-      return "Doubao";
-    case "zcode":
-      return "Zcode";
-    case "grok":
-      return "Grok";
-    case "user":
-      return "You";
-    default:
-      return id;
-  }
-}
-
 const NEUTRAL_AGENT_AVATAR =
   "border border-[var(--kin-hairline)] bg-[var(--kin-fill-strong)] text-kin-secondary";
+
+const AGENT_META: Record<string, { label: string; initials: string; className?: string }> = {
+  user: { label: "You", initials: "Y", className: "bg-[var(--kin-fill-strong)] text-kin-text" },
+  kin: { label: "Kin", initials: "K", className: "bg-kin-blue text-kin-on-brand" },
+  "claude-code": { label: "Claude Code", initials: "C" },
+  codex: { label: "Codex", initials: "X" },
+  droid: { label: "Droid", initials: "D" },
+  workbuddy: { label: "WorkBuddy", initials: "W" },
+  trae: { label: "TRAE", initials: "T" },
+  doubao: { label: "Doubao", initials: "D" },
+  zcode: { label: "Zcode", initials: "Z" },
+  grok: { label: "Grok", initials: "G" },
+};
+
+export function agentDisplayName(id: string): string {
+  return AGENT_META[id]?.label ?? id;
+}
 
 /** Avatar initials / color tokens for chat. */
 export function agentAvatarMeta(id: string): {
@@ -178,85 +149,25 @@ export function agentAvatarMeta(id: string): {
   initials: string;
   className: string;
 } {
-  switch (id) {
-    case "user":
-      return {
-        label: "You",
-        initials: "Y",
-        className: "bg-[var(--kin-fill-strong)] text-kin-text",
-      };
-    case "kin":
-      return {
-        label: "Kin",
-        initials: "K",
-        className: "bg-kin-blue text-kin-on-brand",
-      };
-    case "claude-code":
-      return {
-        label: "Claude Code",
-        initials: "C",
-        className: NEUTRAL_AGENT_AVATAR,
-      };
-    case "codex":
-      return {
-        label: "Codex",
-        initials: "X",
-        className: NEUTRAL_AGENT_AVATAR,
-      };
-    case "droid":
-      return {
-        label: "Droid",
-        initials: "D",
-        className: NEUTRAL_AGENT_AVATAR,
-      };
-    case "workbuddy":
-      return {
-        label: "WorkBuddy",
-        initials: "W",
-        className: NEUTRAL_AGENT_AVATAR,
-      };
-    case "trae":
-      return {
-        label: "TRAE",
-        initials: "T",
-        className: NEUTRAL_AGENT_AVATAR,
-      };
-    case "doubao":
-      return {
-        label: "Doubao",
-        initials: "D",
-        className: NEUTRAL_AGENT_AVATAR,
-      };
-    case "zcode":
-      return {
-        label: "Zcode",
-        initials: "Z",
-        className: NEUTRAL_AGENT_AVATAR,
-      };
-    case "grok":
-      return {
-        label: "Grok",
-        initials: "G",
-        className: NEUTRAL_AGENT_AVATAR,
-      };
-    default: {
-      const label = agentDisplayName(id) || id || "agent";
-      const cleaned = label.replace(/[^a-zA-Z0-9]+/g, " ").trim();
-      const initials = (
-        cleaned
-          .split(/\s+/)
-          .map((w) => w[0] || "")
-          .join("") ||
-        label.slice(0, 2) ||
-        "?"
-      )
-        .slice(0, 2)
-        .toUpperCase();
-      return {
-        label,
-        initials,
-        className: NEUTRAL_AGENT_AVATAR,
-      };
-    }
+  const known = AGENT_META[id];
+  if (known) {
+    return {
+      label: known.label,
+      initials: known.initials,
+      className: known.className ?? NEUTRAL_AGENT_AVATAR,
+    };
   }
+  const label = agentDisplayName(id) || id || "agent";
+  const cleaned = label.replace(/[^a-zA-Z0-9]+/g, " ").trim();
+  const initials = (
+    cleaned
+      .split(/\s+/)
+      .map((w) => w[0] || "")
+      .join("") ||
+    label.slice(0, 2) ||
+    "?"
+  )
+    .slice(0, 2)
+    .toUpperCase();
+  return { label, initials, className: NEUTRAL_AGENT_AVATAR };
 }

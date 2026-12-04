@@ -1,18 +1,3 @@
-/**
- * Where a routine's next run continues.
- *
- * A run is its own task and its own record in the feed. What a routine chooses
- * is the agent session a run starts from: by default the next run resumes the
- * newest run's session, so the agent keeps what earlier runs found; "fresh"
- * starts a new session in the routine's directory on every run.
- *
- * The daemon makes the same decision when it dispatches: it looks at the one
- * newest run and carries its native session id only when the agent, directory
- * and model still match, the id was minted on this machine, and the run has
- * stopped. This module is the console's reading of that exact rule: the form
- * explains what the next run will do, and the explanation cannot promise a
- * session the daemon would refuse (or hide one it would continue).
- */
 import type { Routine, Task } from "../api/client";
 
 export type ConversationMode = "continue" | "fresh";
@@ -20,11 +5,6 @@ export type ConversationMode = "continue" | "fresh";
 /** The signed default: runs keep one session going unless asked otherwise. */
 export const DEFAULT_CONVERSATION_MODE: ConversationMode = "continue";
 
-/**
- * A routine's mode. Anything that is not exactly "fresh" is the default —
- * the same direction the daemon reads, including rows written before the
- * column existed.
- */
 export function conversationModeOf(
   routine: Pick<Routine, "conversation_mode"> | null | undefined,
 ): ConversationMode {
@@ -34,18 +14,6 @@ export function conversationModeOf(
 /** Statuses a session may be resumed from; a live run still owns its session. */
 const FINISHED_RUN_STATUSES = new Set(["succeeded", "failed", "canceled"]);
 
-/**
- * The run whose session the next run will resume, if any.
- *
- * Only the newest run of *this* routine decides, exactly as the daemon reads
- * one row: an older run is history, not continuity. The newest row must still
- * match the routine it would run for — same agent (a session does not transfer
- * between agents), same directory (agents look sessions up per project), same
- * model (some adapters ignore the model flag on resume) — must have stopped
- * (never attach a second process to a live session), and must carry a local,
- * non-empty ref. Anything else means the daemon starts a new session, so this
- * returns nothing rather than promising an older one.
- */
 export function previousConversation(
   runs: Task[],
   routine:
@@ -74,14 +42,6 @@ export type NextRunConversation = {
   cwd: string;
 };
 
-/**
- * What the next run will start from, as the form explains it.
- *
- * Fresh mode never carries a ref, even when an earlier run has one: that is
- * the whole meaning of the choice. Continue mode carries the previous run's
- * trimmed ref, or none when there is nothing to resume yet (the first run, or
- * a run that never reported a session).
- */
 export function nextRunConversation(
   mode: ConversationMode,
   previous: Pick<Task, "session_ref"> | null | undefined,

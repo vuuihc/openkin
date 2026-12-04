@@ -1,13 +1,3 @@
-/**
- * Local, offline Monaco setup for Vite. No CDN.
- *
- * - Points `@monaco-editor/react`'s loader at the bundled `monaco-editor`
- *   package so it never fetches the AMD loader from jsDelivr.
- * - Wires language workers via Vite's `?worker` imports so features like
- *   syntax tokenization run off the main thread, all served from our bundle.
- *
- * Imported for its side effects; import once before rendering an editor.
- */
 import { loader } from "@monaco-editor/react";
 import * as monaco from "monaco-editor";
 import editorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";

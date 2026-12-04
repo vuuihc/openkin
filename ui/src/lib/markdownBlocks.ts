@@ -1,13 +1,3 @@
-/**
- * The block markdown seam both surfaces run (KIN-MOBILE-002 R4a).
- *
- * `splitBlocks` and `Block` moved here verbatim from
- * `ui/src/components/Markdown.tsx` so the phone draws the same blocks the
- * console does instead of carrying a copy. ADR 0036 §5: a second copy of a
- * parser is the defect. The module is DOM-free — its only import is the table
- * parse both surfaces already share — so React Native can import it by
- * relative path.
- */
 
 import { parseTable } from "./markdownTable";
 

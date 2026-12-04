@@ -7,32 +7,13 @@ import { useAppStore, type AccountProvider } from "../../store/appStore";
 import Button from "../ui/Button";
 import { SettingsSection } from "./SettingsPrimitives";
 
-/**
- * The Hub account this browser is signed in as.
- *
- * Renders nothing on a standalone daemon: there is no account there, and the
- * token panel already covers how that console is reached.
- *
- * The sign-in methods matter as much as the name here. An account claimed with
- * a password and later linked to GitHub has two ways in; one that never had a
- * password has only the provider, and the recovery command in the login screen
- * cannot help it. Showing what is attached is what makes that legible before
- * somebody is locked out.
- */
 export function AccountSection() {
   const account = useAppStore((s) => s.account);
   const pushToast = useAppStore((s) => s.pushToast);
   const tr = useT();
   const [busy, setBusy] = useState(false);
-  // The credential row an unbind is currently in flight for, so one click
-  // disables the others while the Hub decides.
   const [unlinking, setUnlinking] = useState<string | null>(null);
 
-  // The provider callback returns to this page with its result in the query
-  // string. The login screen owns that protocol, so nothing else here would
-  // read it: a failed link would drop the owner back on Settings with the
-  // button still there and no word about what went wrong. The account screen
-  // consumes the same parameters; this is the Settings half of that contract.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const message = params.get("auth_error");
@@ -43,10 +24,6 @@ export function AccountSection() {
       params.delete(key);
     }
     const qs = params.toString();
-    // Replace only the query, never the entry's state: React Router keeps its
-    // `idx`/`key`/`usr` there, and the leave guard keeps its armed entry there.
-    // Writing `{}` would turn a real stack into "nothing behind this page" and
-    // silently disable the question before a system Back.
     window.history.replaceState(
       window.history.state ?? {},
       "",
@@ -71,16 +48,9 @@ export function AccountSection() {
       return provider.kind === "password" ? tr("settings.account.methodPassword") : provider.label;
     }
     if (id === "password") return tr("settings.account.methodPassword");
-    // The provider was removed from the Hub's configuration after this
-    // identity was linked. The credential still exists, so say so rather than
-    // hiding a way in that will fail at the provider.
     return tr("settings.account.methodOther");
   };
 
-  // Every configured provider stays linkable, even after one identity from it
-  // is attached. One OIDC issuer can front several connectors — Dex puts GitHub
-  // and Google behind one — and each connector mints its own subject, so
-  // linking GitHub must not hide the action that links Google.
   const oidcProviders: AccountProvider[] = account.providers.filter((p) => p.kind === "oidc");
   const hasLinkedOIDC = oidcProviders.some((p) => account.identities.includes(p.id));
 
@@ -105,9 +75,6 @@ export function AccountSection() {
             disabled={busy}
             onClick={() => {
               setBusy(true);
-              // signOut drops the stored token before its first request, so a
-              // hung network cannot leave the second credential behind; the
-              // redirect happens once the attempt settles either way.
               void signOut().finally(() => {
                 window.location.assign("/");
               });

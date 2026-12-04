@@ -10,10 +10,6 @@ export type AgentLimitProgressResult = {
   status: LimitStatus;
 };
 
-/**
- * Compute progress ratio and bar width for one metric.
- * Returns null when limit is undefined/null or zero (unlimited — no bar should render).
- */
 export function agentLimitProgress(
   used: number,
   limit: number | undefined | null,
@@ -31,11 +27,6 @@ export function agentLimitStatus(ratio: number): LimitStatus {
   return "ok";
 }
 
-/**
- * Format a used/limit label.
- * - "spend": formats values as USD cost strings.
- * - "tokens": formats values as compact token count strings.
- */
 export function formatLimitLabel(used: number, limit: number, kind: "spend" | "tokens"): string {
   if (kind === "spend") {
     return `${formatCost(used)} / ${formatCost(limit)}`;
@@ -43,9 +34,6 @@ export function formatLimitLabel(used: number, limit: number, kind: "spend" | "t
   return `${formatTokenCount(used)} / ${formatTokenCount(limit)}`;
 }
 
-/**
- * Returns the more severe of two statuses (severity order: ok < warn < over).
- */
 export function combinedStatus(a: LimitStatus, b: LimitStatus): LimitStatus {
   const rank: Record<LimitStatus, number> = { ok: 0, warn: 1, over: 2 };
   return rank[a] >= rank[b] ? a : b;
@@ -65,18 +53,6 @@ export type QuotaWait = {
   recoveryAt: number | null;
 };
 
-/**
- * What "waiting on the daily limit" can honestly say.
- *
- * `status: "over"` means today's limit is spent. The API reports the start of
- * the day, not the moment the limit was crossed, so the elapsed half comes from
- * the console's first sighting (persisted by `agentPageState`), not from a
- * server timestamp it does not have. Recovery is the next turn of the daily
- * period: the limit row's own start plus one local day. A console in a
- * different timezone than the machine formats its own midnight; the machine's
- * day is the one the limit was computed against, and the row carries no zone of
- * its own beyond the offset in `period_start`.
- */
 export function quotaWait(
   limit: QuotaLimitLike | null | undefined,
   firstSeenAt: number | null,
@@ -95,10 +71,6 @@ export function quotaWait(
 function nextPeriodStart(periodStart: string): number | null {
   const start = Date.parse(periodStart);
   if (!Number.isFinite(start)) return null;
-  // The period is daily and `period_start` is the instant the current day
-  // began on the daemon's clock. Recovery is one day later as an instant;
-  // re-midnighting in the console's zone would move the answer by the offset
-  // between the two clocks.
   return start + 24 * 60 * 60 * 1000;
 }
 

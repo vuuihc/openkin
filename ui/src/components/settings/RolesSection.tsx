@@ -10,16 +10,6 @@ import TextArea from "../ui/TextArea";
 import TextInput from "../ui/TextInput";
 import { SettingsSection } from "./SettingsPrimitives";
 
-/**
- * The role editor: a name, the text it inserts, and nothing else.
- *
- * A role is a saved prompt prefix, so the editor is a list of prompts rather
- * than a table of settings — the same two fields the composer will paste, in
- * the order they matter. Rows are edited in place and saved with the page's
- * one Save action, like every other section here; a half-written row (a name
- * with no text, or the reverse) is dropped on save rather than persisted as a
- * role that would insert nothing.
- */
 export function RolesSection({
   roles,
   onChange,

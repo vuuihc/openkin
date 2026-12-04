@@ -50,21 +50,14 @@ function roleLabel(role: SharedMessage["role"], labels: ShareLabels): string {
   return role === "user" ? labels.user : labels.assistant;
 }
 
+const HTML_ESCAPE: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+
 function escapeHTML(value: string): string {
-  return value.replace(/[&<>"']/g, (char) => {
-    switch (char) {
-      case "&":
-        return "&amp;";
-      case "<":
-        return "&lt;";
-      case ">":
-        return "&gt;";
-      case '"':
-        return "&quot;";
-      case "'":
-        return "&#39;";
-      default:
-        return char;
-    }
-  });
+  return value.replace(/[&<>"']/g, (char) => HTML_ESCAPE[char] ?? char);
 }

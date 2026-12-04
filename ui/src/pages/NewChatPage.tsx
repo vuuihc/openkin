@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   ApiError,
@@ -75,17 +75,6 @@ import { useAppStore } from "../store/appStore";
 /** One empty transcript, shared: the pending send has no events yet. */
 const NO_EVENTS: TaskEvent[] = [];
 
-/**
- * The routine switch's round face.
- *
- * A pressed toggle, not a filled action. It only ever renders in the run
- * settings sheet's row, where every control is a 44px phone tap target: the
- * circle is 44px on a coarse pointer, and a fine pointer gets back the 26px
- * face the row was designed around. The size follows the pointer, not the
- * viewport — an iPad is ≥640px wide and still a thumb (TASTE 11). The facade's
- * line box is neutralized and the state inks are stated with `!` over quiet's
- * own fill/ink.
- */
 export function RoutineToggle({
   pressed,
   disabled,
@@ -107,8 +96,6 @@ export function RoutineToggle({
       title={`${tr("routines.asRoutine")} — ${tr("routines.asRoutineHint")}`}
       className={[
         "inline-flex flex-none items-center justify-center rounded-full border px-0 py-0 transition-colors",
-        // One size or the other, never both: two competing `min-h-*!`
-        // utilities would be settled by stylesheet order, not by intent.
         coarse ? "h-11 w-11 min-h-11! min-w-11" : "h-[26px] w-[26px] min-h-0! min-w-0",
         pressed
           ? "border-kin-blue/50 bg-kin-blue/15! text-kin-blue-ink!"
@@ -120,19 +107,24 @@ export function RoutineToggle({
   );
 }
 
-/**
- * New session: user talks to the configured main agent.
- * When cwd maps to a project, show a structured One-Pager summary.
- * Multi-@ prompts are orchestrated by the daemon (sub-agents = task workers only).
- */
+type ProjectLookup =
+  | { status: "idle" | "loading" | "missing" }
+  | { status: "ready"; project: Project; summary: OnePagerSummary | null }
+  | { status: "error"; error: string | null };
+
+const SHEET_CONTROL_LABEL = {
+  role: "newChat.rowRole",
+  branch: "newChat.rowBranch",
+  routine: "newChat.rowRoutine",
+} as const;
+
+type SheetControl = keyof typeof SHEET_CONTROL_LABEL;
+
 export default function NewChatPage() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const pushToast = useAppStore((s) => s.pushToast);
   const wsStatus = useAppStore((s) => s.wsStatus);
-  // The draft opens with the caret in the prompt on a Mac, and with no keyboard
-  // on a phone: typing is the first act on one, and a keyboard sliding over the
-  // screen before a word is written is the wrong first act on the other.
   const wide = useMinWidth(768);
   const tr = useT();
 
@@ -146,10 +138,6 @@ export default function NewChatPage() {
     getDraftPermissionMode(),
   );
   const [asRoutine, setAsRoutine] = useState(false);
-  // Saved prompt prefixes. They are a settings key, so they arrive after the
-  // first paint; until then the role row simply does not exist. The composer
-  // gets the unknown `null` through, so its `/` menu can tell "not loaded yet"
-  // apart from "none saved".
   const agentRoles = useAgentRoles();
   const roleList = agentRoles ?? [];
 
@@ -169,22 +157,8 @@ export default function NewChatPage() {
     refresh: refreshMachines,
   } = useMachines();
   const [sending, setSending] = useState(false);
-  /**
-   * The message this page has sent but has no task id for yet. While it is set,
-   * draw the same transcript the conversation route will draw so the send is
-   * visible immediately. A refused create restores the draft beneath it.
-   *
-   * It is a `PendingSend`, not a string, because the conversation route takes
-   * it over unchanged: the bubble the draft drew is the bubble the new
-   * conversation settles when the daemon's own copy arrives.
-   */
   const [pendingSend, setPendingSend] = useState<PendingSend | null>(null);
-  const [project, setProject] = useState<Project | null>(null);
-  const [projectSummary, setProjectSummary] = useState<OnePagerSummary | null>(null);
-  const [projectLookupState, setProjectLookupState] = useState<
-    "idle" | "loading" | "ready" | "missing" | "error"
-  >("idle");
-  const [projectLookupError, setProjectLookupError] = useState<string | null>(null);
+  const [projectLookup, setProjectLookup] = useState<ProjectLookup>({ status: "idle" });
   const [projectLookupKey, setProjectLookupKey] = useState(0);
   const [dirs, setDirs] = useState<string[]>([]);
   const queryHandled = useRef(false);
@@ -192,10 +166,33 @@ export default function NewChatPage() {
   useEffect(() => {
     refreshMachines();
     recentCwds()
-      .then((recent) => setDirs(recent))
+      .then(setDirs)
       .catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- machine list is re-read once per open
   }, []);
+
+  const applyCwd = useCallback((next: string) => {
+    setCwd(next);
+    setDraftCwd(next);
+  }, []);
+
+  const applyPromptValue = useCallback((value: string) => {
+    setDraftValue(value);
+    setPreviewPrompt(value);
+    setDraftPrompt(value);
+  }, []);
+
+  const resetToLocalPlace = useCallback(
+    (notice: string) => {
+      setMachineId("");
+      setDraftMachine("");
+      applyCwd(rememberedProject("") || dirs[0] || "");
+      setSelectedHost("");
+      setSelectedModel("");
+      setPlaceNotice(notice);
+    },
+    [applyCwd, dirs],
+  );
 
   useEffect(() => {
     const q = params.get("q");
@@ -204,121 +201,60 @@ export default function NewChatPage() {
     } else if (!queryHandled.current) {
       queryHandled.current = true;
       const existing = liveDraftRef.current;
-      // A prefill from Agent Ops is an invitation. Keep words the reader
-      // already wrote unless they explicitly agree to replace them.
       const replace =
         existing.trim() === "" ||
         existing === q ||
         (typeof window.confirm === "function" &&
           window.confirm(tr("newChat.replaceDraftWithPrompt")));
-      if (replace) {
-        setDraftValue(q);
-        setPreviewPrompt(q);
-        setDraftPrompt(q);
-      }
+      if (replace) applyPromptValue(q);
       // Remove the one-time instruction so reloads and later edits are stable.
       const next = new URLSearchParams(params);
       next.delete("q");
       setParams(next, { replace: true });
     }
     const cwdParam = params.get("cwd");
-    if (cwdParam) {
-      setCwd(cwdParam);
-      setDraftCwd(cwdParam);
-    }
-  }, [params, setParams, tr]);
+    if (cwdParam) applyCwd(cwdParam);
+  }, [applyCwd, applyPromptValue, params, setParams, tr]);
 
   const machine = machineId ? findMachine(machines, machineId) : undefined;
-  // A machine that was chosen and has since gone away (revoked) must not fall
-  // back to running here: the cwd in the box is a path on that machine, and
-  // the same path may well exist on this one. A list that failed to load is
-  // not evidence of either — it is a third state, and Start says so.
   const machineUnread = Boolean(machineId) && !machinesLoading && machinesFailed && !machine;
   const machineGone = Boolean(machineId) && !machinesLoading && !machinesFailed && !machine;
   const isSelf = !machine || machine.isSelf;
   const remote = !isSelf;
 
-  // The machine a draft was aimed at can go away (revoked, or the device list
-  // was re-read and no longer lists it). Its path is a path over there, so
-  // continuing on this machine with it would send a turn nobody asked for —
-  // but keeping the missing id would leave the page talking to a machine that
-  // cannot answer. Go back to this machine, keep the prompt, and say so. A
-  // list that failed to load is not evidence the machine is gone.
   useEffect(() => {
-    if (!machineId || machinesLoading || machinesFailed) return;
-    if (findMachine(machines, machineId)) return;
-    setMachineId("");
-    setDraftMachine("");
-    // Home is the project this machine was last used in, else the newest
-    // recent directory. Both are this machine's own paths.
-    const home = rememberedProject("") || dirs[0] || "";
-    setCwd(home);
-    setDraftCwd(home);
-    // The agent and model were the vanished machine's own; keeping them would
-    // send a model that only exists over there to whatever runs here.
-    setSelectedHost("");
-    setSelectedModel("");
-    setPlaceNotice(tr("newChat.placeGone"));
-  }, [machineId, machines, machinesLoading, machinesFailed, dirs, tr]);
+    if (!machineId || machinesLoading || machinesFailed || findMachine(machines, machineId)) return;
+    resetToLocalPlace(tr("newChat.placeGone"));
+  }, [machineId, machines, machinesLoading, machinesFailed, resetToLocalPlace, tr]);
 
-  // Resolve project summary for the selected cwd (read-only; never auto-create).
-  // Only here: a project is a Hub-side record keyed by a path on the Hub's own
-  // filesystem, so looking up another machine's path would match a local
-  // project that happens to sit at the same path. A machine that has gone away
-  // counts as elsewhere: its cwd is still a path over there.
   useEffect(() => {
     const path = cwd.trim();
-    if (remote || machineGone || machineUnread) {
-      setProject(null);
-      setProjectSummary(null);
-      setProjectLookupState("idle");
-      setProjectLookupError(null);
-      return;
-    }
-    if (!path) {
-      setProject(null);
-      setProjectSummary(null);
-      setProjectLookupState("idle");
-      setProjectLookupError(null);
+    if (remote || machineGone || machineUnread || !path) {
+      setProjectLookup({ status: "idle" });
       return;
     }
     let cancelled = false;
-    setProjectLookupState("loading");
-    setProjectLookupError(null);
-    setProject(null);
-    setProjectSummary(null);
+    setProjectLookup({ status: "loading" });
     (async () => {
       try {
         const res = await findProjectByRoot(path);
-        if (cancelled) return;
-        const p: Project = {
-          id: res.id,
-          name: res.name,
-          mode: res.mode,
-          status: res.status,
-          soft_progress: res.soft_progress,
-          created_at: res.created_at,
-          updated_at: res.updated_at,
-          last_active_at: res.last_active_at,
-          roots: res.roots,
-          one_pager_path: res.one_pager_path,
-        };
-        setProject(p);
-        setProjectSummary(res.one_pager_summary ?? null);
-        setProjectLookupState("ready");
+        if (!cancelled) {
+          setProjectLookup({
+            status: "ready",
+            project: res,
+            summary: res.one_pager_summary ?? null,
+          });
+        }
       } catch (e) {
         if (cancelled) return;
         if (e instanceof ApiError && e.status === 404) {
-          setProject(null);
-          setProjectSummary(null);
-          setProjectLookupState("missing");
-          setProjectLookupError(null);
+          setProjectLookup({ status: "missing" });
           return;
         }
-        setProject(null);
-        setProjectSummary(null);
-        setProjectLookupState("error");
-        setProjectLookupError(e instanceof Error ? e.message : tr("newChat.projectSummaryError"));
+        setProjectLookup({
+          status: "error",
+          error: e instanceof Error ? e.message : tr("newChat.projectSummaryError"),
+        });
       }
     })();
     return () => {
@@ -349,13 +285,7 @@ export default function NewChatPage() {
   // A fresh array every render: compare what it says, not its identity.
   const allowedPermissionKey = allowedPermissionModes.join(",");
 
-  // A mode the chosen run cannot use is not a preference to keep: a node that
-  // was not started with --allow-yolo refuses the whole turn, so carrying the
-  // last mode over from another machine is how the first session fails before
-  // it starts. Clamp to what this machine advertises.
   useEffect(() => {
-    // A machine whose list failed is not evidence of what it offers: keep the
-    // chosen mode until the list is back and the real ladder can judge it.
     if (machineUnread) return;
     if (!allowedPermissionModes.includes(permissionMode)) {
       setPermissionMode("default");
@@ -363,8 +293,6 @@ export default function NewChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only the run's capability matters
   }, [allowedPermissionKey, permissionMode, machineUnread]);
 
-  // The draft keeps the run face too: coming back to the page must not start
-  // the next run on the default model after the last one was chosen.
   useEffect(() => {
     setDraftModel(selectedModel);
   }, [selectedModel]);
@@ -382,25 +310,11 @@ export default function NewChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-check when the host agent or the machine's known-ness changes
   }, [mainAgentId, machineUnread]);
 
-  // A draft with no directory yet starts in the most recent one on this
-  // machine. Only here: a path from another machine would be sent as a local
-  // path, and that machine's own projects come from its roots instead.
   useEffect(() => {
-    if (cwd || remote) return;
-    const next = dirs[0] || "";
-    if (!next) return;
-    setCwd(next);
-    setDraftCwd(next);
-  }, [cwd, dirs, remote]);
+    if (cwd || remote || !dirs[0]) return;
+    applyCwd(dirs[0]);
+  }, [applyCwd, cwd, dirs, remote]);
 
-  // A directory that belongs to another machine — or to this one before a
-  // reload — is not a directory the chosen node will run in. Move it to the
-  // project that machine was last used in, and only then to its first root:
-  // the remembered project is the one the reader chose for it, not a guess.
-  //
-  // Once per machine, never per edit: while a path is being typed it passes
-  // through states the machine would refuse, and reconciling those would fight
-  // the keyboard and make the field impossible to clear.
   const reconciledMachine = useRef("");
   useEffect(() => {
     if (!remote || !machine) {
@@ -414,67 +328,47 @@ export default function NewChatPage() {
     if (next === cwd) return;
     const remembered = rememberedProject(machine.id);
     if (remembered && cwdOnMachine(remembered, machine) !== remembered) {
-      // The project this machine was last used in is gone from what it now
-      // reports. Its draft path is a place that no longer exists; going back
-      // to this machine and saying so beats silently running in its first
-      // root, which is a different project nobody chose.
-      setMachineId("");
-      setDraftMachine("");
-      const home = rememberedProject("") || dirs[0] || "";
-      setCwd(home);
-      setDraftCwd(home);
-      // Same as the vanished-machine effect: the agent and model belonged to
-      // the machine being left, and the reader is now on this one.
-      setSelectedHost("");
-      setSelectedModel("");
-      setPlaceNotice(tr("newChat.placeGoneProject"));
+      resetToLocalPlace(tr("newChat.placeGoneProject"));
       reconciledMachine.current = "";
       return;
     }
     const replacement =
       remembered && cwdOnMachine(remembered, machine) === remembered ? remembered : next;
-    setCwd(replacement);
-    setDraftCwd(replacement);
+    applyCwd(replacement);
     rememberProject(machine.id, replacement);
-  }, [cwd, machine, remote, dirs, tr]);
+  }, [applyCwd, cwd, machine, remote, resetToLocalPlace, tr]);
 
   /** One machine and one project, chosen together. */
   function choosePlace(place: Place) {
     const machineChanged = place.machineId !== machineId;
     setMachineId(place.machineId);
     setDraftMachine(place.machineId);
-    setCwd(place.cwd);
-    setDraftCwd(place.cwd);
+    applyCwd(place.cwd);
     rememberProject(place.machineId, place.cwd);
     setPlaceNotice(null);
-    // Agent ids and models are the machine's own; keep nothing that was picked
-    // for the machine being left.
     if (machineChanged) {
       setSelectedHost("");
       setSelectedModel("");
     }
   }
 
+  const placeBlockReason = !cwd.trim()
+    ? tr("newChat.chooseCwd")
+    : machineGone
+      ? tr("machine.goneHint", { name: machineId })
+      : machineUnread
+        ? tr("machine.listUnavailable")
+        : remote && machine && !machine.online
+          ? tr("machine.offlineHint", { name: machineLabel })
+          : "";
+
+  const readyProjectId = projectLookup.status === "ready" ? projectLookup.project.id : undefined;
+
   async function onSubmit(text: string) {
     const raw = text.trim();
     if (!raw) return;
-    // The composer has already cleared itself by the time this runs. Store the
-    // prompt before the first guard so every refusal below — a disabled Start
-    // reached by the keyboard, a failed create — leaves it in the draft, and
-    // so a rejection can hand the text back to the composer.
     setDraftPrompt(raw);
-    if (!cwd.trim()) {
-      throw new Error(tr("newChat.chooseCwd"));
-    }
-    if (machineGone) {
-      throw new Error(tr("machine.goneHint", { name: machineId }));
-    }
-    if (machineUnread) {
-      throw new Error(tr("machine.listUnavailable"));
-    }
-    if (remote && !machine.online) {
-      throw new Error(tr("machine.offlineHint", { name: machineLabel }));
-    }
+    if (placeBlockReason) throw new Error(placeBlockReason);
 
     if (asRoutine) {
       setSending(true);
@@ -482,9 +376,6 @@ export default function NewChatPage() {
         const nextMs = parseLocalDateTime(routineNextLocal);
         const titleRunes = Array.from(raw);
         const title = titleRunes.length > 48 ? titleRunes.slice(0, 48).join("") + "…" : raw;
-        // A wall-clock rule carries its own pace and first run, so an interval
-        // or a next_due_at sent alongside it would be a second, contradictory
-        // schedule the scheduler never reads.
         const recurrence = serializeRoutineRule(routineRule, nextMs);
         const routine = await createRoutine(
           {
@@ -498,22 +389,14 @@ export default function NewChatPage() {
                   ...(nextMs != null ? { next_due_at: nextMs } : {}),
                 }),
             agent: mainAgentId || undefined,
-            // The model picker stays visible in routine mode, so its value has
-            // to travel with the schedule; dropping it made the control look
-            // applied while every run started on the agent's default.
             ...(selectedModel.trim() ? { model: selectedModel.trim() } : {}),
             permission_mode: permissionMode,
-            project_id: project?.id,
+            project_id: readyProjectId,
           },
           machineId || undefined,
         );
-        // The routine was created on that machine, so the Routines page opens
-        // there. Without this the page would stay on whatever machine it was
-        // last showing, and the routine just created would be missing from it.
         writeRoutineDevice(machineId || THIS_MACHINE);
         clearDraftPrompt();
-        // The draft became a routine; returning to the list later should not
-        // put focus back on the button that opened it.
         forgetPlaceReturn();
         setAsRoutine(false);
         navigate(`/routines`, { replace: true, state: { createdId: routine.id } });
@@ -534,8 +417,6 @@ export default function NewChatPage() {
 
     const plan = parseAgentDirective(raw, availableIds);
 
-    // Main agent (user-facing host): honor the configured default. Worker
-    // mentions never replace this session host.
     let agent: string = mainAgentId;
     // No main at all — last resort single @ worker as the whole session.
     if (!agent && plan.agent) agent = plan.agent;
@@ -547,9 +428,6 @@ export default function NewChatPage() {
     const prompt = raw;
 
     setSending(true);
-    // The task does not exist yet, so its transcript cannot either: the
-    // high-water mark is zero and the bubble settles on the first matching
-    // user event the daemon writes.
     const sent = newPendingSend(raw, NO_EVENTS);
     setPendingSend(sent);
     try {
@@ -558,26 +436,16 @@ export default function NewChatPage() {
         cwd: cwd.trim(),
         prompt,
         permission_mode: permissionMode,
-        project_id: remote ? undefined : project?.id,
+        project_id: remote ? undefined : readyProjectId,
         ...(selectedModel.trim() ? { model: selectedModel.trim() } : {}),
         ...(remote ? { executing_device_id: machine.id } : {}),
       });
-      // Seed the store with the row the create answer already carries: the
-      // conversation route then draws its header and composer immediately
-      // instead of waiting for a detail request for a task it just created.
       liveResources.applyTaskSnapshot(task, liveResources.currentRevision());
-      // The same bubble travels with the route: the conversation mounts before
-      // its detail answers, and it must draw the message the draft was already
-      // showing rather than blink it away for one navigation plus one GET.
       handOffPendingSend(task.id, sent);
       clearDraftPrompt();
-      // The draft is gone; returning to the list later should not put focus
-      // back on the button that opened it.
       forgetPlaceReturn();
       navigate(`/tasks/${task.id}`, { replace: true });
     } catch (err) {
-      // The composer owns the feedback for a rejected send; it also restores
-      // the prompt this page cleared when the send started.
       setPendingSend(null);
       throw err instanceof Error ? err : new Error(tr("newChat.createFailed"));
     } finally {
@@ -585,31 +453,12 @@ export default function NewChatPage() {
     }
   }
 
-  /** Where the run happens, behind the composer's one face: role, branch,
-   *  dispatch and routine. The folder is not here — it names the conversation
-   *  and sits under the card with the machine it belongs to, so "what this is
-   *  about" and "where it runs" are two questions on two levels instead of
-   *  nine equal rows. While routine mode is on the branch and dispatch rows step
-   *  aside (a routine has no branch to switch, and the Hub's team dispatch
-   *  does not cross machines). */
   const sheetExtraRows = (
     asRoutine ? (["routine"] as const) : (["role", "branch", "routine"] as const)
-  ) as readonly NewChatControlId[];
+  ) satisfies readonly NewChatControlId[];
   const visibleSheetExtraRows = sheetExtraRows.filter((id) => id !== "role" || roleList.length > 0);
 
-  /** Each control's own row label. The group headings stay as sections
-   *  ("Run", "Route", "Workspace"); this is what the row is asking for. */
-  const CONTROL_LABEL_KEY: Record<NewChatControlId, string> = {
-    permission: "newChat.rowPermission",
-    routine: "newChat.rowRoutine",
-    machine: "newChat.rowMachine",
-    hostModel: "newChat.rowAgentModel",
-    role: "newChat.rowRole",
-    cwd: "newChat.rowCwd",
-    branch: "newChat.rowBranch",
-  };
-
-  function renderControl(control: NewChatControlId) {
+  function renderControl(control: SheetControl) {
     switch (control) {
       case "role":
         return (
@@ -617,9 +466,6 @@ export default function NewChatPage() {
             key={control}
             label={tr("newChat.rowRole")}
             value={appliedRole(previewPrompt, roleList)?.id ?? ""}
-            // "No role" is an option, not a placeholder: a control that can
-            // only ever add text is a one-way door, and the way back is a tap
-            // on the same row rather than editing the draft by hand.
             options={[
               { id: "", label: tr("newChat.roleNone") },
               ...roleList.map((role) => ({ id: role.id, label: role.name })),
@@ -627,15 +473,7 @@ export default function NewChatPage() {
             placeholder={tr("newChat.roleNone")}
             disabled={sending}
             className="max-w-[12rem] text-kin-secondary"
-            onChange={(id) => {
-              // The draft is the truth. Picking a role writes its text into
-              // the draft — the same text the transcript will show — instead
-              // of attaching a setting that the run would apply invisibly.
-              const next = selectRole(previewPrompt, roleList, id);
-              setPreviewPrompt(next);
-              setDraftPrompt(next);
-              setDraftValue(next);
-            }}
+            onChange={(id) => applyPromptValue(selectRole(previewPrompt, roleList, id))}
           />
         );
       case "routine":
@@ -652,11 +490,6 @@ export default function NewChatPage() {
           <BranchPicker
             key={control}
             cwd={cwd}
-            // The id that was chosen, not the machine record behind it: when the
-            // chosen machine has gone away, `machine` is undefined and reading
-            // this machine's branches would answer a question about that path on
-            // *that* machine with this one's refs — the mistake `machineGone`
-            // already refuses for sending.
             device={machineId || undefined}
             compact
             className="max-w-full sm:flex-none"
@@ -667,21 +500,15 @@ export default function NewChatPage() {
 
   const disconnected = wsStatus === "disconnected";
   /** Why the start control is off, in the page's own words. Empty means ready. */
-  const sendBlockReason = !cwd.trim()
-    ? tr("newChat.chooseCwd")
-    : machineGone
-      ? tr("machine.goneHint", { name: machineId })
-      : machineUnread
-        ? tr("machine.listUnavailable")
-        : remote && machine && !machine.online
-          ? tr("machine.offlineHint", { name: machineLabel })
-          : available.length === 0
-            ? remote
-              ? tr("machine.noAgents", { name: machineLabel })
-              : tr("newChat.noAgents")
-            : disconnected
-              ? tr("newChat.disconnected")
-              : "";
+  const sendBlockReason =
+    placeBlockReason ||
+    (available.length === 0
+      ? remote
+        ? tr("machine.noAgents", { name: machineLabel })
+        : tr("newChat.noAgents")
+      : disconnected
+        ? tr("newChat.disconnected")
+        : "");
 
   return (
     <div className="flex-1 flex flex-col min-h-0 kin-surface-chat">
@@ -705,24 +532,24 @@ export default function NewChatPage() {
             {tr("newChat.hostAgent", { name: defaultAgent.name })}
           </div>
         )}
-        {remote ? (
-          <div
-            className="inline-flex min-w-0 items-center gap-1 text-body text-kin-secondary"
-            title={tr("machine.remoteHint", { name: machineLabel })}
-          >
-            <IconMachine size={12} className="flex-none" />
-            <span className="truncate">{tr("machine.runsOn", { name: machineLabel })}</span>
-          </div>
-        ) : null}
-        {remote ? (
-          <Button
-            variant="quiet"
-            onClick={refreshMachines}
-            className="min-h-0! px-0 py-0 text-caption font-normal text-kin-blue-ink! hover:bg-transparent! hover:underline"
-          >
-            {tr("machine.refresh")}
-          </Button>
-        ) : null}
+        {remote && (
+          <>
+            <div
+              className="inline-flex min-w-0 items-center gap-1 text-body text-kin-secondary"
+              title={tr("machine.remoteHint", { name: machineLabel })}
+            >
+              <IconMachine size={12} className="flex-none" />
+              <span className="truncate">{tr("machine.runsOn", { name: machineLabel })}</span>
+            </div>
+            <Button
+              variant="quiet"
+              onClick={refreshMachines}
+              className="min-h-0! px-0 py-0 text-caption font-normal text-kin-blue-ink! hover:bg-transparent! hover:underline"
+            >
+              {tr("machine.refresh")}
+            </Button>
+          </>
+        )}
       </div>
 
       {/* Two regions: the greeting and everything that describes the run
@@ -781,8 +608,6 @@ export default function NewChatPage() {
                   </div>
 
                   {hints.length > 0 && (
-                    // Desktop only: a line of @-mention hints is reference material,
-                    // and on the phone it was the widest thing on the screen.
                     <div className="mt-6 hidden px-0.5 text-caption text-kin-muted sm:block">
                       {tr("newChat.tip", { hints: hints.join(" · ") })}
                     </div>
@@ -830,14 +655,14 @@ export default function NewChatPage() {
 
               {!remote && cwd.trim() ? (
                 <div className="mt-6">
-                  {projectLookupState === "loading" ? (
+                  {projectLookup.status === "loading" ? (
                     <div className="rounded-xl border border-[var(--kin-hairline)] bg-kin-panel/60 px-4 py-5 text-center text-strong text-kin-muted">
                       {tr("newChat.projectSummaryLoading")}
                     </div>
-                  ) : projectLookupState === "error" ? (
+                  ) : projectLookup.status === "error" ? (
                     <div className="w-full rounded-2xl border border-kin-red/30 bg-kin-panel px-4 py-3 text-left">
                       <p className="text-body text-kin-red-ink">
-                        {projectLookupError || tr("newChat.projectSummaryError")}
+                        {projectLookup.error || tr("newChat.projectSummaryError")}
                       </p>
                       <Button
                         variant="quiet"
@@ -847,8 +672,11 @@ export default function NewChatPage() {
                         {tr("common.retry")}
                       </Button>
                     </div>
-                  ) : project ? (
-                    <ProjectSummaryCard project={project} summary={projectSummary} />
+                  ) : projectLookup.status === "ready" ? (
+                    <ProjectSummaryCard
+                      project={projectLookup.project}
+                      summary={projectLookup.summary}
+                    />
                   ) : (
                     <div className="hidden rounded-xl border border-dashed border-[var(--kin-hairline)] bg-[var(--kin-fill)] px-4 py-5 text-center text-strong text-kin-secondary md:block">
                       {tr("newChat.onePagerNoProject", {
@@ -891,18 +719,9 @@ export default function NewChatPage() {
                 : tr("newChat.placeholder", { name: mainAgentName })
             }
             onAttachmentsChange={setDraftAttachments}
-            onValueChange={(value) => {
-              setDraftValue(value);
-              setDraftPrompt(value);
-              setPreviewPrompt(value);
-            }}
+            onValueChange={applyPromptValue}
             onSubmit={onSubmit}
             footer={
-              // The page's only run control, at every width. The bottom row
-              // used to split into a phone face and a desktop strip of eight
-              // chips; on an iPad that strip was a sideways scroller and the
-              // same settings read as a different product from the phone's
-              // sheet. One face, one settings surface, and the strip is gone.
               <RunConfigControl
                 agentName={mainAgentName}
                 agentId={mainAgentId}
@@ -927,7 +746,7 @@ export default function NewChatPage() {
                     {visibleSheetExtraRows.map((control) => (
                       <RunConfigSheetRow
                         key={control}
-                        label={tr(CONTROL_LABEL_KEY[control])}
+                        label={tr(SHEET_CONTROL_LABEL[control])}
                         control={renderControl(control)}
                       />
                     ))}

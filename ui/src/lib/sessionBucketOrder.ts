@@ -1,12 +1,3 @@
-/**
- * The project order inside one machine.
- *
- * Both shells now draw the same list, so the order has to be one answer too.
- * It is the sidebar's old order — pinned projects first by pin rank, active
- * projects above idle ones, then recency (or creation) — applied to the buckets
- * the shared list builds. Imports and the no-project catch-all keep their tail
- * positions: they are shelves, not projects.
- */
 import {
   getPinnedProjects,
   getProjectLastInteracted,

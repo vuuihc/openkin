@@ -92,14 +92,6 @@ function neighbourTabOf(items: readonly TabItem[], id: string): string | null {
   return right?.id ?? rest[rest.length - 1]?.id ?? null;
 }
 
-/**
- * The console's tab strip, over Astryx `TabList`/`Tab`. One API expresses the
- * four hand-written strips (sessions, settings, terminal, workspace); Kin owns
- * the contract — controlled value, one tab stop, wrapping arrows, Home/End,
- * Delete-close with focus handoff, Alt+Arrow reorder — and Astryx owns the
- * surface. It is not an overlay (TASTE 16). Panels, order, the 12-tab cap and
- * storage are the caller's.
- */
 export default function Tabs({
   items,
   value,
@@ -112,8 +104,6 @@ export default function Tabs({
 }: TabsProps) {
   const tr = useT();
   const rootRef = useRef<HTMLDivElement>(null);
-  // Read at event time: a close removes an item, so the successor's index is
-  // only knowable after the caller's re-render.
   const itemsRef = useRef(items);
   itemsRef.current = items;
 
@@ -155,25 +145,24 @@ export default function Tabs({
     const current = items[currentIndex];
     if (!current) return;
 
+    const consume = () => {
+      event.preventDefault();
+      event.stopPropagation();
+    };
+
     if (isClose) {
       if (!current.closeable || !onClose) return;
       const heir = neighbourTabOf(items, current.id);
       onClose(current.id);
       if (heir) focusTab(heir);
-      event.preventDefault();
-      event.stopPropagation();
-      return;
+      return consume();
     }
 
     if (isArrow && event.altKey) {
-      // Alt moves the tab, the plain arrow moves the cursor: the same gesture
-      // at two scopes. A reorder must not move the reader.
       if (!onMove) return;
       onMove(current.id, key === "ArrowLeft" ? -1 : 1);
       focusTab(current.id);
-      event.preventDefault();
-      event.stopPropagation();
-      return;
+      return consume();
     }
 
     let nextIndex: number | null = null;
@@ -199,8 +188,7 @@ export default function Tabs({
     if (!next) return;
     select(next.id);
     focusTab(next.id);
-    event.preventDefault();
-    event.stopPropagation();
+    consume();
   };
 
   /** One tab stop after every render; disabled tabs are never stops. */
@@ -238,8 +226,6 @@ export default function Tabs({
               value={item.id}
               label={item.label}
               icon={item.icon}
-              // `disabled` is the DOM word and `isDisabled` Astryx's; a disabled
-              // tab must be inert either way.
               disabled={item.disabled}
               isDisabled={item.disabled}
               // The mark's words join the tab's name (TASTE 18).

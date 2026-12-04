@@ -1,14 +1,3 @@
-/**
- * What a batch move across the archive did, row by row.
- *
- * Archiving and restoring a selection are the same shape of call as deleting
- * one: a round of independent requests, where a row that failed has to stay
- * selected so the retry is one tap, and the rows that worked have to reach the
- * live store as normal `task_update`s. The split is small but it is where the
- * two failure modes live — losing the failures (a retry now starts over) and
- * reporting the successes as failures (a toast about rows that moved) — so it
- * lives here with its own tests instead of inline in the page.
- */
 import type { Task } from "../api/client";
 
 export type ArchiveBatchOutcome = {

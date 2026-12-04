@@ -1,7 +1,3 @@
-/**
- * Optional bridge when the SPA runs inside the Kin Electron shell.
- * In a normal browser these are undefined → fall back to web APIs / manual path.
- */
 
 export type ExternalAppId =
   | "finder"
@@ -33,11 +29,6 @@ export type KinDesktopAPI = {
     path: string,
     appId: ExternalAppId,
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
-  /**
-   * Tell the desktop shell the console committed its first screen. Optional:
-   * the same console runs in a plain browser, and an older shell has no
-   * listener for it.
-   */
   markConsoleInteractive?: () => void;
 };
 
@@ -59,8 +50,6 @@ export async function pickDirectory(opts?: {
   if (window.kinDesktop?.selectDirectory) {
     return window.kinDesktop.selectDirectory(opts);
   }
-  // Chromium File System Access API — does NOT return a real absolute path
-  // (privacy). Only useful as a last resort label; we skip using it for cwd.
   return null;
 }
 

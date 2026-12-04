@@ -1,24 +1,3 @@
-/**
- * Where a tapped notification lands.
- *
- * A notification carries a URL written by the node. Treat it as untrusted: keep
- * only a path the area table owns, and fall back to the inbox for anything else.
- * Opening an arbitrary URL — or honouring `javascript:` — from a message is not
- * a navigation, it is running someone else's code. The host is therefore
- * discarded rather than compared: the node may write its Hub URL while this
- * console is open on a LAN or localhost origin, and the path is the only part
- * that names a route here.
- *
- * Knownness is asked of `resolveAreaRoute`, not kept as a second path list: the
- * router, this module and the palette all read the same table, so a destination
- * cannot be reachable in one place and unknown in another.
- *
- * The shell can hand the same tap over twice — a cold-start link and the event
- * that accompanies it. Whether that should move the reader is decided where the
- * router lives (`NotificationTaps`), because only there is the current route
- * known: the same link is a replay while its target is on screen, and a real
- * tap again after the reader leaves.
- */
 
 import { resolveAreaRoute } from "./areaNavigation";
 
@@ -33,11 +12,6 @@ export type NotificationRoute = {
 
 const FALLBACK_PATH = "/inbox";
 
-/**
- * Parse a notification link into a console route.
- *
- * `origin` is the console's own origin; a relative path is resolved against it.
- */
 export function parseNotificationRoute(
   href: string,
   origin: string = typeof window === "undefined" ? "http://localhost" : window.location.origin,
@@ -53,12 +27,6 @@ export function parseNotificationRoute(
   } catch {
     return { path: FALLBACK_PATH, focus: null, fallback: true };
   }
-  // `javascript:` and `file:` parse fine as URLs; only http(s) is a console
-  // link. The origin itself is not checked: a node writes links from its own
-  // `ui.base_url`, which is the Hub URL even when this console was opened on a
-  // LAN or localhost origin. Only the path below is ever navigated to, so an
-  // absolute link from any host lands on a route this console already knows,
-  // and nothing else is opened.
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     return { path: FALLBACK_PATH, focus: null, fallback: true };
   }
@@ -66,18 +34,6 @@ export function parseNotificationRoute(
   if (!resolved) {
     return { path: FALLBACK_PATH, focus: null, fallback: true };
   }
-  // Only the query parameters a route owns survive. The pathname is kept as
-  // written: `/agents` and `/usage` are classified as settings/operations by
-  // the area table, but they still render the Agents page until N4 hosts that
-  // tab, and a tap must land on the page the reader would have reached by
-  // typing the URL.
-  //
-  // `?focus=` belongs to the three destinations that name a pending item: the
-  // inbox, the approvals list, and a conversation. An approval or question
-  // notification links to `/tasks/<id>?focus=<item>`, and the conversation is
-  // the page that reveals that card (TaskDetailPage.tsx:1286); dropping the
-  // parameter here lands on the conversation and never on the work that
-  // stopped the agent.
   const ownsFocus =
     resolved.name === "conversations.inbox" ||
     resolved.name === "conversations.approvals" ||
@@ -86,22 +42,14 @@ export function parseNotificationRoute(
   const parts: string[] = [];
   if (focus) parts.push(`focus=${encodeURIComponent(focus)}`);
   if (resolved.name === "conversations.task" && resolved.device) {
-    // A run in another machine's store is the same task detail page; the
-    // device is what makes it ask that machine. Dropping it here sent the tap
-    // to this Hub's task table, which never held the run (KIN-CONTRACT-001).
     parts.push(`device=${encodeURIComponent(resolved.device)}`);
   } else if (resolved.name === "routines.root" && resolved.device) {
-    // A disabled-routine alert names which machine owns the routine, so the
-    // Routines page opens on it. Any other query is dropped, exactly as an
-    // unrecognized query on any other route is.
     parts.push(`device=${encodeURIComponent(resolved.device)}`);
   } else if (
     (resolved.name === "settings.root" || resolved.name === "settings.section") &&
     resolved.tab &&
     resolved.tab !== "general"
   ) {
-    // A section link keeps its normalized tab; retired ids have already become
-    // general, which is the settings root.
     parts.push(`tab=${encodeURIComponent(resolved.tab)}`);
   }
   const query = parts.length ? `?${parts.join("&")}` : "";
@@ -130,20 +78,10 @@ export function clearNotificationRoute(): void {
 
 export const NOTIFICATION_EVENT = "kin:notification";
 
-/**
- * What the iPhone shell exposes for a tap that arrived before the console
- * mounted. Structural rather than importing the push plugin type, so routing
- * stays testable with a plain object and a browser needs no plugin at all.
- */
 export type NotificationTapSource = {
   takePendingURL?: () => Promise<{ url?: unknown } | null | undefined>;
 };
 
-/**
- * Drain a tap the native shell held during launch. The shell clears the value
- * as it is read, so this is the one chance to land on it; a shell that has no
- * such method (the desktop, an old build, a browser) simply returns null.
- */
 export async function consumeNativeNotificationRoute(
   source: NotificationTapSource | null,
   origin?: string,
@@ -159,18 +97,6 @@ export async function consumeNativeNotificationRoute(
   }
 }
 
-/**
- * Listen for taps forwarded by the native shell. The shell dispatches a
- * CustomEvent carrying `detail.url`; a cold-start link is read from the global
- * the shell sets before the console loads.
- *
- * This does not dedupe: whether a tap should move the reader depends on where
- * they are now, and only the component that owns the router knows that. The
- * same URL is a fresh invitation after the reader leaves the target; treating
- * it as a replay forever makes a later quota-resumed tap dead.
- *
- * Returns an unsubscribe function.
- */
 export function installNotificationRouting(
   onRoute: (route: NotificationRoute) => void,
   scope: {
@@ -196,14 +122,8 @@ export function installNotificationRouting(
   return () => scope.removeEventListener?.(NOTIFICATION_EVENT, listener);
 }
 
-export const NOTIFICATION_RECEIVED_EVENT = "kin:notification-received";
+const NOTIFICATION_RECEIVED_EVENT = "kin:notification-received";
 
-/**
- * A notification that arrived while the app was in front. The iPhone shell
- * suppresses the system banner in that case and dispatches this event instead,
- * so the console can say the same thing inside the page the reader is already
- * looking at.
- */
 export type ForegroundNotification = {
   title: string;
   body: string;
@@ -232,13 +152,6 @@ export function parseForegroundNotification(detail: unknown): ForegroundNotifica
   };
 }
 
-/**
- * Listen for foreground notifications. Returns an unsubscribe function.
- *
- * This is display only: it never navigates. When the app is in front, a
- * notification is an announcement, not a tap, and moving the reader away from
- * what they were doing would be the wrong response to "this finished".
- */
 export function installForegroundNotifications(
   onNotify: (notification: ForegroundNotification) => void,
   scope: {

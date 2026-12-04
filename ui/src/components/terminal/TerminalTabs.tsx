@@ -15,10 +15,6 @@ type Props = {
   onCloseSession: (id: string) => void;
 };
 
-/**
- * Generate a stable tab label for a session, adding an ordinal when multiple
- * sessions use the same profile.
- */
 function getSessionLabel(session: TerminalSession, sessions: TerminalSession[]): string {
   const sameName = sessions.filter((s) => s.name === session.name);
   if (sameName.length > 1) {

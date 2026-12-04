@@ -1,19 +1,6 @@
 import { useT } from "../../i18n/react";
 import { repoLink } from "../../lib/repo";
 
-/**
- * The repository a session's work belongs to — when the Hub knows it.
- *
- * A session that runs on this machine takes its repository from its workspace
- * generation, and the pull-request panel is where that shows. A session that
- * runs on another machine has no generation here, so the Hub learns the
- * repository from that machine once, when the session starts, and keeps it on
- * the task row. This is where that answer is shown: on the same strip as the
- * directory and the branch, because together they are where the work is.
- *
- * Nothing is fetched and nothing is asked — the value is the row's own — and a
- * task with no recorded repository renders nothing at all.
- */
 export default function RepoChip({
   repo,
   className,
@@ -27,8 +14,6 @@ export default function RepoChip({
     return null;
   }
   const { label, href } = link;
-  // The whole recorded name, for the tooltip: `owner/app` alone would not say
-  // which host it is on.
   const repoName = (repo ?? "").trim();
 
   const body = (

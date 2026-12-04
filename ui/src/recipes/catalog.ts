@@ -1,7 +1,3 @@
-/**
- * Prompt recipes (ADR 0013) — application behavior as reviewable templates.
- * Launch via createTask / follow-up; no dedicated business APIs.
- */
 
 export type RecipeId = "focus.continue" | "cover.update" | "project.memory.tidy";
 

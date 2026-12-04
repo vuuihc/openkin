@@ -66,6 +66,17 @@ type SettingsDraft = {
   limitFallback: string;
 };
 
+type SaveScope = "price" | "agentLimits" | "limitPolicy";
+
+const EMPTY_SETTINGS_DRAFT: SettingsDraft = {
+  priceTable: "",
+  agentLimits: "",
+  roles: [],
+  agentDefault: "",
+  limitPolicy: "wait",
+  limitFallback: "[]",
+};
+
 function prettyJSON(raw: string | undefined, fallback: string): string {
   try {
     return JSON.stringify(JSON.parse(raw || fallback), null, 2);
@@ -74,13 +85,6 @@ function prettyJSON(raw: string | undefined, fallback: string): string {
   }
 }
 
-/**
- * The URL that names a panel.
- *
- * Selecting a tab is a same-screen state change, so it rewrites the current
- * entry instead of stacking one per tab. Unrelated parameters are preserved:
- * only the one this page owns is written.
- */
 function settingsTabPath(tab: SettingsTabId, pathname: string, search: string): string {
   const params = new URLSearchParams(search);
   if (tab === "general") params.delete("tab");
@@ -89,17 +93,11 @@ function settingsTabPath(tab: SettingsTabId, pathname: string, search: string): 
   return query ? `${pathname}?${query}` : pathname;
 }
 
-// Compare the role rows that are visible, not the serializer's output. A
-// half-written name or prompt is still unsaved work even though Save drops it.
-function agentRolesDraftKey(roles: readonly AgentRole[]): string {
-  return JSON.stringify(roles.map((role) => [role.id, role.name, role.prompt]));
-}
-
 function settingsDraftKey(value: SettingsDraft): string {
   return JSON.stringify([
     value.priceTable,
     value.agentLimits,
-    agentRolesDraftKey(value.roles),
+    value.roles.map((role) => [role.id, role.name, role.prompt]),
     value.agentDefault,
     value.limitPolicy,
     value.limitFallback,
@@ -126,6 +124,15 @@ type ProviderDraft = {
   keyDirty: boolean;
 };
 
+const EMPTY_PROVIDER_DRAFT: ProviderDraft = {
+  name: "",
+  base: "",
+  key: "",
+  model: "",
+  stream: false,
+  keyDirty: false,
+};
+
 function providerDraftKey(value: ProviderDraft): string {
   return JSON.stringify([
     value.name,
@@ -137,136 +144,90 @@ function providerDraftKey(value: ProviderDraft): string {
   ]);
 }
 
+function errMsg(e: unknown): string {
+  return e instanceof ApiError ? e.message : String(e);
+}
+
+function ScopeError({ id, message }: { id: string; message?: string }) {
+  return message ? (
+    <p id={id} aria-live="assertive" className="text-body leading-4 text-kin-red-ink">
+      {message}
+    </p>
+  ) : null;
+}
+
 export default function SettingsPage() {
   const tr = useT();
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [priceTable, setPriceTable] = useState("");
-  const [agentLimitsText, setAgentLimitsText] = useState("");
-  const [roles, setRoles] = useState<AgentRole[]>([]);
-  const [limitPolicy, setLimitPolicy] = useState("wait");
-  const [limitFallbackText, setLimitFallbackText] = useState("[]");
-  // One flag for every control that starts an import, from the hook rather than
-  // from this page: the sidebar offers the same errand, and a page-local flag
-  // left that button live while this one was already importing.
+  const [draft, setDraft] = useState<SettingsDraft>(EMPTY_SETTINGS_DRAFT);
   const { importing: importingEveryMachine, importEveryMachine } = useAgentSessionImport();
   const [refreshingAgentCatalog, setRefreshingAgentCatalog] = useState(false);
   const [providers, setProviders] = useState<ProviderEntry[]>([]);
   const [activeProviderId, setActiveProviderId] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null); // null = closed, "" = new
-  const [provName, setProvName] = useState("");
-  const [provBase, setProvBase] = useState("");
-  const [provKey, setProvKey] = useState("");
-  const [provModel, setProvModel] = useState("");
-  const [provStream, setProvStream] = useState(false);
-  const [provKeyDirty, setProvKeyDirty] = useState(false);
+  const [providerForm, setProviderForm] = useState<ProviderDraft>(EMPTY_PROVIDER_DRAFT);
   const [provBusy, setProvBusy] = useState(false);
-  const [provModelOptions, setProvModelOptions] = useState<string[]>([]);
-  const [provModelLoading, setProvModelLoading] = useState(false);
-  const [provModelError, setProvModelError] = useState<string | null>(null);
-  const [agentDefault, setAgentDefault] = useState("");
-  // One state machine for the agent catalog. Six call sites used to repeat
-  // `listAgents().then(setAgentList).catch(() => undefined)`, which had no
-  // loading and no failure state: the default-agent row offered a one-option
-  // list until the read landed, and stayed that way forever when it failed.
+  const [provModelState, setProvModelState] = useState<{
+    options: string[];
+    loading: boolean;
+    error: string | null;
+  }>({ options: [], loading: false, error: null });
   const [agentCatalog, setAgentCatalog] = useState<{
     status: AgentCatalogStatus;
     agents: AgentInfo[];
   }>({ status: "loading", agents: [] });
-  const [agentProviders, setAgentProviders] = useState<AgentProvider[]>([]);
-  // The provider read is the agents tab's own. It has a status and a reason so
-  // a first read that fails says so and offers a retry, and a re-probe that
-  // fails keeps the rows already on screen (KIN-AGENTS-002 D1).
-  const [agentProvidersStatus, setAgentProvidersStatus] = useState<AgentProvidersStatus>("loading");
-  const [agentProvidersError, setAgentProvidersError] = useState<string | null>(null);
+  const [agentProviderState, setAgentProviderState] = useState<{
+    status: AgentProvidersStatus;
+    providers: AgentProvider[];
+    error: string | null;
+  }>({ status: "loading", providers: [], error: null });
   const [error, setError] = useState<string | null>(null);
-  // The read's own failure. `error` keeps its meaning (a page-level action
-  // failed), but a failed read is a state of the page, not an action result: a
-  // first read has to name itself and offer a retry, and a reconnect reload
-  // that fails has to keep the loaded form on screen and say the link dropped.
-  // Pasting the daemon's raw text into the page banner did neither.
   const [loadError, setLoadError] = useState<string | null>(null);
-  // One error line per general-tab group. A failure belongs under the Save
-  // button whose group caused it, not on every group and the page banner at
-  // once; the shared `error` above stays for the page-level failures (load,
-  // import, provider) that are not tied to one group.
-  const [priceError, setPriceError] = useState<string | null>(null);
-  const [agentLimitsError, setAgentLimitsError] = useState<string | null>(null);
-  const [limitPolicyError, setLimitPolicyError] = useState<string | null>(null);
+  const [scopeErrors, setScopeErrors] = useState<Partial<Record<SaveScope, string>>>({});
   const [reveal, setReveal] = useState(false);
   const [busy, setBusy] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>(() => getThemeMode());
-  // The panel follows the router, not a one-time read of `window.location`: a
-  // notification tap can name `?tab=` while this page is already mounted, and
-  // React Router keeps the component rather than remounting it. Choosing a tab
-  // writes the URL too, so the page and `NotificationTaps` agree on what is on
-  // screen (it compares a tap with the current URL).
-  //
-  // A tab switch does not discard drafts, so it does not ask the leave guard:
-  // every panel stays mounted (`hidden` in `SettingsTabPanel`) and its local
-  // state survives. Leaving Settings still asks through `useLeaveGuard`.
   const location = useLocation();
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<SettingsTabId>(() =>
     normalizeSettingsTab(new URLSearchParams(location.search).get("tab")),
   );
   useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    // Absent `tab` is General (the settings root). A General notification is
-    // canonicalized to `/settings`, and a sidebar or palette trip to the
-    // root must show that panel. Drafts survive because every panel stays
-    // mounted (`hidden` in `SettingsTabPanel`).
-    setActiveTab(normalizeSettingsTab(params.get("tab")));
+    setActiveTab(normalizeSettingsTab(new URLSearchParams(location.search).get("tab")));
   }, [location.search]);
   const selectTab = useCallback(
     (tab: SettingsTabId) => {
       const path = settingsTabPath(tab, location.pathname, location.search);
-      // Pop an armed leave-guard sentinel before the same-pathname replace so
-      // a dirty tab switch does not bury a Settings entry under a new sentinel.
       if (!runGuardedNavigation(() => navigate(path, { replace: true }), true)) return;
       setActiveTab(tab);
     },
     [navigate, location.pathname, location.search],
   );
   const reconnectGen = useAppStore((s) => s.reconnectGen);
-  const wsStatus = useAppStore((s) => s.wsStatus);
-  const online = wsStatus !== "disconnected";
+  const online = useAppStore((s) => s.wsStatus) !== "disconnected";
   const pushToast = useAppStore((s) => s.pushToast);
-  // The slow hint belongs under the skeleton only; over a named failure it
-  // would sit under the retry and read as a second answer to the same wait.
   const slow = useSlowHint(!settings && !loadError);
   const [settingsBaseline, setSettingsBaseline] = useState<string | null>(null);
   const [providerBaseline, setProviderBaseline] = useState<string | null>(null);
 
-  const settingsDraftValues: SettingsDraft = {
-    priceTable,
-    agentLimits: agentLimitsText,
-    roles,
-    agentDefault,
-    limitPolicy,
-    limitFallback: limitFallbackText,
-  };
-  const draftKey = settingsDraftKey(settingsDraftValues);
-  const draftValuesRef = useRef(settingsDraftValues);
-  useEffect(() => {
-    draftValuesRef.current = settingsDraftValues;
-  });
+  const patchDraft = useCallback(
+    (patch: Partial<SettingsDraft>) => setDraft((prev) => ({ ...prev, ...patch })),
+    [],
+  );
+  const patchProvider = useCallback(
+    (patch: Partial<ProviderDraft>) => setProviderForm((prev) => ({ ...prev, ...patch })),
+    [],
+  );
+
+  const draftValuesRef = useRef(draft);
+  draftValuesRef.current = draft;
   const serverDraftRef = useRef<SettingsDraft | null>(null);
   const settingsDirty =
-    settings !== null && settingsBaseline !== null && draftKey !== settingsBaseline;
+    settings !== null && settingsBaseline !== null && settingsDraftKey(draft) !== settingsBaseline;
 
-  const providerValues: ProviderDraft = {
-    name: provName,
-    base: provBase,
-    key: provKey,
-    model: provModel,
-    stream: provStream,
-    keyDirty: provKeyDirty,
-  };
-  const providerDraft = editingId === null ? null : providerDraftKey(providerValues);
-  const providerValuesRef = useRef(providerValues);
-  useEffect(() => {
-    providerValuesRef.current = providerValues;
-  });
+  const providerDraft = editingId === null ? null : providerDraftKey(providerForm);
+  const providerValuesRef = useRef(providerForm);
+  providerValuesRef.current = providerForm;
   const providerDirty =
     providerDraft !== null && providerBaseline !== null && providerDraft !== providerBaseline;
   const formDirty = settingsDirty || providerDirty;
@@ -287,50 +248,27 @@ export default function SettingsPage() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [formDirty]);
 
-  const applyServerSettings = useCallback((nextSettings: Settings, preserveDirty: boolean) => {
+  const reconcileDraft = useCallback((nextSettings: Settings, against: SettingsDraft | null) => {
     const next = settingsDraftFromServer(nextSettings);
-    const previous = serverDraftRef.current;
     const current = draftValuesRef.current;
-    const keep = <K extends keyof SettingsDraft>(key: K): SettingsDraft[K] =>
-      preserveDirty &&
-      previous !== null &&
-      JSON.stringify(current[key]) !== JSON.stringify(previous[key])
-        ? current[key]
-        : next[key];
-    setPriceTable(keep("priceTable"));
-    setAgentLimitsText(keep("agentLimits"));
-    setRoles(keep("roles"));
-    setAgentDefault(keep("agentDefault"));
-    setLimitPolicy(keep("limitPolicy"));
-    setLimitFallbackText(keep("limitFallback"));
+    if (against) {
+      const pick = <K extends keyof SettingsDraft>(key: K): SettingsDraft[K] =>
+        JSON.stringify(current[key]) !== JSON.stringify(against[key]) ? current[key] : next[key];
+      setDraft({
+        priceTable: pick("priceTable"),
+        agentLimits: pick("agentLimits"),
+        roles: pick("roles"),
+        agentDefault: pick("agentDefault"),
+        limitPolicy: pick("limitPolicy"),
+        limitFallback: pick("limitFallback"),
+      });
+    } else {
+      setDraft(next);
+    }
     serverDraftRef.current = next;
     setSettingsBaseline(settingsDraftKey(next));
   }, []);
 
-  const applySavedSettings = useCallback((nextSettings: Settings, submitted: SettingsDraft) => {
-    const next = settingsDraftFromServer(nextSettings);
-    const current = draftValuesRef.current;
-    const take = (key: keyof SettingsDraft) =>
-      JSON.stringify(current[key]) === JSON.stringify(submitted[key]);
-    if (take("priceTable")) setPriceTable(next.priceTable);
-    if (take("agentLimits")) setAgentLimitsText(next.agentLimits);
-    if (take("roles")) setRoles(next.roles);
-    if (take("agentDefault")) setAgentDefault(next.agentDefault);
-    if (take("limitPolicy")) setLimitPolicy(next.limitPolicy);
-    if (take("limitFallback")) setLimitFallbackText(next.limitFallback);
-    serverDraftRef.current = next;
-    setSettingsBaseline(settingsDraftKey(next));
-  }, []);
-
-  /**
-   * Read the agent catalog, once, for every path that can change it.
-   *
-   * The default-agent row renders from this state, so a slow read must be
-   * visibly loading and a failed one must say so and offer a retry — an
-   * enabled picker holding only Auto was indistinguishable from "this machine
-   * has no agents". Only the newest read may write, and a failure keeps the
-   * list already on screen instead of blanking it.
-   */
   const agentCatalogSeq = useRef(0);
   const loadAgentCatalog = useCallback(async () => {
     const seq = ++agentCatalogSeq.current;
@@ -339,57 +277,43 @@ export default function SettingsPage() {
     );
     try {
       const agents = await listAgents();
-      if (seq !== agentCatalogSeq.current) return;
-      setAgentCatalog({ status: "ready", agents });
+      if (seq === agentCatalogSeq.current) setAgentCatalog({ status: "ready", agents });
     } catch {
-      if (seq !== agentCatalogSeq.current) return;
-      setAgentCatalog((previous) => ({ status: "failed", agents: previous.agents }));
+      if (seq === agentCatalogSeq.current) {
+        setAgentCatalog((previous) => ({ status: "failed", agents: previous.agents }));
+      }
     }
   }, []);
 
-  /**
-   * Read the local agent providers for the agents tab. Owned by the page, not
-   * the detection section, so the import group renders from the same metadata
-   * without depending on that half (D2). Only the newest answer may paint.
-   */
   const agentProvidersSeq = useRef(0);
   const agentProvidersRead = useRef(false);
   const readAgentProviders = useCallback(async () => {
     const seq = ++agentProvidersSeq.current;
-    setAgentProvidersStatus("loading");
-    setAgentProvidersError(null);
+    setAgentProviderState((prev) => ({ ...prev, status: "loading", error: null }));
     try {
       const providers = await listAgentProviders();
-      if (seq !== agentProvidersSeq.current) return;
-      setAgentProviders(providers);
-      setAgentProvidersStatus("ready");
+      if (seq === agentProvidersSeq.current) {
+        setAgentProviderState({ status: "ready", providers, error: null });
+      }
     } catch (e) {
-      if (seq !== agentProvidersSeq.current) return;
-      setAgentProvidersStatus("failed");
-      setAgentProvidersError(e instanceof ApiError ? e.message : String(e));
+      if (seq === agentProvidersSeq.current) {
+        setAgentProviderState((prev) => ({ ...prev, status: "failed", error: errMsg(e) }));
+      }
     }
   }, []);
 
   const loadSeq = useRef(0);
   const load = useCallback(
     async (preserveDirty = false) => {
-      // Only the newest read may write. A mount read, a reconnect read and a
-      // retry can overlap, and a late rejection from an older one used to be
-      // able to paint the failure state over a form a newer read had loaded.
       const seq = ++loadSeq.current;
       setError(null);
-      // The skeleton replaces the failure state the moment a retry starts, so
-      // the retry button cannot be pressed a second time while the read is out.
       setLoadError(null);
       try {
         const s = await getSettings();
         if (seq !== loadSeq.current) return;
         setSettings(s);
-        applyServerSettings(s, preserveDirty);
+        reconcileDraft(s, preserveDirty ? serverDraftRef.current : null);
         setActiveProviderId(s["provider.active_id"] ?? "");
-        // The default-agent row depends on settings, not on the provider
-        // registry below: a slow or half-open providers read must not leave
-        // the row saying "loading" with no way forward.
         void loadAgentCatalog();
         try {
           const reg = await listProviders();
@@ -402,26 +326,16 @@ export default function SettingsPage() {
       } catch (e) {
         if (seq !== loadSeq.current) return;
         if (e instanceof ApiError && e.status === 401) return;
-        // Do not touch `settings`: a failed reload keeps the values already on
-        // screen, and a failed first read has none to lose.
-        setLoadError(e instanceof ApiError ? e.message : String(e));
+        setLoadError(errMsg(e));
       }
     },
-    [applyServerSettings, loadAgentCatalog],
+    [reconcileDraft, loadAgentCatalog],
   );
-
-  const retryLoad = () => {
-    setLoadError(null);
-    void load();
-  };
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  // A generation the page has already answered. Comparing against the ref,
-  // rather than only skipping `reconnectGen === 0`, keeps a mount after an
-  // earlier reconnect from issuing a second read beside the mount read.
   const seenReconnect = useRef(reconnectGen);
   useEffect(() => {
     if (reconnectGen === seenReconnect.current) return;
@@ -429,373 +343,287 @@ export default function SettingsPage() {
     void load(true);
   }, [reconnectGen, load]);
 
-  // Opening Settings on any other tab must not read /api/agent-providers. The
-  // first activation starts it; coming back keeps the old answer and time. A
-  // reconnect while the tab is open re-reads, like the page's own reload.
   const seenProviderReconnect = useRef(reconnectGen);
   useEffect(() => {
     const reconnected = reconnectGen !== seenProviderReconnect.current;
     seenProviderReconnect.current = reconnectGen;
-    if (activeTab !== "agents") return;
-    if (!reconnected && agentProvidersRead.current) return;
+    if (activeTab !== "agents" || (!reconnected && agentProvidersRead.current)) return;
     agentProvidersRead.current = true;
     void readAgentProviders();
   }, [reconnectGen, activeTab, readAgentProviders]);
 
-  /**
-   * Save the shared settings form. `scope` is the group whose Save button was
-   * pressed: a request failure is rendered under that button. Validation
-   * failures are routed by the field that failed instead — bad price JSON is a
-   * price-table problem even when Save was pressed in the limits group.
-   */
-  const save = async (scope?: "price" | "agentLimits" | "limitPolicy") => {
+  const save = async (scope?: SaveScope) => {
     setBusy(true);
     setError(null);
-    setPriceError(null);
-    setAgentLimitsError(null);
-    setLimitPolicyError(null);
-    // Validate price table JSON client-side for faster feedback.
-    try {
-      JSON.parse(priceTable);
-    } catch {
-      setPriceError(tr("settings.price.invalidJson"));
-      setBusy(false);
-      return;
-    }
-    // Validate agent_limits JSON client-side.
-    try {
-      JSON.parse(agentLimitsText);
-    } catch {
-      setAgentLimitsError(tr("settings.agentLimits.invalidJson"));
-      setBusy(false);
-      return;
+    setScopeErrors({});
+    const jsonFields: [SaveScope, string, string][] = [
+      ["price", draft.priceTable, "settings.price.invalidJson"],
+      ["agentLimits", draft.agentLimits, "settings.agentLimits.invalidJson"],
+    ];
+    for (const [key, raw, errKey] of jsonFields) {
+      try {
+        JSON.parse(raw);
+      } catch {
+        setScopeErrors({ [key]: tr(errKey) });
+        setBusy(false);
+        return;
+      }
     }
     try {
       const submitted = draftValuesRef.current;
       const body: Parameters<typeof updateSettings>[0] = {
-        price_table: priceTable,
-        agent_limits: agentLimitsText,
-        agent_roles: serializeAgentRoles(roles),
-        "agent.default": agentDefault.trim(),
-        limit_policy: limitPolicy,
-        "limit_policy.fallback_agents": limitFallbackText.trim() || "[]",
+        price_table: draft.priceTable,
+        agent_limits: draft.agentLimits,
+        agent_roles: serializeAgentRoles(draft.roles),
+        "agent.default": draft.agentDefault.trim(),
+        limit_policy: draft.limitPolicy,
+        "limit_policy.fallback_agents": draft.limitFallback.trim() || "[]",
       };
       const s = await updateSettings(body);
       setSettings(s);
       setActiveProviderId(s["provider.active_id"] ?? activeProviderId);
-      // Bless only the values this request carried. An edit made while the
-      // answer was out stays in the form and remains dirty.
-      applySavedSettings(s, submitted);
+      reconcileDraft(s, submitted);
       pushToast(tr("settings.saved"), "info");
       window.dispatchEvent(new Event("kin:agent-sessions-changed"));
-      // The session host reads roles once and stays mounted across routes;
-      // without this, a role saved here would not reach the composer's `/`
-      // menu until a reload.
       window.dispatchEvent(new Event(AGENT_ROLES_CHANGED_EVENT));
-      // The default agent is read from the shared machine snapshot by the
-      // new-chat face and the Run settings sheet, not from this page's list.
-      // Without this, a save leaves them naming the old agent until the
-      // snapshot's freshness window runs out. Fire and forget: the Save
-      // button must not wait on an inventory read to finish.
       void refreshMachines();
       void loadAgentCatalog();
     } catch (e) {
-      const message = e instanceof ApiError ? e.message : String(e);
-      if (scope === "price") setPriceError(message);
-      else if (scope === "agentLimits") setAgentLimitsError(message);
-      else if (scope === "limitPolicy") setLimitPolicyError(message);
+      const message = errMsg(e);
+      if (scope) setScopeErrors({ [scope]: message });
       else setError(message);
     } finally {
       setBusy(false);
     }
   };
 
-  const importSessions = async () => {
+  const importSessions = async (agentId?: string) => {
     setError(null);
     try {
-      // Every machine, not only this one: the sidebar offers the same errand
-      // under the same label, and a person on a phone who tapped this one
-      // instead would otherwise get a session list that silently means "here".
-      const result = await importEveryMachine();
+      const result = await importEveryMachine(agentId ? [agentId] : undefined);
       window.dispatchEvent(
-        new CustomEvent("kin:agent-sessions-changed", {
-          detail: { skipAutoImport: true },
-        }),
+        new CustomEvent("kin:agent-sessions-changed", { detail: { skipAutoImport: true } }),
       );
       const toast = importToast(result, tr);
       pushToast(toast.message, toast.kind);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e));
-    }
-  };
-
-  // One provider's sessions on this machine, which is the machine whose
-  // provider rows these are: the list above is read from this daemon's
-  // registry, so a provider id in it means this machine's provider. That rule
-  // lives in the import hook (importTargetsFor) rather than here, so this row
-  // and the sidebar's per-provider rows cannot come to disagree about it — and
-  // going through the same import is also what makes the two buttons disable
-  // each other while one of them runs.
-  const importProviderSessions = async (agentId: string) => {
-    setError(null);
-    try {
-      const result = await importEveryMachine([agentId]);
-      window.dispatchEvent(
-        new CustomEvent("kin:agent-sessions-changed", {
-          detail: { skipAutoImport: true },
-        }),
-      );
-      const toast = importToast(result, tr);
-      pushToast(toast.message, toast.kind);
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e));
+      setError(errMsg(e));
     }
   };
 
   const refreshAgentCatalog = async () => {
     setRefreshingAgentCatalog(true);
-    // A press is also the one path that starts the read on a tab whose first
-    // activation answer has not landed yet (or failed).
     agentProvidersRead.current = true;
     try {
-      // Both reads report through their own state; this only owns the shared
-      // busy flag, which clears when the slower one is done.
       await Promise.all([loadAgentCatalog(), readAgentProviders()]);
     } finally {
       setRefreshingAgentCatalog(false);
     }
   };
 
-  const applyProviderList = (reg: { active_id: string; providers: ProviderEntry[] }) => {
-    setProviders(reg.providers ?? []);
-    setActiveProviderId(reg.active_id ?? "");
+  const resetProviderUi = () => {
+    setReveal(false);
+    setProvModelState({ options: [], loading: false, error: null });
   };
 
-  const openNewProvider = () => {
-    setEditingId("");
-    setProvName("");
-    setProvBase("");
-    setProvKey("");
-    setProvModel("");
-    setProvStream(false);
-    setProvKeyDirty(false);
-    setReveal(false);
-    setProvModelOptions([]);
-    setProvModelError(null);
-    setProviderBaseline(
-      providerDraftKey({
-        name: "",
-        base: "",
-        key: "",
-        model: "",
-        stream: false,
-        keyDirty: false,
-      }),
-    );
-  };
-
-  const openEditProvider = (p: ProviderEntry) => {
-    setEditingId(p.id);
-    setProvName(p.name || "");
-    setProvBase(p.base_url || "");
-    setProvKey(p.api_key || "");
-    setProvModel(p.model || "");
-    setProvStream(!!p.stream);
-    setProvKeyDirty(false);
-    setReveal(false);
-    setProvModelOptions([]);
-    setProvModelError(null);
-    setProviderBaseline(
-      providerDraftKey({
-        name: p.name || "",
-        base: p.base_url || "",
-        key: p.api_key || "",
-        model: p.model || "",
-        stream: !!p.stream,
-        keyDirty: false,
-      }),
-    );
+  const openProviderForm = (entry?: ProviderEntry) => {
+    const next: ProviderDraft = entry
+      ? {
+          name: entry.name || "",
+          base: entry.base_url || "",
+          key: entry.api_key || "",
+          model: entry.model || "",
+          stream: !!entry.stream,
+          keyDirty: false,
+        }
+      : EMPTY_PROVIDER_DRAFT;
+    setEditingId(entry ? entry.id : "");
+    setProviderForm(next);
+    resetProviderUi();
+    setProviderBaseline(providerDraftKey(next));
   };
 
   const closeProviderForm = () => {
     setEditingId(null);
-    setProvKeyDirty(false);
-    setReveal(false);
-    setProvModelOptions([]);
-    setProvModelError(null);
+    patchProvider({ keyDirty: false });
+    resetProviderUi();
     setProviderBaseline(null);
   };
 
   const fetchProviderModels = async () => {
-    if (!provBase.trim()) {
-      setProvModelError(tr("settings.provider.modelsNeedBaseUrl"));
+    const base = providerForm.base.trim();
+    if (!base) {
+      setProvModelState((prev) => ({
+        ...prev,
+        error: tr("settings.provider.modelsNeedBaseUrl"),
+      }));
       return;
     }
-    setProvModelLoading(true);
-    setProvModelError(null);
+    setProvModelState((prev) => ({ ...prev, loading: true, error: null }));
     try {
       const res = await listProviderModels({
         id: editingId || undefined,
         kind: "openai-compatible",
-        base_url: provBase.trim(),
-        api_key: provKeyDirty ? provKey.trim() : undefined,
+        base_url: base,
+        api_key: providerForm.keyDirty ? providerForm.key.trim() : undefined,
       });
-      setProvModelOptions(res.models ?? []);
-      if (!res.models?.length) {
-        setProvModelError(tr("settings.provider.modelsEmpty"));
-      }
+      const options = res.models ?? [];
+      setProvModelState({
+        options,
+        loading: false,
+        error: options.length ? null : tr("settings.provider.modelsEmpty"),
+      });
     } catch (e) {
-      setProvModelOptions([]);
-      setProvModelError(e instanceof ApiError ? e.message : String(e));
+      setProvModelState({ options: [], loading: false, error: errMsg(e) });
+    }
+  };
+
+  const runProviderMutation = async (
+    toastKey: string,
+    fn: () => Promise<{ active_id: string; providers: ProviderEntry[] } | null>,
+  ) => {
+    setProvBusy(true);
+    setError(null);
+    try {
+      const reg = await fn();
+      if (!reg) return;
+      setProviders(reg.providers ?? []);
+      setActiveProviderId(reg.active_id ?? "");
+      setSettings(await getSettings());
+      pushToast(tr(toastKey), "info");
+      void loadAgentCatalog();
+    } catch (e) {
+      setError(errMsg(e));
     } finally {
-      setProvModelLoading(false);
+      setProvBusy(false);
     }
   };
 
   const saveProvider = async () => {
-    if (!provBase.trim() || !provModel.trim()) {
+    const base = providerForm.base.trim();
+    const model = providerForm.model.trim();
+    if (!base || !model) {
       setError(tr("settings.provider.required"));
       return;
     }
     const submitted = providerDraftKey(providerValuesRef.current);
     const submittedEditingId = editingId;
-    setProvBusy(true);
-    setError(null);
-    try {
-      const payload = {
-        name: provName.trim(),
+    await runProviderMutation("settings.provider.savedEntry", async () => {
+      const payload: Parameters<typeof createProvider>[0] = {
+        name: providerForm.name.trim(),
         kind: "openai-compatible",
-        base_url: provBase.trim(),
-        model: provModel.trim(),
-        stream: provStream,
+        base_url: base,
+        model,
+        stream: providerForm.stream,
         // New entries become active; edits keep current active selection.
         active: editingId === "" ? true : undefined,
-      } as Parameters<typeof createProvider>[0];
-      if (provKeyDirty) {
-        if (!provKey.trim()) {
+      };
+      if (providerForm.keyDirty) {
+        if (!providerForm.key.trim()) {
           payload.clear_api_key = true;
           payload.api_key = "";
         } else {
-          payload.api_key = provKey.trim();
+          payload.api_key = providerForm.key.trim();
         }
       }
-      let reg;
-      if (editingId) {
-        reg = await updateProvider(editingId, payload);
-      } else {
-        reg = await createProvider(payload);
-      }
-      applyProviderList(reg);
-      const current = providerDraftKey(providerValuesRef.current);
-      if (current === submitted) {
+      const reg = editingId
+        ? await updateProvider(editingId, payload)
+        : await createProvider(payload);
+      if (providerDraftKey(providerValuesRef.current) === submitted) {
         closeProviderForm();
       } else {
-        // The form gained edits while the request was out. Bless only the
-        // request's snapshot so those later edits remain visibly unsaved.
         if (submittedEditingId === "") setEditingId(reg.active_id);
         setProviderBaseline(submitted);
       }
-      // refresh settings so kin availability / active mirror updates
-      const s = await getSettings();
-      setSettings(s);
-      pushToast(tr("settings.provider.savedEntry"), "info");
-      void loadAgentCatalog();
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e));
-    } finally {
-      setProvBusy(false);
-    }
+      return reg;
+    });
   };
 
-  const onActivateProvider = async (id: string) => {
-    setProvBusy(true);
-    setError(null);
-    try {
-      const reg = await activateProvider(id);
-      applyProviderList(reg);
-      const s = await getSettings();
-      setSettings(s);
-      pushToast(tr("settings.provider.switched"), "info");
-      void loadAgentCatalog();
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e));
-    } finally {
-      setProvBusy(false);
-    }
-  };
+  const onActivateProvider = (id: string) =>
+    runProviderMutation("settings.provider.switched", () => activateProvider(id));
 
   const onDeleteProvider = async (id: string) => {
     if (!window.confirm(tr("settings.provider.confirmDelete"))) return;
-    setProvBusy(true);
-    setError(null);
-    try {
+    await runProviderMutation("settings.provider.deleted", async () => {
       const reg = await deleteProvider(id);
-      applyProviderList(reg);
       if (editingId === id) closeProviderForm();
-      const s = await getSettings();
+      return reg;
+    });
+  };
+
+  const resetPriceDefaults = async () => {
+    setBusy(true);
+    setScopeErrors((prev) => ({ ...prev, price: undefined }));
+    try {
+      // Clear override → server returns embedded LiteLLM defaults.
+      const s = await updateSettings({ price_table: "" });
       setSettings(s);
-      pushToast(tr("settings.provider.deleted"), "info");
-      void loadAgentCatalog();
+      patchDraft({ priceTable: prettyJSON(s.price_table, "") });
+      pushToast(tr("settings.saved"), "info");
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e));
+      setScopeErrors((prev) => ({ ...prev, price: errMsg(e) }));
     } finally {
-      setProvBusy(false);
+      setBusy(false);
     }
   };
 
-  if (!settings && loadError) {
-    return (
-      <div className="flex-1 overflow-y-auto overflow-x-hidden kin-scroll phone-footer-clearance px-4 sm:px-6 py-6">
-        <h1 className="hidden text-hero font-bold md:block">{tr("settings.title")}</h1>
-        {/* One named failure with one action, in place of the form: a person
-            whose daemon restarted mid-edit should not have to leave Settings to
-            try again. The daemon's text stays as a muted detail underneath. */}
-        <div role="alert" className="mt-3">
-          <MobileEmpty
-            icon={<IconAlert size={30} />}
-            title={tr("settings.loadFailed")}
-            hint={tr("settings.loadFailedHint")}
-            action={<Button onClick={retryLoad}>{tr("common.retry")}</Button>}
-          />
-          <p className="px-8 pb-2 text-center text-caption leading-4 text-kin-muted break-words">
-            {loadError}
-          </p>
-        </div>
-      </div>
-    );
-  }
-
   if (!settings) {
     return (
-      <div className="flex-1 overflow-y-auto overflow-x-hidden kin-scroll phone-footer-clearance px-4 sm:px-6 py-6 space-y-4">
+      <div
+        className={[
+          "flex-1 overflow-y-auto overflow-x-hidden kin-scroll phone-footer-clearance px-4 sm:px-6 py-6",
+          loadError ? "" : "space-y-4",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+      >
         <h1 className="hidden text-hero font-bold md:block">{tr("settings.title")}</h1>
-        <SlowConnectHint show={slow} />
-        <div className="rounded-xl border border-[var(--kin-hairline)] p-4 space-y-3">
-          <SkeletonLine className="h-40 w-40" />
-          <SkeletonLine className="h-4 w-1/2" />
-          <SkeletonLine className="h-4 w-2/3" />
-        </div>
+        {loadError ? (
+          <div role="alert" className="mt-3">
+            <MobileEmpty
+              icon={<IconAlert size={30} />}
+              title={tr("settings.loadFailed")}
+              hint={tr("settings.loadFailedHint")}
+              action={
+                <Button
+                  onClick={() => {
+                    setLoadError(null);
+                    void load();
+                  }}
+                >
+                  {tr("common.retry")}
+                </Button>
+              }
+            />
+            <p className="px-8 pb-2 text-center text-caption leading-4 text-kin-muted break-words">
+              {loadError}
+            </p>
+          </div>
+        ) : (
+          <>
+            <SlowConnectHint show={slow} />
+            <div className="rounded-xl border border-[var(--kin-hairline)] p-4 space-y-3">
+              <SkeletonLine className="h-40 w-40" />
+              <SkeletonLine className="h-4 w-1/2" />
+              <SkeletonLine className="h-4 w-2/3" />
+            </div>
+          </>
+        )}
       </div>
     );
   }
 
-  // What the directory says each section is set to. Every value comes from
-  // state the page already holds — the loaded form, the provider registry, the
-  // theme preference — so nothing here reads storage, calls the daemon, or
-  // invents an answer. `undefined` is deliberate: a value not loaded yet keeps
-  // the section's description, and a failed reload (#232's banner) keeps the
-  // values from the last good read rather than blanking them.
   const themeSummary = tr(`settings.appearance.${theme}`);
   const activeProvider =
     providers.find((entry) => entry.id === activeProviderId) ??
     providers.find((entry) => entry.active);
   const providerSummary = activeProvider?.name || undefined;
   const limitSummary =
-    limitPolicy === "wait"
+    draft.limitPolicy === "wait"
       ? tr("settings.summary.limitWait")
-      : limitPolicy === "ask"
+      : draft.limitPolicy === "ask"
         ? tr("settings.summary.limitAsk")
-        : limitPolicy === "switch"
+        : draft.limitPolicy === "switch"
           ? tr("settings.summary.limitSwitch")
           : undefined;
 
@@ -833,10 +661,6 @@ export default function SettingsPage() {
   return (
     <SettingsLayout
       title={tr("settings.title")}
-      /* The same header block on every tab. Dropping the tagline for one tab
-         changed the header's height and moved the section list under it; and
-         Operations gives that column up for its wide table anyway, so the
-         tagline never appears beside the console. */
       subtitle={tr("settings.subtitle")}
       tabs={settingsTabs}
       activeTab={activeTab}
@@ -866,53 +690,53 @@ export default function SettingsPage() {
         activeProviderId={activeProviderId}
         providerBusy={provBusy}
         editingId={editingId}
-        providerName={provName}
-        providerBaseUrl={provBase}
-        providerApiKey={provKey}
-        providerModel={provModel}
-        providerStream={provStream}
+        providerName={providerForm.name}
+        providerBaseUrl={providerForm.base}
+        providerApiKey={providerForm.key}
+        providerModel={providerForm.model}
+        providerStream={providerForm.stream}
         revealApiKey={reveal}
-        providerModelOptions={provModelOptions}
-        providerModelLoading={provModelLoading}
-        providerModelError={provModelError}
-        agentDefault={agentDefault}
+        providerModelOptions={provModelState.options}
+        providerModelLoading={provModelState.loading}
+        providerModelError={provModelState.error}
+        agentDefault={draft.agentDefault}
         agentList={agentCatalog.agents}
         agentCatalogStatus={agentCatalog.status}
         onRetryAgentCatalog={() => void loadAgentCatalog()}
         settingsBusy={busy}
-        onAddProvider={openNewProvider}
+        onAddProvider={() => openProviderForm()}
         onActivateProvider={(id) => void onActivateProvider(id)}
-        onEditProvider={openEditProvider}
+        onEditProvider={openProviderForm}
         onDeleteProvider={(id) => void onDeleteProvider(id)}
-        onProviderNameChange={setProvName}
-        onProviderBaseUrlChange={setProvBase}
-        onProviderApiKeyChange={setProvKey}
-        onProviderApiKeyDirty={setProvKeyDirty}
-        onProviderModelChange={setProvModel}
-        onProviderStreamChange={setProvStream}
+        onProviderNameChange={(name) => patchProvider({ name })}
+        onProviderBaseUrlChange={(base) => patchProvider({ base })}
+        onProviderApiKeyChange={(key) => patchProvider({ key })}
+        onProviderApiKeyDirty={(keyDirty) => patchProvider({ keyDirty })}
+        onProviderModelChange={(model) => patchProvider({ model })}
+        onProviderStreamChange={(stream) => patchProvider({ stream })}
         onToggleApiKeyReveal={() => setReveal((value) => !value)}
         onFetchProviderModels={() => void fetchProviderModels()}
         onCloseProviderForm={closeProviderForm}
         onSaveProvider={() => void saveProvider()}
-        onAgentDefaultChange={setAgentDefault}
+        onAgentDefaultChange={(agentDefault) => patchDraft({ agentDefault })}
         onSaveSettings={() => void save()}
       />
 
       <LocalAgentSettingsSection
         active={activeTab === "agents"}
-        agentProviders={agentProviders}
-        providersStatus={agentProvidersStatus}
-        providersError={agentProvidersError}
+        agentProviders={agentProviderState.providers}
+        providersStatus={agentProviderState.status}
+        providersError={agentProviderState.error}
         online={online}
         refreshingAgentCatalog={refreshingAgentCatalog}
         importingSessions={importingEveryMachine}
         settingsBusy={busy}
         onRefreshAgentCatalog={() => void refreshAgentCatalog()}
         onImportSessions={() => void importSessions()}
-        onImportProviderSessions={(agentId) => void importProviderSessions(agentId)}
+        onImportProviderSessions={(agentId) => void importSessions(agentId)}
         onSaveSettings={() => void save()}
-        roles={roles}
-        onRolesChange={setRoles}
+        roles={draft.roles}
+        onRolesChange={(nextRoles) => patchDraft({ roles: nextRoles })}
       />
 
       {/* Operations hosts the agent console itself. The panel stays mounted so
@@ -999,12 +823,12 @@ export default function SettingsPage() {
           <TextArea
             label={tr("settings.price.heading")}
             isLabelHidden
-            value={priceTable}
-            onChange={(e) => setPriceTable(e.target.value)}
+            value={draft.priceTable}
+            onChange={(e) => patchDraft({ priceTable: e.target.value })}
             rows={10}
             spellCheck={false}
             aria-describedby={
-              priceError
+              scopeErrors.price
                 ? "settings-price-description settings-price-error"
                 : "settings-price-description"
             }
@@ -1017,41 +841,13 @@ export default function SettingsPage() {
             <Button
               variant="secondary"
               disabled={busy}
-              onClick={() =>
-                void (async () => {
-                  setBusy(true);
-                  setPriceError(null);
-                  try {
-                    // Clear override → server returns embedded LiteLLM defaults.
-                    const s = await updateSettings({ price_table: "" });
-                    setSettings(s);
-                    try {
-                      setPriceTable(JSON.stringify(JSON.parse(s.price_table || "{}"), null, 2));
-                    } catch {
-                      setPriceTable(s.price_table ?? "");
-                    }
-                    pushToast(tr("settings.saved"), "info");
-                  } catch (e) {
-                    setPriceError(e instanceof ApiError ? e.message : String(e));
-                  } finally {
-                    setBusy(false);
-                  }
-                })()
-              }
+              onClick={() => void resetPriceDefaults()}
               title={tr("settings.price.sourceHint")}
             >
               {tr("settings.price.resetDefaults")}
             </Button>
           </div>
-          {priceError ? (
-            <p
-              id="settings-price-error"
-              aria-live="assertive"
-              className="text-body leading-4 text-kin-red-ink"
-            >
-              {priceError}
-            </p>
-          ) : null}
+          <ScopeError id="settings-price-error" message={scopeErrors.price} />
         </SettingsSection>
 
         {/* Agent usage limits */}
@@ -1066,31 +862,21 @@ export default function SettingsPage() {
           <TextArea
             label={tr("settings.agentLimits.heading")}
             isLabelHidden
-            value={agentLimitsText}
-            onChange={(e) => setAgentLimitsText(e.target.value)}
+            value={draft.agentLimits}
+            onChange={(e) => patchDraft({ agentLimits: e.target.value })}
             rows={6}
             spellCheck={false}
             aria-describedby={
-              agentLimitsError
+              scopeErrors.agentLimits
                 ? "settings-agent-limits-description settings-agent-limits-error"
                 : "settings-agent-limits-description"
             }
             className="font-mono text-body leading-4 resize-y min-h-24"
           />
-          <div className="flex items-center gap-3">
-            <Button disabled={busy} onClick={() => void save("agentLimits")}>
-              {busy ? tr("settings.saving") : tr("settings.agentLimits.save")}
-            </Button>
-          </div>
-          {agentLimitsError ? (
-            <p
-              id="settings-agent-limits-error"
-              aria-live="assertive"
-              className="text-body leading-4 text-kin-red-ink"
-            >
-              {agentLimitsError}
-            </p>
-          ) : null}
+          <Button disabled={busy} onClick={() => void save("agentLimits")}>
+            {busy ? tr("settings.saving") : tr("settings.agentLimits.save")}
+          </Button>
+          <ScopeError id="settings-agent-limits-error" message={scopeErrors.agentLimits} />
         </SettingsSection>
         {/* Rate-limit policy */}
         <SettingsSection title={tr("settings.limitPolicy.heading")}>
@@ -1111,14 +897,14 @@ export default function SettingsPage() {
                   type="radio"
                   name="limit_policy"
                   value={value}
-                  checked={limitPolicy === value}
-                  onChange={() => setLimitPolicy(value)}
+                  checked={draft.limitPolicy === value}
+                  onChange={() => patchDraft({ limitPolicy: value })}
                 />
                 {tr(labelKey)}
               </label>
             ))}
           </div>
-          {limitPolicy === "switch" ? (
+          {draft.limitPolicy === "switch" ? (
             <SettingsRow
               label={tr("settings.limitPolicy.fallback")}
               description={tr("settings.limitPolicy.fallbackHint")}
@@ -1126,8 +912,8 @@ export default function SettingsPage() {
               descriptionId="limit-policy-fallback-hint"
             >
               <input
-                value={limitFallbackText}
-                onChange={(e) => setLimitFallbackText(e.target.value)}
+                value={draft.limitFallback}
+                onChange={(e) => patchDraft({ limitFallback: e.target.value })}
                 className="kin-input font-mono text-body leading-4"
                 spellCheck={false}
                 aria-labelledby="limit-policy-fallback-label"
@@ -1138,15 +924,7 @@ export default function SettingsPage() {
           <Button disabled={busy} onClick={() => void save("limitPolicy")}>
             {busy ? tr("settings.saving") : tr("settings.limitPolicy.save")}
           </Button>
-          {limitPolicyError ? (
-            <p
-              id="settings-limit-policy-error"
-              aria-live="assertive"
-              className="text-body leading-4 text-kin-red-ink"
-            >
-              {limitPolicyError}
-            </p>
-          ) : null}
+          <ScopeError id="settings-limit-policy-error" message={scopeErrors.limitPolicy} />
         </SettingsSection>
       </SettingsTabPanel>
     </SettingsLayout>

@@ -3,13 +3,6 @@ import type { WSMessage } from "../api/contract";
 import { closeOpenPanel, nextOpenPanel, type OpenPanel, type PanelId } from "../lib/panels";
 import type { LensPick, WorkspaceLens } from "../lib/workspaceLens";
 
-/**
- * Which way in an unauthenticated visitor is offered.
- *
- * "claim" takes the code printed on a Hub that has no owner yet, "join" takes
- * an invitation to a Hub somebody else owns, and "login" takes credentials for
- * an account that already exists.
- */
 export type AccountMode = "claim" | "join" | "login";
 
 /** Auth gate: session is usable until a 401 (or missing token) forces reconnect. */
@@ -18,14 +11,6 @@ export type AuthState =
   | { status: "need_token"; reason: "missing" | "unauthorized" }
   | { status: "need_account"; mode: AccountMode };
 
-/**
- * A system-browser sign-in that is out in the browser right now (G9).
- *
- * The device key was generated when the flow started and has to still be in
- * memory when the callback comes back, because the exchange presents the same
- * value — that is the whole of the device binding. `open` is the shell's way
- * out to the system browser; the console never navigates itself there.
- */
 export type PendingAppSignIn = {
   deviceKey: string;
   open: (url: string) => void;
@@ -39,12 +24,6 @@ export type AccountProvider = {
   start_url?: string;
 };
 
-/**
- * The Hub's account surface, as reported by GET /api/auth/status.
- *
- * A standalone daemon answers with no providers, which is how the console
- * knows to keep its original token screen instead of asking for a login.
- */
 export type AccountState = {
   enabled: boolean;
   authenticated: boolean;
@@ -53,18 +32,7 @@ export type AccountState = {
   providers: AccountProvider[];
   email?: string;
   displayName?: string;
-  /**
-   * Provider ids this account can actually sign in with, as reported by the
-   * Hub. A provider in `providers` is merely offered; one in `identities` is
-   * linked to this account and usable at the login screen.
-   */
   identities: string[];
-  /**
-   * One entry per login credential, with the row id the unbind call takes.
-   * `identities` dedupes by provider, so it cannot name what to remove — one
-   * OIDC issuer can front several connectors and hold several rows here.
-   * Older Hubs answer without it, which reads as "nothing is removable".
-   */
   linked: { id: string; provider: string }[];
 };
 
@@ -115,28 +83,10 @@ type AppState = {
   /** Bumped on every successful WS open so list pages can re-fetch (self-heal). */
   reconnectGen: number;
   toasts: Toast[];
-  /**
-   * The one panel that is over the app, and the view it belongs to.
-   *
-   * The surfaces all render in the same place at the same z-index, so the task
-   * page and the shell each keeping their own let the terminal paint over an open
-   * workspace panel and strand its close button. One value with one owner fixes
-   * that; the owner is also what keeps switching sessions from carrying a panel
-   * across, and what lets switching back bring it back. See `lib/panels`.
-   */
   shownPanel: OpenPanel;
   showPanel: (view: string, id: PanelId) => void;
   hidePanel: (view: string) => void;
   togglePanel: (view: string, id: PanelId) => void;
-  /**
-   * The workspace lens somebody picked, and the place they picked it in.
-   *
-   * The workspace panel's two lenses are one surface, so "which lens" is not a
-   * panel (`shownPanel` already is) but a property of the place being looked at
-   * — and it lives here rather than in the panel so that anything which means
-   * "show me the changes" can say so, instead of opening the panel and hoping
-   * the default agrees. See `lib/workspaceLens`.
-   */
   lensPick: LensPick;
   pickWorkspaceLens: (taskId: string, view: string, lens: WorkspaceLens) => void;
   setAuthOk: () => void;
@@ -165,16 +115,9 @@ function hasStoredToken(): boolean {
 export const useAppStore = create<AppState>((set) => ({
   auth: hasStoredToken() ? { status: "ok" } : { status: "need_token", reason: "missing" },
   account: NO_ACCOUNT,
-  // Cold start is "connecting", not "disconnected": the console has not tried
-  // yet, and a shell that treats "has not tried" as "lost the link" opens on a
-  // reconnect strip on every launch. "disconnected" is reserved for a channel
-  // that was attempted and failed, which is the one worth telling a person
-  // about.
   wsStatus: "connecting",
   reconnectGen: 0,
   toasts: [],
-  // `showPanel` opens without toggling (clicking a changed file must not close
-  // the panel it lives in); `togglePanel` is for the buttons that name a panel.
   shownPanel: null,
   showPanel: (view, id) => set({ shownPanel: { view, id } }),
   hidePanel: (view) => set((s) => ({ shownPanel: closeOpenPanel(s.shownPanel, view) })),

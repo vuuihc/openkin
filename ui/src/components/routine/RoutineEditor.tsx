@@ -88,27 +88,15 @@ export default function RoutineEditor({
       aria-label={editing ? tr("routines.editPanelTitle") : tr("routines.createPanelTitle")}
       className="mt-5 scroll-mt-4 rounded-2xl border border-kin-blue/30 bg-kin-blue/5 p-4"
       onKeyDown={(e) => {
-        // A sheet that is open handles its own Escape first and marks the
-        // event handled; closing the form underneath it would strand the
-        // picker.
         if (e.defaultPrevented) return;
         if (e.key === "Escape") {
-          // A picker opened from this form is portaled to <body>, but its key
-          // event still reaches this React handler first. One Escape belongs
-          // to one layer: the picker takes the first press, this form the next.
           if (overlayOwnsKeyboard()) return;
           e.preventDefault();
-          // A save in flight owns the form: closing it here would let the
-          // completion close whatever form the reader opened meanwhile.
-          // Offline is not a reason to refuse to close — closing is not
-          // a write.
           if (!creating) onCancel();
           return;
         }
         if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
           e.preventDefault();
-          // The same condition the Save button shows, so the shortcut
-          // never sends something the visible control would refuse.
           if (!formLocked && prompt.trim() && cwd.trim()) onSubmit();
         }
       }}
@@ -158,20 +146,12 @@ export default function RoutineEditor({
               value={agentId}
               disabled={formLocked}
               options={[
-                /* A routine keeps the agent it was created with, even if
-                   that agent is offline right now. Without this row the
-                   control would show the first available agent while the
-                   state still held the missing id. */
                 ...(agentId && agents.every((a) => a.id !== agentId)
                   ? [{ id: agentId, label: agentId }]
                   : []),
                 ...agents.map((a) => ({ id: a.id, label: a.name })),
               ]}
               onChange={(agentId) => {
-                // A model from the old agent's catalog is not one this
-                // agent has; New Chat clears the same way on a host
-                // change, and a stored id the agent does not know would
-                // fail every run instead of falling back.
                 onChange({ agentId, model: "" });
               }}
             />
@@ -179,11 +159,6 @@ export default function RoutineEditor({
         )}
         {agentId && (
           <ModelPicker
-            // The picker's own "Custom" state survives a value change by
-            // design (picking Custom opens an empty input), so a model
-            // cleared here would leave it reading "Custom" with a blank
-            // box. Remounting on form identity and agent re-initialises
-            // that state from the value the form now holds.
             key={`${editing?.id ?? "new"}:${agentId}`}
             value={model}
             models={models}
@@ -200,9 +175,6 @@ export default function RoutineEditor({
           className="w-full"
           cwd={cwd}
           locked={formLocked}
-          // The cwd is a path on the machine the routine runs on. Without
-          // this the panel would list this console's directories and the
-          // saved path would be one that machine has never heard of.
           device={deviceId || undefined}
           onChange={(cwd) => onChange({ cwd })}
         />

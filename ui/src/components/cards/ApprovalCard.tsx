@@ -17,18 +17,7 @@ type Props = {
   onApprove: () => void;
   onDeny: () => void;
   onOpenPath?: (path: string) => void;
-  /**
-   * Whether the task checkout can name this path. Absent means the control is
-   * drawn as it always was — `FloatingApproval` and the approvals page hold no
-   * cwd and pass nothing. False turns the link into a static marker, so the
-   * card never offers an action that can only toast an error.
-   */
   canOpenPath?: (path: string) => boolean;
-  /**
-   * Whether `a`/`d` answer *this* card. The transcript binds them; a card
-   * floating over some other screen does not — the letters there would promise
-   * a key that decides a different approval, or nothing at all.
-   */
   showKeys?: boolean;
 };
 
@@ -45,31 +34,13 @@ export default function ApprovalCard({
   const tr = useT();
   const { toolName, input } = parseApprovalPayload(approval.payload);
   const attr = formatApprovalAttribution(approval, tr);
-  // A decided approval is no longer a question. The same card stays where it
-  // was asked and says what was decided, instead of vanishing and leaving the
-  // reader to infer the answer from the conversation moving on.
   const decided = approval.decision !== "pending";
   const approved = approval.decision === "approved";
-  // An older row can carry no `decided_via`; "Decided via " with nothing after
-  // it reads as a bug, and "decided here" would be a lie on the other device.
-  // The channel table lives in `approvalViaLabel` so `ios:<device-id>` and
-  // `mcp:<client>` get words instead of audit tokens.
   const viaLabel = approvalViaLabel(approval.decided_via ?? "", tr);
-  // The buttons that had focus unmount when the answer arrives; without this
-  // the focus falls to <body> and the next Tab starts at the top of the
-  // window, which is exactly where the reader was not. Only an answer given
-  // from this card moves focus: a decision made on the phone (or by the
-  // timeout) can land while the reader is typing here, and stealing the caret
-  // mid-sentence would lose what they were writing.
   const rootRef = useRef<HTMLDivElement>(null);
   const statusRef = useRef<HTMLDivElement>(null);
   const answeredHere = useRef(false);
   const wasDecided = useRef(decided);
-  // The claim can outlive the request: a failed answer leaves the card pending
-  // with nothing on its way. `busy` cannot tell the two apart — the shared hook
-  // clears it a render before the surface adopts the answer — so the claim is
-  // dropped when the reader's attention moves elsewhere, which is the moment a
-  // later phone decision would start stealing the caret from them.
   useEffect(() => {
     if (decided || !answeredHere.current) return;
     const dropClaimOutside = (event: FocusEvent) => {
@@ -101,12 +72,6 @@ export default function ApprovalCard({
       : typeof input.cmd === "string"
         ? input.cmd
         : "";
-  // What this request would change, when the payload says. An approval that
-  // writes or edits a file is the one place a reader is being asked to decide
-  // about a change, so it is worth showing the change rather than the JSON that
-  // describes it — and where the payload cannot be reconstructed (a shell
-  // command, a tool whose body is elsewhere) the JSON below is still the honest
-  // answer.
   const diff = toolInputDiff(toolName, input);
   const preview = diff
     ? previewFromTexts(diff.original, diff.modified, { maxLines: 24, context: 2 })
@@ -131,8 +96,6 @@ export default function ApprovalCard({
             approved ? (
               <IconCheck size={15} className="flex-none text-kin-green-ink" />
             ) : approval.decision === "expired" ? (
-              // A request nobody answered is not a denial: the red X reads as
-              // "someone said no", which is the opposite of what happened.
               <IconAlert size={15} className="flex-none text-kin-orange-ink" />
             ) : (
               <IconX size={15} className="flex-none text-kin-red-ink" />
@@ -173,9 +136,6 @@ export default function ApprovalCard({
           </span>
           {filePath ? (
             canOpenPath && !canOpenPath(filePath) ? (
-              // Outside the checkout there is no panel a link could open. The
-              // path stays a fact, the sentence that used to be a toast sits
-              // where the link was, and neither is a control.
               <span className="flex min-w-0 items-baseline gap-1.5">
                 <span className="min-w-0 truncate font-mono text-body text-kin-muted">
                   {shortPath(filePath, 48)}
@@ -185,9 +145,6 @@ export default function ApprovalCard({
                 </span>
               </span>
             ) : (
-              // A quiet inline control, not a filled action: keep the link's
-              // mono/blue/underline and compact line box, and add only the
-              // shared focus ring.
               <Button
                 variant="quiet"
                 onClick={() => onOpenPath?.(filePath)}
@@ -249,8 +206,6 @@ export default function ApprovalCard({
             <Button
               variant="approve"
               disabled={!!busy}
-              // The visible label carries the `A` hint, so the name is stated
-              // here; while busy it is the progress wording the reader sees.
               aria-label={busy === "approved" ? tr("approval.approving") : tr("chat.approve")}
               onClick={() => {
                 answeredHere.current = true;

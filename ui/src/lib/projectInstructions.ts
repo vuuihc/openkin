@@ -1,14 +1,3 @@
-/**
- * The cover's "工作方式" section: the exact text a new chat receives.
- *
- * This is the read side of `internal/store/onepager.go`. The section is one of
- * the user-owned sections of ONE_PAGER.md, and the app never writes it back —
- * editing happens in a chat or in the file. The cover therefore mirrors the
- * digest rule: same headings and aliases, same body boundaries (the next `##`
- * heading or the managed `kin:auto` block), same 400-code-point cut. Keeping a
- * build command and a list on their own lines is the point of the section, so
- * the body is not collapsed to one sentence.
- */
 
 const INSTRUCTIONS_HEADING = /^##\s+(工作方式|How to work here|Instructions)\s*$/;
 const HEADING = /^##\s+/;

@@ -33,16 +33,6 @@ function AuthGate({ auth }: { auth: Exclude<AuthState, { status: "ok" }> }) {
   return <ConnectScreen reason={auth.reason} />;
 }
 
-/**
- * The retired remote-run URL (KIN-CONTRACT-001).
- *
- * A run on another machine now opens on the one task detail page, with
- * `?device=` saying where its transcript lives. The old path survives as a
- * replace-only redirect so a bookmark, a banner or a phone notification written
- * before the move still lands; `replace` keeps Back from returning to a URL
- * that immediately leaves again. The device in the path wins over one already
- * in the query, and the rest of the query (`?focus=` and friends) rides along.
- */
 function MachineTaskRedirect() {
   const { device = "", id = "" } = useParams();
   const { search } = useLocation();
@@ -55,33 +45,11 @@ function MachineTaskRedirect() {
   return <Navigate to={`/tasks/${encodeURIComponent(id)}?${params.toString()}`} replace />;
 }
 
-/**
- * The retired project cover (KIN-CONTRACT-001).
- *
- * A project has no page of its own: its conversations are a narrowing of the
- * one conversation list (`?project=`), and its work instructions, summary and
- * working folders are edited from that list's project row. An old
- * `/projects/:id` bookmark, notification or Back entry therefore replaces
- * itself with the narrowed list — `replace`, like `/projects` and `/inbox`, so
- * Back does not return to a URL that immediately leaves again.
- */
 function ProjectCoverRedirect() {
   const { id = "" } = useParams();
   return <Navigate to={`/sessions?project=${encodeURIComponent(id)}`} replace />;
 }
 
-/**
- * The imported agent session's entry (KIN-CONTRACT-001:137, R-agent-retire 5a).
- *
- * An imported session is a surface of the conversation list, not a screen of
- * its own: the row opens its sheet over the list, and the list stays the
- * reader's place. A notification, bookmark or cross-device link that names the
- * old page therefore replaces itself with the same list, narrowed by
- * `?agent=<id>`, and the list opens that session's sheet. `replace`, like the
- * project cover above, keeps Back from returning to a URL that leaves again.
- * The route's final landing is the sheet's own continue: 5b deleted the page
- * that used to draw here, and continuing lands on `/tasks/<id>`.
- */
 export function AgentSessionEntryRedirect() {
   const { id = "" } = useParams();
   return <Navigate to={`/sessions?agent=${encodeURIComponent(id)}`} replace />;
@@ -95,10 +63,6 @@ export default function App() {
   const pending = usePendingResources(auth.status === "ok");
   const location = useLocation();
   const isTray = location.pathname === "/tray";
-  // Routines belong to machines, so the badge counts the machine the Routines
-  // page would open on. Disabled until the console is through the gate: an
-  // anonymous read would only 401, and the shell mounts the same hook once the
-  // gate is open, so the shared snapshot answers from there.
   const {
     machines,
     loading: machinesLoading,
@@ -106,32 +70,18 @@ export default function App() {
   } = useMachines({
     enabled: auth.status === "ok",
   });
-  // The refresh callback is registered once for websocket events, so it must
-  // stay stable; the ref lets it read the list the console has now without
-  // making every machine-list update tear down the session sync.
   const machinesRef = useRef({ machines, loading: machinesLoading, failed: machinesFailed });
   machinesRef.current = { machines, loading: machinesLoading, failed: machinesFailed };
-  // Only the newest unread answer may land: a machine switch can leave an
-  // earlier request in flight.
   const unreadRequest = useRef(0);
 
   useEffect(() => {
     if (!getToken()) {
-      // A Hub session is a cookie, not a token, so "no token" only closes the
-      // gate when the daemon has no account system to offer instead.
       const account = useAppStore.getState().account;
       if (account.enabled && !account.authenticated) {
-        // The same call main.tsx makes before the first render. It is made
-        // twice because this effect also runs on paths that did not come
-        // through there, and both answers have to be the same one.
         applyVisitGate();
         return;
       }
       if (!account.enabled) {
-        // StrictMode's first pass already retired the unanswered placeholder,
-        // so `enabled: false` here may still mean "no answer yet", not "this
-        // daemon has no accounts". The deadline path already opened the gate;
-        // closing it now would show the token screen it avoided.
         if (!isAccountProbeUnanswered()) requireToken("missing");
         return;
       }
@@ -140,15 +90,9 @@ export default function App() {
   }, [requireToken, setAuthOk]);
 
   const refreshRoutineUnread = useCallback(async () => {
-    // Deliberately not gated on getToken(): a Hub session authenticates with a
-    // cookie and has no local token, and the badge works there too.
     if (useAppStore.getState().auth.status !== "ok") return;
     const { machines, loading, failed } = machinesRef.current;
-    // The same rule the Routines page applies before it writes a choice, so
-    // the badge cannot name a different machine than the page shows.
     const device = routineDeviceForBadge(machines, readRoutineDevice(), loading, failed);
-    // The machine list has not arrived; asking now would count this machine and
-    // then count another one a moment later.
     if (device === null) return;
     const seq = ++unreadRequest.current;
     try {

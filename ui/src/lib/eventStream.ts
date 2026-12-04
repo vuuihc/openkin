@@ -1,12 +1,5 @@
 import type { TaskEvent } from "../api/client";
 
-/**
- * Highest contiguous sequence present in the local event list.
- *
- * Task event sequences are task-local and start at 1. The UI cursor must track
- * the highest contiguous value — never the maximum observed sequence — so a hole
- * (e.g. 1,2,4) keeps the cursor at 2 until 3 is recovered from the durable log.
- */
 export function highestContiguousSeq(events: readonly { seq: number }[]): number {
   if (events.length === 0) return 0;
   const seqs = new Set<number>();
@@ -18,10 +11,6 @@ export function highestContiguousSeq(events: readonly { seq: number }[]): number
   return cursor;
 }
 
-/**
- * True when `incomingSeq` cannot be explained by a contiguous append after
- * `contiguousSeq` (i.e. the stream has a hole that requires REST recovery).
- */
 export function hasSequenceGap(contiguousSeq: number, incomingSeq: number): boolean {
   if (!Number.isFinite(incomingSeq) || incomingSeq <= 0) return false;
   // Duplicate or already-covered seq is not a gap.

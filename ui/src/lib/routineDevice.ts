@@ -1,41 +1,18 @@
-import { pathWithin, type Machine } from "./devices";
+import { type Machine } from "./devices";
+import { readStorage, setOrRemoveStorage } from "./safeStorage";
 
 const KEY = "kin_routines_device";
 
-/** "self" is a real choice, not an absent one: the page remembers that the
- *  reader picked this machine, so the next open does not silently move to a
- *  laptop again. */
 export const THIS_MACHINE = "self";
 
 export function readRoutineDevice(): string {
-  try {
-    return localStorage.getItem(KEY) || "";
-  } catch {
-    return "";
-  }
+  return readStorage("local", KEY) || "";
 }
 
 export function writeRoutineDevice(id: string): void {
-  try {
-    if (id) localStorage.setItem(KEY, id);
-    else localStorage.removeItem(KEY);
-  } catch {
-    // A console that cannot write preferences still works; the choice just
-    // does not survive the tab.
-  }
+  setOrRemoveStorage("local", KEY, id);
 }
 
-/**
- * The machine the Routines page opens on.
- *
- * Routines belong to machines, so the page must start on one. A remembered
- * choice wins while that machine still exists; a remembered machine that was
- * revoked is not a choice. With nothing remembered the page opens on the first
- * machine that is not this one, because on a phone "this one" is the Hub — it
- * holds no routines and never will — and an empty page is exactly the defect
- * the machine selection exists to fix. A console with no other machine, like a
- * desktop attached to a node, opens on itself.
- */
 export function resolveRoutineDevice(machines: Machine[], saved: string): string {
   const wanted = saved.trim();
   if (wanted === THIS_MACHINE) return THIS_MACHINE;
@@ -44,41 +21,6 @@ export function resolveRoutineDevice(machines: Machine[], saved: string): string
   return other ? other.id : THIS_MACHINE;
 }
 
-/**
- * The machine a project's routines live on.
- *
- * A project is a Hub-side record keyed by a folder; a routine is a machine
- * fact stored with the folder it runs in. The machine list is the map between
- * them — a node reports the directories it works in — so the project's cwd
- * names its owner. When two nodes report the same folder, the remembered
- * Routines choice breaks the tie, then an online machine, then list order.
- *
- * No node naming the folder means this machine. An empty string is the normal
- * local request; it must not turn into the remote API's literal `"self"`.
- */
-export function routineDeviceForProject(machines: Machine[], cwd: string, saved: string): string {
-  const path = cwd.trim();
-  if (!path) return "";
-  const owners = machines.filter(
-    (machine) => !machine.isSelf && machine.roots.some((root) => pathWithin(root, path)),
-  );
-  if (owners.length === 0) return "";
-  const remembered = owners.find((machine) => machine.id === saved.trim());
-  const online = owners.find((machine) => machine.online);
-  return (remembered ?? online ?? owners[0]).id;
-}
-
-/**
- * The machine the sidebar's routine badge counts.
- *
- * It has to be the machine the Routines page would open on, or the badge and
- * the page would disagree about which routines exist — on a phone, where this
- * machine is the Hub, the badge would sit at 0 while a laptop has unread runs.
- * While the list is still arriving there is no answer yet: null tells the
- * caller to wait instead of counting this machine and correcting itself a
- * moment later. A list that failed to load confirms nothing, so a remembered
- * machine stands — the same rule the page applies before it writes.
- */
 export function routineDeviceForBadge(
   machines: Machine[],
   saved: string,

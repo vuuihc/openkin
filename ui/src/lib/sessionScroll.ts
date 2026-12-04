@@ -1,9 +1,5 @@
-/**
- * Persisted scroll positions (localStorage).
- * Chat: keep-alive hides inactive sessions with display:none, which resets
- * scrollTop — so we persist and restore explicitly. The same map also holds a
- * page's list offset under its own key (see getKeyedScroll).
- */
+
+import { readFiniteNumberMap, writeStorage } from "./safeStorage";
 
 const STORAGE_KEY = "kin.sessionScroll.v1";
 const MAX_ENTRIES = 40;
@@ -11,29 +7,15 @@ const MAX_ENTRIES = 40;
 type ScrollMap = Record<string, number>;
 
 function readMap(): ScrollMap {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object") return {};
-    const out: ScrollMap = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof v === "number" && Number.isFinite(v) && v >= 0) {
-        out[k] = v;
-      }
-    }
-    return out;
-  } catch {
-    return {};
+  const out: ScrollMap = {};
+  for (const [k, v] of Object.entries(readFiniteNumberMap("local", STORAGE_KEY))) {
+    if (v >= 0) out[k] = v;
   }
+  return out;
 }
 
 function writeMap(map: ScrollMap): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
-  } catch {
-    // ignore quota / private mode
-  }
+  writeStorage("local", STORAGE_KEY, JSON.stringify(map));
 }
 
 /** Last known scrollTop for a key, or null if never saved. */

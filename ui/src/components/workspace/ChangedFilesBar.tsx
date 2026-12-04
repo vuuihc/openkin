@@ -9,17 +9,8 @@ import { fileBaseName } from "./workspacePreview";
 type Props = {
   files: ChangedFile[];
   onOpenPath: (path: string) => void;
-  /**
-   * Whether the task checkout can name this path. Absent keeps today's
-   * behaviour — every row opens — and false turns that row into a static fact
-   * rather than a control that would only toast an error.
-   */
   canOpenPath?: (path: string) => boolean;
   onOpenPanel?: () => void;
-  /**
-   * When true, show Keep / Discard bulk actions (isolated worktree + terminal task).
-   * Keep is a soft acknowledgment (clears the review card); Discard rewinds files.
-   */
   reviewActions?: boolean;
   onKeepAll?: () => void | Promise<void>;
   onDiscardAll?: () => void | Promise<void>;
@@ -29,11 +20,6 @@ type Props = {
   variant?: "bar" | "card";
 };
 
-/**
- * Summary of files the agent wrote/edited.
- * Header: "modified N files, +x −y". Click expands the workspace dual-pane
- * (left = changed-file list, right = diff detail with hunk navigation).
- */
 export default function ChangedFilesBar({
   files,
   onOpenPath,
@@ -117,12 +103,8 @@ export default function ChangedFilesBar({
   const openDiffPanel = (path?: string) => {
     const openable = (candidate: string) => canOpenPath?.(candidate) ?? true;
     if (path) {
-      // The row is only a control when it can keep this promise; the guard
-      // keeps the rule here rather than trusting every call site.
       if (openable(path)) onOpenPath(path);
     } else {
-      // The heaviest change may be outside the checkout. Fall through to the
-      // heaviest one it can name, and still open the panel if none can be.
       const first = ordered.find((file) => openable(file.path));
       if (first) onOpenPath(first.path);
     }
@@ -189,6 +171,25 @@ export default function ChangedFilesBar({
     </div>
   ) : null;
 
+  const statsSummary = stats.hasStats ? (
+    <DeltaInline additions={stats.additions} deletions={stats.deletions} />
+  ) : (
+    <span className="font-sans text-caption text-kin-muted">
+      {t("workspace.changed.noLineDelta")}
+    </span>
+  );
+
+  const dismissBtn = !showBulk && (
+    <Button
+      variant="quiet"
+      onClick={() => setDismissed(true)}
+      aria-label={t("workspace.changed.dismiss")}
+      className="flex-none h-11 w-11 items-center justify-center p-0 text-kin-muted sm:h-6 sm:w-6"
+    >
+      <IconX size={13} />
+    </Button>
+  );
+
   if (isCard) {
     return (
       <div className={["rounded-xl bg-kin-elevated overflow-hidden", className ?? ""].join(" ")}>
@@ -210,30 +211,13 @@ export default function ChangedFilesBar({
               <span className="text-body font-semibold text-kin-text truncate">
                 {t("workspace.changed.reviewTitle", { count: labelCount })}
               </span>
-              <span className="flex-none text-body font-mono tabular-nums">
-                {stats.hasStats ? (
-                  <DeltaInline additions={stats.additions} deletions={stats.deletions} />
-                ) : (
-                  <span className="font-sans text-caption text-kin-muted">
-                    {t("workspace.changed.noLineDelta")}
-                  </span>
-                )}
-              </span>
+              <span className="flex-none text-body font-mono tabular-nums">{statsSummary}</span>
             </div>
             <div className="mt-0.5 pl-[18px] text-caption text-kin-muted">
               {t("workspace.changed.expand")}
             </div>
           </Button>
-          {!showBulk && (
-            <Button
-              variant="quiet"
-              onClick={() => setDismissed(true)}
-              aria-label={t("workspace.changed.dismiss")}
-              className="flex-none h-11 w-11 items-center justify-center p-0 text-kin-muted sm:h-6 sm:w-6"
-            >
-              <IconX size={13} />
-            </Button>
-          )}
+          {dismissBtn}
         </div>
 
         <ul className="max-h-48 overflow-y-auto kin-scroll py-1">
@@ -272,9 +256,6 @@ export default function ChangedFilesBar({
                     {face}
                   </button>
                 ) : (
-                  // The file was changed, so the row and its numbers stay. The
-                  // one thing removed is the hit area: opening it could only
-                  // toast "outside this workspace".
                   <div className="w-full flex items-center gap-2 px-3 py-1.5 text-left">
                     {face}
                     <span className="flex-none text-caption text-kin-muted" title={f.path}>
@@ -323,15 +304,7 @@ export default function ChangedFilesBar({
             <span className="flex-none text-body font-semibold text-kin-text">
               {t("workspace.changed.reviewTitle", { count: labelCount })}
             </span>
-            <span className="flex-none text-body font-mono tabular-nums">
-              {stats.hasStats ? (
-                <DeltaInline additions={stats.additions} deletions={stats.deletions} />
-              ) : (
-                <span className="font-sans text-caption text-kin-muted">
-                  {t("workspace.changed.noLineDelta")}
-                </span>
-              )}
-            </span>
+            <span className="flex-none text-body font-mono tabular-nums">{statsSummary}</span>
             <span className="hidden sm:inline flex-none text-caption text-kin-muted">
               {t("workspace.changed.expand")}
             </span>
@@ -339,17 +312,7 @@ export default function ChangedFilesBar({
         </Button>
 
         {bulkActions}
-
-        {!showBulk && (
-          <Button
-            variant="quiet"
-            onClick={() => setDismissed(true)}
-            aria-label={t("workspace.changed.dismiss")}
-            className="flex-none h-11 w-11 items-center justify-center p-0 text-kin-muted sm:h-6 sm:w-6"
-          >
-            <IconX size={13} />
-          </Button>
-        )}
+        {dismissBtn}
       </div>
     </div>
   );

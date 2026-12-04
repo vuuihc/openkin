@@ -1,17 +1,3 @@
-/**
- * The cover's one-line summary, read from and written back to ONE_PAGER.md.
- *
- * The project cover shows one sentence — what this project is doing now — and
- * that sentence is the One-Pager's `Current Focus` section. `North Star` is the
- * user's reason for building the project and is never rewritten by a cover
- * refresh or a recipe, so the one-line editor must not borrow it. Writing the
- * section in place keeps every other section, including the managed
- * `kin:auto` block, byte for byte.
- *
- * The section headings are the two spellings the parser and the default
- * template already use (`Current Focus` / `当前焦点`); anything else is a
- * different section and is left alone.
- */
 
 const FOCUS_HEADING = /^##\s+(Current Focus|当前焦点)\s*$/;
 const HEADING = /^##\s+/;
@@ -30,14 +16,6 @@ export function onePagerFocus(markdown: string): string {
   return body.join(" ").replace(/\s+/g, " ").trim();
 }
 
-/**
- * The markdown with the focus section replaced by `focus`.
- *
- * An empty focus empties the section rather than deleting its heading, so a
- * later edit has the same shape to write into. A document without the section
- * gets one inserted before the managed block (or at the end), because a cover
- * that has never been edited has no focus line to replace.
- */
 export function setOnePagerFocus(markdown: string, focus: string): string {
   const next = focus.replace(/\s+/g, " ").trim();
   const lines = markdown.split("\n");
@@ -53,8 +31,6 @@ export function setOnePagerFocus(markdown: string, focus: string): string {
     }
     const head = lines.slice(0, start + 1);
     const tail = lines.slice(end);
-    // An empty body is one blank line, not two: the heading and the next one
-    // should still read as adjacent sections.
     return [...head, ...(next ? [next, ""] : [""]), ...tail].join("\n");
   }
 

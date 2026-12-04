@@ -17,9 +17,6 @@ export function mergeAgentSessionMessageChunks(
     ) {
       previous.text = `${previous.text}\n\n${item.text}`;
       previous.message_id = `${previous.message_id}:${item.message_id}`;
-      // One part cut means the message is incomplete: the chunks are one message
-      // the provider wrote, split by its own record keeping, so a reader who
-      // learns it was cut has learned it about the whole of it.
       previous.truncated = Boolean(previous.truncated || item.truncated);
       continue;
     }
@@ -32,14 +29,6 @@ function isUserTurnMessage(item: AgentSessionHistoryItem): boolean {
   return item.role === "user" && (item.kind ?? "message") === "message";
 }
 
-/**
- * How many user turns a page of history holds.
- *
- * A turn starts at a user message: everything after it until the next user
- * message belongs to the same turn, so tool calls and their results do not
- * count. One message can arrive as several adjacent chunks, and those are the
- * same turn's opening message rather than several turns.
- */
 export function countAgentSessionUserTurns(items: AgentSessionHistoryItem[]): number {
   let turns = 0;
   for (let index = 0; index < items.length; index += 1) {
@@ -58,12 +47,6 @@ export function countAgentSessionUserTurns(items: AgentSessionHistoryItem[]): nu
   return turns;
 }
 
-/**
- * Where the newest `turns` user turns begin, as an index into `items`: the
- * first chunk of the `turns`-th newest user message. Returns 0 when the
- * transcript holds fewer turns, so a small session shows all of it rather than
- * being cut through the middle at a threshold.
- */
 export function agentSessionTurnStart(items: AgentSessionHistoryItem[], turns: number): number {
   if (turns <= 0) return items.length;
   let seen = 0;
@@ -85,16 +68,6 @@ export function agentSessionTurnStart(items: AgentSessionHistoryItem[], turns: n
   return 0;
 }
 
-/**
- * Project provider-owned history into the same event shape used by Kin task
- * transcripts so imported sessions share the normal chat renderer.
- *
- * `options.truncatedNotice` is the sentence shown after a message the machine
- * could not send whole. It is passed in rather than written here because it is
- * user-visible text and belongs to the locale files; a caller that leaves it out
- * gets the transcript without the markers, which is what a caller with nowhere
- * to show them should get.
- */
 export function agentSessionHistoryToTaskEvents(
   items: AgentSessionHistoryItem[],
   taskID: string,
@@ -116,10 +89,6 @@ export function agentSessionHistoryToTaskEvents(
         events.push(event);
         seq += 1;
       }
-      // After the message, because that is where the reader finds out: the text
-      // they just read stopped, and this is why. It is a notice rather than an
-      // error — the session was read successfully, and what is missing is the
-      // rest of one message.
       if (item.truncated && options.truncatedNotice) {
         events.push({
           task_id: taskID,

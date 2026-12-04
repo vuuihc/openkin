@@ -58,16 +58,6 @@ import { importToast } from "../../lib/agentSessionImport";
 import { draftEntryState, phonePush, returnListUrl } from "../../lib/phoneNavigation";
 import { cacheRateLabel, formatTokenCount, summarizeUsage } from "../../lib/usage";
 
-/**
- * The agents console: what this machine has, whether it works, what it cost.
- *
- * Two rules from KIN-AGENTS-001 shape this page more than any layout choice.
- * The catalog is curated — at most ten products, and a discovered agent enters
- * only after a person confirms it. And connecting is not importing: the
- * sessions of an agent arrive only when someone presses Import, never because
- * the page was opened.
- */
-
 /** One thing that can be done to an agent, in either layout. */
 type AgentAction = {
   key: string;
@@ -81,15 +71,88 @@ type AgentAction = {
 };
 
 type StatusTone = "ok" | "warn" | "bad" | "muted";
-
 type RowStatus = { label: string; tone: StatusTone; title?: string };
 
 const EMPTY_FAMILIES: string[] = [];
 
-/**
- * `embedded` omits the page's own `h1` when Settings hosts this console in a
- * tab: the settings screen already draws the one heading for that page.
- */
+const STATUS_RANK: Record<ReturnType<typeof agentCatalogState>, number> = {
+  native: 0,
+  generic: 1,
+  verifying: 2,
+  unavailable: 3,
+  not_installed: 4,
+};
+
+const AUTH_RANK: Record<string, number> = { signed_in: 0, not_signed_in: 1 };
+
+const AUTH_LABEL_KEY: Record<string, string> = {
+  signed_in: "agents.authSignedIn",
+  not_signed_in: "agents.authNotSignedIn",
+};
+
+const TONE_CLASS: Record<StatusTone, string> = {
+  ok: "text-kin-green-ink",
+  warn: "text-kin-orange-ink",
+  bad: "text-kin-red-ink",
+  muted: "text-kin-muted",
+};
+
+const LIMIT_TEXT_CLASS: Record<LimitStatus, string> = {
+  over: "text-kin-red-ink",
+  warn: "text-kin-orange-ink",
+  ok: "text-kin-muted",
+};
+
+const LIMIT_BAR_CLASS: Record<LimitStatus, string> = {
+  over: "bg-kin-red",
+  warn: "bg-kin-orange",
+  ok: "bg-kin-blue/70",
+};
+
+function pickBestByFamily<T>(
+  items: readonly T[] | null | undefined,
+  familyOfItem: (item: T) => string,
+  rankOf: (item: T) => number,
+  preferTie = false,
+): Map<string, T> {
+  const map = new Map<string, T>();
+  for (const item of items ?? []) {
+    const family = familyOfItem(item);
+    const cur = map.get(family);
+    if (!cur || (preferTie ? rankOf(item) >= rankOf(cur) : rankOf(item) > rankOf(cur))) {
+      map.set(family, item);
+    }
+  }
+  return map;
+}
+
+const DATA_CELL = "hidden px-3 py-3 whitespace-nowrap md:table-cell";
+
+function DefaultBadge({ label, dense = false }: { label: string; dense?: boolean }) {
+  return (
+    <span
+      className={`rounded-full bg-kin-blue/15 ${dense ? "flex-none px-1.5" : "px-2"} py-0.5 text-micro font-semibold text-kin-blue-ink`}
+    >
+      {label}
+    </span>
+  );
+}
+
+const SORT_COLUMNS: readonly {
+  key: AgentSortKey;
+  labelKey: string;
+  align?: "left" | "right";
+  className?: string;
+}[] = [
+  { key: "name", labelKey: "agents.colName" },
+  { key: "status", labelKey: "agents.colStatus" },
+  { key: "version", labelKey: "agents.version", className: "hidden md:table-cell" },
+  { key: "auth", labelKey: "agents.colAuth", className: "hidden md:table-cell" },
+  { key: "cost", labelKey: "usage.spend", align: "right", className: "hidden md:table-cell" },
+  { key: "tokens", labelKey: "usage.tokens", align: "right", className: "hidden md:table-cell" },
+  { key: "tasks", labelKey: "usage.tasks", align: "right", className: "hidden md:table-cell" },
+];
+
 export default function AgentOperationsSection({ embedded = false }: { embedded?: boolean } = {}) {
   const tr = useT();
   const navigate = useNavigate();
@@ -135,18 +198,7 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
   const usageRequest = useRef(0);
   /** The newest agents read; a slower older answer must not win. */
   const agentsRequest = useRef(0);
-  /**
-   * Set when a failed range switch puts the selector back. The revert changes
-   * `days`, which would otherwise start a second read of the range already on
-   * screen — and its success would erase the failure note the person still
-   * needs to read.
-   */
   const skipNextRangeLoad = useRef(false);
-  /**
-   * The connect request in flight. Cancel is a decision, not only a dismissal:
-   * when the person closes the sheet, the answer that arrives later must not
-   * add the product (KIN-AGENTS-001 step 4, "cancel leaves it unconnected").
-   */
   const connectAttempt = useRef(0);
   /** The catalog before the optimistic add, so Cancel can restore it. */
   const connectBefore = useRef<string[]>([]);
@@ -161,14 +213,6 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
     }
   }, []);
 
-  /**
-   * Apply one agents answer.
-   *
-   * Every caller goes through here so the newest answer wins: the generation
-   * is bumped on commit, and `loadAgents` checks its own generation first, so a
-   * slow recheck cannot land after a newer read and restore a row the person
-   * just changed.
-   */
   const commitAgents = useCallback(
     (
       list: AgentInfo[],
@@ -177,13 +221,8 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
     ) => {
       agentsRequest.current += 1;
       setAgents(list);
-      // A failed probe is `null`, and that is an answer too: keeping the last
-      // known auth state after a failed read would present it as current
-      // (KIN-AGENTS-001 step 3, "unreadable status says so").
       setMgmt(management);
       if (limits !== undefined) {
-        // A failed limits read hides the column (KIN-AGENTS-001 step 6) rather
-        // than keeping numbers nobody can vouch for.
         setLimitStatuses(limits);
         if (limits) noteQuotaWaits(limits);
       }
@@ -193,23 +232,40 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
     [noteQuotaWaits],
   );
 
+  const setCatalogFamilies = useCallback((next: string[]) => {
+    setConnectedFamilies(next);
+    writeConnectedFamilies(next);
+  }, []);
+
+  const refreshAgentsSnapshot = useCallback(
+    async (
+      forceProbe: boolean,
+      onError?: (e: unknown) => void,
+    ): Promise<void> => {
+      const gen = ++agentsRequest.current;
+      try {
+        const [list, management, limits] = await Promise.all([
+          listAgents(),
+          listAgentManagement(forceProbe).catch((e) => {
+            if (forceProbe) throw e;
+            return null;
+          }),
+          getUsageLimits().catch(() => null),
+        ]);
+        if (gen === agentsRequest.current) commitAgents(list, management, limits);
+      } catch (e) {
+        if (gen === agentsRequest.current) onError?.(e);
+      }
+    },
+    [commitAgents],
+  );
+
   const loadAgents = useCallback(async () => {
     if (!isAuthenticated()) return;
-    const gen = ++agentsRequest.current;
-    try {
-      const [list, management, limits] = await Promise.all([
-        listAgents(),
-        listAgentManagement().catch(() => null),
-        getUsageLimits().catch(() => null),
-      ]);
-      if (gen !== agentsRequest.current) return;
-      commitAgents(list, management, limits);
-    } catch (e) {
-      if (gen !== agentsRequest.current) return;
-      if (e instanceof ApiError && e.status === 401) return;
-      setError(messageOf(e));
-    }
-  }, [commitAgents]);
+    await refreshAgentsSnapshot(false, (e) => {
+      if (!(e instanceof ApiError && e.status === 401)) setError(messageOf(e));
+    });
+  }, [refreshAgentsSnapshot]);
 
   const loadUsage = useCallback(
     async (range: UsageDays) => {
@@ -225,13 +281,7 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
         setUsageError(null);
       } catch (e) {
         if (gen !== usageRequest.current) return;
-        // The old numbers stay, and the selector goes back to the range they
-        // belong to: a control that says 90 while the cards are 7 is a lie the
-        // next reader will believe.
         setUsageError(tr("agents.intervalFailed"));
-        // Only a *switch* has something to revert. The first load already asks
-        // for the range the control shows; arming the skip there would swallow
-        // the next switch instead of preventing a duplicate read.
         if (range !== rangeRef.current) {
           skipNextRangeLoad.current = true;
           setDays(rangeRef.current);
@@ -256,12 +306,6 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
     void loadUsage(days);
   }, [days, loadUsage]);
 
-  /**
-   * The generation this page has already reacted to. The reconnect counter is
-   * kept in the store, so returning to `/settings?tab=operations` after a
-   * reconnect would otherwise read everything twice: the mount effects and
-   * this one.
-   */
   const seenReconnect = useRef(reconnectGen);
   useEffect(() => {
     if (reconnectGen === seenReconnect.current) return;
@@ -274,8 +318,6 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
     writeAgentPagePrefs({ days, sortKey, sortDir });
   }, [days, sortKey, sortDir]);
 
-  // A waiting agent's elapsed time is worth a tick; nothing else on the page
-  // changes on a clock.
   const anyWaiting = Boolean(limitStatuses?.some((status) => status.status === "over"));
   useEffect(() => {
     if (!anyWaiting) return;
@@ -283,27 +325,17 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
     return () => clearInterval(timer);
   }, [anyWaiting]);
 
-  // The first visit seeds the catalog from what Kin can host (KIN-AGENTS-001
-  // step 1): those agents were already in the new-chat picker, and asking about
-  // each of them would be a migration prompt nobody asked for. A stored list —
-  // including an empty one — is never reseeded.
   const seed = useMemo(
     () => (agents !== null && connectedFamilies === null ? seedCatalogFamilies(agents) : null),
     [agents, connectedFamilies],
   );
   useEffect(() => {
-    // A machine with no hostable products is not a decision to store: writing
-    // `[]` would freeze that read as "the person removed everything" and a
-    // later install would never be seeded.
     if (seed === null || seed.length === 0) return;
-    setConnectedFamilies(seed);
-    writeConnectedFamilies(seed);
-  }, [seed]);
+    setCatalogFamilies(seed);
+  }, [seed, setCatalogFamilies]);
   const families = connectedFamilies ?? seed ?? EMPTY_FAMILIES;
 
   const plan = useMemo(() => planAgentCatalog(agents ?? [], families), [agents, families]);
-  // The cap counts what the catalog holds, including a family this machine has
-  // stopped reporting: that slot is still spent until it is removed.
   const full = plan.full;
   const storedFamilies = families.length;
 
@@ -314,12 +346,6 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
   }, [agents]);
   const familyOf = useCallback((id: string) => familyById.get(id) ?? agentFamily(id), [familyById]);
 
-  /**
-   * The product that holds the configured default, whichever variant carries
-   * the flag. Collapsing a family can display the native variant while the
-   * setting points at its ACP sibling; asking the row's own `default` would
-   * then hide the badge and let the default product be removed.
-   */
   const defaultFamilies = useMemo(() => {
     const set = new Set<string>();
     for (const a of agents ?? []) {
@@ -332,11 +358,6 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
     [defaultFamilies, familyOf],
   );
 
-  /**
-   * Products worth offering when the catalog is empty but nothing is
-   * discovered: a stored-empty catalog can leave no connectable row, and an
-   * empty page with no next action is a dead end.
-   */
   const installSuggestions = useMemo(() => {
     const seen = new Set<string>();
     const out: AgentInfo[] = [];
@@ -357,37 +378,26 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
     return m;
   }, [mgmt]);
 
-  /**
-   * One auth answer per family, for the variants the probe did not cover.
-   *
-   * The row shows one variant of a product, but `/api/agents` and usage report
-   * every transport: a turn may have run through `claude-acp` while the table
-   * displays `claude-code`. Keying the cells by the displayed id loses that
-   * money and that login; keying them by family keeps one product's numbers in
-   * one row.
-   */
-  const mgmtByFamily = useMemo(() => {
-    const rank = (row: AgentManagement) =>
-      row.auth_status === "signed_in" ? 2 : row.auth_status === "not_signed_in" ? 0 : 1;
-    const m = new Map<string, AgentManagement>();
-    for (const row of mgmt ?? []) {
-      const family = familyOf(row.id);
-      const cur = m.get(family);
-      if (!cur || rank(row) > rank(cur)) m.set(family, row);
-    }
-    return m;
-  }, [mgmt, familyOf]);
+  const mgmtByFamily = useMemo(
+    () =>
+      pickBestByFamily(
+        mgmt,
+        (r) => familyOf(r.id),
+        (r) => (r.auth_status === "signed_in" ? 2 : r.auth_status === "not_signed_in" ? 0 : 1),
+      ),
+    [mgmt, familyOf],
+  );
 
-  const limitsByFamily = useMemo(() => {
-    const rank = (status: string) => (status === "over" ? 2 : status === "warn" ? 1 : 0);
-    const m = new Map<string, AgentLimitStatus>();
-    for (const status of limitStatuses ?? []) {
-      const family = familyOf(status.agent);
-      const cur = m.get(family);
-      if (!cur || rank(status.status) >= rank(cur.status)) m.set(family, status);
-    }
-    return m;
-  }, [limitStatuses, familyOf]);
+  const limitsByFamily = useMemo(
+    () =>
+      pickBestByFamily(
+        limitStatuses,
+        (s) => familyOf(s.agent),
+        (s) => (s.status === "over" ? 2 : s.status === "warn" ? 1 : 0),
+        true,
+      ),
+    [limitStatuses, familyOf],
+  );
 
   const usageByFamily = useMemo(() => {
     const m = new Map<
@@ -430,70 +440,36 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
   const updating = usageLoading && rows !== null;
 
   const sortedCatalog = useMemo(() => {
-    const statusRank = (a: AgentInfo) => {
-      switch (agentCatalogState(a)) {
-        case "native":
-          return 0;
-        case "generic":
-          return 1;
-        case "verifying":
-          return 2;
-        case "unavailable":
-          return 3;
-        default:
-          return 4;
-      }
-    };
-    const authRank = (status: string | undefined) => {
-      switch (status) {
-        case "signed_in":
-          return 0;
-        case "not_signed_in":
-          return 1;
-        default:
-          return 2;
-      }
-    };
-    const list = [...plan.connected];
     const dir = sortDir === "asc" ? 1 : -1;
-    list.sort((a, b) => {
-      const ua = usageByFamily.get(familyOf(a.id));
-      const ub = usageByFamily.get(familyOf(b.id));
-      const ma = mgmtFor(a);
-      const mb = mgmtFor(b);
-      let cmp = 0;
-      switch (sortKey) {
+    const textKeys = new Set<AgentSortKey>(["status", "version", "auth"]);
+    const val = (a: AgentInfo, key: AgentSortKey): string | number => {
+      const u = usageByFamily.get(familyOf(a.id));
+      const m = mgmtFor(a);
+      switch (key) {
         case "name":
-          cmp = a.name.localeCompare(b.name);
-          break;
+          return a.name;
         case "status":
-          cmp = statusRank(a) - statusRank(b);
-          if (cmp === 0) cmp = a.name.localeCompare(b.name);
-          break;
+          return STATUS_RANK[agentCatalogState(a)];
         case "version":
-          cmp = (ma?.version || "").localeCompare(mb?.version || "");
-          if (cmp === 0) cmp = a.name.localeCompare(b.name);
-          break;
+          return m?.version || "";
         case "auth":
-          cmp = authRank(ma?.auth_status) - authRank(mb?.auth_status);
-          if (cmp === 0) cmp = a.name.localeCompare(b.name);
-          break;
+          return AUTH_RANK[m?.auth_status ?? ""] ?? 2;
         case "cost":
-          cmp = (ua?.cost ?? 0) - (ub?.cost ?? 0);
-          break;
+          return u?.cost ?? 0;
         case "tokens":
-          cmp = (ua?.tokens ?? 0) - (ub?.tokens ?? 0);
-          break;
+          return u?.tokens ?? 0;
         case "tasks":
-          cmp = (ua?.tasks ?? 0) - (ub?.tasks ?? 0);
-          break;
+          return u?.tasks ?? 0;
       }
+    };
+    return [...plan.connected].sort((a, b) => {
+      const va = val(a, sortKey);
+      const vb = val(b, sortKey);
+      let cmp = typeof va === "string" && typeof vb === "string" ? va.localeCompare(vb) : Number(va) - Number(vb);
+      if (cmp === 0 && textKeys.has(sortKey)) cmp = a.name.localeCompare(b.name);
       if (cmp !== 0) return cmp * dir;
-      const costCmp = (ub?.cost ?? 0) - (ua?.cost ?? 0);
-      if (costCmp !== 0) return costCmp;
-      return a.name.localeCompare(b.name);
+      return (usageByFamily.get(familyOf(b.id))?.cost ?? 0) - (usageByFamily.get(familyOf(a.id))?.cost ?? 0) || a.name.localeCompare(b.name);
     });
-    return list;
   }, [plan.connected, sortKey, sortDir, usageByFamily, familyOf, mgmtFor]);
 
   function toggleSort(key: AgentSortKey) {
@@ -518,9 +494,6 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
     if (checking) return { label: tr("agents.checking"), tone: "muted" };
     if (!a.installed) return { label: tr("agentCatalog.notInstalled"), tone: "muted" };
     const m = mgmtFor(a);
-    // A stale credential is the one state a person can fix, and the daemon's
-    // "available" flag does not know about it: the agent launches, then the
-    // first turn fails. Say so before the new chat does.
     if (m?.auth_status === "not_signed_in") {
       return { label: tr("agents.needSignIn"), tone: "warn", title: m.auth_detail };
     }
@@ -541,50 +514,29 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
           title: a.reason,
         };
       case "not_installed":
-        // Unreachable for any row the catalog holds (it returned above), but
-        // the state is part of the classifier's answer and a future caller
-        // should get a label rather than `undefined`.
         return { label: tr("agentCatalog.notInstalled"), tone: "muted" };
     }
   }
 
   function authLabel(status: string | undefined): string {
-    switch (status) {
-      case "signed_in":
-        return tr("agents.authSignedIn");
-      case "not_signed_in":
-        return tr("agents.authNotSignedIn");
-      default:
-        return tr("agents.authUnknown");
-    }
+    return tr(AUTH_LABEL_KEY[status ?? ""] ?? "agents.authUnknown");
   }
 
   function durationLabel(ms: number): string {
     if (ms < 60_000) return tr("agents.waitJustNow");
     const { hours, minutes } = waitParts(ms);
-    if (hours === 0) return tr("agents.waitMinutes", { count: minutes });
-    return tr("agents.waitHours", { hours, minutes });
+    return hours === 0
+      ? tr("agents.waitMinutes", { count: minutes })
+      : tr("agents.waitHours", { hours, minutes });
   }
 
-  type QuotaInfo = { line: string; detail: string; label: string };
-
-  /**
-   * The waiting facts once, so the table, the phone card and the accessible
-   * name cannot disagree. `label` carries the reason and the recovery instant
-   * as text: a `title` alone is unreachable on a phone and by keyboard.
-   */
-  function quotaInfo(status: AgentLimitStatus | undefined): QuotaInfo | null {
+  function quotaInfo(status: AgentLimitStatus | undefined) {
     if (!status) return null;
     const wait = quotaWait(status, readQuotaWaitSince(status.agent, status.period_start), now);
     if (!wait.waiting) return null;
-    const waited =
-      wait.elapsedMs === null
-        ? tr("agents.quotaWaiting")
-        : tr("agents.quotaWaited", { duration: durationLabel(wait.elapsedMs) });
-    const line =
-      wait.elapsedMs === null
-        ? tr("agents.quotaWaiting")
-        : tr("agents.quotaWaitLabel", { duration: durationLabel(wait.elapsedMs) });
+    const dur = wait.elapsedMs === null ? null : durationLabel(wait.elapsedMs);
+    const waited = dur ? tr("agents.quotaWaited", { duration: dur }) : tr("agents.quotaWaiting");
+    const line = dur ? tr("agents.quotaWaitLabel", { duration: dur }) : tr("agents.quotaWaiting");
     const recovery =
       wait.recoveryAt === null
         ? tr("agents.quotaResumes")
@@ -600,23 +552,10 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
     if (offline || checkingAll) return;
     setCheckingAll(true);
     setActionError(null);
-    // Same rule as the background reads: the newest answer wins. A recheck
-    // that lands after a newer load would otherwise restore the default or
-    // auth state the person just changed.
-    const gen = ++agentsRequest.current;
     try {
-      const [list, management, limits] = await Promise.all([
-        listAgents(),
-        listAgentManagement(true),
-        getUsageLimits().catch(() => null),
-      ]);
-      if (gen !== agentsRequest.current) return;
-      // Recheck is also how a person watches a quota recover (step 6), so the
-      // limits are re-read with the agents, not only on mount.
-      commitAgents(list, management, limits);
-    } catch (e) {
-      if (gen !== agentsRequest.current) return;
-      setActionError(tr("agents.recheckFailed", { reason: messageOf(e) }));
+      await refreshAgentsSnapshot(true, (e) =>
+        setActionError(tr("agents.recheckFailed", { reason: messageOf(e) })),
+      );
     } finally {
       setCheckingAll(false);
     }
@@ -626,21 +565,11 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
     if (offline || checkingFor(a)) return;
     setCheckingId(a.id);
     setActionError(null);
-    const gen = ++agentsRequest.current;
     try {
-      const [list, management, limits] = await Promise.all([
-        listAgents(),
-        listAgentManagement(true),
-        getUsageLimits().catch(() => null),
-      ]);
-      if (gen !== agentsRequest.current) return;
-      commitAgents(list, management, limits);
-    } catch (e) {
-      if (gen !== agentsRequest.current) return;
-      setActionError(tr("agents.checkFailed", { name: a.name || a.id, reason: messageOf(e) }));
+      await refreshAgentsSnapshot(true, (e) =>
+        setActionError(tr("agents.checkFailed", { name: a.name || a.id, reason: messageOf(e) })),
+      );
     } finally {
-      // A newer per-row check on another agent may have started while this one
-      // was in flight; clearing unconditionally would hide its "checking".
       setCheckingId((cur) => (cur === a.id ? null : cur));
     }
   }
@@ -649,9 +578,6 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
     try {
       await updateSettings({ "agent.default": id });
       pushToast(tr("agents.defaultUpdated"), "info");
-      // The same saved value is what `/new` names as its host agent. It reads
-      // the shared machine snapshot, not this table's list, so ask that
-      // snapshot to reload; the local list below only refreshes this table.
       void refreshMachines();
       await loadAgents();
     } catch (e) {
@@ -684,22 +610,6 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
     }
   }
 
-  function askDefaultAgentToInstall(agent: AgentInfo, command: string) {
-    const prompt = tr("agents.installPrompt", {
-      agent: agent.name || agent.id,
-      command,
-    });
-    openPrefilledDraft(prompt);
-  }
-
-  function askDefaultAgentToSignIn(agent: AgentInfo, management: AgentManagement) {
-    const prompt = tr("agents.signInPrompt", {
-      agent: agent.name || agent.id,
-      detail: management.auth_detail || "—",
-    });
-    openPrefilledDraft(prompt);
-  }
-
   function openPrefilledDraft(prompt: string) {
     phonePush(navigate, location, `/new?q=${encodeURIComponent(prompt)}`, {
       state: draftEntryState(returnListUrl(location)),
@@ -721,29 +631,15 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
     connectBefore.current = before;
     setConnecting(true);
     setConnectError(null);
-    // The row appears immediately and wears "checking" while the machine is
-    // asked about it. If that read fails, the family is put back and the
-    // discovery stays "not connected" (KIN-AGENTS-001 step 4) — a catalog entry
-    // that only exists because a request failed is worse than a retry.
-    setConnectedFamilies(next);
-    writeConnectedFamilies(next);
-    // This read is one of the page's reads, so it takes a generation too: an
-    // answer that a newer read has already replaced must not be committed.
+    setCatalogFamilies(next);
     const gen = ++agentsRequest.current;
     try {
       const [list, management] = await Promise.all([listAgents(), listAgentManagement(true)]);
       if (attempt !== connectAttempt.current) return;
       const fresh = gen === agentsRequest.current;
-      // A newer read already committed the truth; this older answer must not
-      // decide that the product is gone (it can predate its registration).
       if (fresh) commitAgents(list, management);
-      // The machine may have stopped reporting the product between discovery
-      // and confirmation; a stored family that no longer exists is not a
-      // connection, so say so instead of toasting success. Committing the
-      // fresh list above also drops the dead discovery row from the page.
       if (fresh && !list.some((row) => agentFamily(row.id, row.family) === family)) {
-        setConnectedFamilies(before);
-        writeConnectedFamilies(before);
+        setCatalogFamilies(before);
         setConnectError(
           tr("agents.addToCatalogFailed", {
             name: a.name || a.id,
@@ -753,15 +649,10 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
         return;
       }
       setConnectFor(null);
-      // Every discovered row spends a catalog slot; none of them connects the
-      // product to the machine, so the toast uses the same verb as the button.
       pushToast(tr("agents.addToCatalogToast", { name: a.name || a.id }), "info");
     } catch (e) {
-      // A canceled attempt already restored the catalog; its failure has no
-      // dialog left to explain it.
       if (attempt !== connectAttempt.current) return;
-      setConnectedFamilies(before);
-      writeConnectedFamilies(before);
+      setCatalogFamilies(before);
       setConnectError(
         tr("agents.addToCatalogFailed", { name: a.name || a.id, reason: messageOf(e) }),
       );
@@ -774,8 +665,7 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
   function closeConnect() {
     if (connecting) {
       connectAttempt.current += 1;
-      setConnectedFamilies(connectBefore.current);
-      writeConnectedFamilies(connectBefore.current);
+      setCatalogFamilies(connectBefore.current);
       setConnecting(false);
     }
     setConnectError(null);
@@ -784,105 +674,127 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
 
   /** Free a slot held by a family this machine no longer reports. */
   function removeFamily(family: string) {
-    const next = families.filter((f) => f !== family);
-    setConnectedFamilies(next);
-    writeConnectedFamilies(next);
+    setCatalogFamilies(families.filter((f) => f !== family));
   }
 
   function removeFromCatalog(a: AgentInfo) {
-    const family = agentFamily(a.id, a.family);
-    const next = families.filter((f) => f !== family);
-    setConnectedFamilies(next);
-    writeConnectedFamilies(next);
+    removeFamily(agentFamily(a.id, a.family));
     pushToast(tr("agents.removedToast", { name: a.name || a.id }), "info");
   }
 
-  /**
-   * What can be done to one agent, written once.
-   *
-   * The table's row menu and the phone's action sheet are two shapes of one
-   * list, and the conditions are not obvious: "ask the default Agent" exists
-   * only while the product is *not* installed, "copy the update command" only
-   * once it is, and sign-in only when the probe says the credential is stale.
-   * Spelled twice, the two surfaces disagree the first time a condition changes.
-   */
   function agentActions(a: AgentInfo): AgentAction[] {
     const m = mgmtById.get(a.id);
     const busy = checkingFor(a);
-    const actions: AgentAction[] = [];
-
-    actions.push({
-      key: "recheck",
-      label: tr("agents.recheck"),
-      disabled: busy || offline,
-      hint: offline ? tr("agents.offlineAction") : undefined,
-      run: () => void recheckOne(a),
-    });
-    if (m?.auth_status === "not_signed_in") {
-      actions.push({
+    const installCmd = m?.install_cmd;
+    const updateCmd = m?.update_cmd;
+    const isDef = isDefaultFamily(a);
+    const candidates: Array<AgentAction | false> = [
+      {
+        key: "recheck",
+        label: tr("agents.recheck"),
+        disabled: busy || offline,
+        hint: offline ? tr("agents.offlineAction") : undefined,
+        run: () => void recheckOne(a),
+      },
+      m?.auth_status === "not_signed_in" && {
         key: "signIn",
         label: tr("agents.askSignIn"),
         hint: tr("agents.askSignInHint"),
         primary: true,
         disabled: offline,
-        run: () => askDefaultAgentToSignIn(a, m),
-      });
-    }
-    if (a.available && !isDefaultFamily(a)) {
-      actions.push({
+        run: () =>
+          openPrefilledDraft(
+            tr("agents.signInPrompt", { agent: a.name || a.id, detail: m.auth_detail || "—" }),
+          ),
+      },
+      a.available && !isDef && {
         key: "default",
         label: tr("agents.setDefault"),
         primary: true,
         disabled: offline || busy,
         run: () => void onSetDefault(a.id),
-      });
-    }
-    if (!a.installed && a.install_url) {
-      actions.push({
+      },
+      !a.installed && !!a.install_url && {
         key: "install",
         label: tr("agentCatalog.install"),
         hint: tr("agentCatalog.installHint"),
         primary: true,
         run: () => openInstallURL(a.install_url),
-      });
-    }
-    const installCmd = m?.install_cmd;
-    if (installCmd) {
-      if (!a.installed) {
-        actions.push({
-          key: "askInstall",
-          label: tr("agents.askInstall"),
-          hint: tr("agents.askInstallHint"),
-          disabled: offline,
-          run: () => askDefaultAgentToInstall(a, installCmd),
-        });
-      }
-      actions.push({
+      },
+      !!installCmd && !a.installed && {
+        key: "askInstall",
+        label: tr("agents.askInstall"),
+        hint: tr("agents.askInstallHint"),
+        disabled: offline,
+        run: () =>
+          openPrefilledDraft(
+            tr("agents.installPrompt", { agent: a.name || a.id, command: installCmd }),
+          ),
+      },
+      !!installCmd && {
         key: "copyInstall",
         label: tr("agents.copyInstall"),
         run: () => void copyText(installCmd),
-      });
-    }
-    const updateCmd = m?.update_cmd;
-    if (updateCmd && a.installed) {
-      actions.push({
+      },
+      !!updateCmd && a.installed && {
         key: "copyUpdate",
         label: tr("agents.copyUpdate"),
         run: () => void copyText(updateCmd),
-      });
-    }
-    actions.push({
-      key: "remove",
-      label: tr("agents.remove"),
-      hint: isDefaultFamily(a) ? tr("agents.removeDefaultHint") : tr("agents.removeHint"),
-      disabled: isDefaultFamily(a),
-      run: () => removeFromCatalog(a),
-    });
-    return actions;
+      },
+      {
+        key: "remove",
+        label: tr("agents.remove"),
+        hint: isDef ? tr("agents.removeDefaultHint") : tr("agents.removeHint"),
+        disabled: isDef,
+        run: () => removeFromCatalog(a),
+      },
+    ];
+    return candidates.filter((x): x is AgentAction => Boolean(x));
   }
 
-  // The sheet's target and its actions, read from the same list the phone rows
-  // render: an agent that a refresh drops takes its sheet with it.
+  const catalogRows = sortedCatalog.map((a) => {
+    const fam = familyOf(a.id);
+    const state = agentCatalogState(a);
+    const m = mgmtFor(a);
+    const usage = usageByFamily.get(fam);
+    const limitStatus = limitsByFamily.get(fam);
+    const status = rowStatus(a, checkingFor(a));
+    const spendProgress =
+      limitStatus?.limit_spend_usd != null
+        ? agentLimitProgress(limitStatus.used_spend_usd, limitStatus.limit_spend_usd)
+        : null;
+    const tokensProgress =
+      limitStatus?.limit_tokens != null
+        ? agentLimitProgress(limitStatus.used_tokens, limitStatus.limit_tokens)
+        : null;
+    const limitColor: LimitStatus =
+      spendProgress && tokensProgress
+        ? combinedStatus(spendProgress.status, tokensProgress.status)
+        : (spendProgress?.status ?? tokensProgress?.status ?? "ok");
+    return {
+      a,
+      state,
+      m,
+      usage,
+      status,
+      actions: agentActions(a),
+      isDefault: isDefaultFamily(a),
+      limitColorClass: LIMIT_TEXT_CLASS[limitColor],
+      barBgClass: LIMIT_BAR_CLASS[limitColor],
+      limitRows: [
+        spendProgress && limitStatus?.limit_spend_usd != null
+          ? { barPct: spendProgress.barPct, label: formatLimitLabel(limitStatus.used_spend_usd, limitStatus.limit_spend_usd, "spend") }
+          : null,
+        tokensProgress && limitStatus?.limit_tokens != null
+          ? { barPct: tokensProgress.barPct, label: formatLimitLabel(limitStatus.used_tokens, limitStatus.limit_tokens, "tokens") }
+          : null,
+      ].filter((x): x is { barPct: number; label: string } => x !== null),
+      quota: quotaInfo(limitStatus),
+      kindBadge: state === "native" || state === "generic" ? tr(`agentCatalog.${state}`) : null,
+      toneClass: TONE_CLASS[status.tone],
+    };
+  });
+
   const actionAgent = actionsFor ? (sortedCatalog.find((a) => a.id === actionsFor) ?? null) : null;
   const actionItems = actionAgent ? agentActions(actionAgent) : [];
 
@@ -892,8 +804,6 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="min-w-0">
             {embedded ? (
-              // The panel always names itself, at every width: the tab strip
-              // shows which tab is open, not what the page below it is.
               <h2 className="text-subtitle font-semibold text-kin-text">
                 {tr("settings.tabs.operations")}
               </h2>
@@ -907,9 +817,6 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
               <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-kin-muted">
                 <span>
                   {tr("agents.connectedCount", {
-                    // Occupied slots, including a product this machine stopped
-                    // reporting: the header and the cap must count the same
-                    // thing, or it offers two free slots that connect refuses.
                     count: storedFamilies,
                     limit: CATALOG_LIMIT,
                   })}
@@ -951,8 +858,6 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
               variant="secondary"
               className="min-h-11 px-3 text-strong"
               disabled={importing || offline || agents === null}
-              // The action keeps its name while the fan-out runs (TASTE 18):
-              // the busy state is `aria-busy`, not a label swap to "Loading…".
               isLoading={importing}
               title={tr("agents.importHint")}
               onClick={() => void onImport()}
@@ -975,15 +880,13 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
         )}
 
         {actionError && (
-          <div
-            className="mt-4 flex items-start justify-between gap-3 rounded-xl border border-kin-red/40 bg-kin-red/10 px-4 py-2.5 text-body text-kin-red-ink"
-            role="alert"
-          >
-            <span>{actionError}</span>
-            <Button variant="quiet" className="shrink-0" onClick={() => setActionError(null)}>
-              {tr("agents.dismiss")}
-            </Button>
-          </div>
+          <AlertBanner
+            tone="red"
+            className="mt-4"
+            message={actionError}
+            actionLabel={tr("agents.dismiss")}
+            onAction={() => setActionError(null)}
+          />
         )}
 
         {(rows === null || agents === null) && !error && !usageError && (
@@ -1009,54 +912,33 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
         )}
 
         {rows === null && usageError && !error && (
-          <div
-            className="mt-6 flex items-start justify-between gap-3 rounded-xl border border-kin-orange/40 bg-kin-orange/10 px-4 py-2.5 text-body text-kin-orange-ink"
-            role="alert"
-          >
-            <span>{usageError}</span>
-            <Button
-              variant="quiet"
-              className="shrink-0"
-              onClick={() => void loadUsage(daysRef.current)}
-            >
-              {tr("common.retry")}
-            </Button>
-          </div>
+          <AlertBanner
+            tone="orange"
+            className="mt-6"
+            message={usageError}
+            actionLabel={tr("common.retry")}
+            onAction={() => void loadUsage(daysRef.current)}
+          />
         )}
 
         {error && (
-          <div
-            className="mt-6 flex items-start justify-between gap-3 rounded-xl border border-kin-red/40 bg-kin-red/10 px-4 py-3 text-strong leading-5 text-kin-red-ink"
-            role="alert"
-          >
-            <span>{error}</span>
-            <Button
-              variant="quiet"
-              className="shrink-0"
-              onClick={() => {
-                setError(null);
-                void loadAgents();
-                void loadUsage(rangeRef.current);
-              }}
-            >
-              {tr("common.retry")}
-            </Button>
-          </div>
+          <AlertBanner
+            tone="red"
+            className="mt-6 py-3 text-strong leading-5"
+            message={error}
+            actionLabel={tr("common.retry")}
+            onAction={() => {
+              setError(null);
+              void loadAgents();
+              void loadUsage(rangeRef.current);
+            }}
+          />
         )}
 
         {rows !== null && agents !== null && (
           <div className="mt-6 space-y-6" aria-busy={updating}>
-            {usageError && (
-              <div
-                className="rounded-xl border border-kin-orange/40 bg-kin-orange/10 px-4 py-2.5 text-body text-kin-orange-ink"
-                role="alert"
-              >
-                {usageError}
-              </div>
-            )}
+            {usageError && <AlertBanner tone="orange" message={usageError} />}
             {totals.empty && !usageError ? (
-              // An empty range is a state, not four em-dash tiles: on a phone
-              // the tiles filled the first screen and read as broken data.
               <div className="rounded-xl bg-kin-elevated px-4 py-5">
                 <p className="text-strong font-medium text-kin-text">{tr("agents.emptyUsage")}</p>
                 <p className="mt-1 text-body text-kin-muted">{tr("agents.emptyUsageHint")}</p>
@@ -1185,70 +1067,19 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
               <table className="w-full text-left text-strong md:min-w-table">
                 <thead className="bg-[var(--kin-fill)] text-caption uppercase tracking-label text-kin-muted">
                   <tr>
-                    <SortTh
-                      colKey="name"
-                      active={sortKey === "name"}
-                      dir={sortDir}
-                      onSort={toggleSort}
-                    >
-                      {tr("agents.colName")}
-                    </SortTh>
-                    <SortTh
-                      colKey="status"
-                      active={sortKey === "status"}
-                      dir={sortDir}
-                      onSort={toggleSort}
-                    >
-                      {tr("agents.colStatus")}
-                    </SortTh>
-                    <SortTh
-                      colKey="version"
-                      active={sortKey === "version"}
-                      dir={sortDir}
-                      onSort={toggleSort}
-                      className="hidden md:table-cell"
-                    >
-                      {tr("agents.version")}
-                    </SortTh>
-                    <SortTh
-                      colKey="auth"
-                      active={sortKey === "auth"}
-                      dir={sortDir}
-                      onSort={toggleSort}
-                      className="hidden md:table-cell"
-                    >
-                      {tr("agents.colAuth")}
-                    </SortTh>
-                    <SortTh
-                      colKey="cost"
-                      active={sortKey === "cost"}
-                      dir={sortDir}
-                      onSort={toggleSort}
-                      align="right"
-                      className="hidden md:table-cell"
-                    >
-                      {tr("usage.spend")}
-                    </SortTh>
-                    <SortTh
-                      colKey="tokens"
-                      active={sortKey === "tokens"}
-                      dir={sortDir}
-                      onSort={toggleSort}
-                      align="right"
-                      className="hidden md:table-cell"
-                    >
-                      {tr("usage.tokens")}
-                    </SortTh>
-                    <SortTh
-                      colKey="tasks"
-                      active={sortKey === "tasks"}
-                      dir={sortDir}
-                      onSort={toggleSort}
-                      align="right"
-                      className="hidden md:table-cell"
-                    >
-                      {tr("usage.tasks")}
-                    </SortTh>
+                    {SORT_COLUMNS.map((col) => (
+                      <SortTh
+                        key={col.key}
+                        colKey={col.key}
+                        active={sortKey === col.key}
+                        dir={sortDir}
+                        onSort={toggleSort}
+                        align={col.align}
+                        className={col.className}
+                      >
+                        {tr(col.labelKey)}
+                      </SortTh>
+                    ))}
                     {limitStatuses !== null && (
                       <th className="hidden px-3 py-2.5 font-semibold text-left whitespace-nowrap text-kin-muted md:table-cell">
                         {tr("agents.colLimits")}
@@ -1260,73 +1091,22 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--kin-hairline)]">
-                  {sortedCatalog.map((a) => {
-                    const state = agentCatalogState(a);
-                    const m = mgmtFor(a);
-                    const usage = usageByFamily.get(familyOf(a.id));
-                    const limitStatus = limitsByFamily.get(familyOf(a.id));
-                    const checking = checkingFor(a);
-                    const status = rowStatus(a, checking);
-                    const spendProgress =
-                      limitStatus?.limit_spend_usd != null
-                        ? agentLimitProgress(
-                            limitStatus.used_spend_usd,
-                            limitStatus.limit_spend_usd,
-                          )
-                        : null;
-                    const tokensProgress =
-                      limitStatus?.limit_tokens != null
-                        ? agentLimitProgress(limitStatus.used_tokens, limitStatus.limit_tokens)
-                        : null;
-                    const limitColor: LimitStatus =
-                      spendProgress && tokensProgress
-                        ? combinedStatus(spendProgress.status, tokensProgress.status)
-                        : (spendProgress?.status ?? tokensProgress?.status ?? "ok");
-                    const limitColorClass =
-                      limitColor === "over"
-                        ? "text-kin-red-ink"
-                        : limitColor === "warn"
-                          ? "text-kin-orange-ink"
-                          : "text-kin-muted";
-                    const barBgClass =
-                      limitColor === "over"
-                        ? "bg-kin-red"
-                        : limitColor === "warn"
-                          ? "bg-kin-orange"
-                          : "bg-kin-blue/70";
-                    const quota = quotaInfo(limitStatus);
-                    const kindBadge =
-                      state === "native"
-                        ? tr("agentCatalog.native")
-                        : state === "generic"
-                          ? tr("agentCatalog.generic")
-                          : null;
-                    const toneClass =
-                      status.tone === "ok"
-                        ? "text-kin-green-ink"
-                        : status.tone === "warn"
-                          ? "text-kin-orange-ink"
-                          : status.tone === "bad"
-                            ? "text-kin-red-ink"
-                            : "text-kin-muted";
+                  {catalogRows.map((row) => {
+                    const { a, state, m, usage, status, actions, isDefault, limitRows, limitColorClass, barBgClass, quota } = row;
                     return (
                       <tr key={a.id} className="align-top hover:bg-[var(--kin-fill)]">
                         <td className="px-3 py-3 md:min-w-cell">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="font-medium text-kin-text">{a.name}</span>
-                            {isDefaultFamily(a) ? (
-                              <span className="rounded-full bg-kin-blue/15 px-2 py-0.5 text-micro font-semibold text-kin-blue-ink">
-                                {tr("agents.isDefault")}
-                              </span>
-                            ) : null}
-                            {kindBadge ? (
+                            {isDefault ? <DefaultBadge label={tr("agents.isDefault")} /> : null}
+                            {row.kindBadge ? (
                               <span
                                 className="rounded-full bg-[var(--kin-fill)] px-2 py-0.5 text-micro font-semibold text-kin-secondary"
                                 title={
                                   state === "generic" ? tr("agentCatalog.genericHint") : undefined
                                 }
                               >
-                                {kindBadge}
+                                {row.kindBadge}
                               </span>
                             ) : null}
                           </div>
@@ -1337,70 +1117,41 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
                           ) : null}
                         </td>
                         <td
-                          className={`px-3 py-3 whitespace-nowrap ${toneClass}`}
+                          className={`px-3 py-3 whitespace-nowrap ${row.toneClass}`}
                           title={status.title || undefined}
                         >
                           {status.label}
                         </td>
-                        <td className="hidden px-3 py-3 whitespace-nowrap tabular-nums text-kin-secondary md:table-cell">
+                        <td className={`${DATA_CELL} tabular-nums text-kin-secondary`}>
                           {m?.version || "—"}
                         </td>
                         <td
-                          className="hidden px-3 py-3 whitespace-nowrap text-kin-secondary md:table-cell"
+                          className={`${DATA_CELL} text-kin-secondary`}
                           title={m?.auth_detail || tr("agents.authHint")}
                         >
                           {authLabel(m?.auth_status)}
                         </td>
-                        <td className="hidden px-3 py-3 whitespace-nowrap text-right tabular-nums font-medium text-kin-text md:table-cell">
+                        <td className={`${DATA_CELL} text-right tabular-nums font-medium text-kin-text`}>
                           {usage ? formatCost(usage.cost) : "—"}
                         </td>
-                        <td className="hidden px-3 py-3 whitespace-nowrap text-right tabular-nums text-kin-secondary md:table-cell">
+                        <td className={`${DATA_CELL} text-right tabular-nums text-kin-secondary`}>
                           {usage ? formatTokenCount(usage.tokens) : "—"}
                         </td>
-                        <td className="hidden px-3 py-3 whitespace-nowrap text-right tabular-nums text-kin-secondary md:table-cell">
+                        <td className={`${DATA_CELL} text-right tabular-nums text-kin-secondary`}>
                           {usage ? usage.tasks : "—"}
                         </td>
                         {limitStatuses !== null && (
                           <td className="hidden px-3 py-3 md:table-cell">
                             <div className="flex flex-col gap-1">
-                              {spendProgress && limitStatus?.limit_spend_usd != null ? (
-                                <span
-                                  className={`flex items-center gap-1.5 text-caption ${limitColorClass}`}
-                                >
-                                  <span className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-[var(--kin-fill)]">
-                                    <span
-                                      className={`block h-full rounded-full ${barBgClass}`}
-                                      style={{ width: `${spendProgress.barPct}%` }}
-                                    />
-                                  </span>
-                                  <span className="tabular-nums">
-                                    {formatLimitLabel(
-                                      limitStatus.used_spend_usd,
-                                      limitStatus.limit_spend_usd,
-                                      "spend",
-                                    )}
-                                  </span>
-                                </span>
-                              ) : null}
-                              {tokensProgress && limitStatus?.limit_tokens != null ? (
-                                <span
-                                  className={`flex items-center gap-1.5 text-caption ${limitColorClass}`}
-                                >
-                                  <span className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-[var(--kin-fill)]">
-                                    <span
-                                      className={`block h-full rounded-full ${barBgClass}`}
-                                      style={{ width: `${tokensProgress.barPct}%` }}
-                                    />
-                                  </span>
-                                  <span className="tabular-nums">
-                                    {formatLimitLabel(
-                                      limitStatus.used_tokens,
-                                      limitStatus.limit_tokens,
-                                      "tokens",
-                                    )}
-                                  </span>
-                                </span>
-                              ) : null}
+                              {limitRows.map((item) => (
+                                <LimitProgressRow
+                                  key={item.label}
+                                  barPct={item.barPct}
+                                  textClass={limitColorClass}
+                                  barClass={barBgClass}
+                                  label={item.label}
+                                />
+                              ))}
                               {quota ? (
                                 <span
                                   className="text-caption text-kin-orange-ink"
@@ -1410,7 +1161,7 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
                                   {quota.line}
                                 </span>
                               ) : null}
-                              {!spendProgress && !tokensProgress && !quota ? (
+                              {limitRows.length === 0 && !quota ? (
                                 <span className="text-caption text-kin-muted">—</span>
                               ) : null}
                             </div>
@@ -1419,7 +1170,7 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
                         <td className="px-3 py-3 whitespace-nowrap text-right">
                           <RowMenu
                             name={a.name}
-                            actions={agentActions(a)}
+                            actions={actions}
                             open={menuFor === a.id}
                             onOpenChange={(open) => setMenuFor(open ? a.id : null)}
                           />
@@ -1437,13 +1188,7 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
             <div className="-mx-4 md:hidden">
               <MobileSection title={tr("agents.catalog")}>
                 <MobileCard>
-                  {sortedCatalog.map((a) => {
-                    const actions = agentActions(a);
-                    const usage = usageByFamily.get(familyOf(a.id));
-                    const status = rowStatus(a, checkingFor(a));
-                    const limitStatus = limitsByFamily.get(familyOf(a.id));
-                    const m = mgmtFor(a);
-                    const quota = quotaInfo(limitStatus)?.detail ?? null;
+                  {catalogRows.map(({ a, m, usage, status, actions, isDefault, quota }) => {
                     const detail = [
                       m?.version,
                       status.label,
@@ -1460,18 +1205,14 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
                         title={
                           <span className="flex min-w-0 items-center gap-1.5">
                             <span className="truncate">{a.name}</span>
-                            {isDefaultFamily(a) ? (
-                              <span className="flex-none rounded-full bg-kin-blue/15 px-1.5 py-0.5 text-micro font-semibold text-kin-blue-ink">
-                                {tr("agents.isDefault")}
-                              </span>
-                            ) : null}
+                            {isDefault ? <DefaultBadge dense label={tr("agents.isDefault")} /> : null}
                           </span>
                         }
                         detail={
                           <span className="flex min-w-0 flex-col">
                             <span className="truncate">{detail}</span>
-                            {quota ? (
-                              <span className="truncate text-kin-orange-ink">{quota}</span>
+                            {quota?.detail ? (
+                              <span className="truncate text-kin-orange-ink">{quota.detail}</span>
                             ) : null}
                           </span>
                         }
@@ -1589,9 +1330,6 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
 
         <Sheet
           open={connectFor !== null}
-          // Cancel stays available while the machine is being asked: a hung
-          // read must not lock the page in a modal it will not dismiss. The
-          // request finishes on its own and still rolls back on failure.
           onClose={closeConnect}
           dialog
           title={connectFor ? tr("agents.addToCatalogTitle", { name: connectFor.name }) : undefined}
@@ -1618,22 +1356,16 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
               <p className="text-body leading-5 text-kin-secondary">
                 {tr("agents.addToCatalogIntro", { name: connectFor.name })}
               </p>
-              <div className="rounded-xl border border-kin-blue/30 bg-kin-blue/5 px-3 py-2.5">
-                <p className="text-strong font-medium text-kin-text">
-                  {tr("agents.connectWillTitle")}
-                </p>
-                <p className="mt-1 text-body leading-5 text-kin-secondary">
-                  {tr("agents.connectWillBody")}
-                </p>
-              </div>
-              <div className="rounded-xl border border-kin-orange/30 bg-kin-orange/5 px-3 py-2.5">
-                <p className="text-strong font-medium text-kin-text">
-                  {tr("agents.connectWontTitle")}
-                </p>
-                <p className="mt-1 text-body leading-5 text-kin-secondary">
-                  {tr("agents.connectWontBody", { name: connectFor.name })}
-                </p>
-              </div>
+              <ConnectPolicyCard
+                tone="blue"
+                title={tr("agents.connectWillTitle")}
+                body={tr("agents.connectWillBody")}
+              />
+              <ConnectPolicyCard
+                tone="orange"
+                title={tr("agents.connectWontTitle")}
+                body={tr("agents.connectWontBody", { name: connectFor.name })}
+              />
               <p className="text-caption text-kin-muted">
                 {tr("agents.connectCapNote", {
                   count: storedFamilies,
@@ -1680,14 +1412,6 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
   );
 }
 
-/**
- * One sortable header.
- *
- * It lives at module scope on purpose: a component declared inside the page is
- * a new component type on every render, so React remounts the header subtree
- * and the button a keyboard user just activated loses focus. The visible cost
- * is small and the focus loss is not.
- */
 function SortTh({
   colKey,
   active,
@@ -1715,12 +1439,8 @@ function SortTh({
       } ${className}`}
     >
       <Button
-        // `default` + utilities: a `quiet` variant would emit `text-kin-text`
-        // after the muted ink and win the cascade (see the discovery toggle).
         variant="default"
         onClick={() => onSort(colKey)}
-        // The visible marker is part of the name a screen reader already had;
-        // `aria-sort` on the `<th>` stays the canonical state.
         aria-label={`${children}${marker}`}
         className={`inline-flex items-center gap-0.5 bg-transparent px-0 py-0 text-caption hover:bg-[var(--kin-fill)] hover:text-kin-text ${
           active ? "text-kin-text" : "text-kin-muted"
@@ -1756,15 +1476,6 @@ function RangePicker({
   );
 }
 
-/**
- * The desktop row's one control.
- *
- * The table is thirteen columns wide and the action cell is the last one; four
- * inline links there were the thing that made the phone layout legible only by
- * scrolling. A menu keeps the row one line, and its keyboard contract is the
- * frame's: focus enters the menu, Esc closes it and puts focus back on the
- * button that opened it.
- */
 function RowMenu({
   name,
   actions,
@@ -1789,9 +1500,6 @@ function RowMenu({
         aria-expanded={open}
         aria-label={label}
         onClick={() => onOpenChange(!open)}
-        // A menu button opens on ArrowDown as well as Enter/Space. The layer
-        // below takes the focus once the panel is measured; this only asks the
-        // caller to open it.
         onKeyDown={(event) => {
           if (event.key !== "ArrowDown") return;
           event.preventDefault();
@@ -1809,8 +1517,6 @@ function RowMenu({
         items={actions.map((action) => ({
           id: action.key,
           label: action.label,
-          // The old menu carried the hint in a `title`, which is unreachable
-          // by keyboard and on touch; the shared row has a second line for it.
           description: action.hint,
           disabled: action.disabled,
           onSelect: action.run,
@@ -1828,4 +1534,76 @@ function messageOf(error: unknown): string {
 
 function clock(at: number): string {
   return new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function AlertBanner({
+  tone,
+  message,
+  className = "",
+  actionLabel,
+  onAction,
+}: {
+  tone: "red" | "orange";
+  message: string;
+  className?: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}) {
+  const palette =
+    tone === "red"
+      ? "border-kin-red/40 bg-kin-red/10 text-kin-red-ink"
+      : "border-kin-orange/40 bg-kin-orange/10 text-kin-orange-ink";
+  return (
+    <div
+      className={`flex items-start justify-between gap-3 rounded-xl border px-4 py-2.5 text-body ${palette} ${className}`}
+      role="alert"
+    >
+      <span>{message}</span>
+      {actionLabel && onAction && (
+        <Button variant="quiet" className="shrink-0" onClick={onAction}>
+          {actionLabel}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function LimitProgressRow({
+  barPct,
+  textClass,
+  barClass,
+  label,
+}: {
+  barPct: number;
+  textClass: string;
+  barClass: string;
+  label: string;
+}) {
+  return (
+    <span className={`flex items-center gap-1.5 text-caption ${textClass}`}>
+      <span className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-[var(--kin-fill)]">
+        <span className={`block h-full rounded-full ${barClass}`} style={{ width: `${barPct}%` }} />
+      </span>
+      <span className="tabular-nums">{label}</span>
+    </span>
+  );
+}
+
+function ConnectPolicyCard({
+  tone,
+  title,
+  body,
+}: {
+  tone: "blue" | "orange";
+  title: string;
+  body: string;
+}) {
+  const borderBg =
+    tone === "blue" ? "border-kin-blue/30 bg-kin-blue/5" : "border-kin-orange/30 bg-kin-orange/5";
+  return (
+    <div className={`rounded-xl border px-3 py-2.5 ${borderBg}`}>
+      <p className="text-strong font-medium text-kin-text">{title}</p>
+      <p className="mt-1 text-body leading-5 text-kin-secondary">{body}</p>
+    </div>
+  );
 }

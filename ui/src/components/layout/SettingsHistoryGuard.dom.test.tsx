@@ -73,18 +73,6 @@ vi.mock("../../api/client", async (importOriginal) => {
     listAgents: vi.fn(async () => []),
     listAgentProviders: vi.fn(async () => []),
     listPushDevices: vi.fn(async () => ({ devices: [], apns_configured: false })),
-    getRoutingDefaults: vi.fn(async () => ({
-      enabled: true,
-      default_team: "",
-      objective: "balanced",
-      max_attempts_per_step: 3,
-      terminal_limit_policy: "ask",
-      manual_fallback: false,
-      quality_floor: "",
-      force_phases: [],
-    })),
-    getRoutingOptions: vi.fn(async () => ({ teams: [] })),
-    getRoutingProfiles: vi.fn(async () => ({ profiles: [] })),
     listAgentSessionsPage: vi.fn(async () => ({ items: [], next_cursor: undefined })),
     listProjects: vi.fn(async () => []),
     listMachines: vi.fn(async () => []),
@@ -216,10 +204,19 @@ async function settingsOnly(...entries: Array<{ url: string; state?: Record<stri
   );
 }
 
-async function editRouting(user: ReturnType<typeof userEvent.setup>) {
+async function editAdvancedPolicy(user: ReturnType<typeof userEvent.setup>) {
   await screen.findByRole("tablist");
-  await user.click(screen.getByRole("tab", { name: "Routing" }));
-  await user.click(screen.getByRole("checkbox", { name: /Enable auto routing/ }));
+  await user.click(screen.getByRole("tab", { name: "Advanced" }));
+  await user.click(screen.getByRole("radio", { name: /Ask every time/ }));
+}
+
+function isAskLimitSelected(): boolean {
+  return (
+    screen.getByRole("radio", {
+      name: /Ask every time/,
+      hidden: true,
+    }) as HTMLInputElement
+  ).checked;
 }
 
 beforeEach(() => {
@@ -274,7 +271,7 @@ describe("the OAuth callback's cleanup", () => {
     expect(window.history.state.idx).toBe(1);
     expect(window.history.state.usr).toEqual({ scenario: "oauth" });
 
-    await editRouting(user);
+    await editAdvancedPolicy(user);
     await waitFor(() => expect(isLeaveGuardArmed()).toBe(true));
 
     act(() => window.history.back());
@@ -288,7 +285,7 @@ describe("navigating to the screen you are already on", () => {
     const user = userEvent.setup();
     const confirm = vi.mocked(window.confirm);
     await settingsOnly({ url: "/sessions" }, { url: "/settings" });
-    await editRouting(user);
+    await editAdvancedPolicy(user);
 
     await user.click(screen.getByRole("button", { name: "go to settings" }));
     expect(confirm).toHaveBeenCalledTimes(1);
@@ -299,15 +296,8 @@ describe("navigating to the screen you are already on", () => {
     expect(window.location.pathname).toBe("/settings");
     // The allowed departure's pop is asynchronous: the draft survives either
     // way, but the panel may have followed the URL back to General and hidden
-    // the Routing panel by now, so the query must not require visibility.
-    expect(
-      (
-        screen.getByRole("checkbox", {
-          name: /Enable auto routing/,
-          hidden: true,
-        }) as HTMLInputElement
-      ).checked,
-    ).toBe(false);
+    // the Advanced panel by now, so the query must not require visibility.
+    expect(isAskLimitSelected()).toBe(true);
 
     // The same-address navigation released the entry; the next Back must ask
     // again, and so must the one after that, until there is a different screen
@@ -332,7 +322,7 @@ describe("navigating to the screen you are already on", () => {
     await settingsOnly({ url: "/sessions" }, { url: "/settings?tab=remote" });
     await screen.findByRole("tablist");
 
-    await editRouting(user);
+    await editAdvancedPolicy(user);
     confirm.mockReturnValue(true);
 
     await user.click(screen.getByRole("button", { name: "go to settings" }));
@@ -340,15 +330,8 @@ describe("navigating to the screen you are already on", () => {
     expect(window.location.search).toBe("");
 
     // Same route, so the page never unmounted. The panel follows the URL now
-    // (General), and the Routing draft is still mounted in its hidden panel.
-    expect(
-      (
-        screen.getByRole("checkbox", {
-          name: /Enable auto routing/,
-          hidden: true,
-        }) as HTMLInputElement
-      ).checked,
-    ).toBe(false);
+    // (General), and the Advanced draft is still mounted in its hidden panel.
+    expect(isAskLimitSelected()).toBe(true);
 
     // The entry that protected the draft was buried by the push; Back must
     // still find a question to ask.
@@ -358,14 +341,7 @@ describe("navigating to the screen you are already on", () => {
     act(() => window.history.back());
     await waitFor(() => expect(confirm.mock.calls.length).toBe(asked + 1));
     expect(window.location.pathname).toBe("/settings");
-    expect(
-      (
-        screen.getByRole("checkbox", {
-          name: /Enable auto routing/,
-          hidden: true,
-        }) as HTMLInputElement
-      ).checked,
-    ).toBe(false);
+    expect(isAskLimitSelected()).toBe(true);
   });
 
   it("re-arms after a same-pathname replace with a different query", async () => {
@@ -374,20 +350,13 @@ describe("navigating to the screen you are already on", () => {
     await settingsOnly({ url: "/sessions" }, { url: "/settings?tab=remote" });
     await screen.findByRole("tablist");
 
-    await editRouting(user);
+    await editAdvancedPolicy(user);
     confirm.mockReturnValue(true);
 
     await user.click(screen.getByRole("button", { name: "replace with settings" }));
     expect(window.location.pathname).toBe("/settings");
     expect(window.location.search).toBe("");
-    expect(
-      (
-        screen.getByRole("checkbox", {
-          name: /Enable auto routing/,
-          hidden: true,
-        }) as HTMLInputElement
-      ).checked,
-    ).toBe(false);
+    expect(isAskLimitSelected()).toBe(true);
 
     // The rewrite dropped the sentinel's marker; a system Back must still ask
     // rather than leave the edited form.
@@ -397,14 +366,7 @@ describe("navigating to the screen you are already on", () => {
     act(() => window.history.back());
     await waitFor(() => expect(confirm.mock.calls.length).toBe(asked + 1));
     expect(window.location.pathname).toBe("/settings");
-    expect(
-      (
-        screen.getByRole("checkbox", {
-          name: /Enable auto routing/,
-          hidden: true,
-        }) as HTMLInputElement
-      ).checked,
-    ).toBe(false);
+    expect(isAskLimitSelected()).toBe(true);
   });
 });
 
@@ -414,7 +376,7 @@ describe("a sheet over a dirty page", () => {
     const confirm = vi.mocked(window.confirm);
     await browser({ url: "/sessions" }, { url: "/settings" });
     await screen.findByRole("tablist");
-    await editRouting(user);
+    await editAdvancedPolicy(user);
     await waitFor(() => expect(isLeaveGuardArmed()).toBe(true));
 
     await user.click(screen.getByRole("button", { name: "Open test sheet" }));

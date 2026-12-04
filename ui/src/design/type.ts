@@ -1,33 +1,3 @@
-/**
- * The type ladder — seven roles, and the only place a font size is written.
- *
- * `tailwind.config.ts` turns this into `theme.fontSize` (assignment, not
- * `extend`: the old names must stop existing, so a stray default size utility
- * emits nothing at all, and the leftover-size guard in `tokens.test.ts` fails).
- * The guards read the same array, so a role cannot be added here without being
- * named and measured.
- *
- * `px` is the size. `weight` and `ink` are the *role's default* — what the role
- * looks like when the element says nothing — not something injected into every
- * element that uses it: those elements already carry their own
- * `font-*`/`text-kin-*` classes and a second declaration would be resolved by
- * CSS order, not by intent. So a `text-strong font-semibold` is normal: the
- * ladder sets the size, the element sets the emphasis. What the pair must do is
- * stay tellable apart — the guard rejects two roles that share a
- * `(px, weight, ink)`, and any two adjacent roles that differ only in size,
- * because 12px and 13px at the same weight and ink are the same step twice.
- *
- * Leading is the exception, and it is injected: every role emits a line-height
- * with its size (see `FONT_SIZE`), because a line box that is left to the
- * browser is not a design decision. An element that is genuinely prose says
- * `leading-prose` and overrides it.
- *
- * `absorbed` records which sizes the role replaced, so the snap stays
- * reviewable after the arbitrary values are gone. An entry ending in `px` is a
- * literal size; anything else is a name from Tailwind's default scale, written
- * without its prefix — this tree is not allowed to contain one, so the data
- * cannot spell it out and the test adds the prefix when it checks.
- */
 export type TypeRole = {
   role: string;
   px: number;
@@ -70,11 +40,6 @@ export const TYPE_ROLES: TypeRole[] = [
     ink: "text",
     absorbed: ["xl", "2xl", "22px", "28px", "32px"],
   },
-  // The phone landing screen's title. It is one step above `hero` and one
-  // weight below it: a page's h1 on a 390pt screen wants to be *larger* than
-  // the desktop step, but bold at that size reads as a marketing headline
-  // rather than as the name of the screen. Semibold at 28px is what iOS large
-  // titles and Lody's landing both use.
   { role: "display", px: 28, weight: 600, ink: "text", absorbed: [] },
 ];
 
@@ -88,18 +53,6 @@ export const LEADING = {
   flush: "1",
 } as const;
 
-/**
- * What `tailwind.config.ts` assigns to `theme.fontSize`.
- *
- * The leading is part of the role, not something each element adds: without it
- * every role inherited Tailwind Preflight's `1.5`, so the ladder's three steps
- * existed in the config and reached almost nothing — 24px page titles were set
- * on 36px lines and 12px labels on 18px ones, and no role could be tuned
- * without touching every call site. `ui` is the default because most text in
- * this console is a row or a control; the places that are genuinely prose say
- * `leading-prose` and win, because Tailwind emits line-height utilities after
- * font-size utilities (pinned in `tailwind.test.ts`).
- */
 export const FONT_SIZE: Record<string, [string, { lineHeight: string }]> = Object.fromEntries(
   TYPE_ROLES.map((r) => [r.role, [`${r.px}px`, { lineHeight: LEADING.ui }]]),
 );
@@ -112,13 +65,6 @@ export const WEIGHT_CLASS: Record<number, string> = {
   700: "font-bold",
 };
 
-/**
- * The literal classes each role is previewed with.
- *
- * Tailwind only sees class names that appear verbatim in the source, so this
- * cannot be built by interpolation. The guard derives the expected string from
- * `TYPE_ROLES` and fails if an entry disagrees, so the duplication cannot rot.
- */
 export const ROLE_PREVIEW: Record<string, string> = {
   micro: "text-micro font-semibold text-kin-muted",
   caption: "text-caption font-normal text-kin-secondary",

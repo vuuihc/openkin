@@ -7,23 +7,6 @@ import PreviewLines from "../PreviewLines";
 import { IconChevron, IconFile } from "../icons";
 import Button from "../ui/Button";
 
-/**
- * What one round changed, drawn under the work it is an answer to.
- *
- * The scope sentence at the bottom is not decoration and is not behind the fold:
- * it says what the list is and is not. A round the daemon recorded was compared
- * between two workspace snapshots, so shell commands are in it; a round
- * reconstructed from the stream counts what the agent changed *through file
- * tools*, so an agent that rewrote a file with `sed` leaves nothing there. A
- * reader who took either one for the workspace diff would conclude the opposite
- * of the truth in some case, and the workspace and PR panels remain the
- * authority.
- *
- * The diff behind each file is reconstructed from the tool payload rather than
- * read back from disk (see `diffPreview.ts`), which is why a file the record
- * found but no tool reported shows "nothing reconstructible" when opened: the
- * card shows the change, not its contents.
- */
 export default function RoundEvidenceCard({
   evidence,
   onOpenPath,
@@ -31,16 +14,9 @@ export default function RoundEvidenceCard({
 }: {
   evidence: RoundEvidence;
   onOpenPath?: (path: string) => void;
-  /**
-   * Whether the task checkout can name this path. Absent means "ask no
-   * questions", which is the behaviour every caller had before this prop
-   * existed; false turns the open control into a marker that makes no promise.
-   */
   canOpenPath?: (path: string) => boolean;
 }) {
   const tr = useT();
-  // Open on the file list: the question this card answers is answered by the
-  // list, and a phone should not have to tap to see it. The diffs are the tap.
   const [open, setOpen] = useState(true);
   const [openPath, setOpenPath] = useState<string | null>(null);
   const hiddenFiles = Math.max(0, evidence.totalFiles - evidence.files.length);
@@ -87,8 +63,6 @@ export default function RoundEvidenceCard({
         <div className="border-t border-[var(--kin-hairline)] divide-y divide-[var(--kin-hairline)]">
           {evidence.files.map((file) => {
             const expanded = openPath === file.path;
-            // Read on demand: one file's payload is rebuilt when it is opened,
-            // not six when the card is drawn.
             const preview = expanded ? evidenceFilePreview(evidence, file.path) : null;
             return (
               <div key={`${file.action}:${file.path}`}>
@@ -97,9 +71,6 @@ export default function RoundEvidenceCard({
                   onClick={() => setOpenPath(expanded ? null : file.path)}
                   aria-expanded={expanded}
                   title={file.path}
-                  // The row a floating surface must not cover: it is a tap
-                  // target ("open the diff"), and `FloatingApproval` measures
-                  // its box before drawing the decision card over it.
                   data-kin-hit-row=""
                   className="flex w-full justify-start rounded-sm p-0 text-left font-normal hover:bg-transparent"
                 >
@@ -115,16 +86,9 @@ export default function RoundEvidenceCard({
                       {tr(actionLabelKey(file.action))}
                     </span>
                     <span className="flex-none text-caption tabular-nums">
-                      <FileSize
-                        additions={file.additions}
-                        deletions={file.deletions}
-                        label={tr("workspace.changed.noLineDelta")}
-                      />
+                      <FileSize additions={file.additions} deletions={file.deletions} label={tr("workspace.changed.noLineDelta")} />
                     </span>
-                    <IconChevron
-                      size={12}
-                      className={`flex-none text-kin-muted ${expanded ? "rotate-90" : ""}`}
-                    />
+                    <IconChevron size={12} className={`flex-none text-kin-muted ${expanded ? "rotate-90" : ""}`} />
                   </span>
                 </Button>
 
@@ -133,8 +97,6 @@ export default function RoundEvidenceCard({
                     {preview ? (
                       <PreviewLines lines={preview.lines} />
                     ) : (
-                      // A delete, or a payload with no body to reconstruct. The
-                      // row is still a change; it just has nothing to show.
                       <p className="text-caption text-kin-muted">{tr("chat.evidence.noPreview")}</p>
                     )}
                     {preview && preview.hidden > 0 && (
@@ -153,18 +115,10 @@ export default function RoundEvidenceCard({
                           className="rounded-md p-0 font-mono text-caption font-normal hover:bg-transparent hover:underline"
                           title={file.path}
                         >
-                          <span className="text-kin-blue-ink">
-                            {tr("workspace.openFile")} · {shortPath(file.path, 48)}
-                          </span>
+                          <span className="text-kin-blue-ink">{tr("workspace.openFile")} · {shortPath(file.path, 48)}</span>
                         </Button>
                       ) : (
-                        // A control here could only toast "outside this
-                        // workspace"; the row is still a change, so it says so
-                        // instead of offering an action it cannot perform.
-                        <span
-                          className="block font-mono text-caption text-kin-muted"
-                          title={file.path}
-                        >
+                        <span className="block font-mono text-caption text-kin-muted" title={file.path}>
                           {tr("workspace.outsideWorkspace")}
                         </span>
                       ))}

@@ -7,42 +7,10 @@ import { lastListUrl, onGuardedLinkClick } from "../../lib/phoneNavigation";
 import { IconRoutines, IconSessions, IconSettings, IconSearch, type IconProps } from "../icons";
 import Button from "../ui/Button";
 
-/**
- * The Mac console's left edge: the three areas, as a rail.
- *
- * It renders `AREAS` and nothing else, so "where can I go" has one answer for
- * the rail, the palette and the router. The order, the locale key and the root
- * all come from the table; what lives here is the presentation the prototype
- * fixes — the labelled 208px column, the 64px icon rail, the needs-you badge
- * on Chats, and the ⌘N hint on each row.
- *
- * `Link`, not `NavLink`, even though the rows are navigation: `NavLink` decides
- * `aria-current` from pathname prefix matching, which disagrees with the area
- * table at `/` (Conversations owns it, but no link points there) and on every
- * detail route (`/tasks/x` is still Chats). The current area is what
- * `resolveArea` says, and the mark has to be that answer.
- */
-
-/**
- * Whether the rail is the compact icon column.
- *
- * Two facts force it, and both are about the same thing — the conversation
- * needs the width. Opening the right panel takes the room; so does a window
- * narrower than 1280. Exported as a pure function so the rule is checked
- * without a DOM and the shell cannot quietly reimplement it.
- */
 export function railCompact(panelOpen: boolean, wide1280: boolean): boolean {
   return panelOpen || !wide1280;
 }
 
-/**
- * One icon per area, keyed by the table's icon id.
- *
- * A `Record` over `AreaId`, like `PLACE_ICONS`: a new area cannot ship with a
- * blank row, because the compiler refuses the map until it has one. The
- * components live here rather than in `lib/areas.ts` so that module stays
- * data-only for the DOM-free tests.
- */
 const AREA_ICONS: Record<AreaId, (p: IconProps) => ReactNode> = {
   conversations: IconSessions,
   routines: IconRoutines,
@@ -77,12 +45,6 @@ export default function AreaNav({
   const navigate = useNavigate();
   const current = resolveArea(location);
 
-  // Chats goes back to the list view the reader actually had — search,
-  // `?attention=`, `?scope=` — not to a bare `/sessions` that looks like a
-  // reset. `lastListUrl` is the shell's own record of that view (maintained by
-  // `notePhoneLocation` on every route); on the list itself the current URL is
-  // already the answer, which is also what keeps clicking Chats while in Chats
-  // from resetting the page.
   const chatsTarget =
     location.pathname === "/sessions" ? `${location.pathname}${location.search}` : lastListUrl();
 
@@ -129,8 +91,6 @@ export default function AreaNav({
             to={to}
             data-area={area.id}
             onClick={(event) => onGuardedLinkClick(event, navigate, location, to)}
-            // The number is part of the name: a badge a screen reader cannot
-            // hear is a badge that says nothing.
             aria-label={badge ? tr("nav.withCount", { label, count: badge }) : label}
             aria-current={here ? "page" : undefined}
             title={`${label} ${hint}`}
@@ -179,9 +139,6 @@ export default function AreaNav({
         {compact ? (
           <IconSearch size={16} className="shrink-0" />
         ) : (
-          // Astryx wraps the children in two spans (content wrapper, then the
-          // label span); the caller's own layout has to live inside both, which
-          // is what the `[&>span]` widths above open up.
           <span className="flex w-full min-w-0 items-center gap-2">
             <IconSearch size={16} className="shrink-0" />
             <span className="truncate">{tr("nav.paletteHint")}</span>

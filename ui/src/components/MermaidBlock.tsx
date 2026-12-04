@@ -17,10 +17,6 @@ function loadMermaid() {
   return mermaidReady;
 }
 
-/**
- * Renders a Mermaid diagram from source text.
- * Lazy-loads the mermaid package so non-diagram chats stay light until needed.
- */
 export default function MermaidBlock({
   code,
   className = "",

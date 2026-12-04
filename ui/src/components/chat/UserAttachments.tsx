@@ -5,14 +5,6 @@ import type { UserImage } from "../../lib/attachments";
 import Sheet, { SheetSecondaryButton } from "../mobile/Sheet";
 import Button from "../ui/Button";
 
-/**
- * The one picture viewer, shared by a sent bubble and the composer strip.
- *
- * A phone gets the full-height `Sheet` (Escape, Back, scrim, focus in and
- * back) and spends the top inset itself, because a fixed overlay escapes the
- * shell's padding; from `md` up the same sheet is a centred dialog. The close
- * control is visible and named, and every dismissal reaches one `onClose`.
- */
 export function ImageViewer({ image, onClose }: { image: UserImage | null; onClose: () => void }) {
   const tr = useT();
   return (
@@ -38,13 +30,6 @@ export function ImageViewer({ image, onClose }: { image: UserImage | null; onClo
   );
 }
 
-/**
- * A sent picture, as the control that opens the viewer ("View <file>").
- *
- * A load failure (the upload was deleted, or the path was never an upload)
- * swaps it for the filename chip — never a broken image, and never a button
- * that would open a picture that is not there.
- */
 function ImagePreview({ image, onOpen }: { image: UserImage; onOpen: () => void }) {
   const tr = useT();
   const [failed, setFailed] = useState(false);

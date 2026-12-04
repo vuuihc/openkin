@@ -51,11 +51,6 @@ import { DEFAULT_CONVERSATION_MODE, type ConversationMode } from "../lib/routine
 import { routineForm, routinePatch, routineTitle } from "../lib/routineEdit";
 import { useAppStore } from "../store/appStore";
 
-/**
- * `?status=` is the list filter's only source. Unknown or absent reads as 全部,
- * never as a filter nothing can match — the same rule `normalizeStatusFilter`
- * applies to the conversation list.
- */
 export function normalizeRoutineStatus(raw: string | null): RoutineStatusFilter {
   return (ROUTINE_STATUS_FILTERS as readonly string[]).includes(raw ?? "")
     ? (raw as RoutineStatusFilter)
@@ -76,19 +71,10 @@ function routineFilterParams(status: RoutineStatusFilter, cwd: string) {
   };
 }
 
-/**
- * Cursor generations are keyed by everything the first page was read with.
- * A cursor from another query or filter pair would append a different result
- * set under the rows already on screen.
- */
 function routineCursorKey(query: string, status: RoutineStatusFilter, cwd: string): string {
   return JSON.stringify([query, status, cwd.trim()]);
 }
 
-/**
- * The routines list — create, edit, run now, and the link to the one run list.
- * Create reuses New-chat controls (cwd / permission / schedule).
- */
 export default function RoutinesPage() {
   const tr = useT();
   const location = useLocation();
@@ -96,20 +82,13 @@ export default function RoutinesPage() {
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [routineQuery, setRoutineQuery] = useState("");
   const [routineCursor, setRoutineCursor] = useState("");
-  // The query and both filters the current cursor belongs to. A cursor is only
-  // usable while all three still describe what the reader is looking at.
   const routineCursorScope = useRef("");
   const [routineHasMore, setRoutineHasMore] = useState(false);
-  // Every directory on the selected machine, read without the list filters so
-  // picking one directory cannot hide the others from the menu.
   const [directoryCwds, setDirectoryCwds] = useState<string[]>([]);
   const [loadingMoreRoutines, setLoadingMoreRoutines] = useState(false);
   const olderRoutinesSeq = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  // The machine the rows on screen were read for. `deviceId` changes a commit
-  // before the switch effect clears the list and sets `loading`, so for one
-  // commit the outgoing rows are rendered under the incoming machine's name.
   const [loadedDevice, setLoadedDevice] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [busy, setBusy] = useState<Record<string, boolean>>({});
@@ -124,16 +103,10 @@ export default function RoutinesPage() {
   const [permissionMode, setPermissionMode] = useState<PermissionMode>(() =>
     getDraftPermissionMode(),
   );
-  // Signed default (2026-11-11): a routine's runs keep one agent session going
-  // unless the reader asks for a new one per run.
   const [conversationMode, setConversationMode] =
     useState<ConversationMode>(DEFAULT_CONVERSATION_MODE);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  // The routine this visit just made, marked until the page unmounts. Not
-  // selection: `selectedId` above is the row whose runs link is open.
   const [justCreatedId, setJustCreatedId] = useState<string | null>(null);
-  // The form as it looked when it opened, so closing can tell an untouched
-  // form from one that would lose typed words.
   const openDraftRef = useRef<string | null>(null);
   const formFocusFrame = useRef<number | null>(null);
   const [intervalSecs, setIntervalSecs] = useState(86400);
@@ -142,27 +115,13 @@ export default function RoutinesPage() {
   const [ruleZone, setRuleZone] = useState<string | null>(null);
   const [nextRunLocal, setNextRunLocal] = useState(() => defaultNextRunLocal());
   const [agentId, setAgentId] = useState("");
-  // A routine belongs to one machine, and this page reads one machine's
-  // routines. The remembered choice is resolved once the machine list arrives;
-  // see resolveRoutineDevice for why "this machine" is not the default on a
-  // phone (there, this machine is the Hub, which holds no routines).
-  // A disabled-routine notification may name the machine in `/routines?device=`.
-  // Keep the URL and the visible machine in step so warm taps, Back/Forward,
-  // and a second tap of the same notification all select the right machine.
   const [searchParams, setSearchParams] = useSearchParams();
-  // Both list filters live in the URL, so a reload, a shared link, and a Back
-  // press restore the list the reader narrowed. The page never keeps its own
-  // copy: one source cannot disagree with itself.
   const status = normalizeRoutineStatus(searchParams.get("status"));
   const cwdFilter = (searchParams.get("cwd") ?? "").trim();
   const [deviceId, setDeviceId] = useState<string>(
     () => searchParams.get("device")?.trim() || readRoutineDevice(),
   );
-  // Set once the reader picks a machine themselves, so a list refresh cannot
-  // overrule them.
   const deviceTouched = useRef(false);
-  // A chooseMachine URL write is already reflected in deviceId and must not be
-  // re-read as a fresh navigation.
   const writingURL = useRef(false);
   const {
     machines,
@@ -171,15 +130,9 @@ export default function RoutinesPage() {
     failed: machinesFailed,
   } = useMachines();
   const machine = machineForRoutineDevice(machines, deviceId);
-  // A machine the list names and marks offline. This console is never offline
-  // to itself: it is answering the page. Writes are disabled while the selected
-  // machine is away; the page still shows what it last read.
   const machineOffline = !!machine && !machine.isSelf && !machine.online;
   const deviceRef = useRef(deviceId);
   deviceRef.current = deviceId;
-  // A -> B -> A can return to the same device while a request from the first A
-  // view is still running. Each transition gets a generation so the old answer
-  // cannot mutate the new view.
   const viewGeneration = useRef(0);
   const renderedDevice = useRef(deviceId);
   if (renderedDevice.current !== deviceId) {
@@ -192,12 +145,7 @@ export default function RoutinesPage() {
   });
   const isCurrentView = (view: { deviceId: string; generation: number }) =>
     view.deviceId === deviceRef.current && view.generation === viewGeneration.current;
-  // What that machine says it can run. For this machine that is the local
-  // registry; for another it is what the machine reported, because that is the
-  // list the Hub validates a routine's agent against.
   const machineAgents = useMemo(() => catalogFor(machine, localAgents), [machine, localAgents]);
-  // The model its runs start with; "" means the agent's own default, which is
-  // what every routine ran with before the field existed.
   const [model, setModel] = useState("");
   const [creating, setCreating] = useState(false);
   const formLocked = creating || machineOffline;
@@ -206,36 +154,17 @@ export default function RoutinesPage() {
   const editSeq = useRef(0);
   const formRef = useRef<HTMLElement | null>(null);
   const titleRef = useRef<HTMLInputElement | null>(null);
-  // The list is this page's scroll container, and the page unmounts whenever a
-  // routine or another area opens. Keep where the reader was, per machine.
   const scrollRef = useRef<HTMLDivElement | null>(null);
   // The machine whose saved offset this mount has already applied.
   const restoredKey = useRef<string | null>(null);
-  // Set when this mount already moved the page to the form; the saved list
-  // offset must not then pull it back.
   const formScrolled = useRef(false);
   const toggleRef = useRef<HTMLButtonElement | null>(null);
   // The create draft an edit temporarily took over (see `closeForm`).
   const createDraftRef = useRef<FormDraft | null>(null);
 
-  // A device switch and a reconnect can both start a load; only the newest
-  // answer may land, or one machine's routines would be shown under another
-  // machine's name.
   const loadSeq = useRef(0);
-  // When the last load failed, so a retry can be armed. A sleeping machine or a
-  // Hub coming back from a restart is a normal state, and the person should not
-  // have to reload the page to see it end.
   const [failedAt, setFailedAt] = useState(0);
-  // Each consecutive failure widens the wait: a page left open on a machine
-  // that stays offline should keep trying, but not relay a request every 15
-  // seconds forever. A good load puts it back to the short wait.
   const retryDelay = useRef(15_000);
-  // Routines created before they moved to the machines that run them still sit
-  // in this machine's store. The page opens on another machine, so without a
-  // pointer those rows are invisible: the list looks complete and the reader
-  // never learns that "this machine" has routines. What this machine holds,
-  // not what to do with it — migrating or retiring the rows is a separate,
-  // deliberate decision.
   const [ownMachineRoutines, setOwnMachineRoutines] = useState<{
     count: number;
     more: boolean;
@@ -243,27 +172,15 @@ export default function RoutinesPage() {
   const ownMachineSeq = useRef(0);
   const load = useCallback(async () => {
     if (!isAuthenticated()) return;
-    // Until the machine list settles, the page has not chosen a machine yet.
-    // Asking now would read this daemon's empty store for a moment and then
-    // ask again for the machine the page was going to open on.
     if (machinesLoading) return;
     const seq = ++loadSeq.current;
-    // Invalidate cursor owners at the start, not only after a successful page.
-    // A failed (including 401) refresh must not make an old cursor current again.
     ++olderRoutinesSeq.current;
     const query = routineQuery.trim() || undefined;
     const filters = routineFilterParams(status, cwdFilter);
-    // With no query and no filters this page already is the machine's first
-    // 100 routines, which is exactly what the directory menu needs. Asking
-    // twice would be a second relay round trip answering the same question.
     const unfiltered = !query && status === "" && cwdFilter === "";
     try {
       const [rs, all] = await Promise.all([
         listRoutines({ limit: 100, q: query, ...filters }, deviceId),
-        // Otherwise the directory menu is the machine's directories, not the
-        // filtered page's — picking one directory must not hide the others. A
-        // failure here costs the menu its extra rows, not the list: the active
-        // filter still runs server-side.
         unfiltered
           ? Promise.resolve(null)
           : listRoutines({ limit: 100 }, deviceId).catch(() => null),
@@ -278,8 +195,6 @@ export default function RoutinesPage() {
       routineCursorScope.current = routineCursorKey(query ?? "", status, cwdFilter);
       setRoutineCursor(rs.next_cursor ?? "");
       setRoutineHasMore(rs.has_more);
-      // Each settled first page ends pagination for the cursor it replaced.
-      // An older request may have captured this load's generation after it began.
       ++olderRoutinesSeq.current;
       setLoadingMoreRoutines(false);
       setError(null);
@@ -295,14 +210,6 @@ export default function RoutinesPage() {
     }
   }, [tr, routineQuery, deviceId, machinesLoading, status, cwdFilter]);
 
-  // Save the list offset as the reader scrolls, under the machine whose rows are
-  // on screen at that moment. A switch renders the outgoing list once more under
-  // the incoming `deviceId`, and the list-clearing render shrinks the content —
-  // browsers clamp `scrollTop` and fire `scroll` for that. Saving it would write
-  // the outgoing machine's clamped place under the incoming machine's key, so a
-  // transition (loading, or rows from another machine) is never saved. Both are
-  // read through refs because the listener is attached once and must see the
-  // state at event time.
   const loadingRef = useRef(loading);
   loadingRef.current = loading;
   const loadedDeviceRef = useRef(loadedDevice);
@@ -318,12 +225,6 @@ export default function RoutinesPage() {
     return () => el.removeEventListener("scroll", save);
   }, []);
 
-  // Restore after the list for a machine has been read, and before paint: the
-  // loading skeleton is much shorter than the list, so restoring earlier would
-  // clamp the offset to the skeleton's bottom. The key is per machine, not per
-  // mount, because choosing another machine re-renders this page in place. A
-  // failed read must not consume it — the page retries by itself, and the retry
-  // that fills the list is what applies the saved place.
   useLayoutEffect(() => {
     if (loading || error || loadedDevice !== deviceId) return;
     if (restoredKey.current === deviceId) return;
@@ -336,13 +237,6 @@ export default function RoutinesPage() {
     el.scrollTop = Math.min(saved, Math.max(0, el.scrollHeight - el.clientHeight));
   }, [loading, error, deviceId, loadedDevice]);
 
-  // A routine made on another surface (New chat's "as routine") arrives named
-  // in router state. Read it once into page state — the rows may still be in
-  // flight — then replace the entry so the instruction belongs to this visit
-  // only: a return, a reload, or a second visit finds none. The key guard is
-  // what makes StrictMode's double effect and the clearing re-render no-ops.
-  // Declared before the URL-sync effect below, because that effect's
-  // `setSearchParams` replace would otherwise drop the state before it is read.
   const consumedStateKey = useRef<string | null>(null);
   useEffect(() => {
     if (consumedStateKey.current === location.key) return;
@@ -356,11 +250,6 @@ export default function RoutinesPage() {
     );
   }, [location, navigate]);
 
-  // Bring the row just created on screen. Declared after the saved-scroll
-  // restore above, so in the commit that first shows the rows the restore
-  // applies and this runs last — the arrival cue wins over an offset saved
-  // halfway down the list. One shot per id: a later machine switch has no new
-  // row and restores its own place normally.
   const revealedCreated = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (!justCreatedId || revealedCreated.current === justCreatedId) return;
@@ -374,9 +263,6 @@ export default function RoutinesPage() {
 
   const loadMoreRoutines = async () => {
     const query = routineQuery.trim();
-    // The cursor belongs to the first page that produced it. Pairing it with a
-    // newer search or filter would append an unrelated result set before that
-    // page lands.
     if (
       !routineCursor ||
       !routineHasMore ||
@@ -398,8 +284,6 @@ export default function RoutinesPage() {
         },
         deviceId,
       );
-      // A page from the machine the page has since left is not this machine's
-      // second page.
       if (olderSeq !== olderRoutinesSeq.current || seq !== loadSeq.current || !isCurrentView(view))
         return;
       setRoutines((current) => [...current, ...(page.routines ?? [])]);
@@ -419,14 +303,6 @@ export default function RoutinesPage() {
     void load();
   }, [load, reconnectGen]);
 
-  // The page opens on a machine, and the remembered choice is only a preference
-  // until the list confirms it still exists. `deviceTouched` keeps a later list
-  // refresh from overruling a choice the reader made in this session.
-  //
-  // A list that failed to load is not confirmation of anything: it degrades to
-  // "this machine", and resolving against it would overwrite a good remembered
-  // machine with the Hub — which is the empty page this whole change exists to
-  // fix. The saved choice stands until a real list arrives.
   useEffect(() => {
     if (machinesLoading || machinesFailed || deviceTouched.current) return;
     const resolved = resolveRoutineDevice(machines, deviceId);
@@ -435,9 +311,6 @@ export default function RoutinesPage() {
     writeRoutineDevice(resolved);
   }, [machinesLoading, machinesFailed, machines, deviceId]);
 
-  // Count what this machine itself holds while the page shows another one. A
-  // failed answer shows nothing rather than a false "no routines": the pointer
-  // is a convenience, and an invented zero would be worse than its absence.
   useEffect(() => {
     const seq = ++ownMachineSeq.current;
     if (machinesLoading || machinesFailed || machine?.isSelf) {
@@ -459,35 +332,36 @@ export default function RoutinesPage() {
     };
   }, [machinesLoading, machinesFailed, machine?.isSelf]);
 
-  // The URL is the page's second input for which machine it shows: a warm tap,
-  // a back/forward press, or a replayed notification changes `?device=` while
-  // this component stays mounted, and the useState initializer above only runs
-  // once. Apply the URL when it names a machine this Hub still knows; when it
-  // does not, converge both state and URL to the fallback so a back press does
-  // not land on a dead machine.
+  const updateSearchParams = useCallback(
+    (mutate: (params: URLSearchParams) => void, replace = true) => {
+      setSearchParams(
+        (prev) => {
+          const params = new URLSearchParams(prev);
+          mutate(params);
+          return params;
+        },
+        { replace },
+      );
+    },
+    [setSearchParams],
+  );
+
   useEffect(() => {
     if (writingURL.current) {
       writingURL.current = false;
       return;
     }
     const fromURL = searchParams.get("device")?.trim();
+    const syncDeviceParam = (resolved: string) => {
+      writingURL.current = true;
+      updateSearchParams((params) => params.set("device", resolved));
+    };
     if (!fromURL) {
-      // Make the current choice explicit before another machine can overwrite
-      // the remembered preference. Each history entry can now restore its own
-      // machine.
       if (machinesLoading || machinesFailed) return;
       const resolved = resolveRoutineDevice(machines, deviceId);
       if (resolved !== deviceId) setDeviceId(resolved);
       writeRoutineDevice(resolved);
-      writingURL.current = true;
-      setSearchParams(
-        (prev) => {
-          const params = new URLSearchParams(prev);
-          params.set("device", resolved);
-          return params;
-        },
-        { replace: true },
-      );
+      syncDeviceParam(resolved);
       return;
     }
     if (fromURL === deviceId) return;
@@ -498,22 +372,9 @@ export default function RoutinesPage() {
     const resolved = resolveRoutineDevice(machines, fromURL);
     setDeviceId(resolved);
     writeRoutineDevice(resolved);
-    if (resolved !== fromURL) {
-      writingURL.current = true;
-      setSearchParams(
-        (prev) => {
-          const params = new URLSearchParams(prev);
-          params.set("device", resolved);
-          return params;
-        },
-        { replace: true },
-      );
-    }
-  }, [searchParams, deviceId, machinesLoading, machinesFailed, machines]);
+    if (resolved !== fromURL) syncDeviceParam(resolved);
+  }, [searchParams, deviceId, machinesLoading, machinesFailed, machines, updateSearchParams]);
 
-  // A failure re-arms this; a success clears the timestamp, resets the wait,
-  // and cancels it. The wait doubles when a retry fires, so it is the previous
-  // failure's delay that is armed here.
   useEffect(() => {
     if (!failedAt) {
       retryDelay.current = 15_000;
@@ -526,9 +387,6 @@ export default function RoutinesPage() {
     return () => clearTimeout(timer);
   }, [failedAt, load]);
 
-  // A different machine has different routines, different runs, and different
-  // paths. Nothing from the old one may stay on screen while the new one loads:
-  // a row from the wrong machine reads as that machine's routine.
   useEffect(() => {
     ++editSeq.current;
     setRoutines([]);
@@ -542,22 +400,14 @@ export default function RoutinesPage() {
     setLoadingMoreRoutines(false);
     setCreating(false);
     setBusy({});
-    // The form's directory, agent, and model are the machine it was opened on.
-    // Carrying them across would make a routine that fails on its first run.
     setShowCreate(false);
     setEditing(null);
     createDraftRef.current = null;
     openDraftRef.current = null;
     setSelectedId(null);
+    resetForm();
     setCwd("");
     setAgentId("");
-    setModel("");
-    setTitle("");
-    setPrompt("");
-    setConversationMode(DEFAULT_CONVERSATION_MODE);
-    setRoutineRule(null);
-    setRuleZone(null);
-    setNextRunLocal(defaultNextRunLocal());
     setPermissionMode(getDraftPermissionMode());
     setIntervalSecs(86400);
   }, [deviceId]);
@@ -567,10 +417,6 @@ export default function RoutinesPage() {
     [routines, selectedId],
   );
   const availableAgents = useMemo(() => machineAgents.filter((a) => a.available), [machineAgents]);
-  // A new routine starts on the agent this machine would use. The choice is
-  // only filled in when there is none: an edit's agent — which may be offline
-  // but is still the agent that routine runs with — must not be displaced by a
-  // catalog refresh.
   useEffect(() => {
     if (availableAgents.length === 0) return;
     setAgentId((cur) => {
@@ -579,26 +425,13 @@ export default function RoutinesPage() {
       return def?.id ?? "";
     });
   }, [availableAgents]);
-  // The agent whose catalog the model picker lists. It is read from all agents,
-  // not just the available ones: a routine keeps its agent when that agent goes
-  // offline, and the catalog it last reported is still the best list to offer.
   const modelAgent = machineAgents.find((a) => a.id === agentId);
 
-  // The rule as create or a patch would send it. A one-off shows its instant in
-  // the date field itself, so only repeated rules are worth asking about.
   const rulePayload = useMemo(() => {
     if (!routineRule || routineRule.kind === "once") return "";
-    // A stored rule keeps the zone it was written in; a new one is written in
-    // the browser's. Defaulting the same way the edit path does
-    // (`schedulePatch` in routineEdit.ts) keeps the preview on the clock the
-    // save would store, not just one that happens to match today.
     return serializeRoutineRule(routineRule, null, ruleZone ?? localTimeZone());
   }, [routineRule, ruleZone]);
   const rulePreviewAt = useRoutinePreview(rulePayload);
-  // What the next run will start from is decided by the daemon from the
-  // routine's newest run. /routines no longer reads a routine's runs
-  // (KIN-CONTRACT-001), so the form explains the rule instead of naming a
-  // session it cannot see.
   const conversationCwd = (cwd || editing?.cwd || "").trim();
   const conversationHint =
     conversationMode === "fresh"
@@ -607,70 +440,52 @@ export default function RoutinesPage() {
         })
       : tr("routines.conversationContinueHint");
 
-  const onToggle = async (r: Routine) => {
+  const errText = (e: unknown) => (e instanceof Error ? e.message : tr("routines.actionFailed"));
+
+  const reloadIfFiltered = (fallback: () => void) => {
+    if (status !== "" || cwdFilter !== "") void load();
+    else fallback();
+  };
+
+  const runRowAction = async (
+    r: Routine,
+    fn: (view: { deviceId: string; generation: number }) => Promise<void>,
+  ) => {
     const view = currentView();
     setBusy((b) => ({ ...b, [r.id]: true }));
     try {
-      const updated = await patchRoutine(r.id, { enabled: !r.enabled }, view.deviceId);
-      if (!isCurrentView(view)) return;
-      if (status !== "" || cwdFilter !== "") {
-        // Under a filter a row can stop matching because of this very write:
-        // pausing under 已启用 would otherwise leave the paused row on screen
-        // until the next refresh, contradicting the chip above it.
-        void load();
-      } else {
-        setRoutines((list) => list.map((x) => (x.id === r.id ? updated : x)));
-      }
+      await fn(view);
     } catch (e) {
-      if (!isCurrentView(view)) return;
-      pushToast(e instanceof Error ? e.message : tr("routines.actionFailed"), "error");
+      if (isCurrentView(view)) pushToast(errText(e), "error");
     } finally {
       if (isCurrentView(view)) setBusy((b) => ({ ...b, [r.id]: false }));
     }
   };
+
+  const onToggle = (r: Routine) =>
+    runRowAction(r, async (view) => {
+      const updated = await patchRoutine(r.id, { enabled: !r.enabled }, view.deviceId);
+      if (!isCurrentView(view)) return;
+      reloadIfFiltered(() => setRoutines((list) => list.map((x) => (x.id === r.id ? updated : x))));
+    });
 
   const onDelete = async (r: Routine) => {
     if (!window.confirm(tr("routines.deleteConfirm", { title: r.title || r.id }))) return;
-    const view = currentView();
-    setBusy((b) => ({ ...b, [r.id]: true }));
-    try {
+    await runRowAction(r, async (view) => {
       await deleteRoutine(r.id, view.deviceId);
       if (!isCurrentView(view)) return;
       setRoutines((list) => list.filter((x) => x.id !== r.id));
-      // Deleting the routine the form is editing would leave Save pointed at a
-      // row that no longer exists.
       if (editing?.id === r.id) closeForm(true);
       if (selectedId === r.id) setSelectedId(null);
-    } catch (e) {
-      if (!isCurrentView(view)) return;
-      pushToast(e instanceof Error ? e.message : tr("routines.actionFailed"), "error");
-    } finally {
-      if (isCurrentView(view)) setBusy((b) => ({ ...b, [r.id]: false }));
-    }
+    });
   };
 
-  const onRunNow = async (r: Routine) => {
-    const view = currentView();
-    setBusy((b) => ({ ...b, [r.id]: true }));
-    try {
+  const onRunNow = (r: Routine) =>
+    runRowAction(r, async (view) => {
       await runRoutineNow(r.id, view.deviceId);
-      // The page moved to another machine while the run was starting. The
-      // confirmation belongs to the view that asked, even if the reader has
-      // since returned to the same machine.
       if (!isCurrentView(view)) return;
       pushToast(tr("routines.runStarted"), "info");
-    } catch (e) {
-      if (!isCurrentView(view)) return;
-      pushToast(e instanceof Error ? e.message : tr("routines.actionFailed"), "error");
-    } finally {
-      if (isCurrentView(view)) setBusy((b) => ({ ...b, [r.id]: false }));
-    }
-  };
-
-  /** Open one routine's detail; its runs stay in the one list. */
-  const selectRoutine = (r: Routine) => {
-    setSelectedId(r.id);
-  };
+    });
 
   const resetForm = () => {
     setTitle("");
@@ -713,40 +528,15 @@ export default function RoutinesPage() {
   };
 
   // The editor reports one patch per edit; each field still has its own state.
-  const applyPatch = (patch: Partial<FormDraft>) => {
-    if (patch.title !== undefined) setTitle(patch.title);
-    if (patch.prompt !== undefined) setPrompt(patch.prompt);
-    if (patch.cwd !== undefined) setCwd(patch.cwd);
-    if (patch.agentId !== undefined) setAgentId(patch.agentId);
-    if (patch.model !== undefined) setModel(patch.model);
-    if (patch.permissionMode !== undefined) setPermissionMode(patch.permissionMode);
-    if (patch.conversationMode !== undefined) setConversationMode(patch.conversationMode);
-    if (patch.intervalSecs !== undefined) setIntervalSecs(patch.intervalSecs);
-    if (patch.rule !== undefined) setRoutineRule(patch.rule);
-    if (patch.ruleZone !== undefined) setRuleZone(patch.ruleZone);
-    if (patch.nextRunLocal !== undefined) setNextRunLocal(patch.nextRunLocal);
-  };
+  const applyPatch = (patch: Partial<FormDraft>) => applyDraft({ ...formDraft(), ...patch });
 
-  /**
-   * Close the form. A form with typed changes asks first — an accidental Esc
-   * must not lose a prompt the reader just wrote. `force` is for the paths that
-   * already decided: a successful save, or deleting the routine being edited.
-   *
-   * Returns false when the reader chose to stay.
-   */
   const closeForm = (force = false): boolean => {
     const dirty = openDraftRef.current !== null && draftKey(formDraft()) !== openDraftRef.current;
     if (!force && dirty && !window.confirm(tr("routines.discardConfirm"))) return false;
     openDraftRef.current = null;
     setShowCreate(false);
-    // The control that opened the form is still on the page; focus goes back to
-    // it rather than to <body>. (For an edit that is the disclosure, not the
-    // row: the row may be scrolled away by the time the save returns.)
     requestAnimationFrame(() => toggleRef.current?.focus());
     if (!editing) return true;
-    // An edit borrowed the create form. Closing it puts back whatever the
-    // reader had typed there — otherwise the next new routine would inherit
-    // another routine's agent, directory, cadence and permissions.
     const draft = createDraftRef.current;
     createDraftRef.current = null;
     setEditing(null);
@@ -767,9 +557,6 @@ export default function RoutinesPage() {
           behavior: reduce ? "auto" : "smooth",
         });
       }
-      // Opening moves focus from the trigger to the first form field. If the
-      // reader already chose another field in the meantime, keep their choice;
-      // a late frame must not steal the caret halfway through the first word.
       if (
         !(active instanceof HTMLElement) ||
         active === document.body ||
@@ -783,12 +570,6 @@ export default function RoutinesPage() {
   useEffect(
     () => () => {
       editSeq.current += 1; // a late detail belongs to the screen that asked
-    },
-    [],
-  );
-
-  useEffect(
-    () => () => {
       if (formFocusFrame.current !== null) cancelAnimationFrame(formFocusFrame.current);
     },
     [],
@@ -797,16 +578,10 @@ export default function RoutinesPage() {
   const formDirty =
     showCreate && openDraftRef.current !== null && draftKey(formDraft()) !== openDraftRef.current;
 
-  // Leaving the screen (header back, edge swipe, palette) closes the form the
-  // same way its own buttons do, so typed text is never dropped without the
-  // page's confirm.
   useLeaveGuard(() => closeForm(), formDirty);
 
   const openCreate = () => {
     ++editSeq.current;
-    // Opening the create form from inside an edit first closes the edit, which
-    // restores the draft the create form had before the edit borrowed it —
-    // unless the reader chose to stay.
     const restored = editing ? createDraftRef.current : null;
     if (editing && !closeForm()) return;
     openDraftRef.current = draftKey(restored ?? formDraft());
@@ -820,8 +595,6 @@ export default function RoutinesPage() {
     if (!currentEditing) createDraftRef.current = formDraft();
     const view = currentView();
     const seq = ++editSeq.current;
-    // A list summary deliberately has no prompt. Only this detail read opens
-    // the editor; a later list refresh must not replace the original again.
     const full = await getRoutine(r.id, view.deviceId).catch((error: unknown) => {
       if (isCurrentView(view) && seq === editSeq.current) {
         pushToast(error instanceof Error ? error.message : tr("routines.actionFailed"), "error");
@@ -850,12 +623,7 @@ export default function RoutinesPage() {
     applyDraft(next);
     openDraftRef.current = draftKey(next);
     setShowCreate(true);
-    // Form fields and save comparisons use `full`, never the list summary.
-    // Other full-returning actions replace the summary with the same Routine.
     setSelectedId(r.id);
-    // The row that opened this is below the fold: bring the form into view and
-    // put the caret in it, rather than leaving focus on a button the reader can
-    // no longer see. A reader who asked for less motion gets the jump.
     focusFormSoon(true);
   };
 
@@ -878,63 +646,43 @@ export default function RoutinesPage() {
       pushToast(tr("routines.needNextRun"), "error");
       return;
     }
-    if (editing) {
-      const patch = routinePatch(editing, {
-        title,
-        prompt: p,
-        cwd,
-        agent: agentId,
-        model,
-        permissionMode,
-        conversationMode,
-        intervalSecs,
-        rule: routineRule,
-        nextRunMs: nextMs,
-        ruleZone,
-      });
-      // Nothing to send is a valid save — the reader opened the form and closed
-      // it again. It must not become an empty PATCH, and it must not touch the
-      // schedule as a side effect of saving.
-      if (!patch) {
-        closeForm(true);
-        return;
-      }
-      const view = currentView();
-      setCreating(true);
-      try {
+    const view = currentView();
+    setCreating(true);
+    try {
+      if (editing) {
+        const patch = routinePatch(editing, {
+          title,
+          prompt: p,
+          cwd,
+          agent: agentId,
+          model,
+          permissionMode,
+          conversationMode,
+          intervalSecs,
+          rule: routineRule,
+          nextRunMs: nextMs,
+          ruleZone,
+        });
+        if (!patch) {
+          closeForm(true);
+          return;
+        }
         const updated = await patchRoutine(editing.id, patch, view.deviceId);
         if (!isCurrentView(view)) return;
         setRoutines((list) => list.map((x) => (x.id === updated.id ? updated : x)));
         closeForm(true);
         pushToast(tr("routines.saved"), "info");
-      } catch (e) {
-        if (!isCurrentView(view)) return;
-        pushToast(e instanceof Error ? e.message : tr("routines.actionFailed"), "error");
-      } finally {
-        if (isCurrentView(view)) setCreating(false);
+        return;
       }
-      return;
-    }
-    const view = currentView();
-    setCreating(true);
-    try {
-      const resolvedTitle = routineTitle(title, p);
-      // With a wall-clock rule the daemon derives the pace and the first run
-      // from the rule itself, so neither interval_secs nor next_due_at is sent:
-      // a value the scheduler would ignore is a value that can drift out of
-      // step with what the form shows.
       const recurrence = serializeRoutineRule(routineRule, nextMs);
       const r = await createRoutine(
         {
-          title: resolvedTitle,
+          title: routineTitle(title, p),
           cwd: cwd.trim(),
           prompt: p,
           ...(recurrence
             ? { recurrence }
-            : {
-                interval_secs: intervalSecs,
-                ...(nextMs != null ? { next_due_at: nextMs } : {}),
-              }),
+            : { interval_secs: intervalSecs, ...(nextMs != null ? { next_due_at: nextMs } : {}) }),
           agent: agentId || undefined,
           ...(model.trim() ? { model: model.trim() } : {}),
           permission_mode: permissionMode,
@@ -943,24 +691,13 @@ export default function RoutinesPage() {
         view.deviceId,
       );
       if (!isCurrentView(view)) return;
-      if (status !== "" || cwdFilter !== "") {
-        // The new routine may not match the active filter (a paused filter, a
-        // directory filter on another directory). Ask the daemon rather than
-        // prepending a row the filter says is not there.
-        void load();
-      } else {
-        setRoutines((list) => [r, ...list]);
-      }
-      // Both paths mark the same id. A filtered reload that excludes the new
-      // routine has nothing to mark — the list only draws a mark for a row it
-      // holds — and that is the honest answer, not an error.
+      reloadIfFiltered(() => setRoutines((list) => [r, ...list]));
       setJustCreatedId(r.id);
       closeForm(true);
       resetForm();
       pushToast(tr("routines.created"), "info");
     } catch (e) {
-      if (!isCurrentView(view)) return;
-      pushToast(e instanceof Error ? e.message : tr("routines.actionFailed"), "error");
+      if (isCurrentView(view)) pushToast(errText(e), "error");
     } finally {
       if (isCurrentView(view)) setCreating(false);
     }
@@ -979,47 +716,20 @@ export default function RoutinesPage() {
 
   const directoryChoices = useMemo(() => directoryOptions(directoryCwds), [directoryCwds]);
 
-  /**
-   * Write one filter, keeping the machine and the other filter.
-   *
-   * Deliberately not routed through `writingURL`: that flag says "the device
-   * in this URL was written by this page", and a filter write is not a device
-   * write. Marking it would leave the next real device write misread as an
-   * outside navigation.
-   */
-  const writeFilters = (next: { status?: RoutineStatusFilter; cwd?: string }) => {
-    setSearchParams(
-      (prev) => {
-        const params = new URLSearchParams(prev);
-        if (next.status !== undefined) {
-          if (next.status) params.set("status", next.status);
-          else params.delete("status");
-        }
-        if (next.cwd !== undefined) {
-          if (next.cwd) params.set("cwd", next.cwd);
-          else params.delete("cwd");
-        }
-        return params;
-      },
-      { replace: true },
-    );
-  };
+  const writeFilters = (next: { status?: RoutineStatusFilter; cwd?: string }) =>
+    updateSearchParams((params) => {
+      if (next.status !== undefined) {
+        if (next.status) params.set("status", next.status);
+        else params.delete("status");
+      }
+      if (next.cwd !== undefined) {
+        if (next.cwd) params.set("cwd", next.cwd);
+        else params.delete("cwd");
+      }
+    });
 
-  const onStatusChange = (next: RoutineStatusFilter) => writeFilters({ status: next });
-  const onCwdChange = (next: string) => writeFilters({ cwd: next });
-  const onClearFilters = () => writeFilters({ status: "", cwd: "" });
-
-  /**
-   * Point the page at another machine.
-   *
-   * An open form goes with the old machine: its directory, its agent, and its
-   * model are that machine's, and carrying any of them into a routine on
-   * another machine would make a routine that fails on its first run.
-   */
   const chooseMachine = (id: string) => {
     if (id === (deviceId || THIS_MACHINE)) return;
-    // The open form belongs to the machine being left. Ask before dropping it,
-    // exactly as Esc does, rather than silently resetting the reader's words.
     if (showCreate && !closeForm()) return;
     deviceTouched.current = true;
     if (editing) {
@@ -1031,22 +741,11 @@ export default function RoutinesPage() {
     setCwd("");
     setAgentId("");
     writeRoutineDevice(id);
-    // Mac keeps the machines the reader actually visited; phone replaces the
-    // routines view so one Back still reaches the conversation list.
     writingURL.current = true;
-    setSearchParams(
-      (prev) => {
-        const params = new URLSearchParams(prev);
-        params.set("device", id);
-        // A directory belongs to the machine that has it. The status filter
-        // is machine-independent, so it stays.
-        params.delete("cwd");
-        return params;
-      },
-      { replace: isPhoneLayout() },
-    );
-    // The sidebar badge counts the machine this page shows; a switch that did
-    // not tell it would leave the old machine's number there.
+    updateSearchParams((params) => {
+      params.set("device", id);
+      params.delete("cwd");
+    }, isPhoneLayout());
     window.dispatchEvent(new Event("kin:routine-unread-changed"));
     setDeviceId(id);
   };
@@ -1123,7 +822,6 @@ export default function RoutinesPage() {
                 ? `${ownMachineRoutines.count}+`
                 : ownMachineRoutines.count,
             })}{" "}
-            {/* eslint-disable-next-line kin/no-raw-button -- an inline sentence link; it reads as prose, not a control. */}
             <button
               type="button"
               onClick={() => chooseMachine(THIS_MACHINE)}
@@ -1191,11 +889,11 @@ export default function RoutinesPage() {
                 query={routineQuery}
                 onQueryChange={setRoutineQuery}
                 status={status}
-                onStatusChange={onStatusChange}
+                onStatusChange={(next) => writeFilters({ status: next })}
                 cwd={cwdFilter}
                 directories={directoryChoices}
-                onCwdChange={onCwdChange}
-                onClearFilters={onClearFilters}
+                onCwdChange={(next) => writeFilters({ cwd: next })}
+                onClearFilters={() => writeFilters({ status: "", cwd: "" })}
                 selectedId={selectedId}
                 justCreatedId={justCreatedId}
                 busy={busy}
@@ -1203,7 +901,7 @@ export default function RoutinesPage() {
                 machineOffline={machineOffline}
                 hasMore={routineHasMore}
                 loadingMore={loadingMoreRoutines}
-                onSelect={selectRoutine}
+                onSelect={(r) => setSelectedId(r.id)}
                 onCreate={openCreate}
                 onRunNow={(r) => void onRunNow(r)}
                 onEdit={(r) => void openEdit(r)}
@@ -1251,10 +949,6 @@ function routineLabel(routine: Routine): string {
   return routine.title || routine.prompt.slice(0, 48);
 }
 
-/**
- * The opened routine's one action. Its runs live in the one conversation list,
- * narrowed by `?routine=`; this page never renders a second run list.
- */
 function RoutineRunsLink({
   routine,
   tr,

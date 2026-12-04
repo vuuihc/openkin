@@ -1,118 +1,14 @@
 import { fileExtension } from "./workspacePreview";
 
-/**
- * A self-contained HTML file drawn as a page, not as source.
- *
- * The document is rebuilt from an allowlist in an inert `DOMParser` document
- * instead of patching the source string: a string patch cannot see how a
- * browser tokenizes `<scr<script>ipt>` or an attribute named `onload`, and the
- * browser does not run scripts or load resources in a document without a
- * browsing context. What survives is only what a static page needs.
- *
- * The preview is not a sandbox by itself. It is meant to render inside
- * `<iframe sandbox="">`, which is what makes this an opaque origin with no
- * scripts, forms, popups or navigation. The strict CSP below is the second
- * boundary: even if an element or a style slipped through, it has nothing it
- * is allowed to fetch.
- */
-
-/**
- * The policy that opens every preview document. Tests pin the exact string.
- *
- * No `frame-ancestors`: it only governs a document served as a response, a
- * `<meta>` delivery is ignored by the browser and logs a console error. The
- * iframe's empty `sandbox` already gives the page an opaque origin, and
- * `default-src 'none'` is what keeps it from framing or fetching anything.
- */
 export const PREVIEW_CSP =
   "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'";
 
-/**
- * Elements a static page may keep. Everything absent is removed with its
- * children — including `a`, `script`, `base`, `form`, `iframe`, `object`,
- * `embed` and `link`, the elements that navigate, submit, execute or fetch.
- * SVG, MathML, `template` and form controls are absent too: they either carry
- * their own URL or execution surface, or they are not part of reading a page.
- */
-const PASSIVE_ELEMENTS = new Set([
-  "html",
-  "head",
-  "body",
-  "title",
-  "meta",
-  "style",
-  "div",
-  "span",
-  "p",
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "ul",
-  "ol",
-  "li",
-  "dl",
-  "dt",
-  "dd",
-  "section",
-  "article",
-  "aside",
-  "header",
-  "footer",
-  "main",
-  "nav",
-  "figure",
-  "figcaption",
-  "table",
-  "caption",
-  "colgroup",
-  "col",
-  "thead",
-  "tbody",
-  "tfoot",
-  "tr",
-  "th",
-  "td",
-  "blockquote",
-  "pre",
-  "code",
-  "em",
-  "strong",
-  "b",
-  "i",
-  "u",
-  "s",
-  "small",
-  "sub",
-  "sup",
-  "mark",
-  "br",
-  "hr",
-  "img",
-  "address",
-  "cite",
-  "q",
-  "abbr",
-  "dfn",
-  "kbd",
-  "samp",
-  "var",
-  "time",
-  "wbr",
-  "ruby",
-  "rt",
-  "rp",
-  "bdi",
-  "bdo",
-]);
+const PASSIVE_ELEMENTS = new Set(
+  "html head body title meta style div span p h1 h2 h3 h4 h5 h6 ul ol li dl dt dd section article aside header footer main nav figure figcaption table caption colgroup col thead tbody tfoot tr th td blockquote pre code em strong b i u s small sub sup mark br hr img address cite q abbr dfn kbd samp var time wbr ruby rt rp bdi bdo".split(
+    " ",
+  ),
+);
 
-/**
- * Attributes that carry no URL, no event and no style engine of their own.
- * `style` is listed because it is validated separately; everything not here —
- * every `on*`, `href`, `srcset`, `background`, `poster`, `formaction` — goes.
- */
 const GLOBAL_ATTRIBUTES = new Set(["class", "id", "title", "lang", "dir", "hidden", "style"]);
 
 /** Element-specific attributes that are values, not references. */
@@ -127,16 +23,8 @@ const ELEMENT_ATTRIBUTES: Record<string, Set<string>> = {
   time: new Set(["datetime"]),
 };
 
-/**
- * `meta http-equiv` values that cannot act on their own. `refresh` is the
- * reason this list exists: it navigates without a script or a link.
- */
 const HARMLESS_HTTP_EQUIV = new Set(["content-type", "default-style", "x-ua-compatible"]);
 
-/**
- * Raster image types a data URL may carry. SVG is excluded: it is a document
- * with its own references, and this version promises static bitmaps only.
- */
 const DATA_IMAGE_TYPES = new Set([
   "image/png",
   "image/jpeg",
@@ -154,13 +42,6 @@ export function isHtmlPath(path: string): boolean {
   return ext === "html" || ext === "htm";
 }
 
-/**
- * CSS that cannot fetch. A block with an `@import`, a `url()` — or an escape
- * that could spell either — is dropped whole rather than patched: a patched
- * stylesheet is a promise about every syntax the patcher did not think of.
- * `image-set()` is an image URL without the `url()` token and is refused for
- * the same reason.
- */
 function cssIsPassive(css: string): boolean {
   if (css.includes("\\")) return false;
   if (/@import/i.test(css)) return false;
@@ -169,11 +50,6 @@ function cssIsPassive(css: string): boolean {
   return true;
 }
 
-/**
- * A `data:` URL that is exactly a base64-encoded raster image: a permitted
- * mime type, no parameters beyond `base64`, and a payload of the right
- * alphabet and length. Anything else is a URL this preview cannot verify.
- */
 function isDataImage(value: string): boolean {
   const match = /^data:([^,]*),([\s\S]*)$/i.exec(value.trim());
   if (!match) return false;
@@ -235,12 +111,6 @@ function sanitizeDocument(doc: Document): void {
   }
 }
 
-/**
- * Build the inert document a preview iframe receives, with the strict CSP as
- * its first head element. The source is parsed with `DOMParser`, which has no
- * browsing context: no script runs and no resource is fetched while the
- * allowlist is being applied.
- */
 export function buildPreviewDocument(source: string): string {
   const doc = new DOMParser().parseFromString(source, "text/html");
   sanitizeDocument(doc);
@@ -253,11 +123,6 @@ export function buildPreviewDocument(source: string): string {
   return `<!DOCTYPE html>${doc.documentElement.outerHTML}`;
 }
 
-/**
- * Whether the built document has nothing a person would call a page. A blank
- * body, whitespace, or only style rules is the empty state; a picture counts,
- * because a data image is visible content with no text.
- */
 export function previewDocumentIsEmpty(doc: string): boolean {
   const parsed = new DOMParser().parseFromString(doc, "text/html");
   const body = parsed.body;

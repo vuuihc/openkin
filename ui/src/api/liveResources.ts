@@ -30,16 +30,6 @@ type Resource<T> = {
   loaded: boolean;
 };
 
-/**
- * A task list, plus whether the answer it holds filled the requested page.
- *
- * `pageFull` is read from the snapshot the daemon sent, before live updates
- * are merged in. It has to be: the list shrinks when a row is archived or
- * deleted, and inferring "there is more" from the array afterwards would hide
- * the tail the moment one row left a full page. Each successful fetch
- * replaces it with that answer's truth, so a refetch — a new search, the
- * archive view being reopened — re-decides instead of inheriting a stale no.
- */
 export type TaskListResource = Resource<Task[]> & {
   pageFull: boolean;
 };
@@ -76,21 +66,14 @@ export type LiveResourceAPI = {
   listUserQuestions: typeof listUserQuestions;
 };
 
-const EMPTY_TASKS: Task[] = [];
 const EMPTY_EVENTS: TaskEvent[] = [];
-const EMPTY_PENDING: { approvals: Approval[]; questions: UserQuestion[] } = {
-  approvals: [],
-  questions: [],
-};
-
 const EMPTY_TASK_LIST: TaskListResource = {
-  data: EMPTY_TASKS,
+  data: [],
   loading: false,
   error: null,
   loaded: false,
   pageFull: false,
 };
-
 const EMPTY_TASK_DETAIL: TaskDetailResource = {
   data: { task: null, events: EMPTY_EVENTS, deleted: false },
   loading: false,
@@ -103,12 +86,6 @@ function sortTasks(tasks: Iterable<Task>, limit?: number): Task[] {
   return limit ? sorted.slice(0, limit) : sorted;
 }
 
-/**
- * The page size the daemon will really answer with, mirroring
- * `store.ListTasks`: 50 when the request names none or a non-positive one,
- * 200 at most. "The page was full" only means anything against the size that
- * was actually asked for.
- */
 function effectiveTaskLimit(params: TaskListParams): number {
   const asked = params.limit ?? 50;
   return asked <= 0 ? 50 : Math.min(asked, 200);
@@ -116,14 +93,8 @@ function effectiveTaskLimit(params: TaskListParams): number {
 
 function taskMatches(task: Task, params: TaskListParams): boolean {
   if (params.status && task.status !== params.status) return false;
-  // A live frame is not a snapshot: it can be any task, so a chat arriving
-  // while the list is narrowed to one routine must not slip into it.
   if (params.routineId && task.routine_id !== params.routineId) return false;
   if (params.before && task.id >= params.before) return false;
-  // The archive is a place, not a flag: a row is on one side of it or the
-  // other, so a live update that arrives while the list is open can move the
-  // row out of the list (an archive) or into the archive view (a restore)
-  // without a refetch.
   if (params.archived ? !task.archived_at : Boolean(task.archived_at)) return false;
   const query = params.q?.trim().toLowerCase();
   if (!query) return true;
@@ -145,7 +116,7 @@ export function taskListKey(params: TaskListParams): string {
   });
 }
 
-function upsertById<T extends { id: string }>(
+function upsertSorted<T extends { id: string }>(
   items: readonly T[],
   incoming: T,
   include: boolean,
@@ -156,15 +127,43 @@ function upsertById<T extends { id: string }>(
   return next.sort(compare);
 }
 
+function omitRecordKey<T>(record: Readonly<Record<string, T>>, key: string): Record<string, T> {
+  const copy = { ...record };
+  delete copy[key];
+  return copy;
+}
+
+function reconcilePending<T extends { id: string }>(
+  result: PromiseSettledResult<T[]>,
+  fallback: readonly T[],
+  revisions: Map<string, number>,
+  startedAt: number,
+  isPending: (item: T) => boolean,
+  compare: (a: T, b: T) => number,
+): T[] {
+  const map = new Map(
+    (result.status === "fulfilled" ? result.value : fallback).map((item) => [item.id, item]),
+  );
+  for (const [id, changedAt] of revisions) {
+    if (changedAt <= startedAt) continue;
+    const current = fallback.find((item) => item.id === id);
+    if (current && isPending(current)) map.set(id, current);
+    else map.delete(id);
+  }
+  return Array.from(map.values()).sort(compare);
+}
+
+const compareDesc = (a: { created_at: number }, b: { created_at: number }) =>
+  b.created_at - a.created_at;
+const compareAsc = (a: { created_at: number }, b: { created_at: number }) =>
+  a.created_at - b.created_at;
+const isPendingApproval = (item: Approval) => item.decision === "pending";
+const isPendingQuestion = (item: UserQuestion) => item.status === "pending";
+
 export class LiveResourceStore {
   private state: LiveResourceState = {
     taskLists: {},
-    pending: {
-      data: EMPTY_PENDING,
-      loading: false,
-      error: null,
-      loaded: false,
-    },
+    pending: { data: { approvals: [], questions: [] }, loading: false, error: null, loaded: false },
     taskDetails: {},
   };
 
@@ -186,13 +185,7 @@ export class LiveResourceStore {
   private readonly taskRegistrations = new Map<string, { count: number; lease: number }>();
   private nextTaskLease = 0;
   private pendingRegistrations = 0;
-  private readonly listRequests = new Map<string, Promise<void>>();
-  private pendingRequest: Promise<void> | null = null;
-  private readonly taskRequests = new Map<string, { lease: number; promise: Promise<void> }>();
-  private readonly eventRecoveryRequests = new Map<
-    string,
-    { lease: number; promise: Promise<void> }
-  >();
+  private readonly inflight = new Map<string, { lease?: number; promise: Promise<void> }>();
 
   constructor(api: LiveResourceAPI) {
     this.api = api;
@@ -216,24 +209,18 @@ export class LiveResourceStore {
   acquireTaskList(params: TaskListParams): () => void {
     const key = taskListKey(params);
     const registration = this.taskListRegistrations.get(key);
-    this.taskListRegistrations.set(key, {
-      params,
-      count: (registration?.count ?? 0) + 1,
-    });
+    this.taskListRegistrations.set(key, { params, count: (registration?.count ?? 0) + 1 });
     if (!registration) void this.refreshTaskList(params);
     return () => {
       const current = this.taskListRegistrations.get(key);
       if (!current) return;
-      if (current.count <= 1) {
-        this.taskListRegistrations.delete(key);
-        if (key in this.state.taskLists) {
-          const taskLists = { ...this.state.taskLists };
-          delete taskLists[key];
-          this.state = { ...this.state, taskLists };
-          this.emit();
-        }
-      } else {
+      if (current.count > 1) {
         this.taskListRegistrations.set(key, { ...current, count: current.count - 1 });
+        return;
+      }
+      this.taskListRegistrations.delete(key);
+      if (key in this.state.taskLists) {
+        this.commitState({ taskLists: omitRecordKey(this.state.taskLists, key) });
       }
     };
   }
@@ -249,79 +236,43 @@ export class LiveResourceStore {
   acquireTask(taskId: string): () => void {
     const registration = this.taskRegistrations.get(taskId);
     const lease = registration?.lease ?? ++this.nextTaskLease;
-    this.taskRegistrations.set(taskId, {
-      count: (registration?.count ?? 0) + 1,
-      lease,
-    });
+    this.taskRegistrations.set(taskId, { count: (registration?.count ?? 0) + 1, lease });
     if (!registration) void this.refreshTask(taskId);
     return () => {
       const current = this.taskRegistrations.get(taskId);
       if (!current || current.lease !== lease) return;
-      if (current.count <= 1) {
-        this.taskRegistrations.delete(taskId);
-        this.eventRevisions.delete(taskId);
-        this.eventEpochs.delete(taskId);
-        this.speculativeEventResets.delete(taskId);
-        this.taskRequests.delete(taskId);
-        this.eventRecoveryRequests.delete(taskId);
-        if (taskId in this.state.taskDetails) {
-          const taskDetails = { ...this.state.taskDetails };
-          delete taskDetails[taskId];
-          this.state = { ...this.state, taskDetails };
-          this.emit();
-        }
-      } else {
-        this.taskRegistrations.set(taskId, {
-          ...current,
-          count: current.count - 1,
-        });
+      if (current.count > 1) {
+        this.taskRegistrations.set(taskId, { ...current, count: current.count - 1 });
+        return;
+      }
+      this.taskRegistrations.delete(taskId);
+      this.eventRevisions.delete(taskId);
+      this.eventEpochs.delete(taskId);
+      this.speculativeEventResets.delete(taskId);
+      this.inflight.delete(`task:${taskId}`);
+      this.inflight.delete(`recover:${taskId}`);
+      if (taskId in this.state.taskDetails) {
+        this.commitState({ taskDetails: omitRecordKey(this.state.taskDetails, taskId) });
       }
     };
   }
 
-  /**
-   * Apply one page of the Hub's change feed: the rows that changed and the ids
-   * that are gone.
-   *
-   * `startedAt` is the revision the page was requested at. Any row a live frame
-   * already replaced since then is dropped, because a feed page travels over
-   * HTTP while frames keep arriving, and applying it blind would let a
-   * millisecond-old row overwrite a fresh one.
-   *
-   * Returns the messages that were actually applied, so the caller can run the
-   * same side effects (toasts, badges) it runs for frames. A page is not a
-   * snapshot: it says what moved, and the list the user is looking at is
-   * updated in place.
-   */
   applyChangesSince(
     startedAt: number,
     tasks: readonly Task[],
     deleted: readonly string[],
   ): WSMessage[] {
     const applied: WSMessage[] = [];
-    for (const task of tasks) {
-      if ((this.taskRevisions.get(task.id) ?? 0) > startedAt) continue;
-      const message: WSMessage = { kind: "task_update", data: task };
+    const apply = (id: string, message: WSMessage) => {
+      if ((this.taskRevisions.get(id) ?? 0) > startedAt) return;
       this.applyMessage(message);
       applied.push(message);
-    }
-    for (const id of deleted) {
-      if ((this.taskRevisions.get(id) ?? 0) > startedAt) continue;
-      const message: WSMessage = { kind: "task_deleted", data: { id } };
-      this.applyMessage(message);
-      applied.push(message);
-    }
+    };
+    for (const task of tasks) apply(task.id, { kind: "task_update", data: task });
+    for (const id of deleted) apply(id, { kind: "task_deleted", data: { id } });
     return applied;
   }
 
-  /**
-   * Re-read the details that are on screen, events included.
-   *
-   * A live frame only carries the task row, and only the change feed is
-   * cursor-based; the transcript of an open session has no feed of its own, so
-   * after a gap it is re-read from the event cursor. Called with ids after a
-   * catch-up, or with none to refresh everything registered.
-   */
   async refreshOpenDetails(taskIds?: readonly string[]): Promise<void> {
     const ids = taskIds
       ? taskIds.filter((id) => this.taskRegistrations.has(id))
@@ -359,15 +310,6 @@ export class LiveResourceStore {
     this.applyTaskUpdate(task, ++this.revision, true);
   }
 
-  /**
-   * The newest row the store holds for a task: `null` once it is known to be
-   * deleted, `undefined` if the store has never heard of it.
-   *
-   * A list that keeps pages outside the registered lists (the conversation
-   * list's "load older" tail) gets no pruning or refreshing from the store, so
-   * it asks here instead: a deleted row must disappear, and a row that changed
-   * status must not stay under the filter it no longer matches.
-   */
   taskSnapshot(taskId: string): Task | null | undefined {
     if (this.deletedTasks.has(taskId)) return null;
     return this.tasksById.get(taskId);
@@ -392,15 +334,10 @@ export class LiveResourceStore {
       speculativeEventEpoch,
       events: detail.data.events,
     };
-    this.eventEpochs.set(taskId, speculativeEventEpoch);
     this.speculativeEventResets.set(taskId, reset);
-    this.eventRevisions.delete(taskId);
-    this.eventRecoveryRequests.delete(taskId);
-    this.taskRequests.delete(taskId);
-    this.setTaskDetail(taskId, {
-      ...detail,
-      data: { ...detail.data, events: [] },
-    });
+    this.inflight.delete(`task:${taskId}`);
+    this.clearEventEpochState(taskId, speculativeEventEpoch, false);
+    this.patchTaskDetail(taskId, { events: [] });
     return reset;
   }
 
@@ -422,13 +359,7 @@ export class LiveResourceStore {
       reset.taskId,
       new Map(reset.events.map((event) => [event.seq, reset.revision])),
     );
-    this.setTaskDetail(reset.taskId, {
-      ...detail,
-      data: {
-        ...detail.data,
-        events: reset.events,
-      },
-    });
+    this.patchTaskDetail(reset.taskId, { events: reset.events });
     return true;
   }
 
@@ -439,305 +370,299 @@ export class LiveResourceStore {
     expectedEpoch = this.eventEpochs.get(taskId) ?? 0,
   ): void {
     if ((this.eventEpochs.get(taskId) ?? 0) !== expectedEpoch) return;
-    const currentEvents = events.filter((event) => event.event_epoch === expectedEpoch);
     const detail = this.getTaskDetail(taskId);
-    const bySeq = new Map(currentEvents.map((event) => [event.seq, event]));
+    const bySeq = new Map(
+      events.filter((e) => e.event_epoch === expectedEpoch).map((e) => [e.seq, e]),
+    );
     const revisions = this.eventRevisions.get(taskId);
     for (const event of detail.data.events) {
       if ((revisions?.get(event.seq) ?? 0) > requestRevision) {
         bySeq.set(event.seq, event);
       }
     }
-    this.setTaskDetail(taskId, {
-      ...detail,
-      data: {
-        ...detail.data,
-        events: Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq),
-      },
+    this.patchTaskDetail(taskId, {
+      events: Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq),
     });
+  }
+
+  private async runInflight(
+    key: string,
+    fn: () => Promise<void>,
+    opts?: {
+      lease?: number;
+      forceAfterInflight?: boolean;
+      rerun?: () => Promise<void>;
+      onFinally?: () => void;
+    },
+  ): Promise<void> {
+    const existing = this.inflight.get(key);
+    const leaseValid = () =>
+      opts?.lease === undefined ||
+      this.isCurrentTaskLease(key.split(":").slice(1).join(":"), opts.lease);
+    if (existing && existing.lease === opts?.lease) {
+      if (!opts?.forceAfterInflight) return existing.promise;
+      await existing.promise;
+      return leaseValid() && opts?.rerun ? opts.rerun() : undefined;
+    }
+    if (existing) this.inflight.delete(key);
+    if (!leaseValid()) return;
+    const entry: { lease?: number; promise: Promise<void> } = {
+      lease: opts?.lease,
+      promise: Promise.resolve(),
+    };
+    entry.promise = fn().finally(() => {
+      if (this.inflight.get(key) === entry) this.inflight.delete(key);
+      opts?.onFinally?.();
+    });
+    this.inflight.set(key, entry);
+    return entry.promise;
   }
 
   async refreshTaskList(params: TaskListParams, forceAfterInflight = false): Promise<void> {
     const key = taskListKey(params);
-    const existing = this.listRequests.get(key);
-    if (existing) {
-      if (!forceAfterInflight) return existing;
-      await existing;
-      return this.refreshTaskList(params);
-    }
-    const requiresRegistration = this.taskListRegistrations.has(key);
-    const startedAt = this.revision;
-    this.setTaskList(key, { ...this.getTaskList(key), loading: true, error: null });
-    const request = this.api
-      .listTasks(params)
-      .then((snapshot) => {
-        if (requiresRegistration && !this.taskListRegistrations.has(key)) return;
-        const next = new Map(snapshot.map((task) => [task.id, task]));
-        for (const task of snapshot) {
-          const previousEpoch = this.currentTaskEpoch(task.id);
-          if ((this.taskRevisions.get(task.id) ?? 0) <= startedAt && this.acceptTaskEpoch(task)) {
-            this.tasksById.set(task.id, task);
-            this.deletedTasks.delete(task.id);
-            if ((task.event_epoch ?? 0) > previousEpoch && this.taskRegistrations.has(task.id)) {
-              void this.refreshTask(task.id, true);
+    return this.runInflight(
+      `list:${key}`,
+      async () => {
+        const requiresRegistration = this.taskListRegistrations.has(key);
+        const startedAt = this.revision;
+        this.commitTaskList(key, { ...this.getTaskList(key), loading: true, error: null });
+        try {
+          const snapshot = await this.api.listTasks(params);
+          if (requiresRegistration && !this.taskListRegistrations.has(key)) return;
+          const next = new Map(snapshot.map((task) => [task.id, task]));
+          for (const task of snapshot) {
+            const previousEpoch = this.currentTaskEpoch(task.id);
+            if ((this.taskRevisions.get(task.id) ?? 0) <= startedAt && this.acceptTaskEpoch(task)) {
+              this.tasksById.set(task.id, task);
+              this.deletedTasks.delete(task.id);
+              if ((task.event_epoch ?? 0) > previousEpoch && this.taskRegistrations.has(task.id)) {
+                void this.refreshTask(task.id, true);
+              }
             }
           }
-        }
-        for (const [id, changedAt] of this.taskRevisions) {
-          if (changedAt <= startedAt) continue;
-          const current = this.tasksById.get(id);
-          if (!current || this.deletedTasks.has(id) || !taskMatches(current, params)) {
-            next.delete(id);
-          } else {
-            next.set(id, current);
+          for (const [id, changedAt] of this.taskRevisions) {
+            if (changedAt <= startedAt) continue;
+            const current = this.tasksById.get(id);
+            if (!current || this.deletedTasks.has(id) || !taskMatches(current, params)) {
+              next.delete(id);
+            } else {
+              next.set(id, current);
+            }
           }
+          this.commitTaskList(key, {
+            data: sortTasks(next.values(), params.limit),
+            loading: false,
+            error: null,
+            loaded: true,
+            pageFull: snapshot.length >= effectiveTaskLimit(params),
+          });
+        } catch (error: unknown) {
+          if (requiresRegistration && !this.taskListRegistrations.has(key)) return;
+          this.commitTaskList(key, {
+            ...this.getTaskList(key),
+            loading: false,
+            error,
+            loaded: true,
+          });
         }
-        this.setTaskList(key, {
-          data: sortTasks(next.values(), params.limit),
-          loading: false,
-          error: null,
-          loaded: true,
-          // Read from the server's answer, not from `data` above: the answer is
-          // what the page size means, and live updates only shrink `data`.
-          pageFull: snapshot.length >= effectiveTaskLimit(params),
-        });
-      })
-      .catch((error: unknown) => {
-        if (requiresRegistration && !this.taskListRegistrations.has(key)) return;
-        this.setTaskList(key, {
-          ...this.getTaskList(key),
-          loading: false,
-          error,
-          loaded: true,
-        });
-      })
-      .finally(() => {
-        this.listRequests.delete(key);
-      });
-    this.listRequests.set(key, request);
-    return request;
+      },
+      { forceAfterInflight, rerun: () => this.refreshTaskList(params) },
+    );
   }
 
   async refreshPending(forceAfterInflight = false): Promise<void> {
-    if (this.pendingRequest) {
-      if (!forceAfterInflight) return this.pendingRequest;
-      await this.pendingRequest;
-      return this.refreshPending();
-    }
-    const startedAt = this.revision;
-    this.setPending({ ...this.state.pending, loading: true, error: null });
-    const request = Promise.allSettled([
-      this.api.listApprovals("pending"),
-      this.api.listUserQuestions("pending"),
-    ])
-      .then(([approvalResult, questionResult]) => {
-        const current = this.state.pending.data;
-        const approvalMap = new Map(
-          (approvalResult.status === "fulfilled" ? approvalResult.value : current.approvals).map(
-            (item) => [item.id, item],
-          ),
-        );
-        const questionMap = new Map(
-          (questionResult.status === "fulfilled" ? questionResult.value : current.questions).map(
-            (item) => [item.id, item],
-          ),
-        );
-        for (const [id, changedAt] of this.approvalRevisions) {
-          if (changedAt <= startedAt) continue;
-          const current = this.state.pending.data.approvals.find((item) => item.id === id);
-          if (current?.decision === "pending") approvalMap.set(id, current);
-          else approvalMap.delete(id);
-        }
-        for (const [id, changedAt] of this.questionRevisions) {
-          if (changedAt <= startedAt) continue;
-          const current = this.state.pending.data.questions.find((item) => item.id === id);
-          if (current?.status === "pending") questionMap.set(id, current);
-          else questionMap.delete(id);
-        }
-        this.setPending({
-          data: {
-            approvals: Array.from(approvalMap.values()).sort((a, b) => b.created_at - a.created_at),
-            questions: Array.from(questionMap.values()).sort((a, b) => a.created_at - b.created_at),
+    return this.runInflight(
+      "pending",
+      async () => {
+        const startedAt = this.revision;
+        this.commitState({ pending: { ...this.state.pending, loading: true, error: null } });
+        const [approvalResult, questionResult] = await Promise.allSettled([
+          this.api.listApprovals("pending"),
+          this.api.listUserQuestions("pending"),
+        ]);
+        const { approvals, questions } = this.state.pending.data;
+        const { approvalRevisions: ar, questionRevisions: qr } = this;
+        this.commitState({
+          pending: {
+            data: {
+              approvals: reconcilePending(
+                approvalResult,
+                approvals,
+                ar,
+                startedAt,
+                isPendingApproval,
+                compareDesc,
+              ),
+              questions: reconcilePending(
+                questionResult,
+                questions,
+                qr,
+                startedAt,
+                isPendingQuestion,
+                compareAsc,
+              ),
+            },
+            loading: false,
+            error:
+              approvalResult.status === "rejected"
+                ? approvalResult.reason
+                : questionResult.status === "rejected"
+                  ? questionResult.reason
+                  : null,
+            loaded: true,
           },
-          loading: false,
-          error:
-            approvalResult.status === "rejected"
-              ? approvalResult.reason
-              : questionResult.status === "rejected"
-                ? questionResult.reason
-                : null,
-          loaded: true,
         });
-      })
-      .finally(() => {
-        this.pendingRequest = null;
-      });
-    this.pendingRequest = request;
-    return request;
+      },
+      { forceAfterInflight, rerun: () => this.refreshPending() },
+    );
   }
 
   async refreshTask(taskId: string, forceAfterInflight = false): Promise<void> {
     const lease = this.taskRegistrations.get(taskId)?.lease;
     if (lease === undefined) return;
-    const existing = this.taskRequests.get(taskId);
-    if (existing?.lease === lease) {
-      if (!forceAfterInflight) return existing.promise;
-      await existing.promise;
-      if (!this.isCurrentTaskLease(taskId, lease)) return;
-      return this.refreshTask(taskId);
+    return this.runInflight(
+      `task:${taskId}`,
+      async () => {
+        const startedAt = this.revision;
+        const eventEpoch = this.eventEpochs.get(taskId) ?? 0;
+        const current = this.getTaskDetail(taskId);
+        const cursor = highestContiguousSeq(current.data.events);
+        this.setTaskDetail(taskId, { ...current, loading: true, error: null });
+        try {
+          const { task, events } = await this.fetchConfirmedTask(taskId, cursor, eventEpoch);
+          if (!this.isCurrentTaskLease(taskId, lease)) return;
+          const incomingEpoch = task.event_epoch ?? 0;
+          const currentEpoch = this.eventEpochs.get(taskId) ?? 0;
+          this.settleSpeculation(taskId, incomingEpoch);
+          if (incomingEpoch < currentEpoch) {
+            const reset = this.speculativeEventResets.get(taskId);
+            const canReject =
+              reset?.lease === lease &&
+              startedAt >= reset.revision &&
+              reset.eventEpoch === incomingEpoch &&
+              reset.speculativeEventEpoch === currentEpoch &&
+              (this.taskRevisions.get(taskId) ?? 0) <= reset.revision &&
+              (this.eventRevisions.get(taskId)?.size ?? 0) === 0;
+            if (!canReject) return;
+            this.eventEpochs.set(taskId, incomingEpoch);
+            this.eventRevisions.delete(taskId);
+            this.speculativeEventResets.delete(taskId);
+          }
+          if (incomingEpoch < (this.eventEpochs.get(taskId) ?? 0) || !this.acceptTaskEpoch(task)) {
+            return;
+          }
+          const latest = this.getTaskDetail(taskId);
+          const taskChanged = (this.taskRevisions.get(taskId) ?? 0) > startedAt;
+          this.setTaskDetail(taskId, {
+            data: {
+              task: taskChanged ? latest.data.task : task,
+              events: mergeEventsBySeq(latest.data.events, events),
+              deleted: taskChanged ? latest.data.deleted : false,
+            },
+            loading: false,
+            error: null,
+            loaded: true,
+          });
+          if (!taskChanged) {
+            this.tasksById.set(taskId, task);
+            this.deletedTasks.delete(taskId);
+          }
+        } catch (error: unknown) {
+          if (
+            this.isCurrentTaskLease(taskId, lease) &&
+            (this.eventEpochs.get(taskId) ?? 0) === eventEpoch
+          ) {
+            this.setTaskDetail(taskId, {
+              ...this.getTaskDetail(taskId),
+              loading: false,
+              error,
+              loaded: true,
+            });
+          }
+        }
+      },
+      { lease, forceAfterInflight, rerun: () => this.refreshTask(taskId) },
+    );
+  }
+
+  private async fetchConfirmedTask(
+    taskId: string,
+    cursor: number,
+    eventEpoch: number,
+  ): Promise<{ task: Task; events: TaskEvent[] }> {
+    let task = await this.api.getTask(taskId);
+    let snapshotEpoch = task.event_epoch ?? 0;
+    let events = await this.api.listEvents(taskId, snapshotEpoch === eventEpoch ? cursor : 0);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const confirmed = await this.api.getTask(taskId);
+      const confirmedEpoch = confirmed.event_epoch ?? 0;
+      task = confirmed;
+      if (confirmedEpoch === snapshotEpoch) return { task, events };
+      snapshotEpoch = confirmedEpoch;
+      events = await this.api.listEvents(taskId, 0);
     }
-    if (existing) this.taskRequests.delete(taskId);
-    const startedAt = this.revision;
-    const eventEpoch = this.eventEpochs.get(taskId) ?? 0;
-    const current = this.getTaskDetail(taskId);
-    const cursor = highestContiguousSeq(current.data.events);
-    this.setTaskDetail(taskId, { ...current, loading: true, error: null });
-    const request = (async () => {
-      let task = await this.api.getTask(taskId);
-      let snapshotEpoch = task.event_epoch ?? 0;
-      let events = await this.api.listEvents(taskId, snapshotEpoch === eventEpoch ? cursor : 0);
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        const confirmed = await this.api.getTask(taskId);
-        const confirmedEpoch = confirmed.event_epoch ?? 0;
-        task = confirmed;
-        if (confirmedEpoch === snapshotEpoch) {
-          return { task, events };
-        }
-        snapshotEpoch = confirmedEpoch;
-        events = await this.api.listEvents(taskId, 0);
-      }
-      if (events.some((event) => event.event_epoch !== snapshotEpoch)) {
-        throw new Error("task events changed epoch during refresh");
-      }
-      throw new Error("task event epoch changed during refresh");
-    })()
-      .then(({ task, events }) => {
-        if (!this.isCurrentTaskLease(taskId, lease)) return;
-        const incomingEpoch = task.event_epoch ?? 0;
-        const currentEpoch = this.eventEpochs.get(taskId) ?? 0;
-        const speculativeReset = this.speculativeEventResets.get(taskId);
-        if (speculativeReset && incomingEpoch >= speculativeReset.speculativeEventEpoch) {
-          this.speculativeEventResets.delete(taskId);
-        }
-        if (incomingEpoch < currentEpoch) {
-          const reset = this.speculativeEventResets.get(taskId);
-          const canRejectSpeculation =
-            reset?.lease === lease &&
-            startedAt >= reset.revision &&
-            reset.eventEpoch === incomingEpoch &&
-            reset.speculativeEventEpoch === currentEpoch &&
-            (this.taskRevisions.get(taskId) ?? 0) <= reset.revision &&
-            (this.eventRevisions.get(taskId)?.size ?? 0) === 0;
-          if (!canRejectSpeculation) return;
-          this.eventEpochs.set(taskId, incomingEpoch);
-          this.eventRevisions.delete(taskId);
-          this.speculativeEventResets.delete(taskId);
-        }
-        if (
-          !this.isCurrentTaskLease(taskId, lease) ||
-          incomingEpoch < (this.eventEpochs.get(taskId) ?? 0) ||
-          !this.acceptTaskEpoch(task)
-        ) {
-          return;
-        }
-        const latest = this.getTaskDetail(taskId);
-        const taskChanged = (this.taskRevisions.get(taskId) ?? 0) > startedAt;
-        this.setTaskDetail(taskId, {
-          data: {
-            task: taskChanged ? latest.data.task : task,
-            events: mergeEventsBySeq(latest.data.events, events),
-            deleted: taskChanged ? latest.data.deleted : false,
-          },
-          loading: false,
-          error: null,
-          loaded: true,
-        });
-        if (!taskChanged) {
-          this.tasksById.set(taskId, task);
-          this.deletedTasks.delete(taskId);
-        }
-      })
-      .catch((error: unknown) => {
-        if (
-          !this.isCurrentTaskLease(taskId, lease) ||
-          (this.eventEpochs.get(taskId) ?? 0) !== eventEpoch
-        ) {
-          return;
-        }
-        this.setTaskDetail(taskId, {
-          ...this.getTaskDetail(taskId),
-          loading: false,
-          error,
-          loaded: true,
-        });
-      })
-      .finally(() => {
-        if (this.taskRequests.get(taskId)?.promise === request) {
-          this.taskRequests.delete(taskId);
-        }
-      });
-    this.taskRequests.set(taskId, { lease, promise: request });
-    return request;
+    throw new Error(
+      events.some((event) => event.event_epoch !== snapshotEpoch)
+        ? "task events changed epoch during refresh"
+        : "task event epoch changed during refresh",
+    );
   }
 
   private isCurrentTaskLease(taskId: string, lease: number): boolean {
     return this.taskRegistrations.get(taskId)?.lease === lease;
   }
 
+  private settleSpeculation(taskId: string, incomingEpoch: number): void {
+    const reset = this.speculativeEventResets.get(taskId);
+    if (reset && incomingEpoch >= reset.speculativeEventEpoch) {
+      this.speculativeEventResets.delete(taskId);
+    }
+  }
+
+  private clearEventEpochState(taskId: string, epoch: number, clearDetailEvents = true): void {
+    this.eventEpochs.set(taskId, epoch);
+    this.eventRevisions.delete(taskId);
+    this.inflight.delete(`recover:${taskId}`);
+    if (!clearDetailEvents) return;
+    const detail = this.state.taskDetails[taskId];
+    if (detail) {
+      this.state = {
+        ...this.state,
+        taskDetails: {
+          ...this.state.taskDetails,
+          [taskId]: { ...detail, data: { ...detail.data, events: [] } },
+        },
+      };
+    }
+  }
+
   private applyTaskUpdate(task: Task, revision: number, seedDetail = false): void {
     const previousEpoch = this.currentTaskEpoch(task.id);
     if (!this.acceptTaskEpoch(task)) return;
-    const reset = this.speculativeEventResets.get(task.id);
-    if (reset && (task.event_epoch ?? 0) >= reset.speculativeEventEpoch) {
-      this.speculativeEventResets.delete(task.id);
-    }
+    this.settleSpeculation(task.id, task.event_epoch ?? 0);
     this.taskRevisions.set(task.id, revision);
     this.tasksById.set(task.id, task);
     this.deletedTasks.delete(task.id);
-    const lists = { ...this.state.taskLists };
-    for (const [key, resource] of Object.entries(lists)) {
-      const params = this.taskListRegistrations.get(key)?.params;
-      if (!params) continue;
-      lists[key] = {
-        ...resource,
-        data: sortTasks(
-          upsertById(resource.data, task, taskMatches(task, params), () => 0),
-          params.limit,
-        ),
-      };
-    }
     const detail = this.state.taskDetails[task.id];
-    let taskDetails: Readonly<Record<string, TaskDetailResource>> = this.state.taskDetails;
-    if (detail) {
-      taskDetails = {
-        ...this.state.taskDetails,
-        [task.id]: {
-          ...detail,
-          data: { ...detail.data, task, deleted: false },
-        },
-      };
-    } else if (seedDetail) {
-      // A create answer is enough to draw the conversation: header, composer,
-      // and a transcript that says it is still arriving. `loaded` stays false
-      // because no GET has answered — host readiness and the transcript both
-      // wait on the real read, not on this seed. Existing events are never
-      // touched: this branch only runs when there is no detail at all.
-      taskDetails = {
-        ...this.state.taskDetails,
-        [task.id]: {
-          data: { task, events: EMPTY_EVENTS, deleted: false },
-          loading: false,
-          error: null,
-          loaded: false,
-        },
-      };
-    }
-    this.state = {
-      ...this.state,
-      taskLists: lists,
-      taskDetails,
-    };
-    this.emit();
+    const nextDetail: TaskDetailResource | undefined = detail
+      ? { ...detail, data: { ...detail.data, task, deleted: false } }
+      : seedDetail
+        ? {
+            data: { task, events: EMPTY_EVENTS, deleted: false },
+            loading: false,
+            error: null,
+            loaded: false,
+          }
+        : undefined;
+    this.commitTaskChange(
+      task.id,
+      (resource, params) => {
+        if (!params) return resource;
+        const next = upsertSorted(resource.data, task, taskMatches(task, params), compareDesc);
+        return { ...resource, data: params.limit ? next.slice(0, params.limit) : next };
+      },
+      nextDetail,
+    );
     if ((task.event_epoch ?? 0) > previousEpoch && this.taskRegistrations.has(task.id)) {
       void this.refreshTask(task.id, true);
     }
@@ -760,22 +685,7 @@ export class LiveResourceStore {
       if (!this.eventEpochs.has(task.id)) this.eventEpochs.set(task.id, incoming);
       return true;
     }
-    this.eventEpochs.set(task.id, incoming);
-    this.eventRevisions.delete(task.id);
-    this.eventRecoveryRequests.delete(task.id);
-    const detail = this.state.taskDetails[task.id];
-    if (detail) {
-      this.state = {
-        ...this.state,
-        taskDetails: {
-          ...this.state.taskDetails,
-          [task.id]: {
-            ...detail,
-            data: { ...detail.data, events: [] },
-          },
-        },
-      };
-    }
+    this.clearEventEpochState(task.id, incoming);
     return true;
   }
 
@@ -783,27 +693,27 @@ export class LiveResourceStore {
     this.taskRevisions.set(taskId, revision);
     this.tasksById.delete(taskId);
     this.deletedTasks.add(taskId);
-    const lists = Object.fromEntries(
-      Object.entries(this.state.taskLists).map(([key, resource]) => [
-        key,
-        { ...resource, data: resource.data.filter((task) => task.id !== taskId) },
-      ]),
-    );
     const detail = this.state.taskDetails[taskId];
-    this.state = {
-      ...this.state,
-      taskLists: lists,
-      taskDetails: detail
-        ? {
-            ...this.state.taskDetails,
-            [taskId]: {
-              ...detail,
-              data: { ...detail.data, task: null, deleted: true },
-            },
-          }
-        : this.state.taskDetails,
-    };
-    this.emit();
+    this.commitTaskChange(
+      taskId,
+      (resource) => ({ ...resource, data: resource.data.filter((task) => task.id !== taskId) }),
+      detail ? { ...detail, data: { ...detail.data, task: null, deleted: true } } : undefined,
+    );
+  }
+
+  private commitTaskChange(
+    taskId: string,
+    mapList: (resource: TaskListResource, params: TaskListParams | undefined) => TaskListResource,
+    nextDetail: TaskDetailResource | undefined,
+  ): void {
+    const taskLists: Record<string, TaskListResource> = {};
+    for (const [key, resource] of Object.entries(this.state.taskLists)) {
+      taskLists[key] = mapList(resource, this.taskListRegistrations.get(key)?.params);
+    }
+    this.commitState({
+      taskLists,
+      ...(nextDetail ? { taskDetails: { ...this.state.taskDetails, [taskId]: nextDetail } } : {}),
+    });
   }
 
   private applyTaskEvent(event: TaskEvent, revision: number): void {
@@ -812,19 +722,11 @@ export class LiveResourceStore {
     const currentEpoch = this.eventEpochs.get(event.task_id) ?? 0;
     if (event.event_epoch < currentEpoch) return;
     if (event.event_epoch > currentEpoch) {
-      this.eventEpochs.set(event.task_id, event.event_epoch);
-      this.eventRevisions.delete(event.task_id);
-      this.eventRecoveryRequests.delete(event.task_id);
-      detail = {
-        ...detail,
-        data: { ...detail.data, events: [] },
-      };
-      this.setTaskDetail(event.task_id, detail);
+      this.clearEventEpochState(event.task_id, event.event_epoch);
+      detail = this.state.taskDetails[event.task_id];
+      this.emit();
     }
-    const reset = this.speculativeEventResets.get(event.task_id);
-    if (reset && event.event_epoch >= reset.speculativeEventEpoch) {
-      this.speculativeEventResets.delete(event.task_id);
-    }
+    this.settleSpeculation(event.task_id, event.event_epoch);
     let revisions = this.eventRevisions.get(event.task_id);
     if (!revisions) {
       revisions = new Map();
@@ -833,16 +735,10 @@ export class LiveResourceStore {
     if (revisions.has(event.seq)) return;
     revisions.set(event.seq, revision);
     const cursor = highestContiguousSeq(detail.data.events);
-    const nextEvents = mergeEventsBySeq(detail.data.events, [event]);
-    this.setTaskDetail(event.task_id, {
-      ...detail,
-      data: { ...detail.data, events: nextEvents },
-    });
+    this.patchTaskDetail(event.task_id, { events: mergeEventsBySeq(detail.data.events, [event]) });
     if (hasSequenceGap(cursor, event.seq)) {
       const lease = this.taskRegistrations.get(event.task_id)?.lease;
-      if (lease !== undefined) {
-        void this.recoverEvents(event.task_id, cursor, lease);
-      }
+      if (lease !== undefined) void this.recoverEvents(event.task_id, cursor, lease);
     }
   }
 
@@ -852,123 +748,112 @@ export class LiveResourceStore {
     lease: number,
     attempt = 0,
   ): Promise<void> {
-    const existing = this.eventRecoveryRequests.get(taskId);
-    if (existing?.lease === lease) return existing.promise;
-    if (existing) this.eventRecoveryRequests.delete(taskId);
-    if (!this.isCurrentTaskLease(taskId, lease)) return;
     const epoch = this.eventEpochs.get(taskId) ?? 0;
-    const request = this.api
-      .listEvents(taskId, cursor)
-      .then((events) => {
-        if (
-          !this.isCurrentTaskLease(taskId, lease) ||
-          (this.eventEpochs.get(taskId) ?? 0) !== epoch
-        ) {
-          return;
-        }
-        const detail = this.getTaskDetail(taskId);
-        const currentEvents = events.filter((event) => event.event_epoch === epoch);
-        this.setTaskDetail(taskId, {
-          ...detail,
-          error: null,
-          data: {
-            ...detail.data,
-            events: mergeEventsBySeq(detail.data.events, currentEvents),
-          },
-        });
-      })
-      .catch((error: unknown) => {
-        if (
-          attempt >= 2 &&
-          this.isCurrentTaskLease(taskId, lease) &&
-          (this.eventEpochs.get(taskId) ?? 0) === epoch
-        ) {
-          this.setTaskDetail(taskId, {
-            ...this.getTaskDetail(taskId),
-            error,
-          });
-        }
-      })
-      .finally(() => {
-        if (this.eventRecoveryRequests.get(taskId)?.promise === request) {
-          this.eventRecoveryRequests.delete(taskId);
-        }
-        const detail = this.state.taskDetails[taskId];
-        if (
-          !detail ||
-          !this.isCurrentTaskLease(taskId, lease) ||
-          (this.eventEpochs.get(taskId) ?? 0) !== epoch ||
-          attempt >= 2
-        ) {
-          return;
-        }
-        const contiguous = highestContiguousSeq(detail.data.events);
-        const highest = detail.data.events.at(-1)?.seq ?? 0;
-        if (highest > contiguous) {
-          globalThis.setTimeout(
-            () => {
-              if (this.isCurrentTaskLease(taskId, lease)) {
-                void this.recoverEvents(taskId, contiguous, lease, attempt + 1);
-              }
+    const stillValid = () =>
+      this.isCurrentTaskLease(taskId, lease) && (this.eventEpochs.get(taskId) ?? 0) === epoch;
+    return this.runInflight(
+      `recover:${taskId}`,
+      async () => {
+        try {
+          const events = await this.api.listEvents(taskId, cursor);
+          if (!stillValid()) return;
+          const detail = this.getTaskDetail(taskId);
+          this.patchTaskDetail(
+            taskId,
+            {
+              events: mergeEventsBySeq(
+                detail.data.events,
+                events.filter((e) => e.event_epoch === epoch),
+              ),
             },
-            250 * 2 ** attempt,
+            { error: null },
           );
+        } catch (error: unknown) {
+          if (attempt >= 2 && stillValid()) {
+            this.setTaskDetail(taskId, { ...this.getTaskDetail(taskId), error });
+          }
         }
-      });
-    this.eventRecoveryRequests.set(taskId, { lease, promise: request });
-    return request;
+      },
+      {
+        lease,
+        onFinally: () => {
+          const detail = this.state.taskDetails[taskId];
+          if (!detail || !stillValid() || attempt >= 2) return;
+          const contiguous = highestContiguousSeq(detail.data.events);
+          if ((detail.data.events.at(-1)?.seq ?? 0) > contiguous) {
+            globalThis.setTimeout(
+              () => {
+                if (this.isCurrentTaskLease(taskId, lease)) {
+                  void this.recoverEvents(taskId, contiguous, lease, attempt + 1);
+                }
+              },
+              250 * 2 ** attempt,
+            );
+          }
+        },
+      },
+    );
   }
 
   private applyApprovalUpdate(approval: Approval, revision: number): void {
     this.approvalRevisions.set(approval.id, revision);
-    this.setPending({
-      ...this.state.pending,
-      data: {
-        ...this.state.pending.data,
-        approvals: upsertById(
-          this.state.pending.data.approvals,
-          approval,
-          approval.decision === "pending",
-          (a, b) => b.created_at - a.created_at,
-        ),
+    this.commitState({
+      pending: {
+        ...this.state.pending,
+        data: {
+          ...this.state.pending.data,
+          approvals: upsertSorted(
+            this.state.pending.data.approvals,
+            approval,
+            isPendingApproval(approval),
+            compareDesc,
+          ),
+        },
       },
     });
   }
 
   private applyQuestionUpdate(question: UserQuestion, revision: number): void {
     this.questionRevisions.set(question.id, revision);
-    this.setPending({
-      ...this.state.pending,
-      data: {
-        ...this.state.pending.data,
-        questions: upsertById(
-          this.state.pending.data.questions,
-          question,
-          question.status === "pending",
-          (a, b) => a.created_at - b.created_at,
-        ),
+    this.commitState({
+      pending: {
+        ...this.state.pending,
+        data: {
+          ...this.state.pending.data,
+          questions: upsertSorted(
+            this.state.pending.data.questions,
+            question,
+            isPendingQuestion(question),
+            compareAsc,
+          ),
+        },
       },
     });
   }
 
-  private setTaskList(key: string, resource: TaskListResource): void {
-    this.state = {
-      ...this.state,
-      taskLists: { ...this.state.taskLists, [key]: resource },
-    };
-    this.emit();
+  private patchTaskDetail(
+    taskId: string,
+    dataPatch: Partial<TaskDetailResource["data"]>,
+    meta?: Partial<Omit<TaskDetailResource, "data">>,
+  ): void {
+    const detail = this.getTaskDetail(taskId);
+    this.setTaskDetail(taskId, {
+      ...detail,
+      ...meta,
+      data: { ...detail.data, ...dataPatch },
+    });
   }
 
-  private setPending(resource: LiveResourceState["pending"]): void {
-    this.state = { ...this.state, pending: resource };
-    this.emit();
+  private commitTaskList(key: string, resource: TaskListResource): void {
+    this.commitState({ taskLists: { ...this.state.taskLists, [key]: resource } });
   }
 
   private setTaskDetail(taskId: string, resource: TaskDetailResource): void {
-    this.state = {
-      ...this.state,
-      taskDetails: { ...this.state.taskDetails, [taskId]: resource },
-    };
+    this.commitState({ taskDetails: { ...this.state.taskDetails, [taskId]: resource } });
+  }
+
+  private commitState(patch: Partial<LiveResourceState>): void {
+    this.state = { ...this.state, ...patch };
     this.emit();
   }
 

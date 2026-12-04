@@ -1,17 +1,5 @@
 import { useT } from "../../i18n/react";
 
-/**
- * The row-end marker for work waiting on the reader.
- *
- * It replaces the inbox: a conversation that has a pending approval or question
- * says so on its own row, and the whole row stays the only click target — the
- * badge is not a second button that would compete with "open the conversation".
- * The count is a mark, not a control.
- *
- * The visible number caps at 9+ to keep the row's tail narrow; the accessible
- * name carries the real count, because "9+" is a layout decision and "twelve
- * waiting" is the fact.
- */
 export default function PendingBadge({
   count,
   className = "",

@@ -8,8 +8,6 @@ import InlineAlert from "../ui/InlineAlert";
 import { RolesSection } from "./RolesSection";
 import { SettingsSection, SettingsTabPanel } from "./SettingsPrimitives";
 
-/** How the agents tab's one provider read is going. The page owns the read;
- *  the import rows render from it and own its read lifecycle on screen. */
 export type AgentProvidersStatus = "loading" | "ready" | "failed";
 
 export function canImportAgentSessions(agent: AgentProvider): boolean {
@@ -18,17 +16,13 @@ export function canImportAgentSessions(agent: AgentProvider): boolean {
   );
 }
 
-/** Local clock time of a scan, or null when there has never been one. A failed
- *  scan keeps the old time (D1); "never" is only for a missing timestamp. */
-export function detectedClock(iso: string | undefined): string | null {
+function detectedClock(iso: string | undefined): string | null {
   if (!iso) return null;
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
-/** A group's offline note. Plain text on purpose: the disabled controls carry
- *  the same reason, and a live region would repeat on every reconnect. */
 function OfflineNote({ children }: { children: ReactNode }) {
   return <p className="px-1 text-body leading-4 text-kin-orange-ink">{children}</p>;
 }
@@ -53,8 +47,6 @@ export function LocalAgentSettingsSection({
   agentProviders: AgentProvider[];
   providersStatus?: AgentProvidersStatus;
   providersError?: string | null;
-  /** False while the console is disconnected: the import group says so, its
-   *  read and writes disable with a reason, and the role editor is read-only. */
   online?: boolean;
   refreshingAgentCatalog: boolean;
   importingSessions: boolean;
@@ -71,8 +63,6 @@ export function LocalAgentSettingsSection({
   const detectionBusy = refreshingAgentCatalog || providersStatus === "loading";
   const readFailed = providersStatus === "failed";
   const importable = agentProviders.filter(canImportAgentSessions);
-  // A first read that failed has no results at all; it must not borrow the
-  // empty list's sentence (an empty list is a successful read with no rows).
   const firstReadFailed = readFailed && agentProviders.length === 0;
   const importBlockedReason = !online
     ? tr("settings.localAgents.offlineImport")
@@ -81,9 +71,6 @@ export function LocalAgentSettingsSection({
         ? tr("settings.localAgents.firstReadFailed")
         : tr("settings.localAgents.emptyImport")
       : undefined;
-  // TASTE 16: the 44px floor follows the pointer, not the viewport. The import
-  // row's compact shape is a mouse convenience; on glass the same button keeps
-  // a thumb-sized box at every width.
   const rowImportClass = coarse ? "min-h-11 px-2.5 py-1 text-caption" : "px-2.5 py-1 text-caption";
   const lastDetectedText = (agent: AgentProvider) => {
     const clock = detectedClock(agent.last_scanned_at);
@@ -117,8 +104,6 @@ export function LocalAgentSettingsSection({
       >
         {!online ? <OfflineNote>{tr("settings.localAgents.offlineImport")}</OfflineNote> : null}
         {readFailed && agentProviders.length > 0 ? (
-          // D1: a failed re-read keeps the rows and their old timestamps; the
-          // failure is one sentence above them.
           <InlineAlert className="space-y-2">
             <p>
               {tr("settings.localAgents.detectionFailed", {

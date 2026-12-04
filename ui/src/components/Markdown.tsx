@@ -4,12 +4,6 @@ import { inlineTokens } from "../lib/markdownInline";
 import CodeBlock from "./CodeBlock";
 import MermaidBlock from "./MermaidBlock";
 
-/**
- * Lightweight markdown renderer (no extra deps beyond optional Mermaid, and the
- * code highlighter behind `CodeBlock`'s own lazy chunk).
- * Supports: headings, fenced code, mermaid diagrams, paragraphs, lists,
- * blockquotes, hr, GFM tables, links, bold, italic, inline code.
- */
 function MarkdownImpl({ text, className = "" }: { text: string; className?: string }) {
   if (!text) return null;
   const blocks = splitBlocks(text);
@@ -135,11 +129,6 @@ function isMermaidLang(lang?: string): boolean {
   return l === "mermaid" || l === "mmd" || l.startsWith("mermaid ") || l.startsWith("mermaid{");
 }
 
-/**
- * A token's element: exactly the JSX this file drew before the tokenizer
- * moved to `lib/markdownInline.ts`. The classes are the console's contract —
- * `Markdown.inline.dom.test.tsx` pins them.
- */
 function inline(s: string): ReactNode[] {
   return inlineTokens(s).map((token, i) => {
     switch (token.kind) {

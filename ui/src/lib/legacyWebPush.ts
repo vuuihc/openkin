@@ -1,15 +1,3 @@
-/**
- * KIN-NOTIFY-001 removed Web Push.
- *
- * A browser that ran an older console may still have the push worker
- * installed. Nothing sends to it any more, but a registration that outlives
- * the feature is still a listener nobody can see, and its subscription is a
- * delivery address with no owner. Unregister Kin's `/sw.js` and drop its
- * subscription; leave every other worker on the origin alone.
- *
- * Best-effort by design: a browser without service workers, or one that
- * refuses the call, is not an error the reader needs to see.
- */
 
 type LegacySubscription = {
   unsubscribe?: () => Promise<boolean>;
@@ -40,11 +28,6 @@ function browserServiceWorkers(): LegacyServiceWorkers | null {
   return workers ?? null;
 }
 
-/**
- * The old console's worker was served at `/sw.js`. Matching the script is what
- * keeps this cleanup from unregistering a service worker some other app on the
- * same origin installed: only Kin's push worker is ours to remove.
- */
 function isLegacyKinWorker(registration: LegacyRegistration): boolean {
   return [registration.active, registration.installing, registration.waiting].some(
     (worker) => {

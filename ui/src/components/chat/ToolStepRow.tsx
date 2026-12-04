@@ -1,17 +1,55 @@
-/**
- * One tool call: a status dot, the tool, what it was for, and — behind a tap —
- * the payload it was given and what came back.
- *
- * Extracted from `ChatStream` unchanged so the host's progress box and the
- * subagent panel draw a tool call the same way. The two are the same fact from
- * the same stream; a second face for it would be a second thing to keep honest.
- */
 import { extractPrimaryToolPath } from "../../lib/changedFiles";
 import { formatDuration } from "../../lib/duration";
 import { shortPath } from "../../lib/paths";
 import { useT } from "../../i18n/react";
 import Button from "../ui/Button";
 import { prettyToolName, type ToolStep } from "./transcriptProjection";
+
+const STATUS_META = {
+  error: { dot: "bg-kin-red", labelKey: "chat.progress.failed" },
+  running: { dot: "bg-kin-blue animate-breathe", labelKey: "chat.progress.running" },
+  done: { dot: "bg-kin-green", labelKey: "chat.progress.done" },
+} as const;
+
+function ToolPathAction({
+  filePath,
+  onOpenPath,
+  canOpenPath,
+  inline,
+}: {
+  filePath?: string | null;
+  onOpenPath?: (path: string) => void;
+  canOpenPath?: (path: string) => boolean;
+  inline: boolean;
+}) {
+  const tr = useT();
+  if (!filePath || !onOpenPath) return null;
+  if (!(canOpenPath?.(filePath) ?? true)) {
+    return (
+      <span
+        className={`${inline ? "flex-none max-w-[40%] truncate pt-0.5" : "block"} font-mono text-caption text-kin-muted`}
+        title={filePath}
+      >
+        {tr("workspace.outsideWorkspace")}
+      </span>
+    );
+  }
+  return (
+    <Button
+      variant="quiet"
+      className={`${inline ? "flex-none max-w-[40%] pt-0.5" : ""} justify-start rounded-md p-0 text-left font-mono text-caption font-normal hover:bg-transparent hover:underline`}
+      title={filePath}
+      onClick={(e) => {
+        if (inline) e.stopPropagation();
+        onOpenPath(filePath);
+      }}
+    >
+      <span className={`${inline ? "block truncate" : ""} text-kin-blue-ink`}>
+        {inline ? shortPath(filePath, 28) : `${tr("workspace.openFile")} · ${shortPath(filePath, 48)}`}
+      </span>
+    </Button>
+  );
+}
 
 export default function ToolStepRow({
   tool,
@@ -35,24 +73,15 @@ export default function ToolStepRow({
 }) {
   const tr = useT();
   const filePath = extractPrimaryToolPath(tool.name, tool.input);
-  const hasDetail = (tool.output && tool.output.trim().length > 0) || tool.input != null;
+  const hasDetail = Boolean(tool.output?.trim()) || tool.input != null;
   // A nested row is indented under its parent, and its payload follows it in.
   const indent = depth > 0 ? { paddingLeft: 12 + depth * 16 } : undefined;
   const detailIndent = depth > 0 ? { paddingLeft: 40 + depth * 16 } : undefined;
-
-  const statusDot =
-    tool.status === "error"
-      ? "bg-kin-red"
-      : tool.status === "running"
-        ? "bg-kin-blue animate-breathe"
-        : "bg-kin-green";
-
-  const statusText =
-    tool.status === "error"
-      ? tr("chat.progress.failed")
-      : tool.status === "running"
-        ? tr("chat.progress.running")
-        : tr("chat.progress.done");
+  const meta = STATUS_META[tool.status];
+  const detailBlocks = [
+    tool.input != null ? { label: tr("chat.progress.input"), text: formatToolJson(tool.input), maxH: "max-h-28" } : null,
+    tool.output?.trim() ? { label: tr("chat.progress.output"), text: tool.output, maxH: "max-h-36" } : null,
+  ].filter((block): block is { label: string; text: string; maxH: string } => block !== null);
 
   return (
     <div className="text-body">
@@ -63,40 +92,22 @@ export default function ToolStepRow({
       <Button
         variant="quiet"
         onClick={() => hasDetail && onToggle()}
-        className={[
-          // `hover:bg-transparent` keeps the quiet variant from filling the
-          // whole button: the row's own fill belongs to the content span below,
-          // where the old button painted it, and a row with nothing behind it is
-          // not a control and gets none.
-          "flex w-full justify-start rounded-sm p-0 text-left font-normal hover:bg-transparent",
-          hasDetail ? "cursor-pointer" : "cursor-default",
-        ].join(" ")}
+        className={`flex w-full justify-start rounded-sm p-0 text-left font-normal hover:bg-transparent ${hasDetail ? "cursor-pointer" : "cursor-default"}`}
         style={indent}
         aria-expanded={open}
       >
-        <span
-          className={[
-            "flex w-full items-start gap-2 px-3 py-1.5",
-            hasDetail ? "hover:bg-kin-fill" : "",
-          ].join(" ")}
-        >
+        <span className={`flex w-full items-start gap-2 px-3 py-1.5 ${hasDetail ? "hover:bg-kin-fill" : ""}`}>
           <span
             className="flex-none w-5 text-caption tabular-nums text-kin-muted pt-0.5"
             aria-hidden={depth > 0 ? true : undefined}
           >
             {depth > 0 ? "↳" : index}
           </span>
-          <span
-            className={`mt-1.5 w-1.5 h-1.5 rounded-full flex-none ${statusDot}`}
-            title={statusText}
-          />
+          <span className={`mt-1.5 w-1.5 h-1.5 rounded-full flex-none ${meta.dot}`} title={tr(meta.labelKey)} />
           <span className="font-mono text-caption text-kin-muted flex-none pt-px">
             {prettyToolName(tool.name)}
           </span>
           {tool.sidechain && (
-            // Whose call it was, said once per row: a subagent's work is the same
-            // shape of row, and without the mark it would read as the main
-            // agent's own.
             <span className="flex-none rounded bg-[var(--kin-fill-strong)] px-1 text-micro text-kin-muted">
               {tr("chat.progress.subagent")}
             </span>
@@ -105,8 +116,6 @@ export default function ToolStepRow({
             {tool.summary}
           </span>
           {tool.status !== "running" && tool.durationMs != null && (
-            // How long this one call took. A running call has no duration yet,
-            // and a number that does not tick would be a lie.
             <span
               className="flex-none text-caption tabular-nums text-kin-muted pt-0.5"
               data-tool-duration={tool.durationMs}
@@ -114,33 +123,7 @@ export default function ToolStepRow({
               {formatDuration(tool.durationMs)}
             </span>
           )}
-          {filePath &&
-            onOpenPath &&
-            ((canOpenPath?.(filePath) ?? true) ? (
-              // The chip shares the facade's focus ring and press treatment, but
-              // stays a link: no fill on hover, and the ink is the link blue rather
-              // than the quiet variant's text colour, so it sits on the content.
-              <Button
-                variant="quiet"
-                className="flex-none max-w-[40%] justify-start rounded-md p-0 pt-0.5 text-left font-mono text-caption font-normal hover:bg-transparent hover:underline"
-                title={filePath}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenPath(filePath);
-                }}
-              >
-                <span className="block truncate text-kin-blue-ink">{shortPath(filePath, 28)}</span>
-              </Button>
-            ) : (
-              // Outside the checkout there is nothing to open, so the chip
-              // becomes a fact: the path, muted, with no press or focus.
-              <span
-                className="flex-none max-w-[40%] truncate pt-0.5 font-mono text-caption text-kin-muted"
-                title={filePath}
-              >
-                {tr("workspace.outsideWorkspace")}
-              </span>
-            ))}
+          <ToolPathAction filePath={filePath} onOpenPath={onOpenPath} canOpenPath={canOpenPath} inline />
           {hasDetail && (
             <span className="flex-none text-caption text-kin-muted pt-0.5">
               {open ? tr("chat.progress.hide") : tr("chat.progress.details")}
@@ -150,44 +133,19 @@ export default function ToolStepRow({
       </Button>
       {open && hasDetail && (
         <div className="px-3 pb-2 pl-10 space-y-1.5" style={detailIndent}>
-          {filePath &&
-            onOpenPath &&
-            ((canOpenPath?.(filePath) ?? true) ? (
-              <Button
-                variant="quiet"
-                onClick={() => onOpenPath(filePath)}
-                className="justify-start rounded-md p-0 text-left font-mono text-caption font-normal hover:bg-transparent hover:underline"
-                title={filePath}
+          <ToolPathAction filePath={filePath} onOpenPath={onOpenPath} canOpenPath={canOpenPath} inline={false} />
+          {detailBlocks.map((block) => (
+            <div key={block.label}>
+              <div className="text-micro font-semibold uppercase tracking-label text-kin-muted mb-0.5">
+                {block.label}
+              </div>
+              <pre
+                className={`overflow-x-auto ${block.maxH} text-caption font-mono text-kin-secondary whitespace-pre-wrap break-all rounded-md bg-[var(--kin-fill)] px-2 py-1.5`}
               >
-                <span className="text-kin-blue-ink">
-                  {tr("workspace.openFile")} · {shortPath(filePath, 48)}
-                </span>
-              </Button>
-            ) : (
-              <span className="block font-mono text-caption text-kin-muted" title={filePath}>
-                {tr("workspace.outsideWorkspace")}
-              </span>
-            ))}
-          {tool.input != null && (
-            <div>
-              <div className="text-micro font-semibold uppercase tracking-label text-kin-muted mb-0.5">
-                {tr("chat.progress.input")}
-              </div>
-              <pre className="overflow-x-auto max-h-28 text-caption font-mono text-kin-secondary whitespace-pre-wrap break-all rounded-md bg-[var(--kin-fill)] px-2 py-1.5">
-                {formatToolJson(tool.input)}
+                {block.text}
               </pre>
             </div>
-          )}
-          {tool.output?.trim() && (
-            <div>
-              <div className="text-micro font-semibold uppercase tracking-label text-kin-muted mb-0.5">
-                {tr("chat.progress.output")}
-              </div>
-              <pre className="overflow-x-auto max-h-36 text-caption font-mono text-kin-secondary whitespace-pre-wrap break-all rounded-md bg-[var(--kin-fill)] px-2 py-1.5">
-                {tool.output}
-              </pre>
-            </div>
-          )}
+          ))}
         </div>
       )}
     </div>

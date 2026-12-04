@@ -10,23 +10,11 @@ export function clampTerminalHeight(height: number, viewportHeight: number): num
   return Math.max(MIN_TERMINAL_HEIGHT, Math.min(height, maxTerminalHeight(viewportHeight)));
 }
 
-/**
- * Check if a keyboard event is Ctrl+Backquote to toggle the terminal.
- * Uses event.code to be keyboard-layout independent.
- */
 export function isTerminalToggle(e: KeyboardEvent): boolean {
   if (e.repeat) return false;
-  // Ctrl+Backquote only. Meta+Backquote (macOS Cmd+`) is the OS window-cycle
-  // shortcut and must not be hijacked, so metaKey is deliberately rejected.
   return e.ctrlKey && !e.metaKey && e.code === "Backquote";
 }
 
-/**
- * Parse terminal panel height from storage, apply defaults and clamps.
- * @param storedValue - The string from localStorage
- * @param viewportHeight - Current window height in pixels
- * @returns Clamped height in pixels
- */
 export function parseTerminalHeight(storedValue: string | null, viewportHeight: number): number {
   if (!storedValue) {
     return clampTerminalHeight(DEFAULT_TERMINAL_HEIGHT, viewportHeight);
@@ -39,24 +27,11 @@ export function parseTerminalHeight(storedValue: string | null, viewportHeight: 
   return clampTerminalHeight(parsed, viewportHeight);
 }
 
-/**
- * Determine the working directory for a new terminal session.
- * Prefers: selected task cwd > draft cwd > empty
- */
 export function contextCwd(selectedTaskCwd: string | undefined, draftCwd: string): string {
   if (selectedTaskCwd) return selectedTaskCwd;
   return draftCwd;
 }
 
-/**
- * The directory a local shell should start in for the page currently open.
- *
- * The terminal is a shell on *this* machine. A task dispatched to another
- * machine carries a cwd that exists on that machine's filesystem, so using it
- * here would open a same-named local directory and quietly suggest the remote
- * work is happening under it. In that case the draft cwd (or nothing) is the
- * honest answer, and the panel explains why.
- */
 export function localTerminalCwd(
   task: { cwd?: string; executing_device_id?: string } | null | undefined,
   runsElsewhere: boolean,
@@ -70,14 +45,6 @@ export function effectiveTerminalCwd(routeCwd: string, panelOverride: string | n
   return routeCwd || panelOverride || "";
 }
 
-/**
- * Build a WebSocket URL for terminal session streaming.
- * @param protocol - window.location.protocol (either "http:" or "https:")
- * @param host - window.location.host
- * @param sessionId - Terminal session ID to stream from
- * @param token - Kin auth token
- * @returns ws:// or wss:// URL with encoded token and session ID
- */
 export function terminalSocketURL(
   protocol: string,
   host: string,

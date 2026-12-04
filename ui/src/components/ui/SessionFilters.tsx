@@ -4,25 +4,7 @@ import { useT } from "../../i18n/react";
 import type { ProjectSortMode } from "../../lib/projectSidebar";
 import { IconCheck, IconChevronDown, IconFilter } from "../icons";
 
-/**
- * The conversation list's filter: status and project scope.
- *
- * Status travels to the daemon (`?status=`), because narrowing only the loaded
- * page would answer "no running chats" about a page that merely ended — and
- * the loaded page is 100 rows. Imported agent sessions carry no status, so the
- * page hides them while one is set.
- *
- * Scope is the other half of archiving: the list hides archived projects, and
- * this is the one place that shows them again so one can be restored without
- * leaving the list.
- *
- * It opens in place rather than as a sheet. The sheet is `md:hidden`, so a
- * sheet here would need a second desktop-only surface and two chances to
- * disagree about what is selected; a panel under the trigger is the same
- * control at both widths.
- */
-
-export const SESSION_STATUS_FILTERS = [
+const SESSION_STATUS_FILTERS = [
   "running",
   "waiting_approval",
   "waiting_input",
@@ -45,15 +27,6 @@ export function normalizeScopeFilter(raw: string | null): SessionScopeFilter {
   return raw === "archived" ? "archived" : "active";
 }
 
-/**
- * The chips are the statuses a person would look for in this list.
- *
- * `queued` and `retrying` are deliberately absent: they are moments between
- * two of these, and a filter for a state that lasts a second is a control that
- * is almost always empty. `canceled` is present for the opposite reason — it
- * is durable, and it is the one status the row dot draws nothing for, so this
- * is the only way to find a canceled run in the list.
- */
 const STATUS_LABEL_KEY: Record<Exclude<SessionStatusFilter, "">, string> = {
   running: "sessions.statusRunning",
   waiting_approval: "sessions.statusWaitingApproval",
@@ -73,14 +46,10 @@ export default function SessionFilters({
   status: SessionStatusFilter;
   scope: SessionScopeFilter;
   onChange: (next: { status: SessionStatusFilter; scope: SessionScopeFilter }) => void;
-  /** The project order. Present in both shells, because list features do not
-   *  depend on whether the container is a page or a sidebar. */
   sortMode?: ProjectSortMode;
   onSortChange?: (mode: ProjectSortMode) => void;
 }) {
   const tr = useT();
-  // This panel's desktop shape is what the 820px iPad gets, and its chips are
-  // 36px there. A finger gets the 44px floor; a mouse keeps the density.
   const coarse = useCoarsePointer();
   const [open, setOpen] = useState(false);
   const panelId = useId();
@@ -160,77 +129,49 @@ export default function SessionFilters({
           id={panelId}
           className="mt-1.5 rounded-xl border border-[var(--kin-hairline)] bg-[var(--kin-fill)] p-3"
         >
-          <p id={statusLabelId} className="text-caption font-semibold text-kin-muted">
-            {tr("sessions.filterStatus")}
-          </p>
-          <div
-            role="group"
-            aria-labelledby={statusLabelId}
-            className="mt-1.5 flex flex-wrap gap-1.5"
-          >
-            <Option
-              label={tr("sessions.statusAll")}
-              selected={!status}
-              coarse={coarse}
-              onClick={() => onChange({ status: "", scope })}
-            />
-            {SESSION_STATUS_FILTERS.map((value) => (
-              <Option
-                key={value}
-                label={tr(STATUS_LABEL_KEY[value])}
-                selected={status === value}
-                coarse={coarse}
-                onClick={() => onChange({ status: status === value ? "" : value, scope })}
-              />
-            ))}
-          </div>
-
-          <p id={scopeLabelId} className="mt-3 text-caption font-semibold text-kin-muted">
-            {tr("sessions.filterScope")}
-          </p>
-          <div
-            role="group"
-            aria-labelledby={scopeLabelId}
-            className="mt-1.5 flex flex-wrap gap-1.5"
-          >
-            <Option
-              label={tr("sessions.scopeActive")}
-              selected={scope === "active"}
-              coarse={coarse}
-              onClick={() => onChange({ status, scope: "active" })}
-            />
-            <Option
-              label={tr("sessions.scopeArchived")}
-              selected={scope === "archived"}
-              coarse={coarse}
-              onClick={() => onChange({ status, scope: "archived" })}
-            />
-          </div>
-
+          <FilterGroup
+            labelId={statusLabelId}
+            label={tr("sessions.filterStatus")}
+            coarse={coarse}
+            first={false}
+            options={[
+              {
+                key: "all",
+                label: tr("sessions.statusAll"),
+                selected: !status,
+                onClick: () => onChange({ status: "", scope }),
+              },
+              ...SESSION_STATUS_FILTERS.map((value) => ({
+                key: value,
+                label: tr(STATUS_LABEL_KEY[value]),
+                selected: status === value,
+                onClick: () => onChange({ status: status === value ? "" : value, scope }),
+              })),
+            ]}
+          />
+          <FilterGroup
+            labelId={scopeLabelId}
+            label={tr("sessions.filterScope")}
+            coarse={coarse}
+            options={(["active", "archived"] as const).map((nextScope) => ({
+              key: nextScope,
+              label: tr(nextScope === "active" ? "sessions.scopeActive" : "sessions.scopeArchived"),
+              selected: scope === nextScope,
+              onClick: () => onChange({ status, scope: nextScope }),
+            }))}
+          />
           {sortMode && onSortChange ? (
-            <>
-              <p id={sortLabelId} className="mt-3 text-caption font-semibold text-kin-muted">
-                {tr("nav.sortProjects")}
-              </p>
-              <div
-                role="group"
-                aria-labelledby={sortLabelId}
-                className="mt-1.5 flex flex-wrap gap-1.5"
-              >
-                <Option
-                  label={tr("nav.sortByActive")}
-                  selected={sortMode === "active"}
-                  coarse={coarse}
-                  onClick={() => onSortChange("active")}
-                />
-                <Option
-                  label={tr("nav.sortByCreated")}
-                  selected={sortMode === "created"}
-                  coarse={coarse}
-                  onClick={() => onSortChange("created")}
-                />
-              </div>
-            </>
+            <FilterGroup
+              labelId={sortLabelId}
+              label={tr("nav.sortProjects")}
+              coarse={coarse}
+              options={(["active", "created"] as const).map((mode) => ({
+                key: mode,
+                label: tr(mode === "active" ? "nav.sortByActive" : "nav.sortByCreated"),
+                selected: sortMode === mode,
+                onClick: () => onSortChange(mode),
+              }))}
+            />
           ) : null}
 
           {activeCount > 0 && (
@@ -248,6 +189,39 @@ export default function SessionFilters({
         </div>
       )}
     </div>
+  );
+}
+
+function FilterGroup({
+  labelId,
+  label,
+  coarse,
+  first = true,
+  options,
+}: {
+  labelId: string;
+  label: string;
+  coarse: boolean;
+  first?: boolean;
+  options: Array<{ key: string; label: string; selected: boolean; onClick: () => void }>;
+}) {
+  return (
+    <>
+      <p id={labelId} className={`${first ? "mt-3 " : ""}text-caption font-semibold text-kin-muted`}>
+        {label}
+      </p>
+      <div role="group" aria-labelledby={labelId} className="mt-1.5 flex flex-wrap gap-1.5">
+        {options.map((opt) => (
+          <Option
+            key={opt.key}
+            label={opt.label}
+            selected={opt.selected}
+            coarse={coarse}
+            onClick={opt.onClick}
+          />
+        ))}
+      </div>
+    </>
   );
 }
 

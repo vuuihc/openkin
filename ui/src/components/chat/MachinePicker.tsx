@@ -13,17 +13,6 @@ type Props = {
   onChange: (id: string | null) => void;
 };
 
-/**
- * Which machine runs the work. Sits with the other route controls because it
- * decides two things at once: whose agents can run it, and which filesystem the
- * cwd refers to.
- *
- * The console's own picker, not a native `<select>`: on iOS the native one
- * opens a system wheel that belongs to the platform rather than to the console,
- * and its closed state ignores the design tokens. This is the same control the
- * role and routines-device rows use, so the route row has one shape on both
- * widths — an anchored menu on a Mac, the action sheet on a phone.
- */
 export default function MachinePicker({
   machines,
   value,
@@ -37,8 +26,6 @@ export default function MachinePicker({
   const offline = selected ? !selected.online : false;
   const detecting = Boolean(loading) && machines.length === 0;
 
-  // The value a machine row reports is its id; this console is the empty id, so
-  // the picker and the rest of the console keep naming "here" the same way.
   const options = detecting
     ? [{ id: "", label: tr("machine.detecting") }]
     : machines.map((m) => ({
@@ -51,8 +38,6 @@ export default function MachinePicker({
   return (
     <SheetSelect
       label={tr("machine.title")}
-      // A gone machine is a state, not a choice: the chip says which one is
-      // missing, and the list still offers the machines that can run work.
       value={missing ? MISSING : (value ?? "")}
       display={missing ? tr("machine.gone", { name: missing }) : undefined}
       options={options}

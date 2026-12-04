@@ -13,10 +13,6 @@ type Props = {
   onSelect: (path: string) => void;
 };
 
-/**
- * Sidebar list of agent-written files for the workspace dual-pane.
- * Left column of the diff panel: only mutations (write/edit/delete).
- */
 export default function ChangedFilesList({ files, selectedPath, onSelect }: Props) {
   const t = useT();
 
@@ -27,15 +23,9 @@ export default function ChangedFilesList({ files, selectedPath, onSelect }: Prop
     return [...mut].sort(bySeq);
   }, [files]);
 
-  // Hooks must run unconditionally. Returning above these when the list is
-  // empty caused React minified error #300 ("Rendered fewer hooks than
-  // expected") as the list flipped between empty and non-empty.
   const selectedKey = selectedPath ? normalizeKey(selectedPath) : "";
   const activeRef = useRef<HTMLButtonElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
-  // The roving tab stop: the row a Tab returns to and the anchor the arrows
-  // walk from. Null means nobody has focused a row since this list mounted, so
-  // the selected row — or the first one — holds it.
   const [tabStop, setTabStop] = useState<string | null>(null);
 
   useEffect(() => {
@@ -55,25 +45,14 @@ export default function ChangedFilesList({ files, selectedPath, onSelect }: Prop
     const rows = rowElements();
     const at = rows.indexOf(document.activeElement as HTMLButtonElement);
     if (at === -1) return;
-    let next: number;
-    switch (event.key) {
-      case "ArrowDown":
-        next = Math.min(at + 1, rows.length - 1);
-        break;
-      case "ArrowUp":
-        next = Math.max(at - 1, 0);
-        break;
-      case "Home":
-        next = 0;
-        break;
-      case "End":
-        next = rows.length - 1;
-        break;
-      default:
-        return;
-    }
-    // The list is taller than its pane, so the browser would otherwise scroll
-    // the page on the same keystroke that moves focus.
+    const targets: Record<string, number> = {
+      ArrowDown: Math.min(at + 1, rows.length - 1),
+      ArrowUp: Math.max(at - 1, 0),
+      Home: 0,
+      End: rows.length - 1,
+    };
+    const next = targets[event.key];
+    if (next === undefined) return;
     event.preventDefault();
     rows[next]?.focus();
   };
@@ -110,8 +89,6 @@ export default function ChangedFilesList({ files, selectedPath, onSelect }: Prop
               <button
                 type="button"
                 ref={active ? activeRef : undefined}
-                // The panel's back control finds this row to return focus to
-                // when the list comes back on a phone.
                 data-selected={active || undefined}
                 data-workspace-row={id}
                 tabIndex={id === tabStopKey ? 0 : -1}
@@ -166,14 +143,10 @@ function normalizeKey(p: string): string {
   return p.trim().replace(/\\/g, "/").replace(/^\.\//, "");
 }
 
-/** The change events name one path in absolute and relative forms; the row
- * that matches either end is the selected one. */
 function matchesSelection(selected: string, key: string): boolean {
   return selected === key || selected.endsWith("/" + key) || key.endsWith("/" + selected);
 }
 
-/** One row per (action, path): the same path can be written and then deleted,
- * and each event keeps its own row and its own roving identity. */
 function rowKey(file: ChangedFile): string {
   return `${file.action}:${file.path}`;
 }

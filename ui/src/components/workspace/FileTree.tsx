@@ -43,54 +43,44 @@ export default function FileTree({
   const loadingRef = useRef<Set<string>>(new Set());
   const genRef = useRef(0);
   const treeRef = useRef<HTMLDivElement | null>(null);
-  // The roving tab stop. Null until a row has been focused or the first
-  // visible row is known.
   const [tabStop, setTabStop] = useState<string | null>(null);
+
+  const setDirState = (dirPath: string, next: DirState | ((prev?: DirState) => DirState)) =>
+    setDirs((prev) => ({
+      ...prev,
+      [dirPath]: typeof next === "function" ? next(prev[dirPath]) : next,
+    }));
 
   const loadDir = useCallback(
     async (dirPath: string) => {
       if (loadingRef.current.has(dirPath)) return;
       loadingRef.current.add(dirPath);
       const gen = genRef.current;
-      setDirs((prev) => ({
-        ...prev,
-        [dirPath]: {
-          entries: prev[dirPath]?.entries ?? [],
-          loading: true,
-          loaded: prev[dirPath]?.loaded ?? false,
-          error: null,
-          truncated: prev[dirPath]?.truncated ?? false,
-        },
+      setDirState(dirPath, (prev) => ({
+        entries: prev?.entries ?? [],
+        loading: true,
+        loaded: prev?.loaded ?? false,
+        error: null,
+        truncated: prev?.truncated ?? false,
       }));
       try {
-        const res = await listWorkspaceViewTree(
-          view,
-          taskId,
-          dirPath === ROOT ? undefined : dirPath,
-        );
-        const entries = workspaceTreeEntries(res);
+        const res = await listWorkspaceViewTree(view, taskId, dirPath === ROOT ? undefined : dirPath);
         if (genRef.current !== gen) return;
-        setDirs((prev) => ({
-          ...prev,
-          [dirPath]: {
-            entries,
-            loading: false,
-            loaded: true,
-            error: null,
-            truncated: Boolean(res.truncated),
-          },
-        }));
+        setDirState(dirPath, {
+          entries: workspaceTreeEntries(res),
+          loading: false,
+          loaded: true,
+          error: null,
+          truncated: Boolean(res.truncated),
+        });
       } catch (error) {
         if (genRef.current !== gen) return;
-        setDirs((prev) => ({
-          ...prev,
-          [dirPath]: {
-            entries: prev[dirPath]?.entries ?? [],
-            loading: false,
-            loaded: false,
-            error: workspaceErrorMessage(error, t("workspace.tree.loadFailed")),
-            truncated: false,
-          },
+        setDirState(dirPath, (prev) => ({
+          entries: prev?.entries ?? [],
+          loading: false,
+          loaded: false,
+          error: workspaceErrorMessage(error, t("workspace.tree.loadFailed")),
+          truncated: false,
         }));
       } finally {
         loadingRef.current.delete(dirPath);
@@ -127,9 +117,6 @@ export default function FileTree({
     void expandToPath(openPath);
   }, [expandToPath, openPath, openNonce]);
 
-  // Reading order is the rendered order: a directory's children sit between it
-  // and its next sibling, and a collapsed directory renders none of them, so
-  // the DOM already answers "what is visible" without a second model.
   const rowElements = useCallback(
     () =>
       Array.from(
@@ -138,9 +125,6 @@ export default function FileTree({
     [],
   );
 
-  // The remembered row can leave the tree (its directory collapsed, the task
-  // changed), and before the root loads there is no row yet. When it does, the
-  // selected row holds the tab stop, else the first visible row.
   useEffect(() => {
     const rows = rowElements();
     if (rows.length === 0) return;
@@ -154,23 +138,14 @@ export default function FileTree({
     const rows = rowElements();
     const at = rows.indexOf(document.activeElement as HTMLButtonElement);
     if (at === -1) return;
-    let next: number;
-    switch (event.key) {
-      case "ArrowDown":
-        next = Math.min(at + 1, rows.length - 1);
-        break;
-      case "ArrowUp":
-        next = Math.max(at - 1, 0);
-        break;
-      case "Home":
-        next = 0;
-        break;
-      case "End":
-        next = rows.length - 1;
-        break;
-      default:
-        return;
-    }
+    const targets: Record<string, number> = {
+      ArrowDown: Math.min(at + 1, rows.length - 1),
+      ArrowUp: Math.max(at - 1, 0),
+      Home: 0,
+      End: rows.length - 1,
+    };
+    const next = targets[event.key];
+    if (next === undefined) return;
     // The tree scrolls in its own pane; the arrow keys move focus, not the page.
     event.preventDefault();
     rows[next]?.focus();
@@ -250,8 +225,6 @@ function renderEntries({
       <div key={entry.path}>
         <button
           type="button"
-          // The panel's back control finds the selected file to return focus
-          // to when the list comes back on a phone.
           data-selected={isSelected || undefined}
           data-workspace-row={entry.path}
           tabIndex={tabStop === entry.path ? 0 : -1}
@@ -265,10 +238,6 @@ function renderEntries({
           }}
           className={[
             "w-full flex items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-body transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-kin-focus-ring",
-            // A selected row is a *tint*, not a fill — white on it was legible
-            // only because the dark sidebar happens to be black. The tint is
-            // the affordance and the ink only steps up from secondary to the
-            // tree's own primary ink, so it stays readable on the tint.
             isSelected
               ? "bg-kin-blue/15 text-kin-text"
               : "text-kin-secondary hover:bg-[var(--kin-fill)] hover:text-kin-text",
@@ -298,20 +267,12 @@ function renderEntries({
         {isDir && isExpanded && (
           <div>
             {dirState?.loading && (
-              <div
-                className="px-2 py-1 text-caption text-kin-muted"
-                style={{ paddingLeft: 36 + depth * 14 }}
-              >
-                {t("workspace.tree.loadingMore")}
-              </div>
+              <DirNote depth={depth}>{t("workspace.tree.loadingMore")}</DirNote>
             )}
             {dirState?.error && (
-              <div
-                className="px-2 py-1 text-caption text-kin-red-ink"
-                style={{ paddingLeft: 36 + depth * 14 }}
-              >
+              <DirNote depth={depth} tone="error">
                 {dirState.error}
-              </div>
+              </DirNote>
             )}
             {dirState?.entries &&
               renderEntries({
@@ -326,16 +287,30 @@ function renderEntries({
                 onToggle,
               })}
             {dirState?.truncated && (
-              <div
-                className="px-2 py-1 text-caption text-kin-muted"
-                style={{ paddingLeft: 36 + depth * 14 }}
-              >
-                {t("workspace.tree.truncated")}
-              </div>
+              <DirNote depth={depth}>{t("workspace.tree.truncated")}</DirNote>
             )}
           </div>
         )}
       </div>
     );
   });
+}
+
+function DirNote({
+  depth,
+  tone = "muted",
+  children,
+}: {
+  depth: number;
+  tone?: "muted" | "error";
+  children: string;
+}) {
+  return (
+    <div
+      className={`px-2 py-1 text-caption ${tone === "error" ? "text-kin-red-ink" : "text-kin-muted"}`}
+      style={{ paddingLeft: 36 + depth * 14 }}
+    >
+      {children}
+    </div>
+  );
 }

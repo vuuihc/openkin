@@ -4,18 +4,12 @@ import Button from "../ui/Button";
 import TextArea from "../ui/TextArea";
 import type { CommentAnchorState, DiffComment } from "./diffCommentAnchor";
 
+const ROW_ACTION_CLASS = "min-h-11 sm:min-h-0 px-2 py-1 text-caption";
+
 export type DiffCommentsTrayProps = {
   /** The conversation's saved comments, oldest first. */
   comments: DiffComment[];
-  /**
-   * KIN-RESULT-003 part 2: where each comment points in the diff open now.
-   * An absent id renders as saved (live/unknown) — never implied stale.
-   */
   anchors?: Record<string, CommentAnchorState>;
-  /**
-   * The most recent delete, still undoable: the comment and the position it
-   * held. The page owns this slot so the undo outlives the last row.
-   */
   undo?: { comment: DiffComment; index: number } | null;
   /** Reveal and highlight the line a row points at. */
   onJump: (comment: DiffComment) => void;
@@ -32,17 +26,6 @@ export type DiffCommentsTrayProps = {
   returnFocus?: () => void;
 };
 
-/**
- * KIN-RESULT-003 — the tray of comments for one conversation.
- *
- * It renders only when there is something to show: an empty tray is not a
- * panel, it is a promise of a feature nobody used. The one exception is a
- * delete's undo, which stays as a single line after the last row is gone —
- * the same way the send confirmation does. The send action is a single
- * ordinary follow-up message — the page owns that call, so this component can
- * be tested without a composer, and a failed send leaves every comment where
- * it was.
- */
 export default function DiffCommentsTray({
   comments,
   anchors,
@@ -70,9 +53,6 @@ export default function DiffCommentsTray({
   // The delete that emptied the tray hands focus back to the diff, once.
   const focusDiffAfterEmpty = useRef(false);
 
-  // Focus the row that took the deleted one's place — the next one, or the
-  // last one when the tail was removed. Losing focus to `<body>` after a
-  // delete is how a keyboard user falls out of the tray.
   useEffect(() => {
     const index = pendingFocus.current;
     if (index === null) return;
@@ -80,8 +60,6 @@ export default function DiffCommentsTray({
     rowsRef.current[Math.min(index, comments.length - 1)]?.focus();
   }, [comments]);
 
-  // Deleting the last row must not strand focus on a button that no longer
-  // exists: it goes back to the diff, next to the line review continues on.
   useEffect(() => {
     if (comments.length > 0 || !focusDiffAfterEmpty.current) return;
     focusDiffAfterEmpty.current = false;
@@ -94,8 +72,6 @@ export default function DiffCommentsTray({
     editFieldRef.current?.focus();
   }, [editingId]);
 
-  // Closing the editor puts focus back on the row it belonged to, not on
-  // `<body>`; both save and Esc come through here.
   useEffect(() => {
     if (editingId !== null) return;
     const index = focusRowAfterEdit.current;
@@ -111,13 +87,8 @@ export default function DiffCommentsTray({
     try {
       await onSend();
       setSent(true);
-      // §4 键盘: ⌘Enter sends and the keyboard lands back in the diff. The
-      // same is true of the button, which also unmounts the tray.
       returnFocus?.();
     } catch {
-      // The comments stay exactly where they were. There is no composer here
-      // to restore, so this surface says what happened and the button is the
-      // retry — and focus stays in the tray, not out in the diff.
       setFailed(true);
     } finally {
       setSending(false);
@@ -173,32 +144,44 @@ export default function DiffCommentsTray({
   ) : null;
 
   if (comments.length === 0) {
-    // A delete's undo outlives the last row: the tray itself is not a panel
-    // anymore, just the same one-line acknowledgement a send gets.
     if (undoLine) return undoLine;
     return sent ? (
       <p className="px-3 py-2 text-caption text-kin-green-ink">{tr("workspace.comments.sent")}</p>
     ) : null;
   }
 
-  const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
-    // While a row is being edited its own keys win: ⌘Enter saves and Esc
-    // cancels there, and neither may reach the tray's send or close — that
-    // would throw away the draft and send the old words.
-    if (editingId !== null) return;
-    // §4 键盘: the whole tray goes back to the conversation in one keystroke.
-    // Ctrl is the same gesture on a keyboard without ⌘.
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
-      event.stopPropagation();
-      void send();
-      return;
-    }
+  const runShortcut = (
+    event: ReactKeyboardEvent<HTMLElement>,
+    onCommit: () => void,
+    onEscape: () => void,
+  ): boolean => {
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      onClose();
-      returnFocus?.();
+      onEscape();
+      return true;
+    }
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      event.stopPropagation();
+      onCommit();
+      return true;
+    }
+    return false;
+  };
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (editingId !== null) return;
+    if (
+      runShortcut(
+        event,
+        () => void send(),
+        () => {
+          onClose();
+          returnFocus?.();
+        },
+      )
+    ) {
       return;
     }
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
@@ -212,9 +195,6 @@ export default function DiffCommentsTray({
   return (
     <section
       aria-label={tr("workspace.comments.trayTitle")}
-      // `flex-none`: the diff above it gives up the height. A shrinkable tray
-      // lost the argument with the editor and its first row was clipped at the
-      // bottom of the pane instead of being scrolled to.
       className="flex-none flex flex-col border-t border-[var(--kin-hairline)] bg-[var(--kin-bg)]"
       onKeyDown={handleKeyDown}
     >
@@ -224,9 +204,6 @@ export default function DiffCommentsTray({
         </span>
         <Button
           className="ml-auto text-caption md:min-h-0 md:py-1 md:px-2"
-          // While a row is being edited, Save is the surface's one primary:
-          // this action turns secondary and disabled, and says why. Sending
-          // here would commit the saved words and throw the draft away.
           variant={editingId !== null ? "secondary" : "default"}
           disabled={sending || editingId !== null}
           isLoading={sending}
@@ -247,8 +224,6 @@ export default function DiffCommentsTray({
       <ul className="max-h-64 overflow-y-auto kin-scroll">
         {comments.map((comment, index) => {
           const anchor = anchors?.[comment.id];
-          // No anchor state is "as saved", never "stale": the tray only says
-          // the line has changed when the fresh diff said so.
           const line = anchor?.line ?? comment.line;
           const stale = anchor?.stale === true;
           const editing = editingId === comment.id;
@@ -258,26 +233,9 @@ export default function DiffCommentsTray({
               className="flex items-start gap-1 border-t border-[var(--kin-hairline)] px-1"
             >
               {editing ? (
-                // Edit is words-only, in place: the row keeps its anchor
-                // (path, hunk header, quote, line) and its id throughout.
                 <div
                   className="flex-1 min-w-0 flex flex-col gap-1.5 px-2 py-2"
-                  onKeyDown={(event) => {
-                    // The whole editor — field and actions — owns Esc and
-                    // ⌘Enter. Scoping this to the textarea alone let the same
-                    // keys on Save/Cancel reach the tray and send the set.
-                    if (event.key === "Escape") {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      closeEditor();
-                      return;
-                    }
-                    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      saveEdit();
-                    }
-                  }}
+                  onKeyDown={(event) => void runShortcut(event, saveEdit, closeEditor)}
                 >
                   <span className="font-mono text-caption text-kin-secondary">
                     {comment.path}:{line}
@@ -299,17 +257,10 @@ export default function DiffCommentsTray({
                     }}
                   />
                   <div className="flex items-center justify-end gap-2">
-                    <Button
-                      variant="secondary"
-                      className="min-h-11 sm:min-h-0 px-2 py-1 text-caption"
-                      onClick={closeEditor}
-                    >
+                    <Button variant="secondary" className={ROW_ACTION_CLASS} onClick={closeEditor}>
                       {tr("workspace.comments.cancel")}
                     </Button>
-                    <Button
-                      className="min-h-11 sm:min-h-0 px-2 py-1 text-caption"
-                      onClick={saveEdit}
-                    >
+                    <Button className={ROW_ACTION_CLASS} onClick={saveEdit}>
                       {tr("workspace.comments.save")}
                     </Button>
                   </div>
@@ -339,9 +290,6 @@ export default function DiffCommentsTray({
                         {comment.quote === "" ? tr("workspace.comments.blankLine") : comment.quote}
                       </span>
                       {stale && (
-                        // The failure state is text, not colour alone: the row also
-                        // keeps the hunk header it was written in, so a person can
-                        // still find the place the agent changed.
                         <span className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
                           <span className="rounded bg-[var(--kin-fill-strong)] px-1.5 py-0.5 text-micro font-semibold text-kin-secondary">
                             {tr("workspace.comments.stale")}
@@ -358,28 +306,19 @@ export default function DiffCommentsTray({
                   </Button>
                   <Button
                     variant="quiet"
-                    aria-label={tr("workspace.comments.editRow", {
-                      path: comment.path,
-                      line,
-                    })}
-                    className="flex-none min-h-11 sm:min-h-0 px-2 py-1 text-caption"
+                    aria-label={tr("workspace.comments.editRow", { path: comment.path, line })}
+                    className={`flex-none ${ROW_ACTION_CLASS}`}
                     onClick={() => startEdit(comment)}
                   >
                     {tr("workspace.comments.edit")}
                   </Button>
                   <Button
                     variant="quiet-danger"
-                    aria-label={tr("workspace.comments.deleteRow", {
-                      path: comment.path,
-                      line,
-                    })}
-                    className="flex-none min-h-11 sm:min-h-0 px-2 py-1 text-caption"
+                    aria-label={tr("workspace.comments.deleteRow", { path: comment.path, line })}
+                    className={`flex-none ${ROW_ACTION_CLASS}`}
                     onClick={() => {
-                      if (comments.length === 1) {
-                        focusDiffAfterEmpty.current = true;
-                      } else {
-                        pendingFocus.current = index;
-                      }
+                      if (comments.length === 1) focusDiffAfterEmpty.current = true;
+                      else pendingFocus.current = index;
                       onDelete(comment.id);
                     }}
                   >

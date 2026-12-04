@@ -197,10 +197,6 @@ export default function TerminalView({ session, active, onExit, onConnectionChan
     });
 
     terminal.attachCustomKeyEventHandler((event) => {
-      // xterm invokes this for keydown, keypress, and keyup. Clipboard side
-      // effects must run once (keydown only). Returning false only skips
-      // xterm's own handling — also preventDefault so the browser paste/copy
-      // event does not fire a second time into the xterm textarea.
       const isKeyDown = event.type === "keydown";
       if (event.ctrlKey && !event.metaKey && event.code === "Backquote") {
         return false;

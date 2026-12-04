@@ -1,10 +1,5 @@
 import { ApiError, FileBytesTimeoutError } from "../api/client";
 
-/**
- * The media whitelist: an extension, never a sniff. The daemon serves media as
- * `application/octet-stream`, so this same list supplies the blob's MIME type.
- */
-
 /** The biggest file the byte route will read, and so the biggest playable one. */
 export const MEDIA_PREVIEW_LIMIT_BYTES = 4 * 1024 * 1024;
 
@@ -41,20 +36,10 @@ export function mediaMimeType(path: string): string | null {
   return MEDIA_TYPES[fileExtension(path)]?.mime ?? null;
 }
 
-/**
- * Whether a known byte size is within what the preview route will read.
- *
- * Zero is within the cap — an empty file is its own state, not a refusal — and
- * exactly 4 MiB is still previewable; the daemon refuses 4 MiB plus one.
- */
 export function mediaFitsPreview(size: number): boolean {
   return Number.isFinite(size) && size >= 0 && size <= MEDIA_PREVIEW_LIMIT_BYTES;
 }
 
-/**
- * Why a media read failed, in the four shapes the pane has an answer for.
- * Only the byte cap's own 400 earns "too-large"; another 400 is a refusal.
- */
 const TOO_LARGE_RE = /file exceeds \d+ bytes/i;
 
 export function classifyMediaReadError(

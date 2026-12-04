@@ -53,19 +53,6 @@ function isWritableWorkspaceState(state: string | undefined): boolean {
   return state === "active" || state === "merge_blocked" || state === "finalize_blocked";
 }
 
-/**
- * The identity of a workspace view, for anything that remembers something about
- * one place rather than about a session.
- *
- * Today that is the lens in front (`lib/workspaceLens`), and the property it
- * needs is the one this string has: two views are the same place exactly when
- * they are the same generation, so a change of generation is a change of key.
- * The source view's key is a bare word because there is only one of it per
- * session, and it cannot collide with a generation's — an id is never empty.
- *
- * The session is not in the key: callers that need it carry the task id beside
- * this (see `LensPick`), so one string does not have to mean two things.
- */
 export function workspaceViewKey(view: WorkspaceView): string {
   return view.kind === "generation" ? `generation:${view.workspaceId}` : "source";
 }
@@ -92,15 +79,6 @@ export function readWorkspaceViewFile(
   return readWorkspaceFile(taskId, view.workspaceId, path);
 }
 
-/**
- * Where a preview or a download fetches a file's bytes from.
- *
- * The same route as the text read, with `raw=1` for a preview — bytes typed by
- * their name, drawable in place only if the type is an image — or `download=1`
- * for a save: streamed from disk, always an attachment, not held to the
- * preview cap. The URL carries no credentials; callers fetch it with
- * `fetchFileBytes`, which sends the token in a header.
- */
 export function workspaceViewFileBytesURL(
   view: WorkspaceView,
   taskId: string,

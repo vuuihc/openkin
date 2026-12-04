@@ -33,25 +33,9 @@ export function normalizeModelSelection(value: string | null | undefined): strin
   return (value || "").trim();
 }
 
-/**
- * Row id for the free-text "Custom" choice.
- *
- * It must not be `""`: that is the Default row's id, and a typed model id
- * matches no row at all, so the two states need three distinct values. Both
- * pickers share the sentinel so the two cannot drift.
- */
 export const CUSTOM_MODEL_ID = "__custom__";
 
-/**
- * The provider path of a catalog id: everything before the model name.
- *
- * A gateway nests its providers (`gateway/dashscope/glm-5.3`), so the first
- * segment alone puts every one of its models under one heading and leaves
- * same-named rows (six "GLM 5.3"s from six upstreams) indistinguishable. The
- * full prefix, minus the model name, is what actually names the source. An id
- * with no slash has no provider to name.
- */
-export function modelPickerProvider(id: string): string {
+function modelPickerProvider(id: string): string {
   const trimmed = id.trim();
   const slash = trimmed.lastIndexOf("/");
   return slash > 0 ? trimmed.slice(0, slash) : "";
@@ -63,19 +47,12 @@ export function modelPickerOptions(
   copy: { default: string; custom: string },
 ): { id: string; label: string; detail?: string; group?: string }[] {
   const rows: { id: string; label: string; detail?: string; group?: string }[] = [];
-  // A choice is one row no matter how many settings name it; the catalog
-  // adapters already dedupe, but the pickers are also fed by remote agents and
-  // older daemons. Keep the first row so the keyboard order stays stable.
   const seen = new Set<string>();
   for (const m of models) {
     const key = m.id.trim();
     if (seen.has(key)) continue;
     seen.add(key);
     const provider = modelPickerProvider(m.id);
-    // Secondary text names both the tier and the source. The group heading
-    // disappears on a phone (SearchSelect renders a flat sheet there), so a
-    // row that spent its detail slot on the tier alone would name no provider
-    // exactly where the heading cannot help.
     const detail = [m.tier, provider].filter(Boolean).join(" · ");
     rows.push({
       id: m.id,
@@ -87,19 +64,10 @@ export function modelPickerOptions(
   return [{ id: "", label: copy.default }, ...rows, { id: CUSTOM_MODEL_ID, label: copy.custom }];
 }
 
-/**
- * The row a picker should mark as current.
- *
- * A typed id matches no row, and choosing Custom stores `""` — the Default
- * row's id. Passing the raw value through would therefore mark Default while
- * the chip says Custom; the sentinel keeps them apart.
- */
 export function modelPickerSelection(current: string, custom: boolean): string {
   return custom ? CUSTOM_MODEL_ID : current;
 }
 
-/** What choosing a row means: Custom opens the free-text field and clears the
- *  stored id; any other row stores the id itself (Default stores ""). */
 export function modelPickTarget(id: string): { custom: boolean; value: string } {
   return id === CUSTOM_MODEL_ID ? { custom: true, value: "" } : { custom: false, value: id };
 }

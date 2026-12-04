@@ -11,70 +11,46 @@ import SessionFilters, {
 } from "../components/ui/SessionFilters";
 import SheetSelect from "../components/ui/SheetSelect";
 
-/**
- * F4: the developer-only gallery for the facade's adopted controls.
- *
- * A facade slice should not have to invent its own idea of hover, focus,
- * disabled, loading, error or IME — nor of the phone and desktop shapes. This
- * page is where those are compared side by side. It is deliberately not a
- * shipped surface: `designSystemRoute` registers nothing when Vite's
- * `import.meta.env.DEV` is false, so `/dev/components` falls through to the
- * console's `*` redirect in a production build.
- *
- * Scaffolding labels stay English. The page is not reachable in the shipped
- * console, and the two locale files are shared by every UI slice; the real
- * controls still translate their own strings through `useT` inside each
- * primitive.
- *
- * One column at every width (390 and 1100 alike). The phone and desktop blocks
- * are explicit, not a responsive reflow, because the point is to show each
- * control in the form it takes at its own breakpoint.
- */
-
 const ROLES = [
   { id: "none", label: "No role" },
   { id: "reviewer", label: "Reviewer" },
   { id: "writer", label: "Writer" },
   { id: "removed", label: "Remove role", destructive: true },
 ];
-
 const DENSITIES = [
   { id: "comfortable", label: "Comfortable" },
   { id: "compact", label: "Compact" },
 ];
-
 const MODELS = [
   { id: "sonnet", label: "Claude Sonnet 5.5", detail: "balanced", group: "Anthropic" },
   { id: "opus", label: "Claude Opus 5.5", detail: "deep", group: "Anthropic" },
   { id: "nano", label: "Nano", detail: "fast", group: "Local" },
 ];
-
 const SEARCH_MODELS = [
   { id: "none", label: "None" },
   { id: "nano", label: "Nano" },
 ];
 
 const SECTIONS = [
-  { id: "action-sheet", label: "ActionSheet" },
-  { id: "pending-badge", label: "PendingBadge" },
-  { id: "search-select", label: "SearchSelect" },
-  { id: "session-filters", label: "SessionFilters" },
-  { id: "sheet-select", label: "SheetSelect" },
-  { id: "button", label: "Button" },
-  { id: "popover", label: "Popover" },
-  { id: "states", label: "States" },
+  ["action-sheet", "ActionSheet"],
+  ["pending-badge", "PendingBadge"],
+  ["search-select", "SearchSelect"],
+  ["session-filters", "SessionFilters"],
+  ["sheet-select", "SheetSelect"],
+  ["button", "Button"],
+  ["popover", "Popover"],
+  ["states", "States"],
 ] as const;
 
-/**
- * The dev-only route.
- *
- * The flag is a prop so a test can prove the production shape without stubbing
- * the environment; it defaults to Vite's compile-time constant. It returns a
- * `<Route>` or `null` rather than being a component wrapper because React
- * Router v6 rejects a non-`<Route>` child of `<Routes>` — including a
- * component that only renders one. A returned `null` is ignored. `App` renders
- * `{designSystemRoute()}` inside its existing `<Routes>`.
- */
+const STATE_DEMOS = [
+  ["default", "Default action", "default"],
+  ["hover", "Hover action", "hover (data-state; the control's own classes draw the wash)"],
+  ["pressed", "Pressed action", "pressed (data-state; the control's own classes draw the wash)"],
+  ["disabled", "Disabled example", "disabled", true],
+  ["loading", "Saving changes…", "loading (aria-busy + disabled)", true, true],
+  ["focus", "Focus me", "focus (Tab to it)"],
+] as const;
+
 export function designSystemRoute(dev: boolean = import.meta.env.DEV) {
   return dev ? <Route path="/dev/components" element={<DesignSystemPage />} /> : null;
 }
@@ -106,10 +82,6 @@ function Section({
   );
 }
 
-/**
- * One width's form of a control. A left rule, not a card: the section is
- * already the grouping, and cards inside cards is the shape TASTE rejects.
- */
 function FormBlock({
   form,
   control,
@@ -193,13 +165,9 @@ export default function DesignSystemPage() {
         aria-label="Sections"
         className="kin-glass sticky top-0 z-10 -mx-4 mt-4 flex gap-3 overflow-x-auto border-y border-[var(--kin-hairline)] px-4 py-2 text-caption sm:-mx-6 sm:px-6"
       >
-        {SECTIONS.map((section) => (
-          <a
-            key={section.id}
-            href={`#${section.id}`}
-            className="flex-none text-kin-blue-ink hover:underline"
-          >
-            {section.label}
+        {SECTIONS.map(([id, label]) => (
+          <a key={id} href={`#${id}`} className="flex-none text-kin-blue-ink hover:underline">
+            {label}
           </a>
         ))}
       </nav>
@@ -383,38 +351,14 @@ export default function DesignSystemPage() {
         note="One control per state the rules name. The rules accept a documented class or data-state where a state cannot be driven in jsdom, and error text where a control has no error prop yet."
       >
         <div className="flex flex-wrap items-start gap-6">
-          <div data-state="default" className="flex flex-col gap-1">
-            <Button variant="secondary">Default action</Button>
-            <span className="text-caption text-kin-muted">default</span>
-          </div>
-          <div data-state="hover" className="flex flex-col gap-1">
-            <Button variant="secondary">Hover action</Button>
-            <span className="text-caption text-kin-muted">
-              hover (data-state; the control&apos;s own classes draw the wash)
-            </span>
-          </div>
-          <div data-state="pressed" className="flex flex-col gap-1">
-            <Button variant="secondary">Pressed action</Button>
-            <span className="text-caption text-kin-muted">
-              pressed (data-state; the control&apos;s own classes draw the wash)
-            </span>
-          </div>
-          <div data-state="disabled" className="flex flex-col gap-1">
-            <Button variant="secondary" disabled>
-              Disabled example
-            </Button>
-            <span className="text-caption text-kin-muted">disabled</span>
-          </div>
-          <div data-state="loading" className="flex flex-col gap-1">
-            <Button variant="secondary" disabled aria-busy="true">
-              Saving changes…
-            </Button>
-            <span className="text-caption text-kin-muted">loading (aria-busy + disabled)</span>
-          </div>
-          <div data-state="focus" className="flex flex-col gap-1">
-            <Button variant="secondary">Focus me</Button>
-            <span className="text-caption text-kin-muted">focus (Tab to it)</span>
-          </div>
+          {STATE_DEMOS.map(([state, label, caption, disabled, busy]) => (
+            <div key={state} data-state={state} className="flex flex-col gap-1">
+              <Button variant="secondary" disabled={disabled} aria-busy={busy || undefined}>
+                {label}
+              </Button>
+              <span className="text-caption text-kin-muted">{caption}</span>
+            </div>
+          ))}
         </div>
 
         <div data-state="error" data-gallery-control="error-field">

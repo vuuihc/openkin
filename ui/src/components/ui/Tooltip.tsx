@@ -13,10 +13,6 @@ export type TooltipProps = {
   disabled?: boolean;
 };
 
-/**
- * Astryx's surface, narrowed to the props the console promises. The cast is
- * the external boundary: a caller reads this facade's type, not Astryx's.
- */
 type AstryxTooltipProps = {
   content: ReactNode;
   children: ReactElement;
@@ -34,17 +30,6 @@ const TooltipSurface = AstryxTooltip as unknown as (props: AstryxTooltipProps) =
 /** Rest long enough that a mouse crossing the surface does not flash it. */
 const DEFAULT_DELAY_MS = 400;
 
-/**
- * The console's one tooltip, over Astryx `Tooltip`. It describes its trigger:
- * opens on hover and keyboard focus, closes on leave/blur/Escape, and the
- * trigger points at the content with `aria-describedby`. Astryx owns those
- * semantics and the portal; the facade owns the two placements, the delay and
- * the meaning of `disabled` — render nothing, not an empty bubble and not a
- * dangling description.
- *
- * It is not a dialog, menu or popover: no focus, no pointer events, no keyboard
- * ownership (TASTE 16). Interactive content belongs in `Popover` or `Menu`.
- */
 export default function Tooltip({
   content,
   children,

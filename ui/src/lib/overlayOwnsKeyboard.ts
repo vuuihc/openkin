@@ -1,18 +1,3 @@
-/**
- * True while a floating layer owns the keyboard.
- *
- * A shortcut belongs to the surface the reader can see. Panes stay mounted
- * behind tabs, and a menu or a sheet floats over the pane underneath without
- * unmounting it, so a key handler cannot decide from its own `active` prop
- * alone. The layers the app opens are these roles, plus the phone's sheets,
- * which are portaled out of their trigger and marked `data-sheet-layer`.
- *
- * Kept as a document query rather than a React context: the layers are opened
- * by components that have no common ancestor with the shortcut handlers (the
- * permission menu lives in the composer, the find bar in the transcript, the
- * run-config layer in a portal), and a context would have to be threaded
- * through every one of them to say the same thing.
- */
 const OVERLAY_SELECTOR = [
   '[role="dialog"]',
   '[role="alertdialog"]',
@@ -21,22 +6,6 @@ const OVERLAY_SELECTOR = [
   "[data-sheet-layer]",
 ].join(", ");
 
-/**
- * Whether the element is part of what is drawn.
- *
- * A role query alone is not enough. A dialog can stay mounted while hidden
- * (`display: none`), and a keep-alive session pane is hidden with
- * CSS/`aria-hidden` while a composer menu inside it stays open in state.
- * Either would make an overlay look permanently open: below `md` every session
- * would lose `j/k/a/d` and ⌘F, and switching tabs would leave the visible
- * pane's keys dead behind a menu in the hidden one.
- *
- * Walked from the element up, because `display: none` on any ancestor removes
- * the whole subtree from the page. `getComputedStyle` is what sees the
- * stylesheet rules (Tailwind's `hidden`, a layer's own display rules); the
- * attributes catch the same states before styles are applied, which is also
- * what lets jsdom tests exercise this without a layout engine.
- */
 function rendered(element: Element): boolean {
   for (let node: Element | null = element; node; node = node.parentElement) {
     if (node.getAttribute("aria-hidden") === "true" || node.hasAttribute("hidden")) return false;
@@ -51,4 +20,68 @@ export function overlayOwnsKeyboard(root: ParentNode = document): boolean {
     if (rendered(element)) return true;
   }
   return false;
+}
+
+const FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "button:not([disabled])",
+  "input:not([disabled]):not([type='hidden'])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  "[tabindex]:not([tabindex='-1'])",
+].join(", ");
+
+function isUsableFocusTarget(element: HTMLElement, panel: HTMLElement): boolean {
+  if (element.tabIndex < 0) return false;
+  const own = window.getComputedStyle(element);
+  if (own.visibility === "hidden" || own.visibility === "collapse") return false;
+  for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+    if (node.hasAttribute("inert")) return false;
+    if (window.getComputedStyle(node).display === "none") return false;
+    if (node === panel) break;
+  }
+  return true;
+}
+
+/** Focusable stops inside `panel` in document order; optionally filter hidden nodes. */
+export function focusableWithin(panel: HTMLElement, checkVisibility = false): HTMLElement[] {
+  const nodes = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+  return checkVisibility ? nodes.filter((el) => isUsableFocusTarget(el, panel)) : nodes;
+}
+
+/** Cycle Tab / Shift+Tab inside an overlay container without letting focus escape. */
+export function trapTabFocus(
+  container: HTMLElement,
+  event: Pick<KeyboardEvent, "key" | "shiftKey" | "preventDefault">,
+  options?: {
+    checkVisibility?: boolean;
+    extraItems?: HTMLElement[];
+    focusOutsideToFirst?: boolean;
+    preventScroll?: boolean;
+  },
+): void {
+  if (event.key !== "Tab") return;
+  const items = [
+    ...focusableWithin(container, options?.checkVisibility),
+    ...(options?.extraItems ?? []),
+  ];
+  const focusOpts = options?.preventScroll ? { preventScroll: true } : undefined;
+  if (items.length === 0) {
+    event.preventDefault();
+    container.focus(focusOpts);
+    return;
+  }
+  const first = items[0]!;
+  const last = items[items.length - 1]!;
+  const active = document.activeElement;
+  if (options?.focusOutsideToFirst && (!(active instanceof Node) || !container.contains(active))) {
+    event.preventDefault();
+    first.focus(focusOpts);
+  } else if (event.shiftKey && (active === first || active === container)) {
+    event.preventDefault();
+    last.focus(focusOpts);
+  } else if (!event.shiftKey && (active === last || (options?.checkVisibility && active === container))) {
+    event.preventDefault();
+    first.focus(focusOpts);
+  }
 }

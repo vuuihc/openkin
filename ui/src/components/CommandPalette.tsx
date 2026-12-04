@@ -47,25 +47,6 @@ function highlight(text: string, q: string): ReactNode {
   );
 }
 
-/**
- * ⌘K / Ctrl+K command palette (design 2b).
- * Sections: Actions · Project recipes.
- *
- * The palette is commands, not a second conversation list. It used to append
- * the newest chats and a transcript search under the actions, which meant a
- * Mac window had the sidebar list, the `/tasks` table and this list — three
- * places to type the same word. The one list is the sidebar; a conversation is
- * opened there, and the palette only goes places and runs commands.
- *
- * The Actions section is not written here. It is `paletteEntries(panelCtx)` — every
- * place the shell can go, then every panel this context offers — so a place or a
- * panel added to its table turns up in this list by existing, rather than by being
- * remembered. The context is the shell's (no session in front), so the panel rows
- * here are the shell's panels; a session's own are opened from its header, for the
- * reason `paletteEntries` gives. What stays local is what a table cannot hold: the
- * copy (asked of the locale by the key the table names), the icons (`placeIcons`),
- * and the two closures a row needs to actually go somewhere.
- */
 export default function CommandPalette({
   open,
   onClose,
@@ -78,16 +59,8 @@ export default function CommandPalette({
   const wide = useMinWidth(768);
   const tr = useT();
 
-  /**
-   * Go somewhere through the same navigation contract as every other entry.
-   * Root places are sibling replacements; conversations and the draft push
-   * over the remembered list, on the phone only. No palette-specific invention.
-   */
   const go = useCallback(
     (to: string, approved = false) => {
-      // Replacing the screen is still leaving it: a page holding unsaved text
-      // gets the same question the back button asks. `approved` is only set by
-      // a caller that already asked, so a confirm does not open twice.
       runGuardedNavigation(
         () => phonePush(navigate, location, to, { phone: !wide }),
         approved === true,
@@ -128,20 +101,11 @@ export default function CommandPalette({
     const q = query.trim().toLowerCase();
     const match = (s: string) => !q || s.toLowerCase().includes(q);
 
-    // The palette's own rows, from the tables. `hint` is the row's own shortcut
-    // where one exists (`⌘N` on the draft, `Ctrl+\`` on the terminal), which is
-    // why it travels with the entry rather than being decided per kind here.
     const entryRuns = (entry: PaletteEntry): (() => void) => {
       if (entry.kind === "place") {
         return () => {
-          // Ask before anything moves: `onNewChat` navigates on its own, so a
-          // refusal after it would be a dead control (KIN-CONTINUE-002 review).
-          // The answer travels with the call, so the navigation does not ask a
-          // second time and reopen the same confirm.
           if (!canLeaveScreen()) return;
           onClose();
-          // The draft goes through the shell's own entry point: it focuses the
-          // existing draft instead of navigating to a second one.
           if (entry.id === "new") {
             onNewChat(true);
             return;
@@ -156,8 +120,6 @@ export default function CommandPalette({
     };
 
     const baseActions: Item[] = paletteEntries(panelCtx).map((entry) => {
-      // Namespaced so a place and a panel that share a word cannot collide in the
-      // React key list or in the icon lookup.
       const Icon = entry.kind === "place" ? PLACE_ICONS[entry.id] : PANEL_ICONS[entry.id];
       return {
         kind: "action" as const,
@@ -212,8 +174,6 @@ export default function CommandPalette({
             id: `recipe:${r.id}`,
             label: `${(tr as (k: string) => string)(r.titleKey)} · ${recipeProject.name}`,
             hint: tr("projects.recipeSection"),
-            // A recipe is a prompt with a name, not a place; the search glyph is
-            // what it has always been drawn as.
             icon: <IconSearch size={16} />,
             run: () => runRecipe(r.id),
           }))
@@ -263,9 +223,6 @@ export default function CommandPalette({
 
   if (!open) return null;
 
-  // The rows filter on the trimmed query, so the highlight has to look for the
-  // same words -- a search typed with a trailing space would otherwise draw no
-  // emphasis at all.
   const highlightQuery = query.trim();
   const actionItems = items.filter((i) => i.kind === "action");
 
