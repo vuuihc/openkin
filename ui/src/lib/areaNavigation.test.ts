@@ -57,7 +57,6 @@ const STORY_ROUTES: Array<[url: string, area: string]> = [
   ["/settings?tab=general", "settings"],
   ["/settings?tab=agents", "settings"],
   ["/settings?tab=providers", "settings"],
-  ["/settings?tab=routing", "settings"],
   ["/settings?tab=advanced", "settings"],
   ["/settings?tab=operations", "settings"],
   ["/settings?tab=remote", "settings"],
@@ -235,13 +234,14 @@ describe("coldStartPhoneParent", () => {
       "/routines?device=dev%2F1",
     );
 
-    for (const section of ["agents", "providers", "routing", "advanced", "operations"]) {
+    for (const section of ["agents", "providers", "advanced", "operations"]) {
       expect(coldStartPhoneParent(loc(`/settings?tab=${section}`))).toBe("/settings");
     }
     // General settings is a root; retired and invalid ids normalize to it.
     expect(coldStartPhoneParent(loc("/settings"))).toBeNull();
     expect(coldStartPhoneParent(loc("/settings?tab=general"))).toBeNull();
     expect(coldStartPhoneParent(loc("/settings?tab=remote"))).toBeNull();
+    expect(coldStartPhoneParent(loc("/settings?tab=routing"))).toBeNull();
     expect(coldStartPhoneParent(loc("/settings?tab=notifications"))).toBeNull();
     expect(coldStartPhoneParent(loc("/settings?tab=nonsense"))).toBeNull();
   });
@@ -306,7 +306,6 @@ describe("showsAreaTabs", () => {
       "/machines/dev-1/tasks/task-9",
       "/settings?tab=agents",
       "/settings?tab=providers",
-      "/settings?tab=routing",
       "/settings?tab=advanced",
       "/settings?tab=operations",
       "/agents",
@@ -326,7 +325,6 @@ describe("normalizeSettingsTab", () => {
       "general",
       "agents",
       "providers",
-      "routing",
       "advanced",
       "operations",
     ]);
@@ -337,7 +335,7 @@ describe("normalizeSettingsTab", () => {
       expect(normalizeSettingsTab(missing)).toBe("general");
     }
     // Deleted panels and typos must not quietly reappear.
-    for (const retired of ["remote", "notifications", "unknown", "GENERAL"]) {
+    for (const retired of ["remote", "notifications", "routing", "unknown", "GENERAL"]) {
       expect({ retired, tab: normalizeSettingsTab(retired) }).toEqual({
         retired,
         tab: "general",

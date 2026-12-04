@@ -15,7 +15,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/oklog/ulid/v2"
 	"github.com/vuuihc/openkin/internal/adapter"
-	"github.com/vuuihc/openkin/internal/adapter/detect"
 	"github.com/vuuihc/openkin/internal/remote"
 	"github.com/vuuihc/openkin/internal/store"
 	"github.com/vuuihc/openkin/internal/task"
@@ -162,10 +161,6 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if adapter.NormalizePermissionMode(body.PermissionMode) == adapter.PermissionYOLO {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "a2a does not grant yolo execution"})
-		return
-	}
-	if detect.IsGenericCLI(effectiveA2AAgent(body)) && adapter.NormalizePermissionMode(body.PermissionMode) != adapter.PermissionAcceptEdits {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "generic CLI agents require permission_mode accept_edits"})
 		return
 	}
 	principal := principalID(r)

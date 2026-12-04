@@ -101,19 +101,18 @@ describe("SettingsLayout", () => {
   });
 
   it("renders the Mac section nav as a vertical tablist", () => {
-    const sixTabs: SettingsTabItem[] = [
+    const navTabs: SettingsTabItem[] = [
       { id: "general", label: "General", description: "General settings" },
       { id: "agents", label: "Agents", description: "Agent settings" },
       { id: "operations", label: "Operations", description: "Operations settings" },
       { id: "providers", label: "Providers", description: "Provider settings" },
-      { id: "routing", label: "Routing", description: "Routing settings" },
       { id: "advanced", label: "Advanced", description: "Advanced settings" },
     ];
 
     render(
       createElement(SettingsLayout, {
         title: "Settings",
-        tabs: sixTabs,
+        tabs: navTabs,
         activeTab: "general" as const,
         onTabChange: () => undefined,
         children: createElement("div", null, "panel"),
@@ -122,7 +121,7 @@ describe("SettingsLayout", () => {
 
     const tablist = screen.getByRole("tablist", { name: "Settings" });
     expect(tablist.getAttribute("aria-orientation")).toBe("vertical");
-    expect(within(tablist).getAllByRole("tab")).toHaveLength(6);
+    expect(within(tablist).getAllByRole("tab")).toHaveLength(5);
   });
 });
 

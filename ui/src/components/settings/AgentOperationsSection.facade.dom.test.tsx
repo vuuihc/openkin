@@ -29,7 +29,6 @@ const client = vi.hoisted(() => ({
   listAgentManagement: vi.fn(),
   getUsageSummary: vi.fn(),
   getUsageLimits: vi.fn(),
-  smokeAgents: vi.fn(),
   updateSettings: vi.fn(),
   importAgentSessions: vi.fn(),
 }));
@@ -43,7 +42,6 @@ vi.mock("../../api/client", async (importOriginal) => {
     listAgentManagement: client.listAgentManagement,
     getUsageSummary: client.getUsageSummary,
     getUsageLimits: client.getUsageLimits,
-    smokeAgents: client.smokeAgents,
     updateSettings: client.updateSettings,
     importAgentSessions: client.importAgentSessions,
   };
@@ -129,7 +127,6 @@ beforeEach(() => {
   ]);
   client.getUsageSummary.mockResolvedValue([usageRow()]);
   client.getUsageLimits.mockResolvedValue([]);
-  client.smokeAgents.mockResolvedValue({ results: [] });
   client.updateSettings.mockResolvedValue({});
   client.importAgentSessions.mockResolvedValue({ imported: 0, providers: {} });
 });
@@ -178,24 +175,20 @@ describe("the Operations section on the shared facade (E4b)", () => {
   it("moves through the row menu with arrows, Home and End", async () => {
     const user = userEvent.setup();
     await renderLoaded();
-    rowTrigger("Claude Code").focus();
+    // Claude keeps "Remove from catalog" disabled (it is the default), while Codex
+    // offers enabled items so arrow/Home/End traversal can walk every action.
+    rowTrigger("Codex").focus();
     await user.keyboard("{ArrowDown}");
     await waitFor(() => expect(document.activeElement).toBe(menuItem(/^Recheck/)));
 
-    // Claude is the default, so "Remove from catalog" is disabled: it is in the
-    // menu but never in the traversal.
-    expect(menuItem(/^Remove from catalog/).getAttribute("aria-disabled")).toBe("true");
-
     await user.keyboard("{ArrowDown}");
-    expect(document.activeElement).toBe(menuItem(/^Smoke test/));
-    await user.keyboard("{ArrowDown}");
-    expect(document.activeElement).toBe(menuItem(/^Recheck/));
-    await user.keyboard("{ArrowUp}");
-    expect(document.activeElement).toBe(menuItem(/^Smoke test/));
+    expect(document.activeElement).toBe(menuItem(/^Set as default/));
+    await user.keyboard("{End}");
+    expect(document.activeElement).toBe(menuItem(/^Remove from catalog/));
     await user.keyboard("{Home}");
     expect(document.activeElement).toBe(menuItem(/^Recheck/));
-    await user.keyboard("{End}");
-    expect(document.activeElement).toBe(menuItem(/^Smoke test/));
+    await user.keyboard("{ArrowUp}");
+    expect(document.activeElement).toBe(menuItem(/^Remove from catalog/));
   });
 
   it("closes the row menu on an outside pointer press without moving focus into the page", async () => {
@@ -251,7 +244,7 @@ describe("the Operations section on the shared facade (E4b)", () => {
     expect(phone.className).toContain("w-11");
     expect(phone.getAttribute("aria-haspopup")).toBe("dialog");
 
-    const labels = ["Recheck", "Smoke test", "Remove from catalog"];
+    const labels = ["Recheck", "Remove from catalog"];
     rowTrigger("Claude Code").focus();
     await user.keyboard("{Enter}");
     await screen.findByRole("menu");
@@ -391,27 +384,6 @@ describe("the Operations section's remaining controls on the facade (E4c)", () =
     fireEvent.click(retry);
     await waitFor(() => expect(client.getUsageSummary.mock.calls.length).toBeGreaterThan(before));
     first.unmount();
-
-    // The smoke report's dismiss clears the report.
-    localStorage.clear();
-    client.getUsageSummary.mockResolvedValue([usageRow()]);
-    client.smokeAgents.mockResolvedValue({
-      results: [
-        {
-          id: "claude-code",
-          name: "Claude Code",
-          ok: true,
-          installed: true,
-          available: true,
-        },
-      ],
-    });
-    await renderLoaded();
-    fireEvent.click(screen.getByRole("button", { name: "Verify availability" }));
-    const dismiss = await screen.findByRole("button", { name: "Dismiss" });
-    expectFacade(dismiss);
-    fireEvent.click(dismiss);
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull());
   });
 
   it("the row action sheet renders shared rows", async () => {
@@ -436,13 +408,11 @@ describe("the Operations section's remaining controls on the facade (E4c)", () =
     );
     expect(reason.className).toContain("whitespace-normal");
 
-    const smoke = within(sheet).getByRole("button", { name: /^Smoke test/ });
-    fireEvent.click(smoke);
+    const recheck = within(sheet).getByRole("button", { name: /^Recheck/ });
+    fireEvent.click(recheck);
     // The row runs only once the sheet is gone (KIN-CONTINUE-002). The suite
     // stubs `history.back`, so deliver the popstate the browser would send.
-    expect(client.smokeAgents).not.toHaveBeenCalled();
     window.dispatchEvent(new PopStateEvent("popstate"));
-    await waitFor(() => expect(client.smokeAgents).toHaveBeenCalledWith(["claude-code"]));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Claude Code" })).toBeNull());
   });
 

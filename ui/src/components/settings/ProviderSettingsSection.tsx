@@ -1,5 +1,5 @@
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import type { AgentInfo, ModelSpec, ProviderEntry } from "../../api/client";
+import type { AgentInfo, ProviderEntry } from "../../api/client";
 import { useT } from "../../i18n/react";
 import { agentCatalogState, runnableAgents, sortAgentCatalog } from "../../lib/agentCatalog";
 import { onGuardedLinkClick } from "../../lib/phoneNavigation";
@@ -38,9 +38,6 @@ export function ProviderSettingsSection({
   providerModelOptions,
   providerModelLoading,
   providerModelError,
-  showRouting,
-  providerSupportsAgents,
-  providerModels,
   agentDefault,
   agentList,
   agentCatalogStatus = "ready",
@@ -58,9 +55,6 @@ export function ProviderSettingsSection({
   onProviderStreamChange,
   onToggleApiKeyReveal,
   onFetchProviderModels,
-  onToggleRouting,
-  onProviderSupportsAgentsChange,
-  onProviderModelsChange,
   onCloseProviderForm,
   onSaveProvider,
   onAgentDefaultChange,
@@ -80,9 +74,6 @@ export function ProviderSettingsSection({
   providerModelOptions: string[];
   providerModelLoading: boolean;
   providerModelError: string | null;
-  showRouting: boolean;
-  providerSupportsAgents: string;
-  providerModels: ModelSpec[];
   agentDefault: string;
   agentList: AgentInfo[];
   /** Omitted means the catalog is ready (a standalone render of this section). */
@@ -101,9 +92,6 @@ export function ProviderSettingsSection({
   onProviderStreamChange: (value: boolean) => void;
   onToggleApiKeyReveal: () => void;
   onFetchProviderModels: () => void;
-  onToggleRouting: () => void;
-  onProviderSupportsAgentsChange: (value: string) => void;
-  onProviderModelsChange: (models: ModelSpec[]) => void;
   onCloseProviderForm: () => void;
   onSaveProvider: () => void;
   onAgentDefaultChange: (value: string) => void;
@@ -112,12 +100,6 @@ export function ProviderSettingsSection({
   const tr = useT();
   const navigate = useNavigate();
   const location = useLocation();
-
-  const updateModel = (index: number, update: Partial<ModelSpec>) => {
-    const next = [...providerModels];
-    next[index] = { ...next[index], ...update };
-    onProviderModelsChange(next);
-  };
 
   // The stored default may be installed but not runnable right now. It is
   // still the value this row holds, so it stays in the list — with its state —
@@ -362,113 +344,6 @@ export function ProviderSettingsSection({
                 </span>
               </span>
             </label>
-            <div className="border-t border-[var(--kin-hairline)] pt-2">
-              <button
-                type="button"
-                aria-expanded={showRouting}
-                onClick={onToggleRouting}
-                className="flex items-center gap-1 text-body leading-4 font-medium text-kin-secondary hover:text-kin-blue-ink"
-              >
-                <span className={`transition-transform ${showRouting ? "rotate-90" : ""}`}>▸</span>
-                {tr("settings.routing.heading")}
-              </button>
-              {showRouting && (
-                <div className="mt-2 space-y-3">
-                  <div className="space-y-1">
-                    <TextInput
-                      label={tr("settings.routing.supportsAgents")}
-                      value={providerSupportsAgents}
-                      onChange={(event) => onProviderSupportsAgentsChange(event.target.value)}
-                      className="min-h-10 font-mono text-body leading-4"
-                      placeholder="claude-code, kin, codex"
-                    />
-                    {/* `text-micro`, which the field's caption-sized hint
-                        would not preserve. */}
-                    <span className="text-micro text-kin-muted">
-                      {tr("settings.provider.supportsAgentsHint")}
-                    </span>
-                  </div>
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="text-body leading-4 font-medium text-kin-secondary">
-                        {tr("settings.routing.models")}
-                      </span>
-                      <Button
-                        variant="quiet"
-                        onClick={() =>
-                          onProviderModelsChange([
-                            ...providerModels,
-                            { id: "", tier: "balanced", cost_label: "unknown" },
-                          ])
-                        }
-                        className="text-caption text-kin-blue-ink!"
-                      >
-                        {tr("settings.routing.addModel")}
-                      </Button>
-                    </div>
-                    {providerModels.map((model, index) => (
-                      <div
-                        key={index}
-                        className="rounded border border-[var(--kin-hairline)] p-2 space-y-1.5"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="text-micro font-mono text-kin-muted">
-                            {tr("settings.provider.modelLabel", { index: index + 1 })}
-                          </span>
-                          <Button
-                            variant="quiet-danger"
-                            onClick={() =>
-                              onProviderModelsChange(
-                                providerModels.filter((_, modelIndex) => modelIndex !== index),
-                              )
-                            }
-                            className="text-micro"
-                          >
-                            {tr("settings.provider.removeModel")}
-                          </Button>
-                        </div>
-                        <TextInput
-                          isLabelHidden
-                          label={tr("settings.provider.modelLabel", { index: index + 1 })}
-                          value={model.id}
-                          onChange={(event) => updateModel(index, { id: event.target.value })}
-                          className="min-h-8 text-body leading-4 font-mono"
-                          placeholder="claude-sonnet-4-20250514"
-                        />
-                        <div className="flex gap-2">
-                          <SearchSelect
-                            variant="field"
-                            className="text-body"
-                            label={tr("settings.routing.tier")}
-                            value={model.tier}
-                            options={[
-                              { id: "smart", label: tr("settings.provider.tierSmart") },
-                              { id: "balanced", label: tr("settings.provider.tierBalanced") },
-                              { id: "fast", label: tr("settings.provider.tierFast") },
-                              { id: "free", label: tr("settings.provider.tierFree") },
-                            ]}
-                            onChange={(tier) => updateModel(index, { tier })}
-                          />
-                          <SearchSelect
-                            variant="field"
-                            className="text-body"
-                            label={tr("settings.provider.costLabel")}
-                            value={model.cost_label}
-                            options={[
-                              { id: "paid", label: tr("settings.provider.costPaid") },
-                              { id: "company", label: tr("settings.provider.costCompany") },
-                              { id: "free", label: tr("settings.provider.costFree") },
-                              { id: "unknown", label: tr("settings.provider.costUnknown") },
-                            ]}
-                            onChange={(cost_label) => updateModel(index, { cost_label })}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
             <div className="flex flex-wrap gap-2">
               <Button disabled={providerBusy} onClick={onSaveProvider}>
                 {providerBusy ? tr("settings.saving") : tr("settings.provider.saveEntry")}

@@ -18,14 +18,11 @@ import (
 	"nhooyr.io/websocket"
 
 	"github.com/vuuihc/openkin/internal/a2a"
-	"github.com/vuuihc/openkin/internal/adapter"
 	"github.com/vuuihc/openkin/internal/adapter/detect"
 	"github.com/vuuihc/openkin/internal/agent"
 	"github.com/vuuihc/openkin/internal/auth"
-	"github.com/vuuihc/openkin/internal/browserworker"
 	"github.com/vuuihc/openkin/internal/cloudflare"
 	"github.com/vuuihc/openkin/internal/connectors"
-	"github.com/vuuihc/openkin/internal/eval"
 	"github.com/vuuihc/openkin/internal/github"
 	"github.com/vuuihc/openkin/internal/hub/workers"
 	"github.com/vuuihc/openkin/internal/mcp"
@@ -135,9 +132,6 @@ type Server struct {
 	// Agents is the opened local Agent registry used for session discovery.
 	Agents *agent.Registry
 
-	// SmokeAgents runs headless probes for installed Tier-2 agents (optional).
-	SmokeAgents SmokeAgents
-
 	// mgmtCache caches version/auth probes for GET /api/agents/management.
 	// Lazily created; process-local only. mgmtCacheMu guards the lazy init
 	// since Handler() serves concurrent requests.
@@ -198,10 +192,6 @@ type Server struct {
 	// so the question travels (see node.ApprovalRelay). Nil means every approval
 	// this daemon is asked about is its own.
 	ApprovalRelay ApprovalRelay
-	// Browser is the optional Playwright bridge for task-attached actions.
-	Browser *browserworker.Runner
-	// Eval is the optional file-backed replay/evaluation service.
-	Eval *eval.Runner
 	// A2A is the opt-in agent-level delegation facade.
 	A2A *a2a.Server
 
@@ -433,7 +423,6 @@ func (s *Server) Handler() http.Handler {
 		r.With(operatorOnly).Get("/api/agent-sessions/{id}/history", s.handleGetAgentSessionHistory)
 		r.With(operatorOnly).Post("/api/agent-sessions/{id}/attach", s.handleAttachAgentSession)
 		r.With(holderOnly).Get("/api/agents/management", s.handleAgentsManagement)
-		r.With(operatorOnly).Post("/api/agents/smoke", s.handleAgentsSmoke)
 		r.With(holderOnly).Get("/api/connectors", s.handleListConnectors)
 		r.With(operatorOnly).Post("/api/connectors", s.handleRegisterConnector)
 		r.With(operatorOnly).Patch("/api/connectors/{id}", s.handleUpdateConnector)
@@ -454,12 +443,10 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/", s.handleGetTask)
 			r.Get("/usage", s.handleTaskUsage)
 			r.Get("/events", s.handleListEvents)
-			r.Post("/replay", s.handleReplayTask)
 			r.Get("/workers", s.handleListWorkerSteps)
 			// One worker, not the task: the phone's plan panel stops a subagent
 			// while the rest of the turn keeps running.
 			r.Post("/workers/{execution_id}/{step_index}/cancel", s.handleCancelWorkerStep)
-			r.Post("/browser/actions", s.handleBrowserAction)
 			r.Get("/limit-wait", s.handleTaskLimitWait)
 			r.Get("/prompts", s.handleListQueuedPrompts)
 			r.Put("/prompts/order", s.handleUpdateQueuedPromptOrder)
@@ -544,14 +531,6 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/api/push/devices/test", s.handleTestPushDevice)
 		r.With(holderOnly).Get("/api/usage/summary", s.handleUsageSummary)
 		r.With(holderOnly).Get("/api/usage/limits", s.handleUsageLimits)
-		r.With(holderOnly).Get("/api/routing/options", s.handleGetRoutingOptions)
-		r.With(holderOnly).Get("/api/routing/preview", s.handleGetRoutingPreview)
-		r.With(holderOnly).Get("/api/routing/defaults", s.handleGetRoutingDefaults)
-		r.With(operatorOnly).Put("/api/routing/defaults", s.handlePutRoutingDefaults)
-		r.With(holderOnly).Get("/api/routing/profiles", s.handleGetRoutingProfiles)
-		r.With(operatorOnly).Put("/api/routing/profiles", s.handlePutRoutingProfiles)
-		r.With(holderOnly).Get("/api/routing/provider-profiles", s.handleGetProviderProfiles)
-		r.With(operatorOnly).Put("/api/routing/provider-profiles", s.handlePutProviderProfiles)
 		r.With(operatorOnly).Post("/api/uploads", s.handleUpload)
 		r.With(holderOnly).Get("/api/uploads/{name}", s.handleServeUpload)
 		r.With(holderOnly).Get("/api/artifacts", s.handleListArtifacts)
@@ -590,12 +569,6 @@ func (s *Server) Handler() http.Handler {
 		r.With(operatorOnly, s.routineDevice).Delete("/api/routines/{id}", s.handleDeleteRoutine)
 		r.With(operatorOnly, s.routineDevice).Post("/api/routines/{id}/run-now", s.handleRunRoutineNow)
 		r.With(holderOnly, s.routineDevice).Post("/api/routines/runs/{taskID}/read", s.handleMarkRoutineRunRead)
-		r.With(holderOnly).Get("/api/evals/suites", s.handleListEvalSuites)
-		r.With(holderOnly).Get("/api/evals/runs", s.handleListEvalRuns)
-		r.With(holderOnly).Get("/api/evals/runs/{id}", s.handleGetEvalRun)
-		r.With(holderOnly).Post("/api/evals/runs", s.handleCreateEvalRun)
-		r.With(holderOnly).Post("/api/evals/compare", s.handleCompareEvalRuns)
-		r.With(operatorOnly).Post("/api/evals/routines", s.handleCreateEvalRoutine)
 		r.Get("/api/ws", s.handleWS)
 		r.Get("/api/events", s.handleEventStream)
 		r.Get("/api/sessions/wait", s.handleSessionsWait)
@@ -1168,48 +1141,7 @@ func ValidateExecutingDevice(ctx context.Context, st *store.Store, selfDeviceID,
 
 // ValidateTaskCreateRequest is shared by REST and public MCP task creation.
 func ValidateTaskCreateRequest(ctx context.Context, req task.CreateRequest) error {
-	effectiveAgent := req.Agent
-	if sel := parseDispatchSelection(req.Dispatch); sel.Mode == "manual" && sel.Agent != "" {
-		effectiveAgent = sel.Agent
-	}
-	return validateGenericCLIPermission(ctx, effectiveAgent, req.PermissionMode)
-}
-
-// dispatchSelection is a minimal parse of the raw dispatch JSON for permission validation.
-type dispatchSelection struct {
-	Mode  string `json:"mode"`
-	Agent string `json:"agent,omitempty"`
-}
-
-func parseDispatchSelection(raw json.RawMessage) dispatchSelection {
-	if len(raw) == 0 {
-		return dispatchSelection{}
-	}
-	var sel dispatchSelection
-	_ = json.Unmarshal(raw, &sel)
-	return sel
-}
-
-// validateGenericCLIPermission rejects Tier-2 agents under default permission mode.
-// Those agents have no Kin approval channel and require accept_edits or yolo.
-func (s *Server) validateGenericCLIPermission(ctx context.Context, agentID, permissionMode string) error {
-	return validateGenericCLIPermission(ctx, agentID, permissionMode)
-}
-
-func validateGenericCLIPermission(ctx context.Context, agentID, permissionMode string) error {
-	_ = ctx
-	agentID = strings.TrimSpace(agentID)
-	if agentID == "" || !detect.IsGenericCLI(agentID) {
-		return nil
-	}
-	perm := adapter.NormalizePermissionMode(permissionMode)
-	if perm == adapter.PermissionAcceptEdits || perm == adapter.PermissionYOLO {
-		return nil
-	}
-	return fmt.Errorf(
-		"agent %q cannot use Kin approval inbox; choose permission_mode accept_edits or yolo",
-		agentID,
-	)
+	return nil
 }
 
 func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
@@ -1280,9 +1212,6 @@ func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteTask(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	if s.Browser != nil {
-		s.Browser.Cancel(id)
-	}
 	err := s.Engine.Delete(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
@@ -1323,9 +1252,6 @@ func (s *Server) setTaskArchived(w http.ResponseWriter, r *http.Request, archive
 
 func (s *Server) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	if s.Browser != nil {
-		s.Browser.Cancel(id)
-	}
 	t, err := s.Engine.Cancel(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
@@ -1374,27 +1300,7 @@ func ValidateTaskFollowUpRequest(ctx context.Context, engine *task.Engine, id st
 	if engine == nil || body == nil {
 		return fmt.Errorf("task engine and follow-up are required")
 	}
-	if body.PermissionMode == nil && strings.TrimSpace(body.Agent) == "" {
-		return nil
-	}
-	agentID := strings.TrimSpace(body.Agent)
-	permMode := ""
-	if body.PermissionMode != nil {
-		permMode = *body.PermissionMode
-	}
-	if agentID == "" || body.PermissionMode == nil {
-		cur, err := engine.Get(ctx, id)
-		if err != nil {
-			return err
-		}
-		if agentID == "" {
-			agentID = cur.Agent
-		}
-		if body.PermissionMode == nil {
-			permMode = cur.PermissionMode
-		}
-	}
-	return validateGenericCLIPermission(ctx, agentID, permMode)
+	return nil
 }
 
 func (s *Server) handleRestoreTaskWorkspace(w http.ResponseWriter, r *http.Request) {
@@ -2077,8 +1983,8 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	// Keep multi-provider registry and its legacy mirror in the same atomic
 	// settings write as the rest of this request.
 	if providerSlotTouched {
-		if err := s.routingCatalog().SaveSettingsWithLegacyProvider(ctx, body, clearProviderKey); err != nil {
-			writeRoutingCatalogError(w, err)
+		if err := provider.SaveSettingsWithLegacyProvider(ctx, s.Store, body, clearProviderKey); err != nil {
+			writeProviderMutationError(w, err)
 			return
 		}
 	} else if err := s.Store.SetSettings(ctx, body); err != nil {

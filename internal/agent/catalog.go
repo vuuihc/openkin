@@ -17,14 +17,14 @@ const (
 // CLI agents: two entries are only collapsed when the products really are the
 // same.
 var families = map[string]string{
-	"claude-code": "claude",
-	"claude-acp":  "claude",
-	"codex":       "codex",
-	"codex-acp":   "codex",
-	"droid":       "droid",
-	"droid-acp":   "droid",
-	"pi":          "pi",
-	"pi-acp":      "pi",
+	"claude-code":     "claude",
+	"claude-acp":      "claude",
+	"codex":           "codex",
+	"codex-acp":       "codex",
+	"antigravity":     "antigravity",
+	"antigravity-acp": "antigravity",
+	"pi":              "pi",
+	"pi-acp":          "pi",
 }
 
 // Family is the product an agent id drives, for grouping duplicates.
@@ -49,7 +49,7 @@ func Transport(id string, kind Kind) string {
 		return TransportNative
 	}
 	switch id {
-	case "claude-code", "codex", "droid", "grok", "rawpty":
+	case "claude-code", "codex", "rawpty":
 		return TransportNative
 	default:
 		return TransportCLI

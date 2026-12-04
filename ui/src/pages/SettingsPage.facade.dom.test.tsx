@@ -79,20 +79,6 @@ vi.mock("../api/client", async (importOriginal) => {
     updateProvider: vi.fn(),
     activateProvider: vi.fn(),
     deleteProvider: vi.fn(),
-    getRoutingDefaults: vi.fn(async () => ({
-      enabled: false,
-      default_team: "",
-      objective: "balanced",
-      max_attempts_per_step: 3,
-      terminal_limit_policy: "ask",
-      manual_fallback: false,
-      quality_floor: "",
-      force_phases: [],
-    })),
-    getRoutingOptions: vi.fn(async () => ({ teams: [] })),
-    getRoutingProfiles: vi.fn(async () => ({ profiles: [] })),
-    updateRoutingDefaults: vi.fn(),
-    updateRoutingProfiles: vi.fn(),
     isAuthenticated: vi.fn(() => true),
     serverVersion: vi.fn().mockResolvedValue({
       desktop_id: "desktop-hub",
@@ -201,7 +187,7 @@ describe("the general tab on the button facade", () => {
 
     await user.click(screen.getByRole("tab", { name: "Advanced" }));
     const advanced = panel("advanced");
-    for (const name of ["Save price table", "Save limits"]) {
+    for (const name of ["Save price table", "Save limits", "Save rate-limit policy"]) {
       const button = within(advanced).getByRole("button", { name });
       expect(button.className).toContain("kin-btn");
       expect(button.className).toContain("kin-btn-primary");
@@ -209,24 +195,14 @@ describe("the general tab on the button facade", () => {
     const reset = within(advanced).getByRole("button", { name: "Reset to LiteLLM defaults" });
     expect(reset.className).toContain("kin-btn");
     expect(reset.className).toContain("kin-btn-secondary");
-
-    await user.click(screen.getByRole("tab", { name: "Routing" }));
-    const policySave = within(panel("routing")).getByRole("button", {
-      name: "Save rate-limit policy",
-    });
-    expect(policySave.className).toContain("kin-btn");
-    expect(policySave.className).toContain("kin-btn-primary");
   });
 
   it("keeps one filled primary in each general-tab group", async () => {
-    const user = userEvent.setup();
     pageOnly("/settings?tab=advanced");
     await screen.findByRole("tab", { name: "Advanced" });
 
     expect(group("Price table").querySelectorAll(".kin-btn-primary")).toHaveLength(1);
     expect(group("Agent usage limits").querySelectorAll(".kin-btn-primary")).toHaveLength(1);
-
-    await user.click(screen.getByRole("tab", { name: "Routing" }));
     expect(group("Rate-limit policy").querySelectorAll(".kin-btn-primary")).toHaveLength(1);
   });
 
@@ -261,8 +237,8 @@ describe("the general tab on the button facade", () => {
 
   it("wires label, hint and error to the general-tab fields", async () => {
     const user = userEvent.setup();
-    pageOnly("/settings?tab=routing");
-    await screen.findByRole("tab", { name: "Routing" });
+    pageOnly("/settings?tab=advanced");
+    await screen.findByRole("tab", { name: "Advanced" });
 
     await user.click(screen.getByRole("radio", { name: "Auto-switch to another agent" }));
     const field = screen.getByRole("textbox", { name: "Switch preference (JSON array)" });

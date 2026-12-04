@@ -14,12 +14,12 @@ import (
 // ManagementInfo is best-effort install/auth/version metadata for the Agents tab.
 // It is display-only and never used for dispatch / Registry decisions.
 type ManagementInfo struct {
-	ID          string `json:"id"`
-	Version     string `json:"version,omitempty"`
-	AuthStatus  string `json:"auth_status"` // signed_in | not_signed_in | unknown
-	AuthDetail  string `json:"auth_detail,omitempty"`
-	InstallCmd  string `json:"install_cmd,omitempty"`
-	UpdateCmd   string `json:"update_cmd,omitempty"`
+	ID         string `json:"id"`
+	Version    string `json:"version,omitempty"`
+	AuthStatus string `json:"auth_status"` // signed_in | not_signed_in | unknown
+	AuthDetail string `json:"auth_detail,omitempty"`
+	InstallCmd string `json:"install_cmd,omitempty"`
+	UpdateCmd  string `json:"update_cmd,omitempty"`
 }
 
 // VersionFlag is overridable in tests. Defaults to --version when unset per agent.
@@ -33,24 +33,12 @@ var RunVersion = defaultRunVersion
 var installCmds = map[string]string{
 	"claude-code": "npm install -g @anthropic-ai/claude-code",
 	"codex":       "npm install -g @openai/codex",
-	"grok":        "npm install -g @xai/grok",
-	"gemini-cli":  "npm install -g @google/gemini-cli",
-	"qwen-code":   "npm install -g @qwen-code/qwen-code",
-	"aider-desk":  "pip install aider-chat",
-	"qoder":       "npm install -g @qoder/qodercli",
-	"opencode":    "npm install -g opencode-ai",
 	"pi":          "npm install -g @mariozechner/pi-coding-agent",
 }
 
 var updateCmds = map[string]string{
 	"claude-code": "npm update -g @anthropic-ai/claude-code",
 	"codex":       "npm update -g @openai/codex",
-	"grok":        "npm update -g @xai/grok",
-	"gemini-cli":  "npm update -g @google/gemini-cli",
-	"qwen-code":   "npm update -g @qwen-code/qwen-code",
-	"aider-desk":  "pip install -U aider-chat",
-	"qoder":       "npm update -g @qoder/qodercli",
-	"opencode":    "npm update -g opencode-ai",
 	"pi":          "npm update -g @mariozechner/pi-coding-agent",
 }
 
@@ -59,10 +47,6 @@ var updateCmds = map[string]string{
 var authFiles = map[string][]string{
 	"claude-code": {".claude/.credentials.json", ".claude.json"},
 	"codex":       {".codex/auth.json"},
-	"grok":        {".grok/credentials.json", ".config/grok/credentials.json"},
-	"gemini-cli":  {".gemini/oauth_creds.json", ".config/gemini/oauth_creds.json"},
-	"qwen-code":   {".qwen/oauth_creds.json"},
-	"opencode":    {".local/share/opencode/auth.json", ".config/opencode/auth.json"},
 }
 
 // CheckAuth stats configured credential paths for id.

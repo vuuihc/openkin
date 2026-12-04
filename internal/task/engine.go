@@ -16,7 +16,6 @@ import (
 	"github.com/vuuihc/openkin/internal/adapter"
 	"github.com/vuuihc/openkin/internal/agent"
 	"github.com/vuuihc/openkin/internal/provider"
-	"github.com/vuuihc/openkin/internal/routing"
 	"github.com/vuuihc/openkin/internal/skills"
 	"github.com/vuuihc/openkin/internal/store"
 	"github.com/vuuihc/openkin/internal/workspace"
@@ -156,7 +155,6 @@ type EngineConfig struct {
 	DefaultPreference     DefaultPreference
 	Notifier              Notifier
 	TitleResolver         TitleResolver
-	RoutingResolver       RoutingResolver
 	ProviderEntryResolver ProviderEntryResolver
 	Skills                SkillResolver
 	ExpiryInterval        time.Duration
@@ -279,10 +277,7 @@ type Engine struct {
 	// Readiness/fallback is owned by the registry.
 	defaultPreference agentDefaultPreference
 
-	// routingResolver resolves provider/model for auto dispatch phases.
-	routingResolver RoutingResolver
-
-	// providerEntryResolver resolves a routing provider ID to its runtime
+	// providerEntryResolver resolves a provider ID to its runtime
 	// config (API key, base URL, model).
 	providerEntryResolver ProviderEntryResolver
 	skillResolver         SkillResolver
@@ -309,7 +304,6 @@ func NewConfiguredEngine(cfg EngineConfig) (*Engine, error) {
 	engine.defaultPreference = cfg.DefaultPreference
 	engine.notify = cfg.Notifier
 	engine.titleFn = cfg.TitleResolver
-	engine.routingResolver = cfg.RoutingResolver
 	engine.providerEntryResolver = cfg.ProviderEntryResolver
 	engine.skillResolver = cfg.Skills
 	engine.requiresStart = true
@@ -333,9 +327,6 @@ func (cfg EngineConfig) validate() error {
 	}
 	if cfg.DefaultPreference == nil {
 		missing = append(missing, "DefaultPreference")
-	}
-	if cfg.RoutingResolver == nil {
-		missing = append(missing, "RoutingResolver")
 	}
 	if cfg.ProviderEntryResolver == nil {
 		missing = append(missing, "ProviderEntryResolver")
@@ -500,14 +491,6 @@ func (e *Engine) Agents() *agent.Registry { return e.agents }
 type DefaultPreference func(ctx context.Context) (string, error)
 
 type agentDefaultPreference = DefaultPreference
-
-// RoutingResolver resolves provider/model choices for automatic dispatch.
-type RoutingResolver interface {
-	Resolve(ctx context.Context, req routing.ResolveRequest) (routing.Decision, error)
-	Next(ctx context.Context, previous routing.Decision, failure routing.Failure) (routing.Decision, bool)
-	LookupProvider(ctx context.Context, providerID string) (routing.ProviderProfile, error)
-	Defaults(ctx context.Context) (routing.RoutingDefaults, error)
-}
 
 // SetClock injects a clock for tests (approval expiry).
 func (e *Engine) SetClock(fn func() time.Time) { e.clock = fn }
@@ -691,12 +674,7 @@ func (e *Engine) SetDefaultAgentFn(fn func() string) {
 	e.defaultPreference = func(context.Context) (string, error) { return fn(), nil }
 }
 
-// SetRoutingResolver sets the resolver used for auto dispatch routing.
-func (e *Engine) SetRoutingResolver(rr RoutingResolver) {
-	e.routingResolver = rr
-}
-
-// SetProviderEntryResolver sets a function that resolves a routing provider
+// SetProviderEntryResolver sets a function that resolves a provider
 // ID to its runtime config (API key, base URL, model).
 func (e *Engine) SetProviderEntryResolver(fn func(ctx context.Context, providerID string) (adapter.ProviderConfig, error)) {
 	e.providerEntryResolver = fn
@@ -714,217 +692,8 @@ func (e *Engine) resolveProviderCfg(ctx context.Context, providerID string) (ada
 	return cfg, nil
 }
 
-// resolveAutoRoute resolves each phase (plan/execute/review) for an auto
-// dispatch task using the routing resolver. It returns a DelegatePlan with
-// team-configured agents and the route decisions for audit.
-func (e *Engine) resolveAutoRoute(ctx context.Context, t store.Task) (DelegatePlan, []routing.RouteDecision, error) {
-	sel := parseDispatch(t.Dispatch)
-	defaults, err := e.loadRoutingDefaults(ctx)
-	if err != nil {
-		return DelegatePlan{}, nil, err
-	}
-	if sel.Mode != "auto" || sel.Team == "" {
-		// When dispatch is absent, try routing.defaults.
-		if !defaults.Enabled || defaults.DefaultTeam == "" {
-			return DelegatePlan{}, nil, fmt.Errorf("not an auto dispatch")
-		}
-		sel.Mode = "auto"
-		sel.Team = defaults.DefaultTeam
-		sel.Objective = defaults.Objective
-	} else if sel.Objective == "" {
-		sel.Objective = defaults.Objective
-	}
-	if e.routingResolver == nil {
-		return DelegatePlan{}, nil, fmt.Errorf("routing resolver not configured")
-	}
-
-	objective := sel.Objective
-	if objective == "" {
-		objective = string(routing.ObjectiveBalanced)
-	}
-
-	prompt := UserTurnPrompt(t.Prompt)
-	complexity := routing.ClassifyPrompt(prompt, t.RoutineID != "")
-	phases := routing.PhasesFor(complexity, defaults.ForcePhases)
-	var steps []DelegateStep
-	var decisions []routing.RouteDecision
-
-	for _, phase := range phases {
-		req := routing.ResolveRequest{
-			TaskID:       t.ID,
-			Team:         sel.Team,
-			Objective:    objective,
-			Phase:        phase,
-			Prompt:       prompt,
-			Routine:      t.RoutineID != "",
-			QualityFloor: defaults.QualityFloor,
-		}
-		dec, err := e.routingResolver.Resolve(ctx, req)
-		if err != nil {
-			// PhaseExecute is required; fail immediately if it cannot be resolved.
-			if phase == routing.PhaseExecute {
-				return DelegatePlan{}, nil, fmt.Errorf("required phase %q failed to resolve for team %q: %w", phase, sel.Team, err)
-			}
-			// Plan and Review are optional; skip and continue.
-			continue
-		}
-
-		instruction := phaseInstruction(phase, prompt)
-		steps = append(steps, DelegateStep{
-			Agent:       dec.Agent,
-			Model:       dec.Model,
-			Provider:    dec.Provider,
-			Phase:       string(phase),
-			Access:      inferStepAccess(string(phase), instruction),
-			Instruction: instruction,
-			Mention:     "auto-" + string(phase),
-		})
-
-		decisions = append(decisions, routing.RouteDecision{
-			Type:         routing.RouteDecisionType,
-			Team:         sel.Team,
-			Objective:    objective,
-			Phase:        phase,
-			Agent:        dec.Agent,
-			Provider:     dec.Provider,
-			Model:        dec.Model,
-			Tier:         dec.Tier,
-			Reason:       dec.Reason,
-			Skipped:      dec.Skipped,
-			QualityFloor: dec.QualityFloor,
-			Complexity: func() *routing.Complexity {
-				c := dec.Complexity
-				return &c
-			}(),
-			CostLabel:  dec.CostLabel,
-			Score:      dec.Score,
-			ScoreParts: dec.ScoreParts,
-		})
-	}
-
-	if len(steps) == 0 {
-		return DelegatePlan{}, nil, fmt.Errorf("no resolvable phases for team %q", sel.Team)
-	}
-
-	plan := DelegatePlan{
-		Overview: prompt,
-		Raw:      prompt,
-		Steps:    steps,
-	}
-	return plan, decisions, nil
-}
-
-// phaseInstruction returns a default instruction for the given phase.
-func phaseInstruction(phase routing.RoutePhase, prompt string) string {
-	switch phase {
-	case routing.PhasePlan:
-		return "Create a concrete implementation plan only. Do not modify files or run commands. Output a clear step-by-step plan for: " + prompt
-	case routing.PhaseExecute:
-		return prompt
-	case routing.PhaseReview:
-		return "根据上一 agent 的工作结果做代码审查与验收：指出问题、确认是否完成用户目标，并给出简短总结。不要重复实现整套方案，除非发现严重缺陷必须修。"
-	default:
-		return prompt
-	}
-}
-
-// emitRouteDecision appends a route_decision event to the task event log.
-func (e *Engine) emitRouteDecision(ctx context.Context, taskID string, d routing.RouteDecision) {
-	payload, err := json.Marshal(d)
-	if err != nil {
-		return
-	}
-	if w := e.eventWriter(); w != nil {
-		if ev, err := w.AppendEvent(ctx, taskID, routing.RouteDecisionType, payload); err == nil {
-			e.bus.PublishEvent(ev)
-		}
-	}
-}
-
-func (e *Engine) emitRouteDecisionForRun(
-	ctx context.Context, taskID, executionID string, d routing.RouteDecision,
-) {
-	payload, err := json.Marshal(d)
-	if err != nil {
-		return
-	}
-	if ev, err := e.persistRunEvent(
-		ctx, taskID, executionID, routing.RouteDecisionType, payload,
-	); err == nil {
-		e.bus.PublishEvent(ev)
-	}
-}
-
-// emitRouteFallback appends a route_fallback event to the task event log.
-func (e *Engine) emitRouteFallback(ctx context.Context, taskID string, f routing.Failure, next routing.Decision) {
-	e.emitRouteFallbackWithExecution(ctx, taskID, "", f, next)
-}
-
-func (e *Engine) emitRouteFallbackForRun(
-	ctx context.Context,
-	taskID, executionID string,
-	f routing.Failure,
-	next routing.Decision,
-) {
-	e.emitRouteFallbackWithExecution(ctx, taskID, executionID, f, next)
-}
-
-func (e *Engine) emitRouteFallbackWithExecution(
-	ctx context.Context,
-	taskID, executionID string,
-	f routing.Failure,
-	next routing.Decision,
-) {
-	d := routing.RouteDecision{
-		Type:         routing.RouteFallbackType,
-		Team:         next.Team,
-		Objective:    next.Objective,
-		Phase:        next.Phase,
-		Agent:        next.Agent,
-		Provider:     next.Provider,
-		Model:        next.Model,
-		Tier:         next.Tier,
-		Reason:       next.Reason,
-		Skipped:      next.Skipped,
-		QualityFloor: next.QualityFloor,
-		Complexity: func() *routing.Complexity {
-			c := next.Complexity
-			return &c
-		}(),
-		CostLabel:  next.CostLabel,
-		Score:      next.Score,
-		ScoreParts: next.ScoreParts,
-		FallbackFrom: &routing.FallbackSource{
-			Provider: f.Provider,
-			Model:    f.Model,
-			Class:    string(f.Class),
-			Message:  f.Message,
-		},
-	}
-	payload, err := json.Marshal(d)
-	if err != nil {
-		return
-	}
-	if executionID != "" {
-		if ev, err := e.persistRunEvent(
-			ctx, taskID, executionID, routing.RouteFallbackType, payload,
-		); err == nil {
-			e.bus.PublishEvent(ev)
-		}
-		return
-	}
-	if w := e.eventWriter(); w != nil {
-		if ev, err := w.AppendEvent(ctx, taskID, routing.RouteFallbackType, payload); err == nil {
-			e.bus.PublishEvent(ev)
-		}
-	}
-}
-
-// startWorkerWithFallback starts a worker with provider/model fallback support.
-// When the worker fails to start with a transient/quota error and the step has
-// routing metadata (Phase, Provider), it calls routingResolver.Next() to find
-// an alternative provider/model and retries up to maxAttempts times.
-func (e *Engine) startWorkerWithFallback(
+// startWorker starts one orchestrated worker step with optional provider config.
+func (e *Engine) startWorker(
 	ctx context.Context,
 	taskID string,
 	t store.Task,
@@ -932,120 +701,53 @@ func (e *Engine) startWorkerWithFallback(
 	brief string,
 	si int,
 	runMeta adapter.RunMetadata,
-) (adapter.RunHandle, adapter.ExecutionRef, []string, error) {
+) (adapter.RunHandle, adapter.ExecutionRef, error) {
 	ad, ok := e.runnerFor(step.Agent)
 	if !ok {
-		return nil, adapter.ExecutionRef{}, nil, fmt.Errorf("%s has no runner", step.Agent)
+		return nil, adapter.ExecutionRef{}, fmt.Errorf("%s has no runner", step.Agent)
 	}
 	if ad == nil {
-		return nil, adapter.ExecutionRef{}, nil, fmt.Errorf("agent %s is not available", step.Agent)
+		return nil, adapter.ExecutionRef{}, fmt.Errorf("agent %s is not available", step.Agent)
 	}
-
+	if !e.runAcceptsWorker(taskID, runMeta.WorkspaceExecutionID) {
+		return nil, adapter.ExecutionRef{}, store.ErrConflict
+	}
 	model := effectiveStepModel(t, step)
-	provider := step.Provider
-	phase := step.Phase
-
-	defaults, err := e.loadRoutingDefaults(ctx)
+	execRef := adapter.ExecutionRef{
+		Agent:      step.Agent,
+		Model:      model,
+		Step:       si + 1,
+		ProviderID: step.Provider,
+	}
+	eid, err := e.newID()
 	if err != nil {
-		return nil, adapter.ExecutionRef{}, nil, err
+		return nil, adapter.ExecutionRef{}, fmt.Errorf("execution id: %w", err)
 	}
-	maxAttempts := defaults.MaxAttemptsPerStep
-	if maxAttempts <= 0 {
-		maxAttempts = 3
+	execRef.ID = eid
+	spec := adapter.TaskSpec{
+		ID:             t.ID,
+		Agent:          step.Agent,
+		Cwd:            t.EffectiveCwd(),
+		Prompt:         brief,
+		Model:          model,
+		PermissionMode: adapter.NormalizePermissionMode(t.PermissionMode),
+		Execution:      execRef,
+		RunMeta:        runMeta,
 	}
-
-	var failedProviders []string
-
-	var lastDecision routing.Decision
-	attempt := 0
-
-	for {
-		if !e.runAcceptsWorker(taskID, runMeta.WorkspaceExecutionID) {
-			return nil, adapter.ExecutionRef{}, nil, store.ErrConflict
-		}
-		attempt++
-		execRef := adapter.ExecutionRef{
-			Agent:      step.Agent,
-			Model:      model,
-			Step:       si + 1,
-			ProviderID: provider,
-		}
-		eid, err := e.newID()
-		if err != nil {
-			return nil, adapter.ExecutionRef{}, nil, fmt.Errorf("execution id: %w", err)
-		}
-		execRef.ID = eid
-
-		spec := adapter.TaskSpec{
-			ID:             t.ID,
-			Agent:          step.Agent,
-			Cwd:            t.EffectiveCwd(),
-			Prompt:         brief,
-			Model:          model,
-			SessionRef:     "",
-			PermissionMode: adapter.NormalizePermissionMode(t.PermissionMode),
-			Execution:      execRef,
-			RunMeta:        runMeta,
-		}
-		if cfg, err := e.resolveProviderCfg(ctx, provider); err != nil {
-			return nil, adapter.ExecutionRef{}, nil, err
-		} else if cfg.BaseURL != "" {
-			spec.ProviderCfg = &cfg
-		}
-		h, err := ad.Start(ctx, spec)
-		if err == nil {
-			if !e.runAcceptsWorker(taskID, runMeta.WorkspaceExecutionID) {
-				_ = h.Cancel()
-				return nil, adapter.ExecutionRef{}, nil, store.ErrConflict
-			}
-			return h, execRef, nil, nil
-		}
-
-		if e.routingResolver == nil || phase == "" || provider == "" {
-			return nil, adapter.ExecutionRef{}, nil, fmt.Errorf("%s failed to start: %w", step.Agent, err)
-		}
-
-		if attempt >= maxAttempts {
-			return nil, adapter.ExecutionRef{}, nil, fmt.Errorf("%s failed to start after %d attempts: %w", step.Agent, attempt, err)
-		}
-
-		failedProviders = append(failedProviders, provider)
-		failure := routing.ClassifyFailure(err, provider, model)
-		if !routing.IsFallbackSafe(failure.Class) {
-			return nil, adapter.ExecutionRef{}, nil, fmt.Errorf("%s failed to start (non-retryable): %w", step.Agent, err)
-		}
-
-		prev := lastDecision
-		if prev.Team == "" {
-			sel := parseDispatch(t.Dispatch)
-			prev = routing.Decision{
-				Agent:    step.Agent,
-				Provider: provider,
-				Model:    model,
-				Team:     sel.Team,
-				Phase:    routing.RoutePhase(phase),
-				Objective: func() string {
-					if sel.Objective != "" {
-						return sel.Objective
-					}
-					return "balanced"
-				}(),
-			}
-		}
-
-		next, ok := e.routingResolver.Next(ctx, prev, failure)
-		if !ok {
-			return nil, adapter.ExecutionRef{}, nil, fmt.Errorf("%s failed to start and no fallback available: %w", step.Agent, err)
-		}
-
-		e.emitRouteFallbackForRun(
-			ctx, taskID, runMeta.WorkspaceExecutionID, failure, next,
-		)
-
-		model = next.Model
-		provider = next.Provider
-		lastDecision = next
+	if cfg, err := e.resolveProviderCfg(ctx, step.Provider); err != nil {
+		return nil, adapter.ExecutionRef{}, err
+	} else if cfg.BaseURL != "" {
+		spec.ProviderCfg = &cfg
 	}
+	h, err := ad.Start(ctx, spec)
+	if err != nil {
+		return nil, adapter.ExecutionRef{}, fmt.Errorf("%s failed to start: %w", step.Agent, err)
+	}
+	if !e.runAcceptsWorker(taskID, runMeta.WorkspaceExecutionID) {
+		_ = h.Cancel()
+		return nil, adapter.ExecutionRef{}, store.ErrConflict
+	}
+	return h, execRef, nil
 }
 
 // HasAgent reports whether an agent is registered (not necessarily ready).
@@ -1068,46 +770,6 @@ type dispatchSelection struct {
 	Objective string `json:"objective,omitempty"`
 }
 
-// shouldAutoRoute reports whether the task has a valid auto dispatch
-// selection and the prompt looks like a coding task.
-func (e *Engine) shouldAutoRoute(ctx context.Context, t store.Task) (bool, error) {
-	var sel dispatchSelection
-	if len(t.Dispatch) > 0 {
-		if err := json.Unmarshal(t.Dispatch, &sel); err != nil {
-			return false, fmt.Errorf("parse dispatch: %w", err)
-		}
-	}
-	// When dispatch is absent or empty, fall back to routing.defaults.
-	if sel.Mode == "" || sel.Team == "" {
-		if e.routingResolver != nil {
-			defaults, err := e.loadRoutingDefaults(ctx)
-			if err != nil {
-				return false, err
-			}
-			if defaults.Enabled && defaults.DefaultTeam != "" {
-				sel.Mode = "auto"
-				sel.Team = defaults.DefaultTeam
-				sel.Objective = defaults.Objective
-			}
-		}
-	}
-	if !LooksLikeCodingTask(UserTurnPrompt(t.Prompt)) {
-		return false, nil
-	}
-	return sel.Mode == "auto" && sel.Team != "", nil
-}
-
-func (e *Engine) loadRoutingDefaults(ctx context.Context) (routing.RoutingDefaults, error) {
-	if e.routingResolver == nil {
-		return routing.DefaultRoutingDefaults(), nil
-	}
-	defaults, err := e.routingResolver.Defaults(ctx)
-	if err != nil {
-		return routing.RoutingDefaults{}, fmt.Errorf("load routing defaults: %w", err)
-	}
-	return defaults, nil
-}
-
 // parseDispatch parses the raw dispatch JSON and returns the selection.
 func parseDispatch(raw json.RawMessage) dispatchSelection {
 	if len(raw) == 0 {
@@ -1116,49 +778,6 @@ func parseDispatch(raw json.RawMessage) dispatchSelection {
 	var sel dispatchSelection
 	_ = json.Unmarshal(raw, &sel)
 	return sel
-}
-
-// validateManualDispatch validates a manual dispatch selection against
-// routing profiles. It checks that the provider exists, supports the agent,
-// and lists the model.
-func (e *Engine) validateManualDispatch(ctx context.Context, sel dispatchSelection, taskID string) error {
-	if sel.Provider == "" || sel.Agent == "" {
-		return fmt.Errorf("manual dispatch: provider and agent are required")
-	}
-	if e.routingResolver == nil {
-		return nil
-	}
-	prof, err := e.routingResolver.LookupProvider(ctx, sel.Provider)
-	if err != nil {
-		return fmt.Errorf("manual dispatch: %w", err)
-	}
-	if !prof.Enabled {
-		return fmt.Errorf("manual dispatch: provider %q is disabled", sel.Provider)
-	}
-	if !routing.ProviderSupportsAgent(prof, sel.Agent) {
-		return fmt.Errorf("manual dispatch: provider %q does not support agent %q", sel.Provider, sel.Agent)
-	}
-	if sel.Model != "" {
-		modelFound := false
-		for _, m := range prof.Models {
-			if m.ID == sel.Model {
-				modelFound = true
-				break
-			}
-		}
-		if !modelFound {
-			return fmt.Errorf("manual dispatch: model %q is not listed under provider %q", sel.Model, sel.Provider)
-		}
-	}
-	// Emit route_decision for audit.
-	e.emitRouteDecision(ctx, taskID, routing.RouteDecision{
-		Type:     routing.RouteDecisionType,
-		Agent:    sel.Agent,
-		Provider: sel.Provider,
-		Model:    sel.Model,
-		Reason:   "manual dispatch",
-	})
-	return nil
 }
 
 // runnerFor returns the run adapter for id if registered.
@@ -1500,7 +1119,7 @@ func (e *Engine) Create(ctx context.Context, req CreateRequest) (store.Task, err
 	if req.Agent == "" {
 		req.Agent = e.DefaultAgentContext(ctx)
 		if req.Agent == "" {
-			return store.Task{}, fmt.Errorf("no agents available: install claude, codex, or grok CLI, or configure Kin provider")
+			return store.Task{}, fmt.Errorf("no agents available: install claude or codex CLI, or configure an ACP agent")
 		}
 	}
 	if err := e.checkAgentFor(ctx, req.ExecutingDeviceID, req.Agent); err != nil {
@@ -1686,14 +1305,6 @@ func (e *Engine) Create(ctx context.Context, req CreateRequest) (store.Task, err
 	if err := e.store.InsertTask(ctx, t); err != nil {
 		e.cleanupPreparedWorkspace(id, meta)
 		return store.Task{}, err
-	}
-	// Validate manual dispatch against provider profiles after task ID is created.
-	if sel.Mode == "manual" {
-		if err := e.validateManualDispatch(ctx, sel, id); err != nil {
-			e.cleanupPreparedWorkspace(id, meta)
-			_ = e.store.DeleteTask(ctx, id)
-			return store.Task{}, err
-		}
 	}
 	var eagerWorkspace *store.WorkspaceGeneration
 	if !useLazy && meta.Mode == workspace.ResolvedWorktree {
@@ -2639,33 +2250,6 @@ func (e *Engine) startOne(id, turnExecutionID string) {
 			}
 			e.runOrchestrated(id, t, plan, runMeta)
 			return
-		}
-
-		// Auto routing: when routing is enabled with a valid auto dispatch,
-		// resolve each phase through the routing resolver and build a
-		// DelegatePlan that uses the team's phase agents.
-		autoRoute, routeErr := e.shouldAutoRoute(ctx, t)
-		if routeErr != nil {
-			_, _ = e.failRunningStart(ctx, id, turnExecutionID, fmt.Sprintf("auto routing configuration failed: %v", routeErr))
-			return
-		}
-		if autoRoute {
-			if e.routingResolver == nil {
-				// No resolver configured: fall back to single-agent path.
-			} else {
-				plan, decisions, err := e.resolveAutoRoute(ctx, t)
-				if err != nil {
-					_, _ = e.failRunningStart(ctx, id, turnExecutionID, fmt.Sprintf("auto routing failed: %v", err))
-					return
-				}
-				if len(plan.Steps) > 0 {
-					for _, d := range decisions {
-						e.emitRouteDecisionForRun(ctx, t.ID, turnExecutionID, d)
-					}
-					e.runOrchestrated(id, t, plan, runMeta)
-					return
-				}
-			}
 		}
 
 		// Bare single-agent turn with NL "smart plan / cheap exec": expand into a

@@ -9,7 +9,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/vuuihc/openkin/internal/provider"
-	"github.com/vuuihc/openkin/internal/routing"
 )
 
 // providersResponse is GET /api/providers.
@@ -66,7 +65,7 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, r *http.Request) {
 	if body.Active != nil {
 		makeActive = *body.Active
 	}
-	reg, err := s.routingCatalog().UpsertProvider(r.Context(), entry, makeActive, false, false)
+	reg, err := provider.UpsertRegistryEntry(r.Context(), s.Store, entry, makeActive, false, false)
 	if err != nil {
 		writeProviderMutationError(w, err)
 		return
@@ -103,8 +102,8 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 	if body.Active != nil {
 		makeActive = *body.Active
 	}
-	reg, err := s.routingCatalog().UpsertProvider(
-		r.Context(), entry, makeActive, body.ClearAPIKey, body.Stream == nil,
+	reg, err := provider.UpsertRegistryEntry(
+		r.Context(), s.Store, entry, makeActive, body.ClearAPIKey, body.Stream == nil,
 	)
 	if err != nil {
 		writeProviderMutationError(w, err)
@@ -122,7 +121,7 @@ func (s *Server) handleDeleteProvider(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provider id is required"})
 		return
 	}
-	reg, err := s.routingCatalog().DeleteProvider(r.Context(), id)
+	reg, err := provider.DeleteRegistryEntry(r.Context(), s.Store, id)
 	if err != nil {
 		writeProviderMutationError(w, err)
 		return
@@ -195,7 +194,7 @@ func (s *Server) handleActivateProvider(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provider id is required"})
 		return
 	}
-	reg, err := s.routingCatalog().SetActiveProvider(r.Context(), id)
+	reg, err := provider.SetActiveRegistryEntry(r.Context(), s.Store, id)
 	if err != nil {
 		writeProviderMutationError(w, err)
 		return
@@ -222,7 +221,7 @@ func writeProviderMutationError(w http.ResponseWriter, err error) {
 	switch {
 	case isUnknownProvider(err):
 		status = http.StatusNotFound
-	case errors.Is(err, routing.ErrInvalidConfig):
+	case errors.Is(err, provider.ErrInvalidConfig):
 		status = http.StatusBadRequest
 	}
 	writeJSON(w, status, map[string]string{"error": err.Error()})

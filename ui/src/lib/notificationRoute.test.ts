@@ -133,13 +133,14 @@ describe("notification destinations and the area table", () => {
       focus: null,
       fallback: false,
     });
-    expect(parseNotificationRoute("/settings?tab=routing", ORIGIN).path).toBe(
-      "/settings?tab=routing",
+    expect(parseNotificationRoute("/settings?tab=advanced", ORIGIN).path).toBe(
+      "/settings?tab=advanced",
     );
     // General is the settings root, and a retired section cannot reappear: the
     // tab is normalized by the same function the settings page uses.
     expect(parseNotificationRoute("/settings?tab=general", ORIGIN).path).toBe("/settings");
     expect(parseNotificationRoute("/settings?tab=remote", ORIGIN).path).toBe("/settings");
+    expect(parseNotificationRoute("/settings?tab=routing", ORIGIN).path).toBe("/settings");
   });
 
   // The header rule still holds: a path is parsed and checked, never trusted.

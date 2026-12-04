@@ -13,7 +13,6 @@ import (
 	"github.com/vuuihc/openkin/internal/adapter/acp"
 	"github.com/vuuihc/openkin/internal/adapter/claudecode"
 	"github.com/vuuihc/openkin/internal/agent"
-	"github.com/vuuihc/openkin/internal/store"
 )
 
 // writeExecutable puts a tiny executable at path, creating its directory.
@@ -115,13 +114,7 @@ func TestAgentRegistryFindsClaudeOutsideDaemonPATH(t *testing.T) {
 	t.Setenv("PATH", "/usr/bin:/bin")
 	t.Setenv("KIN_CLAUDE_BIN", "")
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "kin.db"))
-	if err != nil {
-		t.Fatalf("store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-
-	reg, err := buildAgentRegistry(context.Background(), st, "http://127.0.0.1:7777", nil, nil, nil, "test")
+	reg, err := buildAgentRegistry(context.Background(), "http://127.0.0.1:7777", nil, "test")
 	if err != nil {
 		t.Fatalf("build registry: %v", err)
 	}
@@ -215,13 +208,13 @@ func TestACPAgentTableBuilds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
-	want := []string{"claude-acp", "codex-acp", "droid-acp", "pi-acp"}
+	want := []string{"antigravity-acp", "claude-acp", "codex-acp", "pi-acp"}
 	got := reg.IDs()
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Fatalf("ids=%v want %v", got, want)
 	}
-	for _, native := range []string{"kin", "claude-code", "codex", "droid", "grok", "rawpty", "acp"} {
+	for _, native := range []string{"claude-code", "codex", "rawpty", "acp"} {
 		if slices.Contains(got, native) {
 			t.Fatalf("acp id %q collides with the native adapter", native)
 		}
@@ -270,6 +263,9 @@ func TestACPAgentsBridgeKinModes(t *testing.T) {
 			if entry.Modes != nil {
 				t.Fatalf("%s is unattended and also claims a permission ladder", entry.ID)
 			}
+			continue
+		}
+		if entry.Modes == nil {
 			continue
 		}
 		for _, mode := range []string{adapter.PermissionDefault, adapter.PermissionAcceptEdits, adapter.PermissionYOLO} {

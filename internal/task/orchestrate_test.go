@@ -36,7 +36,7 @@ func TestForwardWorkerEventsRecordsUsageLedger(t *testing.T) {
 	ch <- adapter.Event{Type: "result", Payload: json.RawMessage(`{"is_error":false,"result":"done"}`)}
 	close(ch)
 
-	_, failed, _ := engine.forwardWorkerEvents(
+	_, failed := engine.forwardWorkerEvents(
 		context.Background(),
 		taskID,
 		"turn-1",
@@ -218,7 +218,7 @@ func TestNoWorkerEventClaimsTheHostsChatColumn(t *testing.T) {
 		ch <- adapter.Event{Type: tc.typ, Payload: json.RawMessage(tc.payload)}
 	}
 	close(ch)
-	if _, failed, _ := engine.forwardWorkerEvents(
+	if _, failed := engine.forwardWorkerEvents(
 		ctx, taskID, "turn-1", "codex", "gpt-5.5-codex",
 		adapter.ExecutionRef{ID: "exec-1", Step: 2, Agent: "codex", Model: "gpt-5.5-codex"},
 		&fakeHandle{ch: ch, cancelCh: make(chan struct{})},

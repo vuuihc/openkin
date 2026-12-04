@@ -41,7 +41,6 @@ describe("the settings page tabs", () => {
       "agents",
       "operations",
       "providers",
-      "routing",
       "advanced",
     ]);
   });
@@ -57,11 +56,11 @@ describe("the settings page tabs", () => {
   // N2: the tab ids come from the area table now, so this is the one parse the
   // page and a notification link share. A retired id can only ever be General.
   it("normalizes an unknown tab to general", () => {
-    for (const retired of ["remote", "notifications", "nope", "", null]) {
+    for (const retired of ["remote", "notifications", "routing", "nope", "", null]) {
       expect(normalizeSettingsTab(retired)).toBe("general");
     }
     expect(normalizeSettingsTab("operations")).toBe("operations");
-    expect(normalizeSettingsTab("routing")).toBe("routing");
+    expect(normalizeSettingsTab("advanced")).toBe("advanced");
   });
 
   // The page reads its tab through that one function now; a second parse is how

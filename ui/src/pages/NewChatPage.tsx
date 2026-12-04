@@ -5,7 +5,6 @@ import {
   createRoutine,
   createTask,
   findProjectByRoot,
-  getRoutingOptions,
   recentCwds,
   type OnePagerSummary,
   type Project,
@@ -15,13 +14,6 @@ import BranchPicker from "../components/chat/BranchPicker";
 import ChatStream from "../components/chat/ChatStream";
 import Composer from "../components/chat/Composer";
 import RunConfigControl, { RunConfigSheetRow } from "../components/chat/RunConfigSheet";
-import {
-  DispatchSelector,
-  defaultDispatchSelection,
-  dispatchBlocksSend,
-  isDispatchReady,
-  type DispatchSelection,
-} from "../components/chat/DispatchSelector";
 import { IconMachine, IconRoutines } from "../components/icons";
 import RoutineScheduleFields, {
   defaultNextRunLocal,
@@ -176,8 +168,6 @@ export default function NewChatPage() {
     failed: machinesFailed,
     refresh: refreshMachines,
   } = useMachines();
-  const [dispatch, setDispatch] = useState<DispatchSelection>(defaultDispatchSelection);
-  const [dispatchPreviewBlocked, setDispatchPreviewBlocked] = useState(false);
   const [sending, setSending] = useState(false);
   /**
    * The message this page has sent but has no task id for yet. While it is set,
@@ -203,17 +193,6 @@ export default function NewChatPage() {
     refreshMachines();
     recentCwds()
       .then((recent) => setDirs(recent))
-      .catch(() => undefined);
-    getRoutingOptions()
-      .then((opts) => {
-        if (opts.defaults.enabled && opts.defaults.default_team) {
-          setDispatch({
-            mode: "auto",
-            team: opts.defaults.default_team,
-            objective: opts.defaults.objective || "balanced",
-          });
-        }
-      })
       .catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- machine list is re-read once per open
   }, []);
@@ -567,12 +546,6 @@ export default function NewChatPage() {
     // Keep full raw prompt so backend can parse multi-@ plans.
     const prompt = raw;
 
-    // Validate dispatch selection before submitting.
-    const dispatchReady = !remote && isDispatchReady(dispatch, dispatchPreviewBlocked);
-    if (dispatchBlocksSend(dispatch, { remote, previewBlocked: dispatchPreviewBlocked })) {
-      throw new Error(tr("newChat.dispatchIncomplete"));
-    }
-
     setSending(true);
     // The task does not exist yet, so its transcript cannot either: the
     // high-water mark is zero and the bubble settles on the first matching
@@ -587,20 +560,6 @@ export default function NewChatPage() {
         permission_mode: permissionMode,
         project_id: remote ? undefined : project?.id,
         ...(selectedModel.trim() ? { model: selectedModel.trim() } : {}),
-        // Team dispatch is the Hub's own multi-agent routing and does not cross
-        // machines, so a remote task is sent without it.
-        ...(dispatchReady && !remote
-          ? {
-              dispatch: {
-                mode: dispatch.mode,
-                team: dispatch.team,
-                objective: dispatch.objective,
-                agent: dispatch.agent,
-                provider: dispatch.provider,
-                model: dispatch.model,
-              },
-            }
-          : {}),
         ...(remote ? { executing_device_id: machine.id } : {}),
       });
       // Seed the store with the row the create answer already carries: the
@@ -634,7 +593,7 @@ export default function NewChatPage() {
    *  aside (a routine has no branch to switch, and the Hub's team dispatch
    *  does not cross machines). */
   const sheetExtraRows = (
-    asRoutine ? (["routine"] as const) : (["role", "branch", "dispatch", "routine"] as const)
+    asRoutine ? (["routine"] as const) : (["role", "branch", "routine"] as const)
   ) as readonly NewChatControlId[];
   const visibleSheetExtraRows = sheetExtraRows.filter((id) => id !== "role" || roleList.length > 0);
 
@@ -646,7 +605,6 @@ export default function NewChatPage() {
     machine: "newChat.rowMachine",
     hostModel: "newChat.rowAgentModel",
     role: "newChat.rowRole",
-    dispatch: "newChat.rowDispatch",
     cwd: "newChat.rowCwd",
     branch: "newChat.rowBranch",
   };
@@ -687,18 +645,6 @@ export default function NewChatPage() {
             pressed={asRoutine}
             disabled={sending}
             onToggle={() => setAsRoutine((v) => !v)}
-          />
-        );
-      case "dispatch":
-        return (
-          <DispatchSelector
-            key={control}
-            value={dispatch}
-            onChange={setDispatch}
-            disabled={sending}
-            prompt={previewPrompt}
-            routine={asRoutine}
-            onPreviewBlocked={setDispatchPreviewBlocked}
           />
         );
       case "branch":

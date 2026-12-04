@@ -2,21 +2,21 @@
   {
     "label": "the panel never marks itself as the sheet layer",
     "file": "ui/src/components/ui/Popover.tsx",
-    "test": "cd ui && VITEST_MAX_WORKERS=2 npx vitest run src/components/chat/RunConfigSheet.dom.test.tsx src/components/chat/DispatchSelector.dom.test.tsx",
+    "test": "cd ui && VITEST_MAX_WORKERS=2 npx vitest run src/components/chat/RunConfigSheet.dom.test.tsx",
     "old": "        data-sheet-layer={sheetLayer ? \"\" : undefined}",
     "new": "        data-sheet-layer={undefined}"
   },
   {
     "label": "the panel always claims the sheet layer",
     "file": "ui/src/components/ui/Popover.tsx",
-    "test": "cd ui && VITEST_MAX_WORKERS=2 npx vitest run src/components/chat/RunConfigSheet.dom.test.tsx src/components/chat/DispatchSelector.dom.test.tsx",
+    "test": "cd ui && VITEST_MAX_WORKERS=2 npx vitest run src/components/chat/RunConfigSheet.dom.test.tsx",
     "old": "        data-sheet-layer={sheetLayer ? \"\" : undefined}",
     "new": "        data-sheet-layer=\"\""
   },
   {
     "label": "Menu never forwards sheetLayer to its panel",
     "file": "ui/src/components/ui/Menu.tsx",
-    "test": "cd ui && VITEST_MAX_WORKERS=2 npx vitest run src/components/chat/RunConfigSheet.dom.test.tsx src/components/chat/DispatchSelector.dom.test.tsx",
+    "test": "cd ui && VITEST_MAX_WORKERS=2 npx vitest run src/components/chat/RunConfigSheet.dom.test.tsx",
     "old": "      width={width}\n      maxHeight={360}\n      sheetLayer={sheetLayer}",
     "new": "      width={width}\n      maxHeight={360}\n      sheetLayer={false}"
   },

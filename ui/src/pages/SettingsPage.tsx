@@ -14,7 +14,6 @@ import {
   updateSettings,
   type AgentInfo,
   type AgentProvider,
-  type ModelSpec,
   type ProviderEntry,
   type Settings,
 } from "../api/client";
@@ -40,10 +39,6 @@ import {
 } from "../components/settings/ProviderSettingsSection";
 import { AccountSection } from "../components/settings/AccountSection";
 import { PushPermissionRow } from "../components/settings/PushPermissionRow";
-import {
-  RoutingDefaultsSection,
-  RoutingProfilesSection,
-} from "../components/settings/RoutingSettings";
 import {
   SettingsLayout,
   SettingsRow,
@@ -129,8 +124,6 @@ type ProviderDraft = {
   model: string;
   stream: boolean;
   keyDirty: boolean;
-  supportsAgents: string;
-  models: ModelSpec[];
 };
 
 function providerDraftKey(value: ProviderDraft): string {
@@ -141,11 +134,6 @@ function providerDraftKey(value: ProviderDraft): string {
     value.model.trim(),
     value.stream,
     value.keyDirty,
-    value.supportsAgents
-      .split(",")
-      .map((entry) => entry.trim())
-      .filter(Boolean),
-    value.models,
   ]);
 }
 
@@ -175,9 +163,6 @@ export default function SettingsPage() {
   const [provModelOptions, setProvModelOptions] = useState<string[]>([]);
   const [provModelLoading, setProvModelLoading] = useState(false);
   const [provModelError, setProvModelError] = useState<string | null>(null);
-  const [provSupportsAgents, setProvSupportsAgents] = useState("");
-  const [provModels, setProvModels] = useState<ModelSpec[]>([]);
-  const [showRouting, setShowRouting] = useState(false);
   const [agentDefault, setAgentDefault] = useState("");
   // One state machine for the agent catalog. Six call sites used to repeat
   // `listAgents().then(setAgentList).catch(() => undefined)`, which had no
@@ -251,7 +236,6 @@ export default function SettingsPage() {
   const slow = useSlowHint(!settings && !loadError);
   const [settingsBaseline, setSettingsBaseline] = useState<string | null>(null);
   const [providerBaseline, setProviderBaseline] = useState<string | null>(null);
-  const [routingDirty, setRoutingDirty] = useState({ defaults: false, profiles: false });
 
   const settingsDraftValues: SettingsDraft = {
     priceTable,
@@ -277,8 +261,6 @@ export default function SettingsPage() {
     model: provModel,
     stream: provStream,
     keyDirty: provKeyDirty,
-    supportsAgents: provSupportsAgents,
-    models: provModels,
   };
   const providerDraft = editingId === null ? null : providerDraftKey(providerValues);
   const providerValuesRef = useRef(providerValues);
@@ -287,8 +269,7 @@ export default function SettingsPage() {
   });
   const providerDirty =
     providerDraft !== null && providerBaseline !== null && providerDraft !== providerBaseline;
-  const formDirty =
-    settingsDirty || providerDirty || routingDirty.defaults || routingDirty.profiles;
+  const formDirty = settingsDirty || providerDirty;
 
   const canLeaveSettings = useCallback(
     () => !formDirty || window.confirm(tr("settings.discardConfirm")),
@@ -305,17 +286,6 @@ export default function SettingsPage() {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [formDirty]);
-
-  const onRoutingDefaultsDirty = useCallback((dirty: boolean) => {
-    setRoutingDirty((previous) =>
-      previous.defaults === dirty ? previous : { ...previous, defaults: dirty },
-    );
-  }, []);
-  const onRoutingProfilesDirty = useCallback((dirty: boolean) => {
-    setRoutingDirty((previous) =>
-      previous.profiles === dirty ? previous : { ...previous, profiles: dirty },
-    );
-  }, []);
 
   const applyServerSettings = useCallback((nextSettings: Settings, preserveDirty: boolean) => {
     const next = settingsDraftFromServer(nextSettings);
@@ -612,9 +582,6 @@ export default function SettingsPage() {
     setReveal(false);
     setProvModelOptions([]);
     setProvModelError(null);
-    setProvSupportsAgents("");
-    setProvModels([]);
-    setShowRouting(false);
     setProviderBaseline(
       providerDraftKey({
         name: "",
@@ -623,8 +590,6 @@ export default function SettingsPage() {
         model: "",
         stream: false,
         keyDirty: false,
-        supportsAgents: "",
-        models: [],
       }),
     );
   };
@@ -640,9 +605,6 @@ export default function SettingsPage() {
     setReveal(false);
     setProvModelOptions([]);
     setProvModelError(null);
-    setProvSupportsAgents((p.supports_agents || []).join(", "));
-    setProvModels(p.models || []);
-    setShowRouting((p.supports_agents?.length || 0) > 0 || (p.models?.length || 0) > 0);
     setProviderBaseline(
       providerDraftKey({
         name: p.name || "",
@@ -651,8 +613,6 @@ export default function SettingsPage() {
         model: p.model || "",
         stream: !!p.stream,
         keyDirty: false,
-        supportsAgents: (p.supports_agents || []).join(", "),
-        models: p.models || [],
       }),
     );
   };
@@ -710,12 +670,6 @@ export default function SettingsPage() {
         stream: provStream,
         // New entries become active; edits keep current active selection.
         active: editingId === "" ? true : undefined,
-        // Routing fields.
-        supports_agents: provSupportsAgents
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
-        models: provModels,
       } as Parameters<typeof createProvider>[0];
       if (provKeyDirty) {
         if (!provKey.trim()) {
@@ -869,15 +823,10 @@ export default function SettingsPage() {
       summary: providerSummary,
     },
     {
-      id: "routing",
-      label: tr("settings.tabs.routing"),
-      description: tr("settings.tabs.routingDesc"),
-      summary: limitSummary,
-    },
-    {
       id: "advanced",
       label: tr("settings.tabs.advanced"),
       description: tr("settings.tabs.advancedDesc"),
+      summary: limitSummary,
     },
   ];
 
@@ -926,9 +875,6 @@ export default function SettingsPage() {
         providerModelOptions={provModelOptions}
         providerModelLoading={provModelLoading}
         providerModelError={provModelError}
-        showRouting={showRouting}
-        providerSupportsAgents={provSupportsAgents}
-        providerModels={provModels}
         agentDefault={agentDefault}
         agentList={agentCatalog.agents}
         agentCatalogStatus={agentCatalog.status}
@@ -946,9 +892,6 @@ export default function SettingsPage() {
         onProviderStreamChange={setProvStream}
         onToggleApiKeyReveal={() => setReveal((value) => !value)}
         onFetchProviderModels={() => void fetchProviderModels()}
-        onToggleRouting={() => setShowRouting((value) => !value)}
-        onProviderSupportsAgentsChange={setProvSupportsAgents}
-        onProviderModelsChange={setProvModels}
         onCloseProviderForm={closeProviderForm}
         onSaveProvider={() => void saveProvider()}
         onAgentDefaultChange={setAgentDefault}
@@ -1149,10 +1092,7 @@ export default function SettingsPage() {
             </p>
           ) : null}
         </SettingsSection>
-      </SettingsTabPanel>
-
-      {/* Rate-limit policy */}
-      <SettingsTabPanel id="routing" active={activeTab === "routing"}>
+        {/* Rate-limit policy */}
         <SettingsSection title={tr("settings.limitPolicy.heading")}>
           <p className="text-body leading-4 text-kin-muted">{tr("settings.limitPolicy.desc")}</p>
           <div className="flex flex-col gap-2">
@@ -1208,12 +1148,6 @@ export default function SettingsPage() {
             </p>
           ) : null}
         </SettingsSection>
-
-        {/* Auto Model Routing — defaults */}
-        <RoutingDefaultsSection onDirtyChange={onRoutingDefaultsDirty} />
-
-        {/* Auto Model Routing — team profiles */}
-        <RoutingProfilesSection onDirtyChange={onRoutingProfilesDirty} />
       </SettingsTabPanel>
     </SettingsLayout>
   );

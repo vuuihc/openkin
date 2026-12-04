@@ -97,9 +97,6 @@ function providerSection(over: Partial<ProviderProps> = {}) {
     providerModelOptions: [],
     providerModelLoading: false,
     providerModelError: null,
-    showRouting: false,
-    providerSupportsAgents: "",
-    providerModels: [],
     agentDefault: "",
     agentList: [],
     settingsBusy: false,
@@ -115,9 +112,6 @@ function providerSection(over: Partial<ProviderProps> = {}) {
     onProviderStreamChange: vi.fn(),
     onToggleApiKeyReveal: vi.fn(),
     onFetchProviderModels: vi.fn(),
-    onToggleRouting: vi.fn(),
-    onProviderSupportsAgentsChange: vi.fn(),
-    onProviderModelsChange: vi.fn(),
     onCloseProviderForm: vi.fn(),
     onSaveProvider: vi.fn(),
     onAgentDefaultChange: vi.fn(),
@@ -223,14 +217,11 @@ describe("the provider form's text fields", () => {
   it("draws every provider text field with the shared TextInput", () => {
     providerSection({
       editingId: "openai",
-      providerModels: [{ id: "claude-sonnet-4", tier: "balanced", cost_label: "unknown" }],
-      showRouting: true,
     });
 
     const keys = [
       "settings.provider.apiKey",
       "settings.provider.model",
-      "settings.routing.supportsAgents",
     ] as const;
 
     for (const key of keys) {
@@ -239,27 +230,17 @@ describe("the provider form's text fields", () => {
       expect(field.classList.contains("kin-input")).toBe(true);
       expect(field.closest("label")).toBeNull();
     }
-
-    // The per-model id has no visible label of its own; the shared field keeps
-    // an accessible name for it, hidden beside the row's "Model 1" caption.
-    const modelField = screen.getByLabelText(t("settings.provider.modelLabel", { index: 1 }));
-    expect(modelField).toBeInstanceOf(HTMLInputElement);
-    expect(modelField.classList.contains("kin-input")).toBe(true);
-    expect(modelField.closest("label")).toBeNull();
-    expect((modelField as HTMLInputElement).placeholder).toBe("claude-sonnet-4-20250514");
   });
 });
 
 describe("the settings sections on the shared button", () => {
-  // RolesSection and RoutingSettings are other slices' files: this test covers
+  // RolesSection is another slice's file: this test covers
   // the four sections E2 owns, and the source scan below is what keeps a raw
   // copy from being added back to them.
   it("routes every settings action through the shared Button", () => {
     providerSection({
       providers: [inactiveProvider],
       editingId: "openai",
-      providerModels: [{ id: "", tier: "balanced", cost_label: "unknown" }],
-      showRouting: true,
     });
 
     // Filled: the one primary action of each group.
@@ -273,12 +254,6 @@ describe("the settings sections on the shared button", () => {
     const fetchModels = buttonShowing("Fetch models");
     expect(facadeWeight(fetchModels)).toBeNull();
     expect(fetchModels.className).toContain("text-kin-blue-ink!");
-    expect(facadeWeight(buttonNamed("Add model"))).toBeNull();
-    expect(buttonNamed("Add model").className).toContain("text-kin-blue-ink!");
-    // The destructive inline action is quiet too, in red ink.
-    const remove = buttonNamed("Remove");
-    expect(facadeWeight(remove)).toBeNull();
-    expect(remove.className).toContain("text-kin-red-ink");
 
     cleanup();
     localAgentSection();
@@ -308,7 +283,7 @@ describe("the settings sections on the shared button", () => {
     });
   });
 
-  it("leaves exactly one raw button in the four sections, and it is the routing disclosure", () => {
+  it("leaves no raw buttons in the four sections", () => {
     const here = (name: string) =>
       readFileSync(fileURLToPath(new URL(name, import.meta.url)), "utf8");
     const sources = {
@@ -319,15 +294,10 @@ describe("the settings sections on the shared button", () => {
     };
     const rawButtons = (source: string) => source.match(/<button\b/g)?.length ?? 0;
 
-    expect(rawButtons(sources.provider)).toBe(1);
+    expect(rawButtons(sources.provider)).toBe(0);
     expect(rawButtons(sources.localAgent)).toBe(0);
     expect(rawButtons(sources.account)).toBe(0);
     expect(rawButtons(sources.push)).toBe(0);
-    // The survivor is a disclosure header, not an action: it keeps
-    // `aria-expanded` and the rotating marker, which the facade has no
-    // vocabulary for.
-    expect(sources.provider).toContain("aria-expanded={showRouting}");
-    expect(sources.provider).toContain("onToggleRouting");
   });
 
   it("keeps the provider row's destructive action destructive", async () => {

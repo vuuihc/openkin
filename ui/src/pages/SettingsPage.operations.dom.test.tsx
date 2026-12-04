@@ -77,20 +77,6 @@ vi.mock("../api/client", async (importOriginal) => {
     updateProvider: vi.fn(),
     activateProvider: vi.fn(),
     deleteProvider: vi.fn(),
-    getRoutingDefaults: vi.fn(async () => ({
-      enabled: false,
-      default_team: "",
-      objective: "balanced",
-      max_attempts_per_step: 3,
-      terminal_limit_policy: "ask",
-      manual_fallback: false,
-      quality_floor: "",
-      force_phases: [],
-    })),
-    getRoutingOptions: vi.fn(async () => ({ teams: [] })),
-    getRoutingProfiles: vi.fn(async () => ({ profiles: [] })),
-    updateRoutingDefaults: vi.fn(),
-    updateRoutingProfiles: vi.fn(),
     isAuthenticated: vi.fn(() => true),
     serverVersion: vi.fn().mockResolvedValue({
       desktop_id: "desktop-hub",
@@ -102,7 +88,6 @@ vi.mock("../api/client", async (importOriginal) => {
     listAgentManagement: vi.fn(async () => []),
     getUsageSummary: vi.fn(async () => []),
     getUsageLimits: vi.fn(async () => []),
-    smokeAgents: vi.fn(async () => []),
     importAgentSessions: vi.fn(async () => ({})),
   };
 });
@@ -329,7 +314,7 @@ describe("the Operations settings tab", () => {
       .parentElement as HTMLElement;
     expect(sectionColumn.className).toContain("hidden");
     expect(sectionColumn.querySelector("p")?.textContent).toBe(
-      "Cognition provider (Kin agent), agents, routing, and pricing.",
+      "Providers, agents, and pricing.",
     );
   });
 

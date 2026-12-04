@@ -44,7 +44,6 @@ export const SETTINGS_TAB_IDS = [
   "general",
   "agents",
   "providers",
-  "routing",
   "advanced",
   "operations",
 ] as const;

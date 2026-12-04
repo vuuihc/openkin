@@ -53,9 +53,6 @@ type Server struct {
 	ArtifactsDir string
 	Version      string
 
-	// RoutingStatus is optional so tests and minimal servers can omit routing
-	// dependencies while the production server still exposes a useful status.
-	RoutingStatus    func(context.Context) (any, error)
 	ValidateCreate   func(context.Context, *task.CreateRequest) error
 	PrepareCreate    func(context.Context, *task.CreateRequest)
 	ValidateFollowUp func(context.Context, string, *task.FollowUpRequest) error
@@ -532,14 +529,13 @@ var toolReaches = map[string]toolReach{
 	"retry_task":        reachTask,
 	"continue_task":     reachTask,
 
-	"list_projects":      reachHolder,
-	"list_artifacts":     reachHolder,
-	"read_artifact":      reachHolder,
-	"list_routines":      reachHolder,
-	"create_routine":     reachHolder,
-	"run_routine":        reachHolder,
-	"get_usage":          reachHolder,
-	"get_routing_status": reachHolder,
+	"list_projects":  reachHolder,
+	"list_artifacts": reachHolder,
+	"read_artifact":  reachHolder,
+	"list_routines":  reachHolder,
+	"create_routine": reachHolder,
+	"run_routine":    reachHolder,
+	"get_usage":      reachHolder,
 }
 
 func (s *Server) executeTool(ctx context.Context, req request, auth authContext, params toolCallParams) response {
@@ -587,8 +583,6 @@ func (s *Server) executeTool(ctx context.Context, req request, auth authContext,
 		result, err = s.createRoutine(ctx, args)
 	case "get_usage":
 		result, err = s.getUsage(ctx, args)
-	case "get_routing_status":
-		result, err = s.getRoutingStatus(ctx)
 	case "create_task":
 		result, err = s.createTask(ctx, auth, args)
 	case "send_task_message":
@@ -938,13 +932,6 @@ func (s *Server) getUsage(ctx context.Context, args map[string]any) (any, error)
 	return map[string]any{"days": days, "usage": rows}, err
 }
 
-func (s *Server) getRoutingStatus(ctx context.Context) (any, error) {
-	if s.RoutingStatus != nil {
-		return s.RoutingStatus(ctx)
-	}
-	return map[string]any{"status": "unavailable"}, nil
-}
-
 func (s *Server) createTask(ctx context.Context, auth authContext, args map[string]any) (any, error) {
 	if s.Engine == nil {
 		return nil, errors.New("task engine unavailable")
@@ -1170,7 +1157,6 @@ func toolDefinitions() []map[string]any {
 		{"name": "list_routines", "description": "List cursor-paginated Routines.", "inputSchema": read},
 		{"name": "create_routine", "description": "Create a saved Routine on this machine.", "inputSchema": schema([]string{"cwd", "prompt", "idempotency_key"}, map[string]any{"title": stringProp(), "project_id": stringProp(), "cwd": stringProp(), "agent": stringProp(), "model": stringProp(), "permission_mode": stringProp(), "prompt": stringProp(), "interval_secs": intProp(), "enabled": map[string]any{"type": "boolean"}, "missed_run_policy": stringProp(), "lane": stringProp(), "recurrence": stringProp(), "next_due_at": intProp(), "idempotency_key": stringProp()})},
 		{"name": "get_usage", "description": "Read bounded local usage summaries.", "inputSchema": read},
-		{"name": "get_routing_status", "description": "Read current routing configuration status.", "inputSchema": read},
 		{"name": "create_task", "description": "Create a Kin task under normal workspace and routing policy.", "inputSchema": schema([]string{"cwd", "prompt", "idempotency_key"}, map[string]any{"cwd": stringProp(), "prompt": stringProp(), "agent": stringProp(), "model": stringProp(), "permission_mode": stringProp(), "workspace_mode": stringProp(), "project_id": stringProp(), "executing_device_id": stringProp(), "dispatch": map[string]any{"type": "object"}, "idempotency_key": stringProp()})},
 		{"name": "send_task_message", "description": "Send a follow-up to a Kin task. A task that is still working keeps the message in its queue and answers it at the next turn boundary, oldest first; set interrupt to cut the running turn short and have this message answered next instead (that path also denies the task's pending approvals and answers its pending questions, because the process it is talking to is about to be killed).", "inputSchema": schema([]string{"task_id", "prompt", "idempotency_key"}, map[string]any{"task_id": stringProp(), "prompt": stringProp(), "agent": stringProp(), "model": stringProp(), "permission_mode": stringProp(), "interrupt": map[string]any{"type": "boolean"}, "idempotency_key": stringProp()})},
 		{"name": "cancel_task", "description": "Cancel a Kin task.", "inputSchema": write},

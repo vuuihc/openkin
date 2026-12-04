@@ -2,9 +2,9 @@
 //
 // Two catalogs are maintained:
 //
-//   - Catalog / Scan: Kin-runnable adapters (claude-code, codex, grok, …) via PATH.
-//   - SkillsDiscoveryCatalog / ScanPresence: broader skills-ecosystem list
-//     (vercel-labs/skills AGENTS table) via PATH and/or well-known config dirs.
+//   - Catalog / Scan: Kin-runnable native adapters (claude-code, codex) via PATH.
+//   - SkillsDiscoveryCatalog / ScanPresence: kept local agent discovery list
+//     via PATH and/or well-known config dirs.
 //
 // Presence is used when switching the default host (agent.default): an id may
 // only be selected when it is both registered as a Kin adapter and Available.
@@ -73,35 +73,25 @@ type Spec struct {
 	Priority int
 }
 
-// Catalog is the built-in set of adapters Kin knows how to launch.
-// Derived from SkillsDiscoveryCatalog entries with RunnableHint (plus grok).
+// Catalog is the built-in set of adapters Kin knows how to launch directly.
 func Catalog() []Spec {
-	generic := GenericInvocations()
 	var out []Spec
 	for _, d := range SkillsDiscoveryCatalog() {
 		if !d.RunnableHint {
-			if _, ok := generic[d.ID]; !ok {
-				continue
-			}
-		}
-		bins := append([]string(nil), d.Bins...)
-		if inv, ok := generic[d.ID]; ok && len(inv.BinCandidates) > 0 {
-			bins = append([]string(nil), inv.BinCandidates...)
+			continue
 		}
 		out = append(out, Spec{
 			ID:       d.ID,
 			Name:     d.Name,
-			Bins:     bins,
+			Bins:     append([]string(nil), d.Bins...),
 			EnvBin:   d.EnvBin,
 			Priority: d.Priority,
 		})
 	}
 	if len(out) == 0 {
-		// Fallback if catalog is empty (should not happen).
 		return []Spec{
 			{ID: "claude-code", Name: "Claude Code", Bins: []string{"claude"}, EnvBin: "KIN_CLAUDE_BIN", Priority: 10},
 			{ID: "codex", Name: "Codex", Bins: []string{"codex"}, EnvBin: "KIN_CODEX_BIN", Priority: 20},
-			{ID: "grok", Name: "Grok", Bins: []string{"grok"}, EnvBin: "KIN_GROK_BIN", Priority: 30},
 		}
 	}
 	return out
@@ -116,17 +106,12 @@ func Scan(defaultPref string) []Info {
 	for _, sp := range specs {
 		path, reason := resolveBinary(sp.EnvBin, sp.Bins)
 		inst := path != ""
-		available := inst
-		if inv, ok := GenericInvocations()[sp.ID]; ok && inv.NeedsVerification && inst {
-			available = false
-			reason = "detected; awaiting Kin maintainer smoke test before enabling"
-		}
 		info := Info{
 			ID:        sp.ID,
 			Name:      sp.Name,
 			Binary:    path,
 			Installed: inst,
-			Available: available,
+			Available: inst,
 			Reason:    reason,
 		}
 		if !inst && reason == "" {

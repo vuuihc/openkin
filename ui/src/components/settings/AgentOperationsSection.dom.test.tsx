@@ -27,7 +27,6 @@ const client = vi.hoisted(() => ({
   listAgentManagement: vi.fn(),
   getUsageSummary: vi.fn(),
   getUsageLimits: vi.fn(),
-  smokeAgents: vi.fn(),
   updateSettings: vi.fn(),
   importAgentSessions: vi.fn(),
 }));
@@ -45,7 +44,6 @@ vi.mock("../../api/client", async (importOriginal) => {
     listAgentManagement: client.listAgentManagement,
     getUsageSummary: client.getUsageSummary,
     getUsageLimits: client.getUsageLimits,
-    smokeAgents: client.smokeAgents,
     updateSettings: client.updateSettings,
     importAgentSessions: client.importAgentSessions,
   };
@@ -149,7 +147,6 @@ beforeEach(() => {
   ]);
   client.getUsageSummary.mockResolvedValue([usageRow()]);
   client.getUsageLimits.mockResolvedValue([]);
-  client.smokeAgents.mockResolvedValue({ results: [] });
   client.updateSettings.mockResolvedValue({});
   client.importAgentSessions.mockResolvedValue({ imported: 0, providers: {} });
 });
@@ -353,45 +350,6 @@ describe("the agents console (KIN-AGENTS-001)", () => {
     expect((await screen.findAllByText(t("usage.tasks"))).length).toBeGreaterThan(0);
     expect(screen.queryByText("任务")).toBeNull();
     expect(screen.getByText(new RegExp(t("agents.tasksCount", { count: 4 })))).toBeTruthy();
-  });
-
-  it("names the agent that failed the smoke test", async () => {
-    client.smokeAgents.mockResolvedValue({
-      results: [
-        {
-          id: "claude-code",
-          name: "Claude Code",
-          ok: true,
-          installed: true,
-          available: true,
-          skipped: false,
-        },
-        {
-          id: "codex",
-          name: "Codex",
-          ok: false,
-          installed: true,
-          available: false,
-          skipped: false,
-          detail: "Not logged in",
-        },
-        {
-          id: "gemini-cli",
-          name: "Gemini CLI",
-          ok: true,
-          installed: false,
-          available: false,
-          skipped: true,
-        },
-      ],
-    });
-    renderPage();
-
-    expect((await screen.findAllByText("Claude Code")).length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("button", { name: "Verify availability" }));
-
-    expect(await screen.findByText("Failed: Codex — Not logged in")).toBeTruthy();
-    expect(screen.getByText("1 passed · 1 failed · 1 skipped")).toBeTruthy();
   });
 
   it("disables actions offline and says the numbers are the last result", async () => {
@@ -821,45 +779,6 @@ describe("the agents console (KIN-AGENTS-001)", () => {
     expect(within(rowFor("Codex")!).queryByText("Checking…")).toBeNull();
   });
 
-  it("keeps a newer per-agent smoke marked while an older one lands", async () => {
-    const resolvers: Array<(list: AgentInfo[]) => void> = [];
-    let reads = 0;
-    client.listAgents.mockImplementation(async () => {
-      reads += 1;
-      if (reads === 1) return [claude, codex];
-      return new Promise<AgentInfo[]>((resolve) => resolvers.push(resolve));
-    });
-    client.smokeAgents.mockResolvedValue({ results: [] });
-    renderPage();
-
-    expect((await screen.findAllByText("Claude Code")).length).toBeGreaterThan(0);
-    const table = screen.getByRole("table");
-    fireEvent.click(within(table).getByRole("button", { name: "Actions — Claude Code" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Smoke test" }));
-    fireEvent.click(within(table).getByRole("button", { name: "Actions — Codex" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Smoke test" }));
-
-    const rowFor = (name: string) =>
-      within(table)
-        .getAllByRole("row")
-        .find((candidate) => within(candidate).queryByText(name));
-    // Each smoke answers first, then refreshes; let both reach their refresh.
-    await waitFor(() => expect(resolvers).toHaveLength(2));
-    expect(within(rowFor("Codex")!).getByText("Checking…")).toBeTruthy();
-
-    await act(async () => {
-      resolvers[0]([claude, codex]);
-    });
-
-    // Claude's refresh lands first; Codex's own smoke is still running.
-    expect(within(rowFor("Codex")!).getByText("Checking…")).toBeTruthy();
-
-    await act(async () => {
-      resolvers[1]([claude, codex]);
-    });
-    expect(within(rowFor("Codex")!).queryByText("Checking…")).toBeNull();
-  });
-
   it("drops a recheck answer that a newer read has already replaced", async () => {
     const deferred: { resolve: ((list: AgentInfo[]) => void) | null } = { resolve: null };
     let reads = 0;
@@ -904,53 +823,6 @@ describe("the agents console (KIN-AGENTS-001)", () => {
 
     expect(within(rowFor("Codex")!).getByText("Default")).toBeTruthy();
     expect(within(rowFor("Claude Code")!).queryByText("Default")).toBeNull();
-  });
-
-  it("keeps the smoke outcome when the follow-up refresh fails", async () => {
-    let reads = 0;
-    client.listAgents.mockImplementation(async () => {
-      reads += 1;
-      if (reads >= 2) throw new Error("daemon restarted");
-      return [claude, codex];
-    });
-    client.smokeAgents.mockResolvedValue({
-      results: [
-        {
-          id: "claude-code",
-          name: "Claude Code",
-          ok: true,
-          installed: true,
-          available: true,
-          skipped: false,
-        },
-        {
-          id: "codex",
-          name: "Codex",
-          ok: false,
-          installed: true,
-          available: false,
-          skipped: false,
-          detail: "Not logged in",
-        },
-        {
-          id: "gemini-cli",
-          name: "Gemini CLI",
-          ok: true,
-          installed: false,
-          available: false,
-          skipped: true,
-        },
-      ],
-    });
-    renderPage();
-
-    expect((await screen.findAllByText("Claude Code")).length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("button", { name: "Verify availability" }));
-
-    // The per-agent outcome is the answer; a failed rows refresh must not
-    // replace it with one error line.
-    expect(await screen.findByText("Failed: Codex — Not logged in")).toBeTruthy();
-    expect(screen.getByText("1 passed · 1 failed · 1 skipped")).toBeTruthy();
   });
 
   it("marks the default product when its sibling variant is the one shown", async () => {

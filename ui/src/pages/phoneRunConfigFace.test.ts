@@ -85,7 +85,6 @@ describe("the composer's run-config face", () => {
     // at Mac size. The shrink now lives behind `useCoarsePointer`; no raw
     // viewport shrink may remain in the files that own these rows.
     const files = [
-      "src/components/chat/DispatchSelector.tsx",
       "src/components/chat/RunConfigSheet.tsx",
       "src/pages/NewChatPage.tsx",
     ];
@@ -118,7 +117,8 @@ describe("the composer's run-config face", () => {
     expect(extras).not.toBe("");
     expect(extras).not.toContain('"machine"');
     expect(extras).not.toContain('"cwd"');
-    for (const id of ['"branch"', '"dispatch"', '"routine"']) {
+    expect(extras).not.toContain('"dispatch"');
+    for (const id of ['"branch"', '"routine"']) {
       expect(extras).toContain(id);
     }
   });

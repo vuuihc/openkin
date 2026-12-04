@@ -25,11 +25,9 @@ import (
 	"github.com/vuuihc/openkin/internal/api"
 	"github.com/vuuihc/openkin/internal/apns"
 	authsvc "github.com/vuuihc/openkin/internal/auth"
-	"github.com/vuuihc/openkin/internal/browserworker"
 	"github.com/vuuihc/openkin/internal/cloudflare"
 	"github.com/vuuihc/openkin/internal/connectors"
 	"github.com/vuuihc/openkin/internal/daemonlock"
-	"github.com/vuuihc/openkin/internal/eval"
 	"github.com/vuuihc/openkin/internal/github"
 	"github.com/vuuihc/openkin/internal/hub/workers"
 	"github.com/vuuihc/openkin/internal/mcp"
@@ -39,7 +37,6 @@ import (
 	"github.com/vuuihc/openkin/internal/remote"
 	remotetsnet "github.com/vuuihc/openkin/internal/remote/tsnet"
 	"github.com/vuuihc/openkin/internal/routines"
-	"github.com/vuuihc/openkin/internal/routing"
 	"github.com/vuuihc/openkin/internal/secret"
 	"github.com/vuuihc/openkin/internal/skills"
 	"github.com/vuuihc/openkin/internal/sleepguard"
@@ -319,14 +316,11 @@ func ServeWith(version string, flags ServeFlags) error {
 	)
 	defer relayRuntime.Stop()
 	fallbackBaseURL := daemonURL
-	routingCatalog := routing.NewCatalog(st, nil)
-	reg, err := buildAgentRegistry(ctx, st, daemonURL, tokenFn, routingCatalog, connectorManager, version)
+	reg, err := buildAgentRegistry(ctx, daemonURL, tokenFn, version)
 	if err != nil {
 		return err
 	}
 	startup.mark("agents")
-	routingCatalog = routing.NewCatalog(st, reg.Has)
-	startup.mark("engine-routing")
 	// Boot prints readiness only, so it asks for Status and not for the rest of
 	// List: a provider's model discovery is not readiness (droid execs its own
 	// binary for it, ~180 ms measured cold), and it is only needed by surfaces
@@ -489,7 +483,6 @@ func ServeWith(version string, flags ServeFlags) error {
 		cli, err := provider.NewClient(cfg)
 		return cli, cfg, err
 	}
-	resolver := routing.NewDefaultResolver(routingCatalog)
 	skillManager := skills.NewManager(skills.Config{
 		BundledDir: filepath.Join(stateDir, "bundled-skills"),
 		UserDir:    filepath.Join(stateDir, "skills"),
@@ -520,7 +513,6 @@ func ServeWith(version string, flags ServeFlags) error {
 		DefaultPreference:     defaultPreference,
 		Notifier:              notifier,
 		TitleResolver:         titleResolver,
-		RoutingResolver:       resolver,
 		ProviderEntryResolver: providerEntryResolver,
 		Skills:                skillManager,
 		ExpiryInterval:        time.Minute,
@@ -535,14 +527,6 @@ func ServeWith(version string, flags ServeFlags) error {
 		return err
 	}
 	startup.mark("engine-start")
-	browser, err := configureBrowserWorker(stateDir, st, eng, taskBus)
-	if err != nil {
-		return err
-	}
-	startup.mark("browser")
-	if browser != nil {
-		defer browser.Close()
-	}
 	// Keep macOS awake while any durable task is active. This is deliberately
 	// derived from the task bus so it also covers work started by Routines,
 	// MCP, iOS, or a headless remote client.
@@ -621,10 +605,6 @@ func ServeWith(version string, flags ServeFlags) error {
 	}
 	terminals := newTerminalManager(terminal.DetectProfiles)
 	defer terminals.Close()
-	suitesDir := os.Getenv("KIN_EVAL_SUITES_DIR")
-	if strings.TrimSpace(suitesDir) == "" {
-		suitesDir = filepath.Join(stateDir, "eval", "suites")
-	}
 	// Remote execution is an adapter, so a turn that runs on another machine
 	// takes the same path through the engine as one that runs here: same event
 	// storage, same cursor, same console (ADR 0022 D8).
@@ -654,17 +634,6 @@ func ServeWith(version string, flags ServeFlags) error {
 		}, nil
 	})
 
-	evalRunner := &eval.Runner{
-		Store:        st,
-		Engine:       eng,
-		SuitesDir:    suitesDir,
-		ArtifactsDir: filepath.Join(stateDir, "artifacts"),
-	}
-	if err := evalRunner.Resume(context.Background()); err != nil {
-		return fmt.Errorf("resume eval runs: %w", err)
-	}
-	// Routines start only after Engine recovery, eval recovery, and dependency
-	// validation so eval lanes cannot fall back to ordinary task creation.
 	routineScheduler := &routines.Scheduler{
 		Store:            st,
 		Engine:           eng,
@@ -677,7 +646,6 @@ func ServeWith(version string, flags ServeFlags) error {
 			return api.ValidateExecutingDevice(c, st, identity.ID, req.ExecutingDeviceID)
 		},
 		OnCreateFailed: st.DeleteMCPTaskOrigin,
-		RunEval:        evalRunner.StartRoutine,
 	}
 	// Everything ServeWith starts shares one lifetime. Startup can still fail
 	// after this point — a port that cannot be bound — and a loop left ticking
@@ -749,25 +717,6 @@ func ServeWith(version string, flags ServeFlags) error {
 			PrepareCreate: func(c context.Context, req *task.CreateRequest) {
 				api.PrepareTaskCreate(c, st, filepath.Join(stateDir, "projects"), req)
 			},
-			RoutingStatus: func(c context.Context) (any, error) {
-				defaults, err := routingCatalog.GetRoutingDefaults(c)
-				if err != nil {
-					return nil, err
-				}
-				teams, err := routingCatalog.ListTeamProfiles(c)
-				if err != nil {
-					return nil, err
-				}
-				providers, err := routingCatalog.ListProviderProfiles(c)
-				if err != nil {
-					return nil, err
-				}
-				return map[string]any{
-					"defaults":  defaults,
-					"teams":     teams,
-					"providers": providers,
-				}, nil
-			},
 		},
 		Workspace:    wsMgr,
 		Terminals:    terminals,
@@ -823,8 +772,6 @@ func ServeWith(version string, flags ServeFlags) error {
 			Tasks: node.LocalTaskReader(daemonURL, tokenFn),
 		},
 		NodeFrames: node.RouteFrame(nodeTurns, nodeApprovals, nodeQueries),
-		Browser:    browser,
-		Eval:       evalRunner,
 		A2A:        &a2a.Server{Store: st, Engine: eng, Version: version, Enabled: strings.EqualFold(os.Getenv("KIN_A2A_ENABLED"), "1")},
 		ProviderResolve: func(c context.Context) (provider.Client, provider.Config, error) {
 			cfg, err := provider.LoadConfig(c, st)
@@ -918,9 +865,6 @@ func ServeWith(version string, flags ServeFlags) error {
 		},
 		ListAgentProviders: func() []agent.ProviderInfo {
 			return listAgentProviders(reg)
-		},
-		SmokeAgents: func(c context.Context, ids []string) []api.AgentSmokeResult {
-			return api.RunGenericCLISmoke(c, st, ids)
 		},
 		Cloudflare: &cloudflare.Service{
 			Store:       st,
@@ -1542,53 +1486,6 @@ func mostPublicOpen(listeners []listenerInfo) string {
 		}
 	}
 	return best
-}
-
-func configureBrowserWorker(
-	stateDir string,
-	st *store.Store,
-	eng *task.Engine,
-	bus *task.Bus,
-) (*browserworker.Runner, error) {
-	script := strings.TrimSpace(os.Getenv("KIN_BROWSER_WORKER_SCRIPT"))
-	if script == "" {
-		return nil, nil
-	}
-	script, err := filepath.Abs(script)
-	if err != nil {
-		return nil, fmt.Errorf("browser worker script path: %w", err)
-	}
-	if info, statErr := os.Stat(script); statErr != nil || info.IsDir() {
-		if statErr != nil {
-			return nil, fmt.Errorf("browser worker script: %w", statErr)
-		}
-		return nil, fmt.Errorf("browser worker script is a directory: %s", script)
-	}
-	node := strings.TrimSpace(os.Getenv("KIN_BROWSER_WORKER_NODE"))
-	if node == "" {
-		node = "node"
-	}
-	workingDir := strings.TrimSpace(os.Getenv("KIN_BROWSER_WORKER_WORKDIR"))
-	if workingDir == "" {
-		workingDir = filepath.Dir(script)
-	}
-	domains := make([]string, 0)
-	for _, raw := range strings.Split(os.Getenv("KIN_BROWSER_DOMAINS"), ",") {
-		if domain := strings.TrimSpace(raw); domain != "" {
-			domains = append(domains, domain)
-		}
-	}
-	return browserworker.New(browserworker.Config{
-		Command:        []string{node, script},
-		WorkingDir:     workingDir,
-		AllowedDomains: domains,
-		DownloadDir:    filepath.Join(stateDir, "browser-downloads"),
-		UploadDir:      filepath.Join(stateDir, "browser-uploads"),
-		ArtifactsDir:   filepath.Join(stateDir, "artifacts"),
-		Store:          st,
-		Engine:         eng,
-		Bus:            bus,
-	})
 }
 
 // staticCacheControl is the cache policy for one embedded console file.

@@ -48,9 +48,6 @@ type Scheduler struct {
 	ValidateCreate func(context.Context, task.CreateRequest) error
 	// OnCreateFailed cleans up metadata reserved before task creation.
 	OnCreateFailed func(context.Context, string) error
-	// RunEval handles routines with lane=eval. The task id is reserved by the
-	// routine dispatch ledger and must become the first eval task id.
-	RunEval func(context.Context, store.Routine, string) (store.Task, error)
 	// Interval between scans. Zero → DefaultTickInterval.
 	Interval time.Duration
 	// Clock for tests. nil → time.Now.
@@ -498,9 +495,6 @@ func (s *Scheduler) runNow(ctx context.Context, routineID string, onCreated func
 }
 
 func (s *Scheduler) createRoutineTask(ctx context.Context, routine store.Routine, req task.CreateRequest, taskID string) (store.Task, error) {
-	if s.RunEval != nil && strings.EqualFold(routine.Lane, "eval") {
-		return s.RunEval(ctx, routine, taskID)
-	}
 	return s.Engine.Create(ctx, req)
 }
 

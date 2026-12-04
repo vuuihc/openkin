@@ -154,7 +154,7 @@ function CurrentURL() {
   return <output data-testid="url">{location.pathname + location.search}</output>;
 }
 
-function renderSettings(initialEntry = "/settings", tapTo = "/settings?tab=routing") {
+function renderSettings(initialEntry = "/settings", tapTo = "/settings?tab=advanced") {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
       <Routes>
@@ -197,39 +197,36 @@ describe("a settings notification tap while the page is mounted", () => {
     renderSettings();
     await screen.findByRole("tablist");
     expect(panel("general").hidden).toBe(false);
-    expect(panel("routing").hidden).toBe(true);
+    expect(panel("advanced").hidden).toBe(true);
 
     await user.click(screen.getByRole("button", { name: "tap notification" }));
 
-    await waitFor(() => expect(panel("routing").hidden).toBe(false));
+    await waitFor(() => expect(panel("advanced").hidden).toBe(false));
     expect(panel("general").hidden).toBe(true);
-    expect(screen.getByTestId("url").textContent).toBe("/settings?tab=routing");
+    expect(screen.getByTestId("url").textContent).toBe("/settings?tab=advanced");
   });
 
   it("keeps an unsaved draft while the panel changes", async () => {
     const user = userEvent.setup();
-    renderSettings("/settings?tab=advanced");
+    renderSettings("/settings?tab=advanced", "/settings?tab=providers");
     const price = (await screen.findAllByDisplayValue("{}"))[0];
     fireEvent.change(price, { target: { value: '{"mine":true}' } });
 
     await user.click(screen.getByRole("button", { name: "tap notification" }));
 
-    await waitFor(() => expect(panel("routing").hidden).toBe(false));
+    await waitFor(() => expect(panel("providers").hidden).toBe(false));
     expect(screen.getByDisplayValue('{"mine":true}')).toBeTruthy();
   });
 
-  // The panel and the URL must agree after a hand-picked tab too. Without the
-  // rewrite, this page would show Routing while `NotificationTaps` still saw
-  // the old URL as "already here" and silently dropped a later tap for it.
   it("puts a hand-picked tab in the URL", async () => {
     const user = userEvent.setup();
     renderSettings();
     await screen.findByRole("tablist");
 
-    await user.click(screen.getByRole("tab", { name: "Routing" }));
+    await user.click(screen.getByRole("tab", { name: "Advanced" }));
 
-    await waitFor(() => expect(panel("routing").hidden).toBe(false));
-    expect(screen.getByTestId("url").textContent).toBe("/settings?tab=routing");
+    await waitFor(() => expect(panel("advanced").hidden).toBe(false));
+    expect(screen.getByTestId("url").textContent).toBe("/settings?tab=advanced");
 
     await user.click(screen.getByRole("tab", { name: "General" }));
 
@@ -244,14 +241,14 @@ describe("a settings notification tap while the page is mounted", () => {
       "https://console.example",
     ).path;
     expect(target).toBe("/settings");
-    renderSettings("/settings?tab=routing", target);
+    renderSettings("/settings?tab=advanced", target);
     await screen.findByRole("tablist");
-    expect(panel("routing").hidden).toBe(false);
+    expect(panel("advanced").hidden).toBe(false);
 
     await user.click(screen.getByRole("button", { name: "tap notification" }));
 
     await waitFor(() => expect(panel("general").hidden).toBe(false));
-    expect(panel("routing").hidden).toBe(true);
+    expect(panel("advanced").hidden).toBe(true);
     expect(screen.getByTestId("url").textContent).toBe("/settings");
   });
 
@@ -299,9 +296,9 @@ describe("dirty settings tab changes and system Back", () => {
     await waitFor(() => expect(screen.getByTestId("url").textContent).toBe("/settings"));
     await waitFor(() => expect(isLeaveGuardArmed()).toBe(true));
 
-    await user.click(screen.getByRole("tab", { name: "Routing" }));
+    await user.click(screen.getByRole("tab", { name: "Providers" }));
     await waitFor(() =>
-      expect(screen.getByTestId("url").textContent).toBe("/settings?tab=routing"),
+      expect(screen.getByTestId("url").textContent).toBe("/settings?tab=providers"),
     );
     await waitFor(() => expect(isLeaveGuardArmed()).toBe(true));
 

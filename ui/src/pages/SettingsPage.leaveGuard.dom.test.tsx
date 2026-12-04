@@ -343,17 +343,6 @@ describe("settings forms ask before a phone departure", () => {
     fireEvent.click(screen.getByRole("link", { name: "Chats" }));
     expect(window.confirm).toHaveBeenCalledWith("Discard unsaved settings changes?");
   });
-
-  it("asks for an unsaved Routing change and leaves manual import as the only import action", async () => {
-    const user = userEvent.setup();
-    shell("/settings?tab=routing");
-
-    await user.click(await screen.findByRole("checkbox"));
-    await user.click(screen.getByRole("link", { name: "Chats" }));
-    expect(window.confirm).toHaveBeenCalledWith("Discard unsaved settings changes?");
-    expectOnSettings();
-    expect(fixtures.importEveryMachine).not.toHaveBeenCalled();
-  });
 });
 
 describe("the agents tab keeps the capabilities that live only there", () => {

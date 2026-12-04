@@ -11,7 +11,6 @@ import (
 
 	"github.com/vuuihc/openkin/internal/adapter"
 	"github.com/vuuihc/openkin/internal/agent"
-	"github.com/vuuihc/openkin/internal/routing"
 	"github.com/vuuihc/openkin/internal/store"
 )
 
@@ -25,7 +24,6 @@ func TestNewConfiguredEngineValidatesRequiredDependencies(t *testing.T) {
 		"Agents",
 		"Workspace",
 		"DefaultPreference",
-		"RoutingResolver",
 		"ProviderEntryResolver",
 	} {
 		if !strings.Contains(err.Error(), dependency) {
@@ -146,7 +144,6 @@ func newConfiguredTestEngine(t *testing.T, st *store.Store) *Engine {
 		Agents:            reg,
 		Workspace:         &fakeWorkspaceRuntime{},
 		DefaultPreference: func(context.Context) (string, error) { return "claude-code", nil },
-		RoutingResolver:   startupRoutingResolver{},
 		ProviderEntryResolver: func(context.Context, string) (adapter.ProviderConfig, error) {
 			return adapter.ProviderConfig{}, nil
 		},
@@ -155,22 +152,4 @@ func newConfiguredTestEngine(t *testing.T, st *store.Store) *Engine {
 		t.Fatal(err)
 	}
 	return engine
-}
-
-type startupRoutingResolver struct{}
-
-func (startupRoutingResolver) Resolve(context.Context, routing.ResolveRequest) (routing.Decision, error) {
-	return routing.Decision{}, errors.New("not used")
-}
-
-func (startupRoutingResolver) Next(context.Context, routing.Decision, routing.Failure) (routing.Decision, bool) {
-	return routing.Decision{}, false
-}
-
-func (startupRoutingResolver) LookupProvider(context.Context, string) (routing.ProviderProfile, error) {
-	return routing.ProviderProfile{}, errors.New("not used")
-}
-
-func (startupRoutingResolver) Defaults(context.Context) (routing.RoutingDefaults, error) {
-	return routing.DefaultRoutingDefaults(), nil
 }

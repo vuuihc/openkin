@@ -2,12 +2,11 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { setLocale } from "../../i18n";
 import { resetLayerDismissers } from "../../lib/backStack";
 import BranchPicker from "./BranchPicker";
-import { DispatchSelector } from "./DispatchSelector";
 import PermissionModePicker from "./PermissionModePicker";
 
 /**
@@ -23,20 +22,6 @@ import PermissionModePicker from "./PermissionModePicker";
  */
 
 vi.mock("../../api/client", () => ({
-  getRoutingOptions: vi.fn(async () => ({
-    agents: [],
-    providers: [],
-    teams: [{ id: "core", name: "Core", enabled: true }],
-    defaults: {
-      enabled: false,
-      default_team: "",
-      objective: "balanced",
-      max_attempts_per_step: 0,
-      terminal_limit_policy: "",
-      manual_fallback: false,
-    },
-  })),
-  getRoutingPreview: vi.fn(async () => ({ blocked: false, phases: [] })),
   listGitBranches: vi.fn(async () => ({
     cwd: "/work/alpha",
     is_git: true,
@@ -88,11 +73,6 @@ function renderPermission() {
   return screen.getByRole("button", { name: /^Permissions/ }) as HTMLButtonElement;
 }
 
-function renderDispatch(value = {}) {
-  render(<DispatchSelector value={value} onChange={vi.fn()} />);
-  return screen.getByRole("button", { name: "Dispatch" }) as HTMLButtonElement;
-}
-
 beforeEach(() => {
   setLocale("en");
   vi.unstubAllGlobals();
@@ -113,48 +93,6 @@ describe("the composer pickers' triggers on the facade", () => {
 
     expect(chip.getAttribute("aria-expanded")).toBe("true");
     expect(await screen.findByRole("menu", { name: "Permissions" })).toBeTruthy();
-  });
-
-  it("dispatch-trigger-is-facade", async () => {
-    const chip = renderDispatch();
-    expectFacade(chip);
-    expect(chip.textContent).toBe("Dispatch");
-    expect(chip.getAttribute("aria-haspopup")).toBe("dialog");
-    expect(chip.getAttribute("aria-expanded")).toBe("false");
-
-    await userEvent.click(chip);
-
-    expect(chip.getAttribute("aria-expanded")).toBe("true");
-    expect(await screen.findByRole("dialog", { name: "Dispatch settings" })).toBeTruthy();
-  });
-
-  it("dispatch-trigger-touch-floor", () => {
-    // A finger gets the 44px floor at every width; the facade's own
-    // `sm:min-h-0` would undo it at an iPad's width, so the caller's floor
-    // carries `!`. A mouse keeps the 28px chip, which needs `!` for the same
-    // reason on the other side.
-    setMedia({ coarse: true });
-    const coarseChip = renderDispatch();
-    expect(coarseChip.className).toContain("min-h-11!");
-    expect(coarseChip.className).toContain("min-w-11");
-    expect(coarseChip.className).not.toContain("min-h-7");
-
-    cleanup();
-    setMedia({ coarse: false });
-    const fineChip = renderDispatch();
-    expect(fineChip.className).toContain("min-h-7!");
-    expect(fineChip.className).not.toContain("min-h-11!");
-  });
-
-  it("dispatch-preview-toggle-is-facade", async () => {
-    // A team set is what reveals the show/hide link.
-    render(<DispatchSelector value={{ mode: "auto", team: "t1" }} onChange={vi.fn()} />);
-    await userEvent.click(screen.getByRole("button", { name: /^Auto/ }));
-    const toggle = await screen.findByRole("button", { name: /Show preview/ });
-
-    expectFacade(toggle);
-    expect(toggle.className).toContain("text-kin-blue-ink");
-    expect(toggle.className).toContain("hover:underline");
   });
 
   it("branch-trigger-is-facade", async () => {
@@ -184,7 +122,6 @@ describe("the composer pickers' triggers on the facade", () => {
     // areas — each names itself and its reason on the line above.
     const files = [
       "src/components/chat/PermissionModePicker.tsx",
-      "src/components/chat/DispatchSelector.tsx",
       "src/components/chat/BranchPicker.tsx",
     ];
     let raw = 0;

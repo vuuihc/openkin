@@ -212,17 +212,17 @@ describe("what the settings directory says is in effect", () => {
 
     // The Mac tab strip: a muted second line under the section's name.
     expectValue(macTab("general"), "Dark");
-    expectValue(macTab("routing"), "Ask");
+    expectValue(macTab("advanced"), "Ask");
 
     // The phone directory: the same three values in the row's trailing slot,
     // with each section's description still underneath its name.
     expectValue(phoneRow("providers"), "Anthropic");
-    expectValue(phoneRow("routing"), "Ask");
+    expectValue(phoneRow("advanced"), "Ask");
     expect(phoneRow("providers").textContent).toContain(t("settings.tabs.providersDesc"));
 
     // Sections with no derivable value keep their description and show no
     // invented one.
-    for (const id of ["agents", "operations", "advanced"]) {
+    for (const id of ["agents", "operations"]) {
       expect(macTab(id).textContent).toBe(t(`settings.tabs.${id}`));
       expect(phoneRow(id).textContent).toBe(
         `${t(`settings.tabs.${id}`)}${t(`settings.tabs.${id}Desc`)}`,
@@ -263,6 +263,6 @@ describe("what the settings directory says is in effect", () => {
     // already has: these are the values from before the link dropped.
     expectValue(macTab("general"), "Dark");
     expectValue(macTab("providers"), "Anthropic");
-    expectValue(macTab("routing"), "Ask");
+    expectValue(macTab("advanced"), "Ask");
   });
 });

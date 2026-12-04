@@ -11,9 +11,8 @@ func TestFamilyCollapsesTransportVariants(t *testing.T) {
 		{"claude-acp", "claude"},
 		{"codex", "codex"},
 		{"codex-acp", "codex"},
-		{"droid-acp", "droid"},
+		{"antigravity-acp", "antigravity"},
 		{"pi-acp", "pi"},
-		{"kin", "kin"},
 		{"gemini", "gemini"},
 	}
 	for _, tc := range cases {

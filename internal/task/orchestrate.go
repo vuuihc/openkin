@@ -10,7 +10,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/vuuihc/openkin/internal/adapter"
-	"github.com/vuuihc/openkin/internal/routing"
 	"github.com/vuuihc/openkin/internal/sessionctx"
 	"github.com/vuuihc/openkin/internal/store"
 )
@@ -186,8 +185,7 @@ func (e *Engine) runOrchestrated(
 			step := plan.Steps[si]
 			brief := buildWorkerBrief(plan, step, priorList, si+1, len(plan.Steps))
 
-			// Use fallback-aware start when routing metadata is present.
-			h, execRef, failedProviders, err := e.startWorkerWithFallback(
+			h, execRef, err := e.startWorker(
 				ctx, id, t, step, brief, si, workerRunMeta(runMeta, step),
 			)
 			if err != nil {
@@ -210,18 +208,10 @@ func (e *Engine) runOrchestrated(
 			}
 
 			handles = append(handles, h)
-			// Update step provider/model from the resolved fallback chain.
-			if execRef.ProviderID != "" {
-				step.Provider = execRef.ProviderID
-			}
-			if execRef.Model != "" {
-				step.Model = execRef.Model
-			}
 			execJSON, _ := json.Marshal(execRef)
-			attempt := len(failedProviders) + 1
 			e.updateWorkerStep(ctx, id, executionID, si, store.WorkerStepPatch{
 				Status:       workerStringPtr("running"),
-				Attempt:      workerIntPtr(attempt),
+				Attempt:      workerIntPtr(1),
 				Provider:     workerStringPtr(step.Provider),
 				Model:        workerStringPtr(execRef.Model),
 				ExecutionRef: workerStringPtr(string(execJSON)),
@@ -232,11 +222,9 @@ func (e *Engine) runOrchestrated(
 			gi, gsi, gagent, gh := i, si, step.Agent, h
 			gstep := step
 			gmodel := execRef.Model
+			gexec := execRef
 			gad, _ := e.runnerFor(step.Agent)
 			gprior := append([]string(nil), priorList...)
-			gbrief := brief
-			gexec := execRef
-			gfailedProviders := failedProviders
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
@@ -244,7 +232,7 @@ func (e *Engine) runOrchestrated(
 				// reader's cancel that arrives now must not rewrite a step that has
 				// already answered. The wave's terminal write still lands below.
 				defer e.unregisterWorkerStepHandle(id, executionID, gsi)
-				text, failed, failure := e.forwardWorkerEvents(
+				text, failed := e.forwardWorkerEvents(
 					ctx, id, executionID, gagent, gmodel, gexec, gh,
 				)
 				// A person stopping this worker closes its stream just like a crash
@@ -314,7 +302,7 @@ func (e *Engine) runOrchestrated(
 									Model:        workerStringPtr(gmodel),
 									ExecutionRef: workerStringPtr(string(retryJSON)),
 								})
-								text2, failed2, _ := e.forwardWorkerEvents(
+								text2, failed2 := e.forwardWorkerEvents(
 									ctx, id, executionID, gagent, gmodel, retryExec, h2,
 								)
 								if e.workerStepCanceled(id, executionID, gsi) {
@@ -333,73 +321,6 @@ func (e *Engine) runOrchestrated(
 					text = "worker returned meta-only output (suppressed as non-answer)"
 					if snippet != "" {
 						text += ": " + snippet
-					}
-				}
-				// Runtime fallback: if the worker failed with a quota/rate-limit/transient
-				// error and the step has routing metadata, retry with the next provider.
-				// A step the reader stopped is not a candidate: its failure is the
-				// cancel, and starting another provider would undo what they asked for.
-				if failed && !e.workerStepCanceled(id, executionID, gsi) && routing.IsFallbackSafe(failure.Class) && gstep.Phase != "" && gstep.Provider != "" && e.routingResolver != nil {
-					prev := routing.Decision{
-						Agent:           gstep.Agent,
-						Provider:        gstep.Provider,
-						Model:           gmodel,
-						Phase:           routing.RoutePhase(gstep.Phase),
-						FailedProviders: gfailedProviders,
-					}
-					sel := parseDispatch(t.Dispatch)
-					prev.Team = sel.Team
-					prev.Objective = sel.Objective
-					if prev.Objective == "" {
-						prev.Objective = "balanced"
-					}
-					next, ok := e.routingResolver.Next(ctx, prev, failure)
-					if ok {
-						e.emitRouteFallbackForRun(ctx, id, executionID, failure, next)
-						retryStep := gstep
-						retryStep.Provider = next.Provider
-						retryStep.Model = next.Model
-						h2, exec2, fallbackFailures, err2 := e.startWorkerWithFallback(
-							ctx, id, t, retryStep, gbrief, gsi, workerRunMeta(runMeta, retryStep),
-						)
-						if err2 == nil {
-							if !e.registerWorkerStepHandle(id, executionID, gsi, h2) {
-								outs[gi] = stepOut{idx: gsi, text: text, err: true}
-								return
-							}
-							fallbackJSON, _ := json.Marshal(exec2)
-							e.updateWorkerStep(ctx, id, executionID, gsi, store.WorkerStepPatch{
-								Attempt:      workerIntPtr(2 + len(gfailedProviders) + len(fallbackFailures)),
-								Provider:     workerStringPtr(exec2.ProviderID),
-								Model:        workerStringPtr(exec2.Model),
-								ExecutionRef: workerStringPtr(string(fallbackJSON)),
-							})
-							text2, failed2, _ := e.forwardWorkerEvents(
-								ctx, id, executionID, gagent, exec2.Model, exec2, h2,
-							)
-							if e.workerStepCanceled(id, executionID, gsi) {
-								outs[gi] = stepOut{idx: gsi, canceled: true}
-								return
-							}
-							text, failed = text2, failed2
-						} else {
-							e.emitError(ctx, id, executionID, fmt.Sprintf("%s runtime fallback failed to start: %v", gagent, err2))
-						}
-					} else {
-						// No fallback candidate available; apply terminal_limit_policy.
-						defaults, defaultsErr := e.loadRoutingDefaults(ctx)
-						if defaultsErr != nil {
-							e.emitError(ctx, id, executionID, fmt.Sprintf("routing configuration failed: %v", defaultsErr))
-							defaults = routing.DefaultRoutingDefaults()
-						}
-						switch defaults.TerminalLimitPolicy {
-						case "wait":
-							e.emitError(ctx, id, executionID, fmt.Sprintf("%s: all routing candidates exhausted; waiting for rate-limit window reset", gagent))
-						case "ask":
-							e.emitError(ctx, id, executionID, fmt.Sprintf("%s: all routing candidates exhausted; please choose a different provider/model manually", gagent))
-						default:
-							e.emitError(ctx, id, executionID, fmt.Sprintf("%s: all routing candidates exhausted", gagent))
-						}
 					}
 				}
 				outs[gi] = stepOut{idx: gsi, text: text, err: failed}
@@ -1160,14 +1081,12 @@ func (e *Engine) seedHostTranscriptAfterOrchestration(ctx context.Context, taskI
 
 // forwardWorkerEvents copies adapter events onto the parent task, stamping speaker.
 // Safe for concurrent waves (serialized via eventMu).
-// Returns the worker summary text, whether it failed, and a classified failure
-// for fallback decisions (zero value when no fallback-relevant error occurred).
 func (e *Engine) forwardWorkerEvents(
 	ctx context.Context,
 	taskID, executionID, agent, model string,
 	exec adapter.ExecutionRef,
 	h adapter.RunHandle,
-) (string, bool, routing.Failure) {
+) (string, bool) {
 	// Collect only final, user-facing findings for the orchestrator summary.
 	// Process chatter (partials / intermediate tool narration) stays on the event
 	// bus for the progress UI, but must not become the main-chat "结果".
@@ -1176,7 +1095,6 @@ func (e *Engine) forwardWorkerEvents(
 	sawResult := false
 	sawUsage := false
 	isErr := false
-	var lastErrMsg string
 
 	for ev := range h.Events() {
 		if !e.isActiveRun(taskID, executionID) {
@@ -1232,16 +1150,10 @@ func (e *Engine) forwardWorkerEvents(
 				if t := strings.TrimSpace(semantic.Result.Text); t != "" {
 					resultText = t
 				}
-				if isErr && semantic.Error != nil {
-					lastErrMsg = semantic.Error.Message
-				}
 			}
 		case "error":
 			if !skipPersist {
 				isErr = true
-				if semanticErr == nil && semantic.Error != nil {
-					lastErrMsg = semantic.Error.Message
-				}
 			}
 		}
 
@@ -1250,20 +1162,13 @@ func (e *Engine) forwardWorkerEvents(
 		e.mu.Unlock()
 		if canceled {
 			_ = h.Cancel()
-			return chooseWorkerSummary(resultText, finals), true, routing.Failure{}
+			return chooseWorkerSummary(resultText, finals), true
 		}
 	}
 	if !sawResult {
 		isErr = true
 	}
-	summary := chooseWorkerSummary(resultText, finals)
-
-	// Classify the failure for fallback decisions.
-	var failure routing.Failure
-	if isErr && lastErrMsg != "" {
-		failure = routing.ClassifyFailure(fmt.Errorf("%s", lastErrMsg), exec.ProviderID, exec.Model)
-	}
-	return summary, isErr, failure
+	return chooseWorkerSummary(resultText, finals), isErr
 }
 
 // chooseWorkerSummary prefers the adapter's terminal result text (Claude Code

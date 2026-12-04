@@ -42,7 +42,7 @@ func TestToolsListCoversPublicSurface(t *testing.T) {
 	want := []string{
 		"list_tasks", "get_task", "list_task_events", "list_worker_steps", "list_projects",
 		"list_artifacts", "read_artifact", "list_routines", "create_routine", "get_usage",
-		"get_routing_status", "create_task", "send_task_message",
+		"create_task", "send_task_message",
 		"cancel_task", "retry_task", "continue_task", "approve_task_action",
 		"answer_task_question", "run_routine",
 	}
@@ -391,7 +391,6 @@ func TestMemberMCPCannotReachAnotherAccountsTask(t *testing.T) {
 		{"create_routine", `{"cwd":"/tmp","prompt":"x","interval_secs":60,"idempotency_key":"k5"}`},
 		{"run_routine", `{"routine_id":"r1","idempotency_key":"k4"}`},
 		{"get_usage", `{}`},
-		{"get_routing_status", `{}`},
 	} {
 		err := call(tc.tool, tc.args)
 		if err == nil {

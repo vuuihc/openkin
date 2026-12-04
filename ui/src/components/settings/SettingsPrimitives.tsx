@@ -6,7 +6,7 @@ import { MobileChevron } from "../mobile/MobileHeader";
 import Button from "../ui/Button";
 
 export type SettingsTabId =
-  "general" | "agents" | "operations" | "providers" | "routing" | "advanced";
+  "general" | "agents" | "operations" | "providers" | "advanced";
 
 export type SettingsTabItem = {
   id: SettingsTabId;
@@ -76,7 +76,6 @@ export function settingsTabFromSearch(search: string): SettingsTabId {
     tab === "agents" ||
     tab === "operations" ||
     tab === "providers" ||
-    tab === "routing" ||
     tab === "advanced"
   ) {
     return tab;

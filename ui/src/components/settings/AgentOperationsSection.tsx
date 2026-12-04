@@ -8,12 +8,10 @@ import {
   isAuthenticated,
   listAgentManagement,
   listAgents,
-  smokeAgents,
   updateSettings,
   type AgentInfo,
   type AgentLimitStatus,
   type AgentManagement,
-  type AgentSmokeResult,
   type UsageRow,
 } from "../../api/client";
 import { SkeletonLine, SlowConnectHint } from "../../components/Skeleton";
@@ -82,8 +80,6 @@ type AgentAction = {
   run: () => void;
 };
 
-type SmokeReport = { at: number; results: AgentSmokeResult[] } | { at: number; error: string };
-
 type StatusTone = "ok" | "warn" | "bad" | "muted";
 
 type RowStatus = { label: string; tone: StatusTone; title?: string };
@@ -113,9 +109,6 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
   const [lastLoadedAt, setLastLoadedAt] = useState<number | null>(null);
   const [checkingAll, setCheckingAll] = useState(false);
   const [checkingId, setCheckingId] = useState<string | null>(null);
-  const [smokingAll, setSmokingAll] = useState(false);
-  const [smokingId, setSmokingId] = useState<string | null>(null);
-  const [smokeReport, setSmokeReport] = useState<SmokeReport | null>(null);
   const { importing, importEveryMachine } = useAgentSessionImport();
   /** null = this console has never stored a catalog; [] = everything was removed. */
   const [connectedFamilies, setConnectedFamilies] = useState<string[] | null>(() =>
@@ -516,9 +509,7 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
   function checkingFor(a: AgentInfo): boolean {
     return (
       checkingAll ||
-      smokingAll ||
       checkingId === a.id ||
-      smokingId === a.id ||
       (connecting && connectFor?.id === a.id)
     );
   }
@@ -651,38 +642,6 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
       // A newer per-row check on another agent may have started while this one
       // was in flight; clearing unconditionally would hide its "checking".
       setCheckingId((cur) => (cur === a.id ? null : cur));
-    }
-  }
-
-  async function runSmoke(ids?: string[]) {
-    if (offline) return;
-    if (ids) setSmokingId(ids[0]);
-    else setSmokingAll(true);
-    setActionError(null);
-    try {
-      let results: AgentSmokeResult[];
-      try {
-        ({ results } = await smokeAgents(ids));
-      } catch (e) {
-        setSmokeReport({ at: Date.now(), error: messageOf(e) });
-        return;
-      }
-      // The per-agent outcome is the answer the person asked for; keep it even
-      // if the row refresh below fails (KIN-AGENTS-001 step 5).
-      setSmokeReport({ at: Date.now(), results });
-      const gen = ++agentsRequest.current;
-      try {
-        const [list, management] = await Promise.all([listAgents(), listAgentManagement(true)]);
-        if (gen !== agentsRequest.current) return;
-        commitAgents(list, management);
-      } catch (e) {
-        // A failed refresh is only worth reporting while it is still the
-        // newest read; a stale failure would land after a newer success.
-        if (gen === agentsRequest.current) pushToast(messageOf(e), "error");
-      }
-    } finally {
-      if (ids) setSmokingId((cur) => (cur === ids[0] ? null : cur));
-      else setSmokingAll(false);
     }
   }
 
@@ -859,15 +818,6 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
       hint: offline ? tr("agents.offlineAction") : undefined,
       run: () => void recheckOne(a),
     });
-    if (a.installed) {
-      actions.push({
-        key: "smoke",
-        label: tr("agents.smokeOne"),
-        disabled: busy || offline,
-        hint: offline ? tr("agents.offlineAction") : undefined,
-        run: () => void runSmoke([a.id]),
-      });
-    }
     if (m?.auth_status === "not_signed_in") {
       actions.push({
         key: "signIn",
@@ -936,18 +886,6 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
   const actionAgent = actionsFor ? (sortedCatalog.find((a) => a.id === actionsFor) ?? null) : null;
   const actionItems = actionAgent ? agentActions(actionAgent) : [];
 
-  const smokeFailures =
-    smokeReport && "results" in smokeReport
-      ? smokeReport.results.filter((r) => !r.skipped && !r.ok)
-      : [];
-  const smokeTone = smokeReport
-    ? "error" in smokeReport
-      ? "bad"
-      : smokeFailures.length > 0
-        ? "bad"
-        : "ok"
-    : null;
-
   return (
     <div className={embedded ? "min-w-0" : "flex-1 overflow-y-auto overflow-x-hidden kin-scroll"}>
       <div className={embedded ? "min-w-0" : "max-w-page-wide mx-auto px-4 sm:px-6 py-6 sm:py-8"}>
@@ -1002,22 +940,12 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
             <Button
               variant="secondary"
               className="min-h-11 px-3 text-strong"
-              disabled={checkingAll || smokingAll || offline}
+              disabled={checkingAll || offline}
               isLoading={checkingAll}
               title={offline ? tr("agents.offlineAction") : undefined}
               onClick={() => void onRecheck()}
             >
               {tr("agents.recheckAll")}
-            </Button>
-            <Button
-              variant="secondary"
-              className="min-h-11 px-3 text-strong"
-              disabled={smokingAll || checkingAll || offline}
-              isLoading={smokingAll}
-              title={offline ? tr("agents.offlineAction") : tr("agents.smokeHint")}
-              onClick={() => void runSmoke()}
-            >
-              {tr("agents.smokeAll")}
             </Button>
             <Button
               variant="secondary"
@@ -1242,31 +1170,6 @@ export default function AgentOperationsSection({ embedded = false }: { embedded?
                 ))}
               </div>
             )}
-          </div>
-        )}
-
-        {smokeReport && (
-          <div
-            className={[
-              "mt-6 rounded-xl border px-4 py-3 text-strong",
-              smokeTone === "bad"
-                ? "border-kin-red/40 bg-kin-red/10 text-kin-red-ink"
-                : "border-kin-green/40 bg-kin-green/10 text-kin-green-ink",
-            ].join(" ")}
-            role={smokeTone === "bad" ? "alert" : "status"}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0 space-y-1">
-                {smokeReport && "error" in smokeReport ? (
-                  <p>{tr("agents.smokeError", { reason: smokeReport.error })}</p>
-                ) : smokeReport && "results" in smokeReport ? (
-                  <SmokeLines report={smokeReport.results} />
-                ) : null}
-              </div>
-              <Button variant="quiet" className="shrink-0" onClick={() => setSmokeReport(null)}>
-                {tr("agents.dismiss")}
-              </Button>
-            </div>
           </div>
         )}
 
@@ -1917,41 +1820,6 @@ function RowMenu({
       />
     </div>
   );
-}
-
-function SmokeLines({ report }: { report: AgentSmokeResult[] }) {
-  const tr = useT();
-  const ran = report.filter((r) => !r.skipped);
-  const failed = ran.filter((r) => !r.ok);
-  const skipped = report.length - ran.length;
-  const ok = ran.length - failed.length;
-  return (
-    <>
-      <p className="font-medium">
-        {failed.length > 0
-          ? tr("agents.smokeSummary", {
-              ok,
-              fail: failed.length,
-              skipped,
-            })
-          : tr("agents.smokeAllPassed", { ok, skipped })}
-      </p>
-      {failed.length > 0 && (
-        <p className="text-body leading-5">
-          {tr("agents.smokeFailures", {
-            items: failed
-              .map((r) => `${r.name || r.id}${r.detail ? ` — ${brief(r.detail)}` : ""}`)
-              .join("; "),
-          })}
-        </p>
-      )}
-    </>
-  );
-}
-
-function brief(detail: string): string {
-  const oneLine = detail.replace(/\s+/g, " ").trim();
-  return oneLine.length > 120 ? `${oneLine.slice(0, 119)}…` : oneLine;
 }
 
 function messageOf(error: unknown): string {

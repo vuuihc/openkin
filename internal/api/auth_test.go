@@ -1102,11 +1102,6 @@ func TestAMemberCannotReadTheMachinesOwnRecords(t *testing.T) {
 		"/api/connectors",
 		"/api/agents/management",
 		"/api/agent-providers",
-		"/api/routing/options",
-		"/api/routing/preview",
-		"/api/routing/defaults",
-		"/api/routing/profiles",
-		"/api/routing/provider-profiles",
 	} {
 		if rec := member.get(path); rec.Code != http.StatusForbidden {
 			t.Fatalf("member reading %s: %d %s, want 403", path, rec.Code, rec.Body.String())
@@ -1182,10 +1177,6 @@ func TestAMemberCannotReachTheRoutesThatCreateAnUnownedTask(t *testing.T) {
 			"the cwd on that routine, which is the same thing one edit earlier"},
 		{http.MethodPost, "/api/routines/routine-1/run-now",
 			"that ownerless task, without waiting for the timer"},
-		{http.MethodPost, "/api/evals/runs",
-			"eval tasks, each in the cwd its case definition carries"},
-		{http.MethodPost, "/api/evals/routines",
-			"a routine over those cases, which is the same task on a timer"},
 		{http.MethodPost, "/api/agent-sessions/import",
 			"recorded sessions, which is what attach reads its cwd from"},
 		{http.MethodPost, "/api/agent-sessions/session-1/attach",
