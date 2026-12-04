@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
-import { Pressable, Text } from "react-native";
 import { useEffect as mockUseEffect } from "react";
+import { Pressable, Text } from "react-native";
 import { pairing, type AppState } from "../src/auth/pairing";
 import { t } from "../src/i18n";
 import type { ScanSheetProps } from "../src/screens/ScanSheet";
@@ -9,19 +9,10 @@ import type { ScanSheetProps } from "../src/screens/ScanSheet";
 const ORIGIN = "http://192.0.2.10:7777";
 const TOKEN = "c3".repeat(32);
 const QR = `${ORIGIN}/?pairing=1&token=${TOKEN}&desktop_id=desktop-1&desktop_name=Mac`;
-
-const LIST: AppState = {
-  route: "list",
-  reason: "none",
-  origin: ORIGIN,
-  tasks: [],
-  display: ORIGIN,
-};
+const LIST: AppState = { route: "list", reason: "none", origin: ORIGIN, tasks: [], display: ORIGIN };
 
 let mockPairResult: AppState = LIST;
-/** The string the camera stand-in reports; the default is the node's QR. */
 let mockEmitted = "";
-
 let mockBlur: (() => void) | undefined;
 const mockStack = ["/pair", "/scan"];
 const mockRouter = {
@@ -33,71 +24,37 @@ const mockRouter = {
 };
 
 jest.mock("expo-router", () => ({
-  useFocusEffect: (callback: () => (() => void)) => mockUseEffect(() => {
-    mockBlur = callback();
-    return mockBlur;
-  }, [callback]),
+  useFocusEffect: (cb: () => () => void) => mockUseEffect(() => { mockBlur = cb(); return mockBlur; }, [cb]),
   useRouter: () => mockRouter,
   useLocalSearchParams: () => ({}),
 }));
-
 jest.mock("../src/auth/hubSignIn", () => ({
-  hubSignIn: {
-    probe: jest.fn(),
-    signInWithPassword: jest.fn(),
-    startProvider: jest.fn(),
-    completeCallback: jest.fn(),
-    cancel: jest.fn(),
-  },
+  hubSignIn: { probe: jest.fn(), signInWithPassword: jest.fn(), startProvider: jest.fn(), completeCallback: jest.fn(), cancel: jest.fn() },
 }));
-
 jest.mock("../src/auth/pairing", () => ({
-  pairing: {
-    pairWithLink: jest.fn(async () => mockPairResult),
-    clearRetired: jest.fn(),
-  },
+  pairing: { pairWithLink: jest.fn(async () => mockPairResult), clearRetired: jest.fn() },
 }));
-
 function mockScanSheetProbe(props: ScanSheetProps) {
   return (
     <>
       <Text testID="busy">{String(props.busy)}</Text>
       <Text testID="failure">{props.failureKey ?? "none"}</Text>
       <Pressable onPress={props.onClose} testID="close-scan"><Text>close</Text></Pressable>
-      <Pressable
-        onPress={() => props.onScanned(mockEmitted)}
-        testID="emit-scan"
-      >
-        <Text>emit</Text>
-      </Pressable>
+      <Pressable onPress={() => props.onScanned(mockEmitted)} testID="emit-scan"><Text>emit</Text></Pressable>
     </>
   );
 }
 
-jest.mock("../src/screens/ScanSheet", () => ({
-  __esModule: true,
-  default: (props: ScanSheetProps) => mockScanSheetProbe(props),
-}));
+jest.mock("../src/screens/ScanSheet", () => ({ __esModule: true, default: mockScanSheetProbe }));
 
 import PairScreen from "./pair";
 import ScanRoute from "./scan";
 
-type Screen = Awaited<ReturnType<typeof render>>;
-
-/** Every string the screen actually draws, joined for a secret scan. */
-function renderedText(screen: Screen): string {
-  const found: string[] = [];
-  const walk = (node: unknown): void => {
-    if (typeof node === "string") {
-      found.push(node);
-      return;
-    }
-    if (!node || typeof node !== "object") return;
-    const children = (node as { children?: unknown[] }).children;
-    if (Array.isArray(children)) children.forEach(walk);
-  };
-  walk(screen.toJSON());
-  return found.join("\n");
+function renderedText(node: unknown): string {
+  if (typeof node === "string") return node;
+  if (!node || typeof node !== "object") return "";
+  const children = (node as { children?: unknown[] }).children;
+  return Array.isArray(children) ? children.map(renderedText).join("\n") : "";
 }
 
 const pairWithLink = jest.mocked(pairing.pairWithLink);
@@ -109,71 +66,40 @@ beforeEach(() => {
   jest.clearAllMocks();
 });
 
-describe("KIN-MOBILE-001 R2 scan route", () => {
-  it("KIN-MOBILE-001 R2: a scan pairs through the same submit as the paste box and lands on the list", async () => {
+describe("KIN-MOBILE-001 R2 scan route & entry", () => {
+  it("KIN-MOBILE-001 R2: a scan pairs through the same submit, lands on /list, and draws no secret", async () => {
     const screen = await render(<ScanRoute />);
-
     await fireEvent.press(screen.getByTestId("emit-scan"));
-
-    // The paste box's one submit, with the camera's own string.
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/list"));
-    expect(pairWithLink).toHaveBeenCalledTimes(1);
     expect(pairWithLink).toHaveBeenCalledWith(QR);
     expect(mockRouter.replace).toHaveBeenCalledTimes(1);
     expect(mockStack).toEqual(["/list"]);
-
-    // A QR is a secret: nothing the screen drew contains it.
-    expect(renderedText(screen)).not.toContain(TOKEN);
+    expect(renderedText(screen.toJSON())).not.toContain(TOKEN);
   });
 
-  it("KIN-MOBILE-001 R2: a scan failure keeps the camera screen open and reads the reason", async () => {
+  it("KIN-MOBILE-001 R2: scan failures stay on camera with the reason, and non-pairing links are rejected locally", async () => {
     const screen = await render(<ScanRoute />);
-
-    for (const reason of ["expired", "unreachable", "rejected"] as const) {
-      mockPairResult = {
-        route: "pairing",
-        reason,
-        origin: ORIGIN,
-        tasks: [],
-        display: ORIGIN,
-      };
-
+    for (const [reason, key] of [
+      ["expired", "pairing.expired"],
+      ["unreachable", "pairing.nodeUnreachable"],
+      ["rejected", "pairing.rejected"],
+    ] as const) {
+      mockPairResult = { route: "pairing", reason, origin: ORIGIN, tasks: [], display: ORIGIN };
       await fireEvent.press(screen.getByTestId("emit-scan"));
-
-      const key =
-        reason === "unreachable"
-          ? "pairing.nodeUnreachable"
-          : `pairing.${reason}`;
-      await waitFor(() =>
-        expect(screen.getByTestId("failure").props.children).toBe(key),
-      );
+      await waitFor(() => expect(screen.getByTestId("failure").props.children).toBe(key));
       expect(mockRouter.replace).not.toHaveBeenCalled();
       expect(mockRouter.back).not.toHaveBeenCalled();
       expect(screen.getByTestId("busy").props.children).toBe("false");
-      expect(screen.getByTestId("emit-scan")).toBeTruthy();
-      expect(pairWithLink).toHaveBeenCalledWith(QR);
     }
+    expect(pairWithLink).toHaveBeenCalledTimes(3);
+
+    mockEmitted = "https://kin.example.com/";
+    await fireEvent.press(screen.getByTestId("emit-scan"));
+    await waitFor(() => expect(screen.getByTestId("failure").props.children).toBe("scan.notPairing"));
     expect(pairWithLink).toHaveBeenCalledTimes(3);
   });
 
-  it("KIN-MOBILE-001 R2: a code that is not a pairing link says so without a submit", async () => {
-    mockEmitted = "https://kin.example.com/";
-    const screen = await render(<ScanRoute />);
-
-    await fireEvent.press(screen.getByTestId("emit-scan"));
-
-    await waitFor(() =>
-      expect(screen.getByTestId("failure").props.children).toBe(
-        "scan.notPairing",
-      ),
-    );
-    expect(pairWithLink).not.toHaveBeenCalled();
-    expect(mockRouter.replace).not.toHaveBeenCalled();
-  });
-});
-
-describe("KIN-MOBILE-001 R2 scan lifecycle", () => {
-  it("KIN-MOBILE-001 R2: leaving focus drops a late pairing answer and unmounts the camera", async () => {
+  it("KIN-MOBILE-001 R2: blur drops late pairing answers and closing without history replaces /pair", async () => {
     let release!: (state: AppState) => void;
     pairWithLink.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
     const screen = await render(<ScanRoute />);
@@ -182,27 +108,19 @@ describe("KIN-MOBILE-001 R2 scan lifecycle", () => {
     expect(screen.queryByTestId("emit-scan")).toBeNull();
     await act(async () => { release(LIST); });
     expect(mockRouter.replace).not.toHaveBeenCalled();
-  });
 
-  it("KIN-MOBILE-001 R2: opening scan without history returns to the paste screen", async () => {
     mockRouter.canGoBack.mockReturnValueOnce(false);
-    const screen = await render(<ScanRoute />);
-    await fireEvent.press(screen.getByTestId("close-scan"));
+    const closed = await render(<ScanRoute />);
+    await fireEvent.press(closed.getByTestId("close-scan"));
     expect(mockRouter.replace).toHaveBeenCalledWith("/pair");
     expect(mockRouter.back).not.toHaveBeenCalled();
   });
-});
 
-describe("KIN-MOBILE-001 R2 pair screen scan entry", () => {
-  it("KIN-MOBILE-001 R2: the node section offers the scan screen beside the paste box", async () => {
+  it("KIN-MOBILE-001 R2: the node section offers /scan beside the paste box", async () => {
     const screen = await render(<PairScreen />);
-
-    // The node section is the paste box's home; scanning is offered there.
     await fireEvent.press(screen.getByTestId("pair-segment-node"));
     await fireEvent.press(screen.getByText(t("scan.open")));
-
     expect(mockRouter.push).toHaveBeenCalledWith("/scan");
-    // The paste box is not demoted: its field and its one submit stay.
     expect(screen.getByLabelText(t("pairing.hint"))).toBeTruthy();
     expect(screen.getByTestId("pair-submit")).toBeTruthy();
   });

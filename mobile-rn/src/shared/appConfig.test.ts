@@ -3,41 +3,25 @@ import * as path from "node:path";
 import { describe, expect, it } from "@jest/globals";
 
 const PACKAGE_ROOT = path.resolve(__dirname, "../..");
-const APP_JSON = path.join(PACKAGE_ROOT, "app.json");
-const PNG_SIGNATURE = "89504e470d0a1a0a";
-
-type AppConfig = {
+const config = JSON.parse(fs.readFileSync(path.join(PACKAGE_ROOT, "app.json"), "utf8")) as {
   expo: {
     version?: string;
     scheme?: string;
     icon?: string;
-    ios?: {
-      buildNumber?: string;
-      bundleIdentifier?: string;
-      infoPlist?: Record<string, unknown>;
-    };
+    ios?: { buildNumber?: string; bundleIdentifier?: string; infoPlist?: Record<string, unknown> };
   };
 };
 
-const config = JSON.parse(fs.readFileSync(APP_JSON, "utf8")) as AppConfig;
-
 describe("R-rn-testflight: the iOS release config", () => {
-  it("R-rn-testflight: the archive targets the TestFlight app record", () => {
-    expect(config.expo.ios?.bundleIdentifier).toBe("dev.openkin.ios");
-  });
-
-  it("R-rn-testflight: the Hub sign-in callback keeps the kin scheme", () => {
-    expect(config.expo.scheme).toBe("kin");
-  });
-
-  it("R-rn-testflight: the export compliance answer rides in the archive", () => {
-    expect(config.expo.ios?.infoPlist?.ITSAppUsesNonExemptEncryption).toBe(false);
-  });
-
-  it("R-rn-testflight: a LAN node stays reachable over http", () => {
-    expect(config.expo.ios?.infoPlist?.NSAppTransportSecurity).toEqual({
-      NSAllowsLocalNetworking: true,
-    });
+  it.each([
+    ["bundleIdentifier targets TestFlight app record", config.expo.ios?.bundleIdentifier, "dev.openkin.ios"],
+    ["scheme keeps kin callback", config.expo.scheme, "kin"],
+    ["export compliance is non-exempt false", config.expo.ios?.infoPlist?.ITSAppUsesNonExemptEncryption, false],
+    ["ATS allows local networking", config.expo.ios?.infoPlist?.NSAppTransportSecurity, { NSAllowsLocalNetworking: true }],
+    ["script owns buildNumber", config.expo.ios?.buildNumber, undefined],
+    ["marketing version matches Capacitor default", config.expo.version, "1.0"],
+  ])("R-rn-testflight: %s", (_label, actual, expected) => {
+    expect(actual).toEqual(expected);
   });
 
   it("R-rn-testflight: the icon app.json names is a 1024 square PNG", () => {
@@ -47,16 +31,8 @@ describe("R-rn-testflight: the iOS release config", () => {
     const file = path.resolve(PACKAGE_ROOT, icon);
     expect(fs.existsSync(file)).toBe(true);
     const png = fs.readFileSync(file);
-    expect(png.subarray(0, 8).toString("hex")).toBe(PNG_SIGNATURE);
+    expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
     expect(png.readUInt32BE(16)).toBe(1024);
     expect(png.readUInt32BE(20)).toBe(1024);
-  });
-
-  it("R-rn-testflight: the script, not app.json, owns the build number", () => {
-    expect(config.expo.ios?.buildNumber).toBeUndefined();
-  });
-
-  it("R-rn-testflight: the marketing version matches the Capacitor default", () => {
-    expect(config.expo.version).toBe("1.0");
   });
 });

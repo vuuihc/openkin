@@ -4,24 +4,16 @@ import { describe, expect, it } from "@jest/globals";
 import { en, zh } from "./i18n";
 
 const MOBILE_ROOT = path.resolve(__dirname, "..");
-
-/** A literal `t("…")` key and the 1-based line it is asked on. */
-export type Asked = { line: number; key: string };
-
-export type Missing = Asked & { file: string };
-
 const LITERAL_T = /(?<![\w.])t\(\s*"([^"]+)"/g;
 
-export function keysIn(text: string): Asked[] {
-  const asks: Asked[] = [];
-  for (const match of text.matchAll(LITERAL_T)) {
-    asks.push({
-      line: text.slice(0, match.index ?? 0).split("\n").length,
-      key: match[1]!,
-    });
-  }
-  return asks;
-}
+export type Asked = { line: number; key: string };
+export type Missing = Asked & { file: string };
+
+export const keysIn = (text: string): Asked[] =>
+  [...text.matchAll(LITERAL_T)].map((match) => ({
+    line: text.slice(0, match.index ?? 0).split("\n").length,
+    key: match[1]!,
+  }));
 
 export function resolves(tree: unknown, key: string): string | undefined {
   let current: unknown = tree;
@@ -32,42 +24,24 @@ export function resolves(tree: unknown, key: string): string | undefined {
   return typeof current === "string" ? current : undefined;
 }
 
-/** Paths are relative to `mobile-rn/`, with `/` separators on every platform. */
 export function scanned(relativePath: string): boolean {
   const normal = relativePath.split(path.sep).join("/");
-  if (!/\.(ts|tsx)$/.test(normal)) return false;
-  if (/\.(test|spec|mutants)\./.test(normal)) return false;
-  if (normal.split("/").includes("node_modules")) return false;
-  return true;
+  return /\.(ts|tsx)$/.test(normal) && !/\.(test|spec|mutants)\./.test(normal) && !normal.split("/").includes("node_modules");
 }
 
-function walk(dir: string, found: string[] = []): string[] {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+function walk(dir: string): string[] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      walk(full, found);
-      continue;
-    }
-    found.push(full);
-  }
-  return found;
+    return entry.isDirectory() ? walk(full) : [full];
+  });
 }
 
-/** Every asked key one or both catalogs cannot answer, with its file and line. */
 export function missingKeys(root: string = MOBILE_ROOT): Missing[] {
-  const files = [
-    ...walk(path.join(root, "src")),
-    ...walk(path.join(root, "app")),
-  ];
-  return files.flatMap((full) => {
+  return [...walk(path.join(root, "src")), ...walk(path.join(root, "app"))].flatMap((full) => {
     const relative = path.relative(root, full).split(path.sep).join("/");
     if (!scanned(relative)) return [];
     return keysIn(fs.readFileSync(full, "utf8"))
-      .filter(
-        (ask) =>
-          resolves(zh, ask.key) === undefined ||
-          resolves(en, ask.key) === undefined,
-      )
+      .filter((ask) => resolves(zh, ask.key) === undefined || resolves(en, ask.key) === undefined)
       .map((ask) => ({ file: relative, ...ask }));
   });
 }
@@ -75,44 +49,35 @@ export function missingKeys(root: string = MOBILE_ROOT): Missing[] {
 describe("KIN-MOBILE-002 R6 phone i18n key contract", () => {
   it("KIN-MOBILE-002 R6: every t() key the phone source asks for exists in both catalogs", () => {
     const missing = missingKeys();
-    // The failure message is the work list: every file, line and key.
-    const listed = missing
-      .map((hit) => `${hit.file}:${hit.line} ${hit.key}`)
-      .join("\n");
-    expect({ count: missing.length, hits: listed }).toEqual({
-      count: 0,
-      hits: "",
-    });
+    expect({ count: missing.length, hits: missing.map((h) => `${h.file}:${h.line} ${h.key}`).join("\n") }).toEqual({ count: 0, hits: "" });
   });
 
-  it("KIN-MOBILE-002 R6: the scanner extracts a literal key and resolves it in both catalogs", () => {
-    // A positive control: a scanner that always answers [] must not pass.
-    expect(keysIn('const label = t("chat.progress.input");')).toEqual([
-      { line: 1, key: "chat.progress.input" },
-    ]);
-    expect(keysIn('t(\n  "chat.progress.output",\n)')).toEqual([
-      { line: 1, key: "chat.progress.output" },
-    ]);
+  it("KIN-MOBILE-002 R6: the scanner extracts literal keys and resolves them in both catalogs", () => {
+    expect(keysIn('const label = t("chat.progress.input");')).toEqual([{ line: 1, key: "chat.progress.input" }]);
+    expect(keysIn('t(\n  "chat.progress.output",\n)')).toEqual([{ line: 1, key: "chat.progress.output" }]);
     expect(resolves(zh, "chat.progress.input")).toBe("输入");
     expect(resolves(en, "chat.progress.input")).toBe("Input");
-
     expect(resolves(zh, "progress.input")).toBeUndefined();
     expect(resolves(en, "progress.input")).toBeUndefined();
   });
 
-  it("KIN-MOBILE-002 R6: non-literal calls and lookalike helpers are not keys", () => {
-    expect(keysIn("const label = t(WINDOW_LABEL_KEYS[days]);")).toEqual([]);
-    expect(keysIn('const label = realT("chat.progress.input");')).toEqual([]);
-    expect(keysIn('const label = screen.t("chat.progress.input");')).toEqual([]);
+  it.each([
+    ["const label = t(WINDOW_LABEL_KEYS[days]);"],
+    ['const label = realT("chat.progress.input");'],
+    ['const label = screen.t("chat.progress.input");'],
+  ])("KIN-MOBILE-002 R6: non-literal and lookalike call %s yields no keys", (snippet) => {
+    expect(keysIn(snippet)).toEqual([]);
   });
 
-  it("KIN-MOBILE-002 R6: test files and non-source paths stay outside the scan", () => {
-    expect(scanned("src/screens/ProviderUsage.tsx")).toBe(true);
-    expect(scanned("app/index.tsx")).toBe(true);
-    expect(scanned("src/screens/ProviderUsage.test.tsx")).toBe(false);
-    expect(scanned("src/screens/ProviderUsage.visual.test.tsx")).toBe(false);
-    expect(scanned("src/screens/ProviderUsage.visual.mutants.json")).toBe(false);
-    expect(scanned("src/i18n.keys.test.ts")).toBe(false);
-    expect(scanned("node_modules/expo/index.ts")).toBe(false);
+  it.each([
+    ["src/screens/ProviderUsage.tsx", true],
+    ["app/index.tsx", true],
+    ["src/screens/ProviderUsage.test.tsx", false],
+    ["src/screens/ProviderUsage.visual.test.tsx", false],
+    ["src/screens/ProviderUsage.visual.mutants.json", false],
+    ["src/i18n.keys.test.ts", false],
+    ["node_modules/expo/index.ts", false],
+  ] as const)("KIN-MOBILE-002 R6: scanned(%s) === %s", (rel, expected) => {
+    expect(scanned(rel)).toBe(expected);
   });
 });

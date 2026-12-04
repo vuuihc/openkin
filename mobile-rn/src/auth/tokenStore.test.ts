@@ -1,60 +1,36 @@
 import { describe, expect, it } from "@jest/globals";
-import {
-  SESSION_KEY,
-  clearSession,
-  readSession,
-  writeSession,
-  type SecureBackend,
-} from "./tokenStore";
-
-function memoryStore(): SecureBackend & { entries: Map<string, string> } {
-  const entries = new Map<string, string>();
-  return {
-    entries,
-    getItemAsync: async (key) => entries.get(key) ?? null,
-    setItemAsync: async (key, value) => {
-      entries.set(key, value);
-    },
-    deleteItemAsync: async (key) => {
-      entries.delete(key);
-    },
-  };
-}
+import { SESSION_KEY, clearSession, readSession, writeSession, type SecureBackend } from "./tokenStore";
 
 const ORIGIN = "https://kin.example.com";
+const NODE = { kind: "node", origin: ORIGIN, token: "device-token" } as const;
+
+function countingStore() {
+  const entries = new Map<string, string>();
+  let reads = 0;
+  const store: SecureBackend & { entries: Map<string, string> } = {
+    entries,
+    getItemAsync: async (key) => { reads += 1; return entries.get(key) ?? null; },
+    setItemAsync: async (key, value) => { entries.set(key, value); },
+    deleteItemAsync: async (key) => { entries.delete(key); },
+  };
+  return { store, reads: () => reads };
+}
 
 describe("R-rn-hub-signin token store", () => {
-  it("R-rn-hub-signin: an entry written before the union reads as a node session", async () => {
-    const store = memoryStore();
-    store.entries.set(
-      SESSION_KEY,
-      JSON.stringify({ origin: ORIGIN, token: "fixture-token-not-real" }),
-    );
-
-    await expect(readSession(store)).resolves.toEqual({
-      kind: "node",
-      origin: ORIGIN,
-      token: "fixture-token-not-real",
-    });
-  });
-
-  it("R-rn-hub-signin: a hub session round-trips with no token field", async () => {
-    const store = memoryStore();
+  it("R-rn-hub-signin: legacy entries default to node; hub round-trips without token", async () => {
+    const { store } = countingStore();
+    store.entries.set(SESSION_KEY, JSON.stringify({ origin: ORIGIN, token: "fixture-token-not-real" }));
+    await expect(readSession(store)).resolves.toEqual({ kind: "node", origin: ORIGIN, token: "fixture-token-not-real" });
 
     await writeSession({ kind: "hub", origin: ORIGIN }, store);
-
     const raw = store.entries.get(SESSION_KEY) ?? "";
     expect(JSON.parse(raw)).toEqual({ kind: "hub", origin: ORIGIN });
     expect(raw).not.toContain("token");
-    await expect(readSession(store)).resolves.toEqual({
-      kind: "hub",
-      origin: ORIGIN,
-    });
+    await expect(readSession(store)).resolves.toEqual({ kind: "hub", origin: ORIGIN });
   });
 
-  it("R-rn-hub-signin: a malformed entry reads as no session", async () => {
-    const store = memoryStore();
-
+  it("R-rn-hub-signin: malformed entries read as null", async () => {
+    const { store } = countingStore();
     for (const raw of [
       "{not json",
       JSON.stringify({ kind: "hub" }),
@@ -69,105 +45,47 @@ describe("R-rn-hub-signin token store", () => {
   });
 });
 
-function countingStore(): {
-  store: SecureBackend & { entries: Map<string, string> };
-  reads: () => number;
-} {
-  const entries = new Map<string, string>();
-  let reads = 0;
-  return {
-    store: {
-      entries,
-      getItemAsync: async (key) => {
-        reads += 1;
-        return entries.get(key) ?? null;
-      },
-      setItemAsync: async (key, value) => {
-        entries.set(key, value);
-      },
-      deleteItemAsync: async (key) => {
-        entries.delete(key);
-      },
-    },
-    reads: () => reads,
-  };
-}
-
-const NODE = { kind: "node", origin: ORIGIN, token: "device-token" } as const;
-
 describe("R-rn-session-read-stall token store", () => {
-  it("KIN-MOBILE-001 R2: a session written this run answers the next read without another Keychain call", async () => {
-    const { store, reads } = countingStore();
+  it("KIN-MOBILE-001 R2: caches written session, coalesces concurrent reads, and clears cache", async () => {
+    const s1 = countingStore();
     let releaseWrite!: () => void;
-    const writeGate = new Promise<void>((resolve) => {
-      releaseWrite = resolve;
-    });
-    const nativeWrite = store.setItemAsync;
-    store.setItemAsync = async (key, value) => {
-      await writeGate;
-      return nativeWrite(key, value);
-    };
-
-    const write = writeSession(NODE, store);
-    await expect(readSession(store)).resolves.toEqual(NODE);
-    expect(reads()).toBe(0);
-
+    const writeGate = new Promise<void>((r) => { releaseWrite = r; });
+    const nativeWrite = s1.store.setItemAsync;
+    s1.store.setItemAsync = async (k, v) => { await writeGate; return nativeWrite(k, v); };
+    const write = writeSession(NODE, s1.store);
+    await expect(readSession(s1.store)).resolves.toEqual(NODE);
+    expect(s1.reads()).toBe(0);
     releaseWrite();
     await write;
-  });
 
-  it("KIN-MOBILE-001 R2: two concurrent reads share one Keychain call", async () => {
-    const { store, reads } = countingStore();
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const native = store.getItemAsync;
-    store.getItemAsync = async (key) => {
-      await gate;
-      return native(key);
-    };
+    await clearSession(s1.store);
+    await expect(readSession(s1.store)).resolves.toBeNull();
+    expect(s1.reads()).toBe(1);
 
-    const first = readSession(store);
-    const second = readSession(store);
-    release();
-
+    const s2 = countingStore();
+    let releaseRead!: () => void;
+    const readGate = new Promise<void>((r) => { releaseRead = r; });
+    const nativeRead = s2.store.getItemAsync;
+    s2.store.getItemAsync = async (k) => { await readGate; return nativeRead(k); };
+    const first = readSession(s2.store);
+    const second = readSession(s2.store);
+    releaseRead();
     await expect(Promise.all([first, second])).resolves.toEqual([null, null]);
-    // `native` is the counting call; the gate wrapper does not count itself.
-    expect(reads()).toBe(1);
+    expect(s2.reads()).toBe(1);
   });
 
-  it("KIN-MOBILE-001 R2: a fresh read asks the Keychain again while the first read never answered", async () => {
+  it("KIN-MOBILE-001 R2: fresh read bypasses stalled Keychain call", async () => {
     const { store } = countingStore();
     const native = store.getItemAsync;
     let calls = 0;
-    store.getItemAsync = async (key) => {
-      calls += 1;
-      if (calls === 1) return await new Promise<string | null>(() => undefined);
-      return native(key);
-    };
+    store.getItemAsync = async (k) => (++calls === 1 ? new Promise<string | null>(() => undefined) : native(k));
     store.entries.set(SESSION_KEY, JSON.stringify(NODE));
 
-    // A second plain read still joins the stalled one: one native call.
     void readSession(store);
     void readSession(store);
     expect(calls).toBe(1);
-
     const fresh = readSession(store, { fresh: true });
     expect(calls).toBe(2);
-
     await expect(fresh).resolves.toEqual(NODE);
-  });
-
-  it("KIN-MOBILE-001 R2: clearing a session forgets the written answer", async () => {
-    const { store, reads } = countingStore();
-    await writeSession(NODE, store);
-    await expect(readSession(store)).resolves.toEqual(NODE);
-    expect(reads()).toBe(0);
-
-    await clearSession(store);
-
-    await expect(readSession(store)).resolves.toBeNull();
-    expect(reads()).toBe(1);
   });
 });

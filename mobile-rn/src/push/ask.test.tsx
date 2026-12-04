@@ -12,102 +12,50 @@ const TOKEN = "ab".repeat(32);
 type MemoryStore = SecureBackend & { map: Map<string, string> };
 
 function memoryStore(record?: Partial<PushRecord>): MemoryStore {
-  const map = new Map<string, string>();
-  map.set(
-    SESSION_KEY,
-    JSON.stringify({ kind: "node", origin: ORIGIN, token: "node-token-a" }),
-  );
+  const map = new Map<string, string>([
+    [SESSION_KEY, JSON.stringify({ kind: "node", origin: ORIGIN, token: "node-token-a" })],
+  ]);
   if (record !== undefined) {
     map.set(
       PUSH_KEY,
       JSON.stringify({
-        installId: `push-${"1".repeat(32)}`,
-        origin: ORIGIN,
-        rowId: "row-1",
-        askDismissed: false,
-        seenTarget: null,
-        ...record,
+        installId: `push-${"1".repeat(32)}`, origin: ORIGIN, rowId: "row-1", askDismissed: false, seenTarget: null, ...record,
       } satisfies PushRecord),
     );
   }
   return {
     map,
-    getItemAsync: async (key) => map.get(key) ?? null,
-    setItemAsync: async (key, value) => {
-      map.set(key, value);
-    },
-    deleteItemAsync: async (key) => {
-      map.delete(key);
-    },
+    getItemAsync: async (k) => map.get(k) ?? null,
+    setItemAsync: async (k, v) => { map.set(k, v); },
+    deleteItemAsync: async (k) => { map.delete(k); },
   };
 }
 
-function notifications(
-  granted: boolean,
-  status: string,
-  grantedOnRequest: { granted: boolean; status: string } = { granted, status },
-) {
-  let permission = { granted, status };
+function notifications(granted: boolean, status: string, onRequest = { granted, status }) {
+  let perm = { granted, status };
   return {
-    getPermissionsAsync: jest.fn(async () => permission),
-    requestPermissionsAsync: jest.fn(async () => {
-      permission = grantedOnRequest;
-      return permission;
-    }),
+    getPermissionsAsync: jest.fn(async () => perm),
+    requestPermissionsAsync: jest.fn(async () => ((perm = onRequest), perm)),
     getDevicePushTokenAsync: jest.fn(async () => ({ type: "ios", data: TOKEN })),
   };
 }
 
-function recordingApi(): {
-  api: PushApi;
-  register: jest.Mock<PushApi["register"]>;
-} {
-  const register = jest.fn<PushApi["register"]>(async () => ({
-    ok: true,
-    data: { id: "row-1" },
-  }));
-  const remove = jest.fn<PushApi["remove"]>(async () => ({
-    ok: true,
-    data: undefined,
-  }));
-  return { api: { register, remove }, register };
+function recordingApi() {
+  const register = jest.fn<PushApi["register"]>(async () => ({ ok: true, data: { id: "row-1" } }));
+  const remove = jest.fn<PushApi["remove"]>(async () => ({ ok: true, data: undefined }));
+  return { api: { register, remove } as PushApi, register };
 }
 
-function stored(store: MemoryStore): PushRecord | null {
+const stored = (store: MemoryStore): PushRecord | null => {
   const raw = store.map.get(PUSH_KEY);
   return raw === undefined ? null : (JSON.parse(raw) as PushRecord);
-}
+};
 
-function deferredRecordStore(record: Partial<PushRecord>): {
-  store: MemoryStore;
-  release: () => void;
-} {
-  const inner = memoryStore(record);
-  let release: () => void = () => undefined;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const store: MemoryStore = {
-    ...inner,
-    getItemAsync: async (key) => {
-      if (key === PUSH_KEY) await gate;
-      return inner.getItemAsync(key);
-    },
-  };
-  return { store, release: () => release() };
-}
-
-/** Let queued reads and their state updates settle. */
 async function flush(times = 4): Promise<void> {
-  for (let i = 0; i < times; i += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  }
+  for (let i = 0; i < times; i += 1) await new Promise((r) => setTimeout(r, 0));
 }
 
-/** Let the gate's mount reads settle. */
-async function mountGate(
-  deps: Parameters<typeof PushAskGate>[0]["deps"],
-): ReturnType<typeof render> {
+async function mountGate(deps: Parameters<typeof PushAskGate>[0]["deps"]) {
   const screen = await render(<PushAskGate deps={deps} origin={ORIGIN} />);
   await waitFor(() => {
     expect(
@@ -120,151 +68,91 @@ async function mountGate(
 }
 
 describe("KIN-MOBILE-001 R7 push ask sheet", () => {
-  it("KIN-MOBILE-001 R7: the ask sheet offers 开启通知 only after a tap and uses the signed copy", async () => {
+  it("KIN-MOBILE-001 R7: prompts only on tap, registers, and meets modal/44pt accessibility", async () => {
     const store = memoryStore();
-    const platform = notifications(false, "undetermined", {
-      granted: true,
-      status: "granted",
-    });
-    const recorder = recordingApi();
-    const screen = await mountGate({
-      store,
-      notifications: platform,
-      api: recorder.api,
-    });
+    const platform = notifications(false, "undetermined", { granted: true, status: "granted" });
+    const rec = recordingApi();
+    const screen = await mountGate({ store, notifications: platform, api: rec.api });
 
     expect(screen.getByText(t("settings.push.prompt"))).toBeTruthy();
     expect(screen.getByText(t("settings.push.enable"))).toBeTruthy();
-    // Mount reads the permission; it never asks for it.
-    expect(platform.requestPermissionsAsync).not.toHaveBeenCalled();
-    expect(recorder.register).not.toHaveBeenCalled();
-
-    await fireEvent.press(screen.getByTestId("push-ask-primary"));
-    await waitFor(() =>
-      expect(platform.requestPermissionsAsync).toHaveBeenCalledTimes(1),
-    );
-    await waitFor(() => expect(recorder.register).toHaveBeenCalledTimes(1));
-    await waitFor(() =>
-      expect(screen.queryByText(t("settings.push.enable"))).toBeNull(),
-    );
-  });
-
-  it("KIN-MOBILE-001 R7: dismissing the sheet keeps it away on later launches without registering", async () => {
-    const store = memoryStore();
-    const platform = notifications(false, "undetermined");
-    const recorder = recordingApi();
-    const screen = await mountGate({
-      store,
-      notifications: platform,
-      api: recorder.api,
-    });
-
-    await fireEvent.press(screen.getByTestId("push-ask-dismiss"));
-    await waitFor(() => expect(stored(store)?.askDismissed).toBe(true));
-    await waitFor(() =>
-      expect(screen.queryByText(t("settings.push.enable"))).toBeNull(),
-    );
-    expect(recorder.register).not.toHaveBeenCalled();
-    expect(platform.requestPermissionsAsync).not.toHaveBeenCalled();
-    await screen.unmount();
-
-    // The next launch with the same store stays quiet.
-    const nextPlatform = notifications(false, "undetermined");
-    const nextRecorder = recordingApi();
-    const second = await render(
-      <PushAskGate
-        deps={{ store, notifications: nextPlatform, api: nextRecorder.api }}
-        origin={ORIGIN}
-      />,
-    );
-    await waitFor(() =>
-      expect(nextPlatform.getPermissionsAsync).toHaveBeenCalled(),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(second.queryByText(t("settings.push.heading"))).toBeNull();
-    expect(nextPlatform.requestPermissionsAsync).not.toHaveBeenCalled();
-    expect(nextRecorder.register).not.toHaveBeenCalled();
-  });
-
-  it("KIN-MOBILE-001 R7: a denied permission offers 打开系统设置 instead of asking again", async () => {
-    const store = memoryStore();
-    const platform = notifications(false, "denied");
-    const recorder = recordingApi();
-    const openSettings = jest.fn();
-    const screen = await mountGate({
-      store,
-      notifications: platform,
-      api: recorder.api,
-      openSettings,
-    });
-
-    expect(screen.getByText(t("settings.push.denied"))).toBeTruthy();
-    await fireEvent.press(screen.getByTestId("push-ask-primary"));
-
-    expect(openSettings).toHaveBeenCalledTimes(1);
-    expect(platform.requestPermissionsAsync).not.toHaveBeenCalled();
-    expect(recorder.register).not.toHaveBeenCalled();
-  });
-
-  it("KIN-MOBILE-001 R7: the sheet is modal to assistive tech and every action is 44pt", async () => {
-    const store = memoryStore();
-    const platform = notifications(false, "undetermined");
-    const recorder = recordingApi();
-    const screen = await mountGate({
-      store,
-      notifications: platform,
-      api: recorder.api,
-    });
-
-    const card = screen.getByTestId("push-ask-card");
-    expect(card.props.accessibilityViewIsModal).toBe(true);
-
-    for (const testID of ["push-ask-primary", "push-ask-dismiss"]) {
-      const style = StyleSheet.flatten(
-        screen.getByTestId(testID).props.style,
-      ) as { minHeight?: number; minWidth?: number };
+    expect(screen.getByTestId("push-ask-card").props.accessibilityViewIsModal).toBe(true);
+    for (const id of ["push-ask-primary", "push-ask-dismiss"]) {
+      const style = StyleSheet.flatten(screen.getByTestId(id).props.style) as { minHeight?: number; minWidth?: number };
       expect(style.minHeight ?? 0).toBeGreaterThanOrEqual(44);
       expect(style.minWidth ?? 0).toBeGreaterThanOrEqual(44);
     }
+    expect(platform.requestPermissionsAsync).not.toHaveBeenCalled();
+    expect(rec.register).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByTestId("push-ask-primary"));
+    await waitFor(() => expect(platform.requestPermissionsAsync).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(rec.register).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByText(t("settings.push.enable"))).toBeNull());
   });
 
-  it("KIN-MOBILE-001 R7: a dismissed ask never flashes open while the record is still being read", async () => {
-    const { store, release } = deferredRecordStore({ askDismissed: true });
+  it("KIN-MOBILE-001 R7: dismissing persists and stays hidden on next launch without registering", async () => {
+    const store = memoryStore();
     const platform = notifications(false, "undetermined");
-    const recorder = recordingApi();
-    const screen = await render(
-      <PushAskGate
-        deps={{ store, notifications: platform, api: recorder.api }}
-        origin={ORIGIN}
-      />,
-    );
+    const rec = recordingApi();
+    const screen = await mountGate({ store, notifications: platform, api: rec.api });
 
-    await flush();
-    expect(platform.getPermissionsAsync).not.toHaveBeenCalled();
-    expect(screen.queryByText(t("settings.push.heading"))).toBeNull();
-
-    release();
-    await waitFor(() =>
-      expect(platform.getPermissionsAsync).toHaveBeenCalled(),
-    );
-    await flush();
-    expect(screen.queryByText(t("settings.push.heading"))).toBeNull();
+    await fireEvent.press(screen.getByTestId("push-ask-dismiss"));
+    await waitFor(() => expect(stored(store)?.askDismissed).toBe(true));
+    await waitFor(() => expect(screen.queryByText(t("settings.push.enable"))).toBeNull());
+    expect(rec.register).not.toHaveBeenCalled();
     expect(platform.requestPermissionsAsync).not.toHaveBeenCalled();
-    expect(recorder.register).not.toHaveBeenCalled();
     await screen.unmount();
+
+    const p2 = notifications(false, "undetermined");
+    const r2 = recordingApi();
+    const second = await render(<PushAskGate deps={{ store, notifications: p2, api: r2.api }} origin={ORIGIN} />);
+    await waitFor(() => expect(p2.getPermissionsAsync).toHaveBeenCalled());
+    await flush(1);
+    expect(second.queryByText(t("settings.push.heading"))).toBeNull();
+    expect(p2.requestPermissionsAsync).not.toHaveBeenCalled();
+    expect(r2.register).not.toHaveBeenCalled();
   });
 
-  it("KIN-MOBILE-001 R7: a granted permission re-registers on launch without showing the sheet", async () => {
-    const store = memoryStore({ rowId: "row-1" });
-    const platform = notifications(true, "granted");
-    const recorder = recordingApi();
-    const screen = await render(
-      <PushAskGate deps={{ store, notifications: platform, api: recorder.api }} origin={ORIGIN} />,
-    );
-
-    await waitFor(() => expect(platform.getPermissionsAsync).toHaveBeenCalled());
-    expect(screen.queryByText(t("settings.push.heading"))).toBeNull();
+  it("KIN-MOBILE-001 R7: denied permission opens settings instead of prompting", async () => {
+    const platform = notifications(false, "denied");
+    const rec = recordingApi();
+    const openSettings = jest.fn();
+    const screen = await mountGate({ store: memoryStore(), notifications: platform, api: rec.api, openSettings });
+    expect(screen.getByText(t("settings.push.denied"))).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("push-ask-primary"));
+    expect(openSettings).toHaveBeenCalledTimes(1);
     expect(platform.requestPermissionsAsync).not.toHaveBeenCalled();
-    await waitFor(() => expect(recorder.register).toHaveBeenCalledTimes(1));
+    expect(rec.register).not.toHaveBeenCalled();
+  });
+
+  it("KIN-MOBILE-001 R7: dismissed record never flashes while reading; granted re-registers silently", async () => {
+    const inner = memoryStore({ askDismissed: true });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const deferredStore: MemoryStore = {
+      ...inner,
+      getItemAsync: async (k) => { if (k === PUSH_KEY) await gate; return inner.getItemAsync(k); },
+    };
+    const p1 = notifications(false, "undetermined");
+    const r1 = recordingApi();
+    const s1 = await render(<PushAskGate deps={{ store: deferredStore, notifications: p1, api: r1.api }} origin={ORIGIN} />);
+    await flush();
+    expect(p1.getPermissionsAsync).not.toHaveBeenCalled();
+    expect(s1.queryByText(t("settings.push.heading"))).toBeNull();
+    release();
+    await waitFor(() => expect(p1.getPermissionsAsync).toHaveBeenCalled());
+    await flush();
+    expect(s1.queryByText(t("settings.push.heading"))).toBeNull();
+    expect(r1.register).not.toHaveBeenCalled();
+    await s1.unmount();
+
+    const p2 = notifications(true, "granted");
+    const r2 = recordingApi();
+    const s2 = await render(<PushAskGate deps={{ store: memoryStore({ rowId: "row-1" }), notifications: p2, api: r2.api }} origin={ORIGIN} />);
+    await waitFor(() => expect(p2.getPermissionsAsync).toHaveBeenCalled());
+    expect(s2.queryByText(t("settings.push.heading"))).toBeNull();
+    expect(p2.requestPermissionsAsync).not.toHaveBeenCalled();
+    await waitFor(() => expect(r2.register).toHaveBeenCalledTimes(1));
   });
 });

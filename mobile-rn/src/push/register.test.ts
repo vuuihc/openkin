@@ -15,11 +15,6 @@ import {
 const ORIGIN = "https://kin.example.com";
 const OTHER = "https://other.example.com";
 const SESSION: Session = { kind: "node", origin: ORIGIN, token: "node-token-a" };
-const OTHER_SESSION: Session = {
-  kind: "node",
-  origin: OTHER,
-  token: "node-token-b",
-};
 const TOKEN = "ab".repeat(32);
 
 type MemoryStore = SecureBackend & { map: Map<string, string> };
@@ -28,15 +23,17 @@ function memoryStore(seed?: Record<string, string>): MemoryStore {
   const map = new Map(Object.entries(seed ?? {}));
   return {
     map,
-    getItemAsync: async (key) => map.get(key) ?? null,
-    setItemAsync: async (key, value) => {
-      map.set(key, value);
-    },
-    deleteItemAsync: async (key) => {
-      map.delete(key);
-    },
+    getItemAsync: async (k) => map.get(k) ?? null,
+    setItemAsync: async (k, v) => { map.set(k, v); },
+    deleteItemAsync: async (k) => { map.delete(k); },
   };
 }
+
+const seedOther = (digit: string): Record<string, string> => ({
+  [PUSH_KEY]: JSON.stringify({
+    installId: `push-${digit.repeat(32)}`, origin: OTHER, rowId: "old-row", askDismissed: false, seenTarget: null,
+  } satisfies PushRecord),
+});
 
 function storedRecord(store: MemoryStore): PushRecord {
   const raw = store.map.get(PUSH_KEY);
@@ -44,48 +41,31 @@ function storedRecord(store: MemoryStore): PushRecord {
   return JSON.parse(raw) as PushRecord;
 }
 
-function notifications() {
-  const getPermissionsAsync = jest.fn(async () => ({
-    granted: true,
-    status: "granted",
-  }));
-  const requestPermissionsAsync = jest.fn(async () => ({
-    granted: true,
-    status: "granted",
-  }));
-  const getDevicePushTokenAsync = jest.fn(async () => ({
-    type: "ios",
-    data: TOKEN,
-  }));
-  return { getPermissionsAsync, requestPermissionsAsync, getDevicePushTokenAsync };
+function notifications(status: "granted" | "undetermined" | "denied" = "granted") {
+  const granted = status === "granted";
+  return {
+    getPermissionsAsync: jest.fn(async () => ({ granted, status })),
+    requestPermissionsAsync: jest.fn(async () => ({ granted, status })),
+    getDevicePushTokenAsync: jest.fn(async () => ({ type: "ios", data: TOKEN })),
+  };
 }
 
 type RegisterInput = Parameters<PushApi["register"]>[0];
 type RemoveInput = Parameters<PushApi["remove"]>[0];
 
-function recordingApi(
-  handlers: {
-    register?: (input: RegisterInput) => Promise<PushApiResult<{ id: string }>>;
-    remove?: (input: RemoveInput) => Promise<PushApiResult<void>>;
-  } = {},
-) {
+function recordingApi(handlers: {
+  register?: (i: RegisterInput) => Promise<PushApiResult<{ id: string }>>;
+  remove?: (i: RemoveInput) => Promise<PushApiResult<void>>;
+} = {}) {
   const calls: Array<"register" | "remove"> = [];
-  const register = jest.fn(
-    async (input: RegisterInput): Promise<PushApiResult<{ id: string }>> => {
-      calls.push("register");
-      return handlers.register
-        ? handlers.register(input)
-        : { ok: true, data: { id: "row-1" } };
-    },
-  );
-  const remove = jest.fn(
-    async (input: RemoveInput): Promise<PushApiResult<void>> => {
-      calls.push("remove");
-      return handlers.remove
-        ? handlers.remove(input)
-        : { ok: true, data: undefined };
-    },
-  );
+  const register = jest.fn(async (i: RegisterInput) => {
+    calls.push("register");
+    return handlers.register ? handlers.register(i) : { ok: true as const, data: { id: "row-1" } };
+  });
+  const remove = jest.fn(async (i: RemoveInput) => {
+    calls.push("remove");
+    return handlers.remove ? handlers.remove(i) : { ok: true as const, data: undefined };
+  });
   return { api: { register, remove } as PushApi, calls, register, remove };
 }
 
@@ -94,404 +74,158 @@ function appStateFake() {
   const appState: AppStateLike = {
     addEventListener: (_type, listener) => {
       listeners.add(listener);
-      return {
-        remove: () => {
-          listeners.delete(listener);
-        },
-      };
+      return { remove: () => { listeners.delete(listener); } };
     },
   };
-  return {
-    appState,
-    emit: (status: AppStateStatus) => {
-      listeners.forEach((listener) => listener(status));
-    },
-    count: () => listeners.size,
-  };
+  return { appState, emit: (s: AppStateStatus) => { listeners.forEach((l) => l(s)); } };
 }
 
-/** Let every queued microtask and zero-delay timer run. */
 async function flush(times = 8): Promise<void> {
-  for (let i = 0; i < times; i += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  }
+  for (let i = 0; i < times; i += 1) await new Promise((r) => setTimeout(r, 0));
 }
 
 describe("KIN-MOBILE-001 R7 push registration", () => {
-  it("KIN-MOBILE-001 R7: a granted permission registers this install once and keeps its row id", async () => {
+  it("KIN-MOBILE-001 R7: registers once on granted permission and reuses installId on second launch", async () => {
     const store = memoryStore();
-    const platform = notifications();
-    const recorder = recordingApi();
-    const registration = createPushRegistration({
-      store,
-      notifications: platform,
-      api: recorder.api,
-    });
+    const platform = notifications("granted");
+    const rec1 = recordingApi();
+    const reg1 = createPushRegistration({ store, notifications: platform, api: rec1.api });
 
-    const status = await registration.register({ session: SESSION });
-
-    expect(status).toBe("registered");
-    expect(recorder.register).toHaveBeenCalledTimes(1);
-    expect(recorder.register.mock.calls[0][0]).toMatchObject({
-      install_id: expect.stringMatching(/^push-[0-9a-f]{32}$/),
-      platform: "ios",
-      token: TOKEN,
-      environment: "sandbox",
+    expect(await reg1.register({ session: SESSION })).toBe("registered");
+    expect(rec1.register).toHaveBeenCalledTimes(1);
+    expect(rec1.register.mock.calls[0][0]).toMatchObject({
+      install_id: expect.stringMatching(/^push-[0-9a-f]{32}$/), platform: "ios", token: TOKEN, environment: "sandbox",
     });
-    // Reading the permission is not asking for it.
     expect(platform.requestPermissionsAsync).not.toHaveBeenCalled();
+    expect(storedRecord(store)).toMatchObject({ rowId: "row-1", origin: ORIGIN });
+    expect(reg1.state()).toMatchObject({ status: "registered", permission: "granted", origin: ORIGIN, rowId: "row-1" });
 
-    const saved = storedRecord(store);
-    expect(saved.rowId).toBe("row-1");
-    expect(saved.origin).toBe(ORIGIN);
-    expect(registration.state()).toMatchObject({
-      status: "registered",
-      permission: "granted",
-      origin: ORIGIN,
-      rowId: "row-1",
-    });
+    const rec2 = recordingApi();
+    const reg2 = createPushRegistration({ store, notifications: notifications("granted"), api: rec2.api });
+    await reg2.register({ session: SESSION });
+    expect(rec2.register).toHaveBeenCalledTimes(1);
+    expect(rec2.register.mock.calls[0][0].install_id).toBe(storedRecord(store).installId);
+    expect(rec2.remove).not.toHaveBeenCalled();
   });
 
-  it("KIN-MOBILE-001 R7: the second launch re-registers with the same install id and row", async () => {
-    const store = memoryStore();
-    const first = createPushRegistration({
-      store,
-      notifications: notifications(),
-      api: recordingApi().api,
-    });
-    await first.register({ session: SESSION });
+  it.each(["undetermined", "denied"] as const)(
+    "KIN-MOBILE-001 R7: %s permission reports status without registering or prompting",
+    async (perm) => {
+      const store = memoryStore();
+      const platform = notifications(perm);
+      const rec = recordingApi();
+      const reg = createPushRegistration({ store, notifications: platform, api: rec.api });
+      expect(await reg.register({ session: SESSION })).toBe(perm);
+      expect(reg.state().permission).toBe(perm);
+      expect(platform.requestPermissionsAsync).not.toHaveBeenCalled();
+      expect(rec.register).not.toHaveBeenCalled();
+      const raw = store.map.get(PUSH_KEY);
+      if (raw !== undefined) expect(JSON.parse(raw)).toMatchObject({ origin: null, rowId: null });
+    },
+  );
 
-    const recorder = recordingApi();
-    const second = createPushRegistration({
-      store,
-      notifications: notifications(),
-      api: recorder.api,
-    });
-    await second.register({ session: SESSION });
+  it("KIN-MOBILE-001 R7: token fetch error is retryable; foreground retries failed registration and re-checks denial", async () => {
+    const s1 = memoryStore();
+    const p1 = notifications("granted");
+    p1.getDevicePushTokenAsync.mockImplementation(async () => { throw new Error("no remote push token in this build"); });
+    const r1 = recordingApi();
+    const f1 = appStateFake();
+    const reg1 = createPushRegistration({ store: s1, notifications: p1, api: r1.api, appState: f1.appState });
 
-    expect(recorder.register).toHaveBeenCalledTimes(1);
-    const firstInstall = storedRecord(store).installId;
-    expect(recorder.register.mock.calls[0][0].install_id).toBe(firstInstall);
-    expect(recorder.remove).not.toHaveBeenCalled();
-    expect(storedRecord(store).rowId).toBe("row-1");
+    await expect(reg1.register({ session: SESSION })).resolves.toBe("failed");
+    expect(reg1.status()).toBe("failed");
+    expect((s1.map.get(PUSH_KEY) ?? "").includes(TOKEN)).toBe(false);
+
+    p1.getDevicePushTokenAsync.mockImplementation(async () => ({ type: "ios", data: TOKEN }));
+    f1.emit("active");
+    f1.emit("active");
+    await flush();
+    expect(r1.register).toHaveBeenCalledTimes(1);
+    expect(p1.getDevicePushTokenAsync).toHaveBeenCalledTimes(2);
+    expect(reg1.status()).toBe("registered");
+
+    f1.emit("active");
+    await flush();
+    expect(r1.register).toHaveBeenCalledTimes(2);
+    reg1.dispose();
+
+    const p2 = notifications("denied");
+    const r2 = recordingApi();
+    const f2 = appStateFake();
+    const reg2 = createPushRegistration({ store: memoryStore(), notifications: p2, api: r2.api, appState: f2.appState });
+    expect((await reg2.probe({ session: SESSION })).status).toBe("denied");
+    p2.getPermissionsAsync.mockImplementation(async () => ({ granted: true, status: "granted" }));
+    f2.emit("active");
+    await flush();
+    expect(reg2.status()).toBe("registered");
+    expect(p2.requestPermissionsAsync).not.toHaveBeenCalled();
+    expect(r2.register).toHaveBeenCalledTimes(1);
+    reg2.dispose();
   });
 
-  it("KIN-MOBILE-001 R7: an undetermined permission never registers and never prompts on its own", async () => {
-    const store = memoryStore();
-    const platform = notifications();
-    platform.getPermissionsAsync.mockImplementation(async () => ({
-      granted: false,
-      status: "undetermined",
-    }));
-    const recorder = recordingApi();
-    const registration = createPushRegistration({
-      store,
-      notifications: platform,
-      api: recorder.api,
-    });
-
-    const status = await registration.register({ session: SESSION });
-
-    expect(status).toBe("undetermined");
-    expect(platform.requestPermissionsAsync).not.toHaveBeenCalled();
-    expect(recorder.register).not.toHaveBeenCalled();
-    // The install id may be drawn and kept, but nothing is registered.
-    const raw = store.map.get(PUSH_KEY);
-    if (raw !== undefined) {
-      expect(JSON.parse(raw)).toMatchObject({ origin: null, rowId: null });
+  it("KIN-MOBILE-001 R7: different node deletes old row (including 404); 401/403 removal is terminal", async () => {
+    for (const removeReply of [undefined, async () => ({ ok: false as const, status: 404, reason: "rejected" as const })]) {
+      const store = memoryStore(seedOther("1"));
+      const rec = recordingApi(removeReply ? { remove: removeReply } : {});
+      const status = await createPushRegistration({ store, notifications: notifications(), api: rec.api }).register({ session: SESSION });
+      expect(status).toBe("registered");
+      expect(rec.calls).toEqual(["remove", "register"]);
+      expect(rec.remove.mock.calls[0][0]).toMatchObject({ id: "old-row", origin: OTHER });
+      expect(storedRecord(store)).toMatchObject({ origin: ORIGIN, rowId: "row-1" });
     }
+
+    const store = memoryStore(seedOther("3"));
+    const failPlatform = notifications();
+    failPlatform.getDevicePushTokenAsync.mockImplementation(async () => { throw new Error("no remote push token in this build"); });
+    const rec = recordingApi({ remove: async () => ({ ok: false, status: 403, reason: "rejected" }) });
+    await createPushRegistration({ store, notifications: failPlatform, api: rec.api }).register({ session: SESSION });
+    expect(rec.remove).toHaveBeenCalledTimes(1);
+    expect(storedRecord(store)).toMatchObject({ rowId: null, origin: null });
+
+    const nextRec = recordingApi();
+    await createPushRegistration({ store, notifications: notifications(), api: nextRec.api }).register({ session: SESSION });
+    expect(nextRec.remove).not.toHaveBeenCalled();
+    expect(nextRec.register).toHaveBeenCalledTimes(1);
   });
 
-  it("KIN-MOBILE-001 R7: a denied permission is reported without a registration", async () => {
+  it("KIN-MOBILE-001 R7: device token stays out of stored state; nodePushApi posts token and environment", async () => {
     const store = memoryStore();
-    const platform = notifications();
-    platform.getPermissionsAsync.mockImplementation(async () => ({
-      granted: false,
-      status: "denied",
-    }));
-    const recorder = recordingApi();
-    const registration = createPushRegistration({
-      store,
-      notifications: platform,
-      api: recorder.api,
-    });
+    const reg = createPushRegistration({ store, notifications: notifications(), api: recordingApi().api });
+    await reg.register({ session: SESSION });
+    expect(store.map.get(PUSH_KEY) ?? "").not.toContain(TOKEN);
+    expect(JSON.stringify(reg.state())).not.toContain(TOKEN);
+    expect(Object.keys(reg.state()).sort()).toEqual(["origin", "permission", "rowId", "status"]);
 
-    const status = await registration.register({ session: SESSION });
-
-    expect(status).toBe("denied");
-    expect(registration.state().permission).toBe("denied");
-    expect(platform.requestPermissionsAsync).not.toHaveBeenCalled();
-    expect(recorder.register).not.toHaveBeenCalled();
-  });
-
-  it("KIN-MOBILE-001 R7: a token this build cannot obtain is a retryable failure, not a crash", async () => {
-    const store = memoryStore();
-    const platform = notifications();
-    // Expo Go has no `aps-environment`; the platform call rejects.
-    platform.getDevicePushTokenAsync.mockImplementation(async () => {
-      throw new Error("no remote push token in this build");
-    });
-    const recorder = recordingApi();
-    const registration = createPushRegistration({
-      store,
-      notifications: platform,
-      api: recorder.api,
-    });
-
-    await expect(registration.register({ session: SESSION })).resolves.toBe(
-      "failed",
-    );
-    expect(registration.state().status).toBe("failed");
-    expect(recorder.register).not.toHaveBeenCalled();
-    expect((store.map.get(PUSH_KEY) ?? "").includes(TOKEN)).toBe(false);
-  });
-
-  it("KIN-MOBILE-001 R7: returning to the foreground retries a failed registration once", async () => {
-    const store = memoryStore();
-    const platform = notifications();
-    platform.getDevicePushTokenAsync.mockImplementation(async () => {
-      throw new Error("no remote push token in this build");
-    });
-    const recorder = recordingApi();
-    const fake = appStateFake();
-    const registration = createPushRegistration({
-      store,
-      notifications: platform,
-      api: recorder.api,
-      appState: fake.appState,
-    });
-
-    await registration.register({ session: SESSION });
-    expect(registration.status()).toBe("failed");
-
-    // The next foreground reaches a build that can answer with a token.
-    platform.getDevicePushTokenAsync.mockImplementation(async () => ({
-      type: "ios",
-      data: TOKEN,
-    }));
-    fake.emit("active");
-    fake.emit("active");
-    await flush();
-
-    expect(recorder.register).toHaveBeenCalledTimes(1);
-    expect(platform.getDevicePushTokenAsync).toHaveBeenCalledTimes(2);
-    expect(registration.status()).toBe("registered");
-
-    fake.emit("active");
-    await flush();
-    expect(recorder.register).toHaveBeenCalledTimes(2);
-  });
-
-  it("KIN-MOBILE-001 R7: returning from system settings after a denial re-checks and registers", async () => {
-    const store = memoryStore();
-    const platform = notifications();
-    platform.getPermissionsAsync.mockImplementation(async () => ({
-      granted: false,
-      status: "denied",
-    }));
-    const recorder = recordingApi();
-    const fake = appStateFake();
-    const registration = createPushRegistration({
-      store,
-      notifications: platform,
-      api: recorder.api,
-      appState: fake.appState,
-    });
-
-    const probed = await registration.probe({ session: SESSION });
-    expect(probed.status).toBe("denied");
-    expect(platform.requestPermissionsAsync).not.toHaveBeenCalled();
-    expect(recorder.register).not.toHaveBeenCalled();
-
-    // Back from Settings, where the person just turned notifications on.
-    platform.getPermissionsAsync.mockImplementation(async () => ({
-      granted: true,
-      status: "granted",
-    }));
-    fake.emit("active");
-    await flush();
-
-    expect(registration.status()).toBe("registered");
-    expect(platform.requestPermissionsAsync).not.toHaveBeenCalled();
-    expect(recorder.register).toHaveBeenCalledTimes(1);
-  });
-
-  it("KIN-MOBILE-001 R7: a different node deletes the old registration before the new one", async () => {
-    const store = memoryStore({
-      [PUSH_KEY]: JSON.stringify({
-        installId: `push-${"1".repeat(32)}`,
-        origin: OTHER,
-        rowId: "old-row",
-        askDismissed: false,
-        seenTarget: null,
-      } satisfies PushRecord),
-    });
-    const recorder = recordingApi();
-    const registration = createPushRegistration({
-      store,
-      notifications: notifications(),
-      api: recorder.api,
-    });
-
-    await registration.register({ session: SESSION });
-
-    expect(recorder.calls).toEqual(["remove", "register"]);
-    expect(recorder.remove.mock.calls[0][0]).toMatchObject({
-      id: "old-row",
-      origin: OTHER,
-    });
-    expect(storedRecord(store)).toMatchObject({
-      origin: ORIGIN,
-      rowId: "row-1",
-    });
-  });
-
-  it("KIN-MOBILE-001 R7: a 404 for the old row counts as gone and the new row still registers", async () => {
-    const store = memoryStore({
-      [PUSH_KEY]: JSON.stringify({
-        installId: `push-${"2".repeat(32)}`,
-        origin: OTHER,
-        rowId: "old-row",
-        askDismissed: false,
-        seenTarget: null,
-      } satisfies PushRecord),
-    });
-    const recorder = recordingApi({
-      remove: async () => ({ ok: false, status: 404, reason: "rejected" }),
-    });
-    const registration = createPushRegistration({
-      store,
-      notifications: notifications(),
-      api: recorder.api,
-    });
-
-    const status = await registration.register({ session: SESSION });
-
-    expect(status).toBe("registered");
-    expect(recorder.calls).toEqual(["remove", "register"]);
-    expect(storedRecord(store).rowId).toBe("row-1");
-  });
-
-  it("KIN-MOBILE-001 R7: a 401 or 403 deleting the old row is terminal and is not retried", async () => {
-    const store = memoryStore({
-      [PUSH_KEY]: JSON.stringify({
-        installId: `push-${"3".repeat(32)}`,
-        origin: OTHER,
-        rowId: "old-row",
-        askDismissed: false,
-        seenTarget: null,
-      } satisfies PushRecord),
-    });
-    const platform = notifications();
-    platform.getDevicePushTokenAsync.mockImplementation(async () => {
-      throw new Error("no remote push token in this build");
-    });
-    const recorder = recordingApi({
-      remove: async () => ({ ok: false, status: 403, reason: "rejected" }),
-    });
-    const registration = createPushRegistration({
-      store,
-      notifications: platform,
-      api: recorder.api,
-    });
-
-    await registration.register({ session: SESSION });
-    expect(recorder.remove).toHaveBeenCalledTimes(1);
-    expect(storedRecord(store).rowId).toBeNull();
-    expect(storedRecord(store).origin).toBeNull();
-
-    // A later launch has nothing left to retry.
-    const nextRecorder = recordingApi();
-    const next = createPushRegistration({
-      store,
-      notifications: notifications(),
-      api: nextRecorder.api,
-    });
-    await next.register({ session: SESSION });
-    expect(nextRecorder.remove).not.toHaveBeenCalled();
-    expect(nextRecorder.register).toHaveBeenCalledTimes(1);
-  });
-
-  it("KIN-MOBILE-001 R7: the device token never appears in the stored state", async () => {
-    const store = memoryStore();
-    const registration = createPushRegistration({
-      store,
-      notifications: notifications(),
-      api: recordingApi().api,
-    });
-    await registration.register({ session: SESSION });
-
-    const persisted = store.map.get(PUSH_KEY) ?? "";
-    expect(persisted).not.toContain(TOKEN);
-    expect(JSON.stringify(storedRecord(store))).not.toContain(TOKEN);
-    expect(JSON.stringify(registration.state())).not.toContain(TOKEN);
-    expect(Object.keys(registration.state()).sort()).toEqual([
-      "origin",
-      "permission",
-      "rowId",
-      "status",
-    ]);
-  });
-
-  it("KIN-NOTIFY-001: registration posts the platform token and environment to the node's push endpoint", async () => {
     const requests: Array<{ url: string; init: RequestInit }> = [];
-    const fetchImpl = jest.fn(
-      async (url: unknown, init?: unknown): Promise<Response> => {
-        requests.push({
-          url: String(url),
-          init: (init ?? {}) as RequestInit,
-        });
-        return {
-          ok: true,
-          status: 201,
-          json: async () => ({ id: "row-1" }),
-        } as unknown as Response;
-      },
-    );
     const originalFetch = globalThis.fetch;
-    globalThis.fetch = fetchImpl as unknown as typeof fetch;
+    globalThis.fetch = jest.fn(async (url: unknown, init?: unknown) => {
+      requests.push({ url: String(url), init: (init ?? {}) as RequestInit });
+      return { ok: true, status: 201, json: async () => ({ id: "row-1" }) } as unknown as Response;
+    }) as unknown as typeof fetch;
     const installId = `push-${"8".repeat(32)}`;
     try {
-      const result = await nodePushApi.register({
-        install_id: installId,
-        platform: "ios",
-        token: TOKEN,
-        environment: "production",
-        session: SESSION,
-      });
-      expect(result).toEqual({ ok: true, data: { id: "row-1" } });
+      expect(await nodePushApi.register({
+        install_id: installId, platform: "ios", token: TOKEN, environment: "production", session: SESSION,
+      })).toEqual({ ok: true, data: { id: "row-1" } });
     } finally {
       globalThis.fetch = originalFetch;
     }
-
-    expect(requests).toHaveLength(1);
     expect(requests[0].url).toBe(`${ORIGIN}/api/push/devices`);
     expect(requests[0].init.method).toBe("POST");
-    expect(requests[0].init.headers).toMatchObject({
-      Authorization: `Bearer ${SESSION.token}`,
-      "Content-Type": "application/json",
-    });
+    expect(requests[0].init.headers).toMatchObject({ Authorization: `Bearer ${SESSION.token}`, "Content-Type": "application/json" });
     expect(JSON.parse(String(requests[0].init.body))).toEqual({
-      install_id: installId,
-      platform: "ios",
-      token: TOKEN,
-      environment: "production",
+      install_id: installId, platform: "ios", token: TOKEN, environment: "production",
     });
   });
 });
 
 describe("KIN-MOBILE-001 R7 push ask visibility", () => {
-  it("KIN-MOBILE-001 R7: the ask is visible only while permission is missing and not dismissed", () => {
-    expect(isAskVisible({ permission: "undetermined", askDismissed: false })).toBe(
-      true,
-    );
-    expect(isAskVisible({ permission: "denied", askDismissed: false })).toBe(true);
-    expect(isAskVisible({ permission: "granted", askDismissed: false })).toBe(
-      false,
-    );
-    expect(isAskVisible({ permission: "undetermined", askDismissed: true })).toBe(
-      false,
-    );
+  it.each([
+    [{ permission: "undetermined", askDismissed: false }, true],
+    [{ permission: "denied", askDismissed: false }, true],
+    [{ permission: "granted", askDismissed: false }, false],
+    [{ permission: "undetermined", askDismissed: true }, false],
+  ] as const)("KIN-MOBILE-001 R7: %j -> %s", (state, visible) => {
+    expect(isAskVisible(state)).toBe(visible);
   });
 });
-

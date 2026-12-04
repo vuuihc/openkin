@@ -2,56 +2,19 @@ import { describe, expect, it } from "@jest/globals";
 import { rowMark } from "./rowMark";
 
 describe("KIN-MOBILE-002 R3 row mark", () => {
-  it("KIN-MOBILE-002 R3: a pending approval outranks every status and marks a triangle", () => {
-    expect(rowMark({ status: "running", pending: 2 })).toEqual({
-      shape: "triangle",
-      tone: "orange",
-    });
-    expect(rowMark({ status: "failed", pending: 1 })).toEqual({
-      shape: "triangle",
-      tone: "orange",
-    });
-    expect(rowMark({ status: "waiting_approval", pending: 3 })).toEqual({
-      shape: "triangle",
-      tone: "orange",
-    });
-    expect(rowMark({ status: null, pending: 1 })).toEqual({
-      shape: "triangle",
-      tone: "orange",
-    });
-  });
-
-  it("KIN-MOBILE-002 R3: running is a blue dot, failed a red square, canceled a grey square, succeeded a grey dot", () => {
-    expect(rowMark({ status: "running", pending: 0 })).toEqual({
-      shape: "dot",
-      tone: "blue",
-    });
-    expect(rowMark({ status: "failed", pending: 0 })).toEqual({
-      shape: "square",
-      tone: "red",
-    });
-    expect(rowMark({ status: "canceled", pending: 0 })).toEqual({
-      shape: "square",
-      tone: "grey",
-    });
-    expect(rowMark({ status: "succeeded", pending: 0 })).toEqual({
-      shape: "dot",
-      tone: "grey",
-    });
-  });
-
-  it("KIN-MOBILE-002 R3: a null status draws no mark", () => {
-    expect(rowMark({ status: null, pending: 0 })).toEqual({
-      shape: "none",
-      tone: "grey",
-    });
-    expect(rowMark({ status: "waiting_approval", pending: 0 })).toEqual({
-      shape: "none",
-      tone: "grey",
-    });
-    expect(rowMark({ status: "waiting_input", pending: 0 })).toEqual({
-      shape: "none",
-      tone: "grey",
-    });
+  it.each([
+    ["running", 2, "triangle", "orange"],
+    ["failed", 1, "triangle", "orange"],
+    ["waiting_approval", 3, "triangle", "orange"],
+    [null, 1, "triangle", "orange"],
+    ["running", 0, "dot", "blue"],
+    ["failed", 0, "square", "red"],
+    ["canceled", 0, "square", "grey"],
+    ["succeeded", 0, "dot", "grey"],
+    [null, 0, "none", "grey"],
+    ["waiting_approval", 0, "none", "grey"],
+    ["waiting_input", 0, "none", "grey"],
+  ] as const)("KIN-MOBILE-002 R3: (%s, %i) -> %s/%s", (status, pending, shape, tone) => {
+    expect(rowMark({ status, pending })).toEqual({ shape, tone });
   });
 });

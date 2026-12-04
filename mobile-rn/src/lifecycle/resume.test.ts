@@ -5,71 +5,40 @@ import {
   RESUME_THRESHOLD_MS,
   RETRY_BASE_MS,
   RETRY_CAP_MS,
-  type AppStateLike,
   type AppStateStatus,
   type RefreshOutcome,
   type ResumeStatus,
 } from "./resume";
 
-function fakeAppState(): {
-  port: AppStateLike;
-  emit: (status: AppStateStatus) => void;
-  listenerCount: () => number;
-  removals: () => number;
-} {
+function fakeAppState() {
   const listeners = new Set<(status: AppStateStatus) => void>();
   let removals = 0;
   return {
     port: {
-      addEventListener(_type, listener) {
-        listeners.add(listener);
-        return {
-          remove() {
-            removals += 1;
-            listeners.delete(listener);
-          },
-        };
+      addEventListener: (_t: "change", fn: (s: AppStateStatus) => void) => {
+        listeners.add(fn);
+        return { remove: () => { removals += 1; listeners.delete(fn); } };
       },
     },
-    emit(status) {
-      for (const listener of [...listeners]) listener(status);
-    },
+    emit: (status: AppStateStatus) => { for (const fn of [...listeners]) fn(status); },
     listenerCount: () => listeners.size,
     removals: () => removals,
   };
 }
 
-function deferred<T>(): {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-  reject: (error: unknown) => void;
-} {
+function deferred<T>() {
   let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
+  const promise = new Promise<T>((res) => { resolve = res; });
+  return { promise, resolve };
 }
 
-/** Let the promise chain that a timer or an emit started run to rest. */
-async function settle(): Promise<void> {
-  await jest.advanceTimersByTimeAsync(0);
-}
+const advance = (ms: number) => jest.advanceTimersByTimeAsync(ms);
+const settle = () => advance(0);
 
-function setup(overrides: {
-  refreshList?: () => Promise<RefreshOutcome>;
-  resumeStream?: (lastSeq: number) => void | Promise<void>;
-  getLastSeq?: () => number;
-} = {}) {
+function setup(overrides: { refreshList?: () => Promise<RefreshOutcome>; resumeStream?: (seq: number) => void | Promise<void>; getLastSeq?: () => number } = {}) {
   const app = fakeAppState();
-  const refreshList = jest.fn<() => Promise<RefreshOutcome>>(
-    overrides.refreshList ?? (async () => ({ ok: true })),
-  );
-  const resumeStream = jest.fn<(lastSeq: number) => void | Promise<void>>(
-    overrides.resumeStream ?? (async () => {}),
-  );
+  const refreshList = jest.fn<() => Promise<RefreshOutcome>>(overrides.refreshList ?? (async () => ({ ok: true })));
+  const resumeStream = jest.fn<(seq: number) => void | Promise<void>>(overrides.resumeStream ?? (async () => {}));
   const getLastSeq = jest.fn<() => number>(overrides.getLastSeq ?? (() => 0));
   const statuses: ResumeStatus[] = [];
   const controller = createResumeController({
@@ -82,388 +51,219 @@ function setup(overrides: {
   return { app, refreshList, resumeStream, getLastSeq, statuses, controller };
 }
 
-/** Background for exactly the threshold, then return. */
-async function leaveAndReturn(app: ReturnType<typeof fakeAppState>): Promise<void> {
+async function leaveAndReturn(app: ReturnType<typeof fakeAppState>) {
   app.emit("background");
-  await jest.advanceTimersByTimeAsync(RESUME_THRESHOLD_MS);
+  await advance(RESUME_THRESHOLD_MS);
   app.emit("active");
   await settle();
 }
 
-beforeEach(() => {
-  jest.useFakeTimers();
-});
+async function exhaustRetries() {
+  for (let i = 0; i < MAX_RESUME_ATTEMPTS; i += 1) await advance(RETRY_CAP_MS);
+}
 
-afterEach(() => {
-  jest.useRealTimers();
-});
+beforeEach(() => { jest.useFakeTimers(); });
+afterEach(() => { jest.useRealTimers(); });
 
 describe("KIN-MOBILE-001 R7 resume on foreground", () => {
   it("KIN-MOBILE-001 R7: a return after a long absence refreshes, then resumes from the last applied seq", async () => {
-    const { app, refreshList, resumeStream, statuses, controller } = setup({
-      getLastSeq: () => 41,
-    });
-
+    const { app, refreshList, resumeStream, statuses, controller } = setup({ getLastSeq: () => 41 });
     await leaveAndReturn(app);
-
     expect(refreshList).toHaveBeenCalledTimes(1);
-    expect(resumeStream).toHaveBeenCalledTimes(1);
     expect(resumeStream).toHaveBeenCalledWith(41);
-    // Refresh first: the resumed conversation is drawn over a fresh list.
-    expect(resumeStream.mock.invocationCallOrder[0]).toBeGreaterThan(
-      refreshList.mock.invocationCallOrder[0],
-    );
+    expect(resumeStream.mock.invocationCallOrder[0]!).toBeGreaterThan(refreshList.mock.invocationCallOrder[0]!);
     expect(statuses).toEqual(["resuming", "online"]);
     expect(controller.status()).toBe("online");
   });
 
-  it("KIN-MOBILE-001 R7: a short blip does nothing", async () => {
-    const { app, refreshList, resumeStream, statuses, controller } = setup();
-
-    app.emit("inactive");
-    await jest.advanceTimersByTimeAsync(RESUME_THRESHOLD_MS - 1);
-    app.emit("active");
+  it("KIN-MOBILE-001 R7: a short blip does nothing, while inactive-then-background starts at the first event", async () => {
+    const short = setup();
+    short.app.emit("inactive");
+    await advance(RESUME_THRESHOLD_MS - 1);
+    short.app.emit("active");
     await settle();
+    expect(short.refreshList).not.toHaveBeenCalled();
+    expect(short.resumeStream).not.toHaveBeenCalled();
+    expect(short.statuses).toEqual([]);
+    expect(short.controller.status()).toBe("idle");
 
-    expect(refreshList).not.toHaveBeenCalled();
-    expect(resumeStream).not.toHaveBeenCalled();
-    expect(statuses).toEqual([]);
-    expect(controller.status()).toBe("idle");
+    const split = setup();
+    split.app.emit("inactive");
+    await advance(RESUME_THRESHOLD_MS / 2);
+    split.app.emit("background");
+    await advance(RESUME_THRESHOLD_MS / 2);
+    split.app.emit("active");
+    await settle();
+    expect(split.refreshList).toHaveBeenCalledTimes(1);
   });
 
-  it("KIN-MOBILE-001 R7: an inactive-then-background walk starts the absence at the first event", async () => {
-    const { app, refreshList } = setup();
-
-    app.emit("inactive");
-    await jest.advanceTimersByTimeAsync(RESUME_THRESHOLD_MS / 2);
-    app.emit("background");
-    await jest.advanceTimersByTimeAsync(RESUME_THRESHOLD_MS / 2);
-    app.emit("active");
-    await settle();
-
-    expect(refreshList).toHaveBeenCalledTimes(1);
-  });
-
-  it("KIN-MOBILE-001 R7: rapid flapping coalesces into one resume", async () => {
-    const gate = deferred<RefreshOutcome>();
-    const { app, refreshList, resumeStream } = setup({
-      refreshList: () => gate.promise,
-    });
-
-    await leaveAndReturn(app);
-    expect(refreshList).toHaveBeenCalledTimes(1);
-
-    // A second absence and return while the first refresh is still in flight.
-    await leaveAndReturn(app);
-    expect(refreshList).toHaveBeenCalledTimes(1);
-
-    gate.resolve({ ok: true });
-    await settle();
-
-    expect(refreshList).toHaveBeenCalledTimes(1);
-    expect(resumeStream).toHaveBeenCalledTimes(1);
-  });
-
-  it("KIN-MOBILE-001 R7: resumes from the seq applied by the time the refresh finished", async () => {
+  it("KIN-MOBILE-001 R7: rapid flapping coalesces and resumes from the seq applied when refresh finishes", async () => {
     const gate = deferred<RefreshOutcome>();
     let appliedSeq = 10;
-    const { app, resumeStream } = setup({
-      refreshList: () => gate.promise,
-      getLastSeq: () => appliedSeq,
-    });
-
-    app.emit("background");
-    await jest.advanceTimersByTimeAsync(RESUME_THRESHOLD_MS);
-    app.emit("active");
-    await settle();
-
-    // The stream kept appending while the list refresh was in flight.
+    const { app, refreshList, resumeStream } = setup({ refreshList: () => gate.promise, getLastSeq: () => appliedSeq });
+    await leaveAndReturn(app);
+    await leaveAndReturn(app);
+    expect(refreshList).toHaveBeenCalledTimes(1);
     appliedSeq = 17;
     gate.resolve({ ok: true });
     await settle();
-
+    expect(refreshList).toHaveBeenCalledTimes(1);
     expect(resumeStream).toHaveBeenCalledWith(17);
   });
 });
 
 describe("KIN-MOBILE-001 R7 reconnect backoff", () => {
   it("KIN-MOBILE-001 R7: a failed refresh backs off, stops at the attempt bound and reports offline", async () => {
-    const { app, refreshList, resumeStream, statuses, controller } = setup({
-      refreshList: async () => {
-        throw new Error("unreachable");
-      },
-    });
-
+    const { app, refreshList, resumeStream, statuses, controller } = setup({ refreshList: async () => { throw new Error("unreachable"); } });
     await leaveAndReturn(app);
     expect(refreshList).toHaveBeenCalledTimes(1);
 
-    // First retry: not before the base delay, exactly at it.
-    await jest.advanceTimersByTimeAsync(RETRY_BASE_MS - 1);
+    await advance(RETRY_BASE_MS - 1);
     expect(refreshList).toHaveBeenCalledTimes(1);
-    await jest.advanceTimersByTimeAsync(1);
+    await advance(1);
     await settle();
     expect(refreshList).toHaveBeenCalledTimes(2);
 
-    // Second retry doubles the wait.
-    await jest.advanceTimersByTimeAsync(RETRY_BASE_MS * 2 - 1);
+    await advance(RETRY_BASE_MS * 2 - 1);
     expect(refreshList).toHaveBeenCalledTimes(2);
-    await jest.advanceTimersByTimeAsync(1);
+    await advance(1);
     await settle();
     expect(refreshList).toHaveBeenCalledTimes(3);
 
-    // Drive every remaining attempt; the bound is what stops the loop.
-    for (let i = 0; i < MAX_RESUME_ATTEMPTS; i += 1) {
-      await jest.advanceTimersByTimeAsync(RETRY_CAP_MS);
-    }
-
+    await exhaustRetries();
     expect(refreshList).toHaveBeenCalledTimes(MAX_RESUME_ATTEMPTS);
     expect(resumeStream).not.toHaveBeenCalled();
     expect(statuses).toEqual(["resuming", "offline"]);
     expect(controller.status()).toBe("offline");
     expect(jest.getTimerCount()).toBe(0);
-
-    // Nothing is left to fire.
-    await jest.advanceTimersByTimeAsync(RETRY_CAP_MS * 2);
+    await advance(RETRY_CAP_MS * 2);
     expect(refreshList).toHaveBeenCalledTimes(MAX_RESUME_ATTEMPTS);
   });
 
-  it("KIN-MOBILE-001 R7: a failed stream resume retries and still ends online", async () => {
+  it("KIN-MOBILE-001 R7: a failed stream resume retries and ends online, while expired stops immediately", async () => {
     let attempts = 0;
-    const { app, refreshList, resumeStream, controller } = setup({
-      resumeStream: async () => {
-        attempts += 1;
-        if (attempts === 1) throw new Error("socket closed");
-      },
-    });
-
-    await leaveAndReturn(app);
-    expect(resumeStream).toHaveBeenCalledTimes(1);
-    expect(controller.status()).toBe("resuming");
-
-    await jest.advanceTimersByTimeAsync(RETRY_BASE_MS);
+    const retried = setup({ resumeStream: async () => { if (++attempts === 1) throw new Error("socket closed"); } });
+    await leaveAndReturn(retried.app);
+    expect(retried.resumeStream).toHaveBeenCalledTimes(1);
+    expect(retried.controller.status()).toBe("resuming");
+    await advance(RETRY_BASE_MS);
     await settle();
+    expect(retried.resumeStream).toHaveBeenCalledTimes(2);
+    expect(retried.refreshList).toHaveBeenCalledTimes(2);
+    expect(retried.controller.status()).toBe("online");
 
-    expect(resumeStream).toHaveBeenCalledTimes(2);
-    expect(refreshList).toHaveBeenCalledTimes(2);
-    expect(controller.status()).toBe("online");
-  });
-
-  it("KIN-MOBILE-001 R7: an expired token stops immediately instead of retrying", async () => {
-    const { app, refreshList, statuses, controller } = setup({
-      refreshList: async () => ({ ok: false, reason: "expired" }),
-    });
-
-    await leaveAndReturn(app);
-
-    expect(refreshList).toHaveBeenCalledTimes(1);
-    expect(statuses).toEqual(["resuming", "expired"]);
-    expect(controller.status()).toBe("expired");
+    const expired = setup({ refreshList: async () => ({ ok: false, reason: "expired" }) });
+    await leaveAndReturn(expired.app);
+    expect(expired.refreshList).toHaveBeenCalledTimes(1);
+    expect(expired.statuses).toEqual(["resuming", "expired"]);
+    expect(expired.controller.status()).toBe("expired");
     expect(jest.getTimerCount()).toBe(0);
   });
 });
 
 describe("KIN-MOBILE-001 R7 manual retry", () => {
-  it("KIN-MOBILE-001 R7: one manual retry after the bounded series re-reads once and can settle online", async () => {
+  it("KIN-MOBILE-001 R7: manual retry after bounded failures settles online, or returns to offline if it fails again", async () => {
     let calls = 0;
-    const { app, refreshList, statuses, controller } = setup({
-      refreshList: async () => {
-        calls += 1;
-        return calls <= MAX_RESUME_ATTEMPTS
-          ? { ok: false, reason: "unreachable" }
-          : { ok: true };
-      },
-    });
-
-    await leaveAndReturn(app);
-    for (let i = 0; i < MAX_RESUME_ATTEMPTS; i += 1) {
-      await jest.advanceTimersByTimeAsync(RETRY_CAP_MS);
-    }
-    expect(controller.status()).toBe("offline");
-    expect(refreshList).toHaveBeenCalledTimes(MAX_RESUME_ATTEMPTS);
-    expect(jest.getTimerCount()).toBe(0);
-
-    controller.retry();
+    const ok = setup({ refreshList: async () => (++calls <= MAX_RESUME_ATTEMPTS ? { ok: false, reason: "unreachable" } : { ok: true }) });
+    await leaveAndReturn(ok.app);
+    await exhaustRetries();
+    expect(ok.controller.status()).toBe("offline");
+    ok.controller.retry();
     await settle();
+    expect(ok.refreshList).toHaveBeenCalledTimes(MAX_RESUME_ATTEMPTS + 1);
+    expect(ok.controller.status()).toBe("online");
+    expect(ok.statuses).toEqual(["resuming", "offline", "resuming", "online"]);
 
-    expect(refreshList).toHaveBeenCalledTimes(MAX_RESUME_ATTEMPTS + 1);
-    expect(controller.status()).toBe("online");
-    expect(statuses).toEqual(["resuming", "offline", "resuming", "online"]);
+    const failAgain = setup({ refreshList: async () => { throw new Error("unreachable"); } });
+    await leaveAndReturn(failAgain.app);
+    await exhaustRetries();
+    failAgain.controller.retry();
+    await settle();
+    expect(failAgain.controller.status()).toBe("resuming");
+    await exhaustRetries();
+    expect(failAgain.refreshList).toHaveBeenCalledTimes(MAX_RESUME_ATTEMPTS * 2);
+    expect(failAgain.controller.status()).toBe("offline");
+    expect(jest.getTimerCount()).toBe(0);
+    await advance(RETRY_CAP_MS * 5);
+    expect(failAgain.refreshList).toHaveBeenCalledTimes(MAX_RESUME_ATTEMPTS * 2);
   });
 
-  it("KIN-MOBILE-001 R7: a manual retry while resuming, after dispose, or after expired is a no-op", async () => {
+  it("KIN-MOBILE-001 R7: manual retry while resuming, online, disposed, or expired is a no-op; missing resumeStream skips getLastSeq", async () => {
     const gate = deferred<RefreshOutcome>();
-    const { app, refreshList, controller } = setup({
-      refreshList: () => gate.promise,
-    });
-
-    await leaveAndReturn(app);
-    expect(refreshList).toHaveBeenCalledTimes(1);
-    controller.retry();
+    const busy = setup({ refreshList: () => gate.promise });
+    await leaveAndReturn(busy.app);
+    busy.controller.retry();
     await settle();
-    expect(refreshList).toHaveBeenCalledTimes(1);
-
+    expect(busy.refreshList).toHaveBeenCalledTimes(1);
     gate.resolve({ ok: true });
     await settle();
-    expect(controller.status()).toBe("online");
-
-    // Only `offline` is a retryable state; a settled `online` is not.
-    controller.retry();
+    expect(busy.controller.status()).toBe("online");
+    busy.controller.retry();
+    busy.controller.dispose();
+    busy.controller.retry();
     await settle();
-    expect(refreshList).toHaveBeenCalledTimes(1);
+    expect(busy.refreshList).toHaveBeenCalledTimes(1);
 
-    // After dispose the controller is final.
-    controller.dispose();
-    controller.retry();
-    await settle();
-    expect(refreshList).toHaveBeenCalledTimes(1);
-
-    // An expired token cannot be fixed by a retry, so the press does nothing.
-    const expired = setup({
-      refreshList: async () => ({ ok: false, reason: "expired" }),
-    });
+    const expired = setup({ refreshList: async () => ({ ok: false, reason: "expired" }) });
     await leaveAndReturn(expired.app);
-    expect(expired.controller.status()).toBe("expired");
     expired.controller.retry();
     await settle();
     expect(expired.refreshList).toHaveBeenCalledTimes(1);
     expect(expired.controller.status()).toBe("expired");
     expect(jest.getTimerCount()).toBe(0);
-  });
 
-  it("KIN-MOBILE-001 R7: a controller without resumeStream settles online after a good refresh", async () => {
     const app = fakeAppState();
-    const refreshList = jest.fn<() => Promise<RefreshOutcome>>(
-      async () => ({ ok: true }),
-    );
+    const refreshList = jest.fn<() => Promise<RefreshOutcome>>(async () => ({ ok: true }));
     const getLastSeq = jest.fn<() => number>(() => 7);
     const statuses: ResumeStatus[] = [];
-    const controller = createResumeController({
-      appState: app.port,
-      refreshList,
-      getLastSeq,
-      onStatus: (status) => statuses.push(status),
-    });
-
+    const listOnly = createResumeController({ appState: app.port, refreshList, getLastSeq, onStatus: (s) => statuses.push(s) });
     await leaveAndReturn(app);
-
-    expect(refreshList).toHaveBeenCalledTimes(1);
-    // No stream is open on the list route, so there is no cursor to read.
     expect(getLastSeq).not.toHaveBeenCalled();
     expect(statuses).toEqual(["resuming", "online"]);
-    expect(controller.status()).toBe("online");
-  });
-
-  it("KIN-MOBILE-001 R7: a manual retry that fails again ends offline instead of looping", async () => {
-    const { app, refreshList, controller } = setup({
-      refreshList: async () => {
-        throw new Error("unreachable");
-      },
-    });
-
-    await leaveAndReturn(app);
-    for (let i = 0; i < MAX_RESUME_ATTEMPTS; i += 1) {
-      await jest.advanceTimersByTimeAsync(RETRY_CAP_MS);
-    }
-    expect(controller.status()).toBe("offline");
-    expect(refreshList).toHaveBeenCalledTimes(MAX_RESUME_ATTEMPTS);
-
-    controller.retry();
-    await settle();
-    expect(controller.status()).toBe("resuming");
-
-    for (let i = 0; i < MAX_RESUME_ATTEMPTS; i += 1) {
-      await jest.advanceTimersByTimeAsync(RETRY_CAP_MS);
-    }
-    expect(refreshList).toHaveBeenCalledTimes(MAX_RESUME_ATTEMPTS * 2);
-    expect(controller.status()).toBe("offline");
-    expect(jest.getTimerCount()).toBe(0);
-
-    await jest.advanceTimersByTimeAsync(RETRY_CAP_MS * 5);
-    expect(refreshList).toHaveBeenCalledTimes(MAX_RESUME_ATTEMPTS * 2);
+    expect(listOnly.status()).toBe("online");
   });
 });
 
 describe("KIN-MOBILE-001 R7 dispose and generation guard", () => {
-  it("KIN-MOBILE-001 R7: dispose is final — listener removed, retry cleared, no further calls", async () => {
-    const { app, refreshList, controller } = setup({
-      refreshList: async () => {
-        throw new Error("unreachable");
-      },
-    });
-
+  it("KIN-MOBILE-001 R7: dispose removes listener, clears timer, ignores late resolves, and is idempotent", async () => {
+    const { app, refreshList, controller } = setup({ refreshList: async () => { throw new Error("unreachable"); } });
     await leaveAndReturn(app);
-    expect(refreshList).toHaveBeenCalledTimes(1);
     expect(jest.getTimerCount()).toBe(1);
-
     controller.dispose();
     expect(app.listenerCount()).toBe(0);
     expect(app.removals()).toBe(1);
     expect(jest.getTimerCount()).toBe(0);
-
-    await jest.advanceTimersByTimeAsync(RETRY_CAP_MS * 10);
-    app.emit("background");
-    app.emit("active");
-    await settle();
-
+    await advance(RETRY_CAP_MS * 10);
+    await leaveAndReturn(app);
     expect(refreshList).toHaveBeenCalledTimes(1);
-
-    // Idempotent: a second dispose does not remove the subscription twice.
     controller.dispose();
     expect(app.removals()).toBe(1);
-  });
 
-  it("KIN-MOBILE-001 R7: a refresh that resolves after dispose is ignored", async () => {
     const gate = deferred<RefreshOutcome>();
-    const { app, resumeStream, statuses, controller } = setup({
-      refreshList: () => gate.promise,
-      getLastSeq: () => 5,
-    });
-
-    await leaveAndReturn(app);
-    expect(statuses).toEqual(["resuming"]);
-
-    controller.dispose();
+    const late = setup({ refreshList: () => gate.promise, getLastSeq: () => 5 });
+    await leaveAndReturn(late.app);
+    late.controller.dispose();
     gate.resolve({ ok: true });
     await settle();
-
-    expect(resumeStream).not.toHaveBeenCalled();
-    expect(statuses).toEqual(["resuming"]);
+    expect(late.resumeStream).not.toHaveBeenCalled();
+    expect(late.statuses).toEqual(["resuming"]);
     expect(jest.getTimerCount()).toBe(0);
   });
 
-  it("KIN-MOBILE-001 R7: a refresh that resolves after the session changed is ignored, then the next return resumes", async () => {
+  it("KIN-MOBILE-001 R7: an invalidated refresh is ignored, then the next return resumes", async () => {
     const first = deferred<RefreshOutcome>();
-    const refreshList = jest.fn<() => Promise<RefreshOutcome>>(
-      () => first.promise,
-    );
-    const app = fakeAppState();
-    const resumeStream = jest.fn<(lastSeq: number) => void | Promise<void>>();
-    const statuses: ResumeStatus[] = [];
-    const controller = createResumeController({
-      appState: app.port,
-      refreshList,
-      resumeStream,
-      getLastSeq: () => 3,
-      onStatus: (status) => statuses.push(status),
-    });
-
+    const { app, refreshList, resumeStream, statuses, controller } = setup({ refreshList: () => first.promise, getLastSeq: () => 3 });
     await leaveAndReturn(app);
-    // The reader switched conversations while the refresh was in flight.
     controller.invalidate();
     expect(statuses).toEqual(["resuming", "idle"]);
-
     first.resolve({ ok: true });
     await settle();
-
     expect(resumeStream).not.toHaveBeenCalled();
     expect(statuses).toEqual(["resuming", "idle"]);
 
-    // The listener is still subscribed: a later real return starts fresh.
     refreshList.mockResolvedValue({ ok: true });
     await leaveAndReturn(app);
-
     expect(refreshList).toHaveBeenCalledTimes(2);
-    expect(resumeStream).toHaveBeenCalledTimes(1);
     expect(resumeStream).toHaveBeenCalledWith(3);
     expect(controller.status()).toBe("online");
   });

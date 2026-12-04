@@ -12,83 +12,54 @@ function lookup(tree: unknown, path: string): string | undefined {
   return typeof current === "string" ? current : undefined;
 }
 
-function state(route: AppState["route"], reason: PairingReason): AppState {
-  return { route, reason, origin: null, tasks: [], display: null };
-}
+const state = (route: AppState["route"], reason: PairingReason): AppState => ({
+  route,
+  reason,
+  origin: null,
+  tasks: [],
+  display: null,
+});
 
 const reasons = ["none", "expired", "rejected", "offline", "unreachable"] as const;
 
 describe("KIN-MOBILE-001 R2b pairing view-model", () => {
-  it("KIN-MOBILE-001 R2b: an unpaired boot offers the pairing entry and one primary action", () => {
+  it("KIN-MOBILE-001 R2b: unpaired boot, submit in flight, and boot routes behave as expected", () => {
     const fresh = pairView(state("pairing", "none"), { busy: false, typed: "" });
+    expect(fresh).toMatchObject({ headingKey: "pairing.title", bodyKey: null, actionKey: "pairing.submit", landing: null, canSubmit: false });
 
-    expect(fresh.headingKey).toBe("pairing.title");
-    expect(fresh.bodyKey).toBeNull();
-    expect(fresh.actionKey).toBe("pairing.submit");
-    expect(fresh.landing).toBeNull();
-    // Nothing typed yet: the one primary action is present but not enabled.
-    expect(fresh.canSubmit).toBe(false);
+    const typed = pairView(state("pairing", "none"), { busy: false, typed: "https://kin.example.com/?token=fixture-token-not-real" });
+    expect(typed).toMatchObject({ canSubmit: true, landing: null });
 
-    const typed = pairView(state("pairing", "none"), {
-      busy: false,
-      typed: "https://kin.example.com/?token=fixture-token-not-real",
-    });
-    expect(typed.canSubmit).toBe(true);
-    expect(typed.landing).toBeNull();
-  });
+    const busy = pairView(state("pairing", "none"), { busy: true, typed: "https://kin.example.com/?token=fixture-token-not-real" });
+    expect(busy).toMatchObject({ canSubmit: false, actionKey: "pairing.connecting" });
+    expect(pairView(state("pairing", "none"), { busy: false, typed: "   " }).canSubmit).toBe(false);
 
-  it("KIN-MOBILE-001 R2b: each pairing failure keeps the typed link and names its own reason", () => {
-    const failures = (
-      ["expired", "rejected", "offline", "unreachable"] as const
-    ).map(
-      (reason) => pairView(state("pairing", reason), { busy: false, typed: "kept" }),
-    );
-
-    for (const view of failures) {
-      expect(view.landing).toBeNull();
-      expect(view.bodyKey).not.toBeNull();
-      expect(Object.keys(view).sort()).toEqual(
-        ["actionKey", "bodyKey", "canSubmit", "headingKey", "landing"].sort(),
-      );
-    }
-
-    const keys = failures.map((view) => view.bodyKey);
-    expect(new Set(keys).size).toBe(4);
-    for (const key of keys) {
-      expect(key).not.toBeNull();
-      if (key === null) continue;
-      expect(lookup(zh, key)).toBeDefined();
-      expect(lookup(en, key)).toBeDefined();
-    }
-  });
-
-  it("KIN-MOBILE-001 R2b: a submit in flight disables the action and says it is connecting", () => {
-    const busy = pairView(state("pairing", "none"), {
-      busy: true,
-      typed: "https://kin.example.com/?token=fixture-token-not-real",
-    });
-
-    expect(busy.canSubmit).toBe(false);
-    expect(busy.actionKey).toBe("pairing.connecting");
-
-    const empty = pairView(state("pairing", "none"), { busy: false, typed: "   " });
-    expect(empty.canSubmit).toBe(false);
-  });
-
-  it("KIN-MOBILE-001 R2b: a paired state lands on the list route and an unpaired one on pairing", () => {
     expect(bootHref(state("list", "none"))).toBe("/list");
     expect(bootHref(state("pairing", "none"))).toBe("/pair");
     expect(bootHref(state("pairing", "expired"))).toBe("/pair?reason=expired");
     expect(bootHref(state("pairing", "rejected"))).toBe("/pair");
-
-    expect(pairView(state("list", "none"), { busy: false, typed: "" }).landing).toBe(
-      "/list",
-    );
+    expect(pairView(state("list", "none"), { busy: false, typed: "" }).landing).toBe("/list");
   });
 
-  it("KIN-MOBILE-001 R2b: every key the pairing screen can render exists in both catalogs", () => {
-    const keys = new Set<string>();
+  it("KIN-MOBILE-001 R2b: each failure keeps typed link and maps to distinct translated keys", () => {
+    const failures = (["expired", "rejected", "offline", "unreachable"] as const).map((reason) =>
+      pairView(state("pairing", reason), { busy: false, typed: "kept" }),
+    );
+    for (const view of failures) {
+      expect(view.landing).toBeNull();
+      expect(view.bodyKey).not.toBeNull();
+      expect(Object.keys(view).sort()).toEqual(["actionKey", "bodyKey", "canSubmit", "headingKey", "landing"]);
+    }
+    const keys = failures.map((v) => v.bodyKey);
+    expect(new Set(keys).size).toBe(4);
+    for (const key of keys) {
+      expect(lookup(zh, key!)).toBeDefined();
+      expect(lookup(en, key!)).toBeDefined();
+    }
+  });
 
+  it("KIN-MOBILE-001 R2b: all renderable keys exist in both catalogs and interpolation works", () => {
+    const keys = new Set<string>();
     for (const reason of reasons) {
       for (const busy of [false, true]) {
         const view = pairView(state("pairing", reason), { busy, typed: "kept" });
@@ -97,39 +68,17 @@ describe("KIN-MOBILE-001 R2b pairing view-model", () => {
         if (view.bodyKey !== null) keys.add(view.bodyKey);
       }
     }
-
     for (const key of keys) {
-      for (const [locale, catalog] of [
-        ["zh", zh],
-        ["en", en],
-      ] as const) {
+      for (const [locale, catalog] of [["zh", zh], ["en", en]] as const) {
         const value = lookup(catalog, key);
-        expect({ key, locale, value }).toEqual({
-          key,
-          locale,
-          value: expect.any(String),
-        });
-        expect({ key, locale, blank: value?.trim() === "" }).toEqual({
-          key,
-          locale,
-          blank: false,
-        });
-        expect({ key, locale, isPath: value === key }).toEqual({
-          key,
-          locale,
-          isPath: false,
-        });
+        expect({ key, locale, value }).toEqual({ key, locale, value: expect.any(String) });
+        expect(value?.trim()).not.toBe("");
+        expect(value).not.toBe(key);
       }
     }
-  });
-
-  it("KIN-MOBILE-001 R2b: the adapter interpolates the device origin into a sentence", () => {
     const connected = t("pairing.connected", { origin: "kin.example.com" });
-
     expect(connected).toContain("kin.example.com");
-    expect(connected).not.toContain("{");
-    expect(connected).not.toContain("}");
-
+    expect(connected).not.toMatch(/[{}]/);
     expect(t("pairing.doesNotExist")).toBe("pairing.doesNotExist");
   });
 });

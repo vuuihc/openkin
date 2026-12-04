@@ -9,54 +9,31 @@ import { readStartHandoffState } from "../src/start/startModel";
 import { storedSession, task } from "../src/start/testSupport";
 
 const MACHINES: Machine[] = [{ id: "dev-a", label: "Laptop", isSelf: true, online: true, roots: [], agents: [] }];
-
-function ok(body: unknown, status = 200): Response {
-  return { ok: status >= 200 && status < 300, status, json: async () => body } as unknown as Response;
-}
-
-function renderList(fetchImpl: typeof fetch, onStart = jest.fn()) {
-  return render(<ListScreen fetchImpl={fetchImpl} machines={MACHINES} memory={createListMemory()}
-    onNeedsPairing={jest.fn()} onOpen={jest.fn()} onStart={onStart}
-    readSessionImpl={storedSession} selfDeviceId="dev-a" />);
-}
+const ok = (body: unknown, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body }) as unknown as Response;
+const renderList = (fetchImpl: typeof fetch, onStart = jest.fn()) =>
+  render(
+    <ListScreen fetchImpl={fetchImpl} machines={MACHINES} memory={createListMemory()} onNeedsPairing={jest.fn()} onOpen={jest.fn()} onStart={onStart} readSessionImpl={storedSession} selfDeviceId="dev-a" />,
+  );
 
 describe("KIN-START-003 the list's handoff to the draft", () => {
-  it("KIN-START-003 §4: opening the draft from a failed list hands it that read and the list's refresh", async () => {
+  it("KIN-START-003 §4: opening the draft from a failed list hands it that read and its refresh updates open drafts", async () => {
     let calls = 0;
     const fetchImpl = jest.fn(async (input: string) => {
       if (!input.endsWith(listTasksPath())) return ok([]);
-      calls += 1;
-      return ok({}, 500);
+      return ++calls === 1 ? ok({}, 500) : ok([task()]);
     }) as unknown as typeof fetch;
     const onStart = jest.fn();
     const screen = await renderList(fetchImpl, onStart);
     await waitFor(() => expect(screen.getByText(t("sessions.loadError"))).toBeTruthy());
     expect(calls).toBe(1);
+
     await fireEvent.press(screen.getByTestId("list-start"));
     expect(onStart).toHaveBeenCalledTimes(1);
     const handoff = readStartHandoffState();
     expect(handoff.status).toBe("failed");
 
-    // 重试 in either sheet is this refresh: it must re-read the list itself.
     await act(async () => { handoff.refresh(); });
     await waitFor(() => expect(calls).toBe(2));
-  });
-
-  it("KIN-START-003 §4: a list retry lands in the handoff an open draft is watching", async () => {
-    let calls = 0;
-    const fetchImpl = jest.fn(async (input: string) => {
-      if (!input.endsWith(listTasksPath())) return ok([]);
-      calls += 1;
-      return calls === 1 ? ok({}, 500) : ok([task()]);
-    }) as unknown as typeof fetch;
-    const screen = await renderList(fetchImpl);
-    await waitFor(() => expect(screen.getByText(t("sessions.loadError"))).toBeTruthy());
-    await fireEvent.press(screen.getByTestId("list-start"));
-    const handoff = readStartHandoffState();
-    expect(handoff.status).toBe("failed");
-
-    // The draft stays open over the list; the retry's answer must reach it.
-    await act(async () => { handoff.refresh(); });
     await waitFor(() => expect(readStartHandoffState().status).toBe("ready"));
   });
 });

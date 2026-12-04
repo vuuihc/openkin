@@ -4,354 +4,196 @@ import { PUSH_KEY, createPushRegistration, type PushRecord } from "./register";
 import { wirePush } from "./wire";
 
 const ORIGIN = "https://kin.example.com";
-const SESSION: Session = {
-  kind: "node",
-  origin: ORIGIN,
-  token: "node-token-fixture",
-};
+const SESSION: Session = { kind: "node", origin: ORIGIN, token: "node-token-fixture" };
 
 type MemoryStore = SecureBackend & { map: Map<string, string> };
 
-function memoryStore(): MemoryStore {
-  const map = new Map<string, string>();
+function memoryStore(seed?: PushRecord): MemoryStore {
+  const map = new Map<string, string>(seed ? [[PUSH_KEY, JSON.stringify(seed)]] : []);
   return {
     map,
-    getItemAsync: async (key) => map.get(key) ?? null,
-    setItemAsync: async (key, value) => {
-      map.set(key, value);
-    },
-    deleteItemAsync: async (key) => {
-      map.delete(key);
-    },
+    getItemAsync: async (k) => map.get(k) ?? null,
+    setItemAsync: async (k, v) => { map.set(k, v); },
+    deleteItemAsync: async (k) => { map.delete(k); },
   };
 }
 
-/** One APNs response as expo-notifications delivers it. */
-function response(kind: string, id: string, url: string): unknown {
-  return {
-    actionIdentifier: "expo.modules.notifications.actions.DEFAULT",
-    notification: {
-      date: 1,
-      request: {
-        identifier: `${kind}:${id}`,
-        content: {
-          data: {
-            aps: { alert: { title: "Fixture", body: "Fixture" } },
-            kin: { kind, id, url },
-          },
-        },
-        trigger: { type: "push" },
-      },
+const response = (kind: string, id: string, url: string): unknown => ({
+  actionIdentifier: "expo.modules.notifications.actions.DEFAULT",
+  notification: {
+    date: 1,
+    request: {
+      identifier: `${kind}:${id}`,
+      content: { data: { aps: { alert: { title: "Fixture", body: "Fixture" } }, kin: { kind, id, url } } },
+      trigger: { type: "push" },
     },
-  };
-}
+  },
+});
 
 function taps(cold: unknown = null) {
   let listener: ((event: unknown) => void) | null = null;
-  const remove = jest.fn(() => {
-    listener = null;
-  });
+  const remove = jest.fn(() => { listener = null; });
   return {
     remove,
     notifications: {
-      addNotificationResponseReceivedListener: jest.fn(
-        (next: (event: unknown) => void) => {
-          listener = next;
-          return { remove };
-        },
-      ),
+      addNotificationResponseReceivedListener: jest.fn((next: (e: unknown) => void) => { listener = next; return { remove }; }),
       getLastNotificationResponseAsync: jest.fn(async () => cold),
     },
-    live: (event: unknown) => {
-      listener?.(event);
-    },
+    live: (event: unknown) => { listener?.(event); },
   };
 }
 
 async function flush(times = 8): Promise<void> {
-  for (let i = 0; i < times; i += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  }
+  for (let i = 0; i < times; i += 1) await new Promise((r) => setTimeout(r, 0));
 }
 
-function stored(store: MemoryStore): PushRecord | null {
+const stored = (store: MemoryStore): PushRecord | null => {
   const raw = store.map.get(PUSH_KEY);
   return raw === undefined ? null : (JSON.parse(raw) as PushRecord);
-}
+};
 
 describe("KIN-MOBILE-001 R7 push tap wiring", () => {
-  it("KIN-MOBILE-001 R7: a live tap opens the conversation and the named approval card", async () => {
-    const source = taps(null);
+  it("KIN-MOBILE-001 R7: live tap, task tap, and foreign origin tap route as intended", async () => {
+    const source = taps();
     const store = memoryStore();
     const navigations: string[] = [];
-    const cleanup = wirePush({
-      notifications: source.notifications,
-      session: async () => SESSION,
-      store,
-      navigate: (href) => navigations.push(href),
-    });
+    const cleanup = wirePush({ notifications: source.notifications, session: async () => SESSION, store, navigate: (h) => navigations.push(h) });
 
     source.live(response("approval", "appr-1", `${ORIGIN}/tasks/task-1?focus=appr-1`));
     await flush();
-
     expect(navigations).toEqual(["/thread/task-1?focus=appr-1"]);
+
+    source.live(response("task", "task-7", `${ORIGIN}/tasks/task-7`));
+    await flush();
+    expect(navigations).toEqual(["/thread/task-1?focus=appr-1", "/thread/task-7"]);
+
+    source.live(response("approval", "appr-2", "https://elsewhere.example.com/tasks/task-1"));
+    await flush();
+    expect(navigations).toEqual(["/thread/task-1?focus=appr-1", "/thread/task-7", "/list"]);
+    expect(stored(store)?.seenTarget).toBe("approval:appr-2");
     cleanup();
   });
 
-  it("KIN-MOBILE-001 R7: a cold-start tap lands once and a repeated tap of the same target is ignored", async () => {
+  it("KIN-MOBILE-001 R7: cold-start tap claims durably before navigation and ignores duplicates", async () => {
     const cold = response("approval", "appr-1", `${ORIGIN}/tasks/task-1?focus=appr-1`);
     const source = taps(cold);
     const store = memoryStore();
     const navigations: string[] = [];
-    // The claim must already be durable when the router is asked to move.
-    const claimAtNavigation: Array<string | null> = [];
+    const claims: Array<string | null> = [];
     const cleanup = wirePush({
       notifications: source.notifications,
-      session: async () => {
-        await new Promise((resolve) => setTimeout(resolve, 1));
-        return SESSION;
-      },
+      session: async () => { await new Promise((r) => setTimeout(r, 1)); return SESSION; },
       store,
-      navigate: (href) => {
-        claimAtNavigation.push(stored(store)?.seenTarget ?? null);
-        navigations.push(href);
-      },
+      navigate: (href) => { claims.push(stored(store)?.seenTarget ?? null); navigations.push(href); },
     });
 
-    // The live tap arrives while the cold-start read is still in flight.
     source.live(cold);
     await flush();
-
     expect(navigations).toEqual(["/thread/task-1?focus=appr-1"]);
-    expect(claimAtNavigation).toEqual(["approval:appr-1"]);
+    expect(claims).toEqual(["approval:appr-1"]);
     expect(stored(store)?.seenTarget).toBe("approval:appr-1");
 
-    // A later tap of the same target consults the durable claim.
     source.live(cold);
     await flush();
     expect(navigations).toHaveLength(1);
-
     cleanup();
   });
 
-  it("KIN-MOBILE-001 R7: an unpaired phone ignores a tap instead of opening the link", async () => {
-    const source = taps(
-      response("approval", "appr-1", `${ORIGIN}/tasks/task-1?focus=appr-1`),
-    );
-    const store = memoryStore();
-    const navigations: string[] = [];
-    const cleanup = wirePush({
-      notifications: source.notifications,
-      session: async () => null,
-      store,
-      navigate: (href) => navigations.push(href),
-    });
-
-    source.live(response("approval", "appr-1", `${ORIGIN}/tasks/task-1?focus=appr-1`));
+  it("KIN-MOBILE-001 R7: unpaired phone ignores tap; cleanup unregisters listener; rejected claim write aborts nav", async () => {
+    const s1 = taps(response("approval", "appr-1", `${ORIGIN}/tasks/task-1?focus=appr-1`));
+    const store1 = memoryStore();
+    const nav1: string[] = [];
+    const c1 = wirePush({ notifications: s1.notifications, session: async () => null, store: store1, navigate: (h) => nav1.push(h) });
+    s1.live(response("approval", "appr-1", `${ORIGIN}/tasks/task-1?focus=appr-1`));
     await flush();
+    expect(nav1).toEqual([]);
+    expect(store1.map.has(PUSH_KEY)).toBe(false);
+    c1();
+    expect(s1.remove).toHaveBeenCalledTimes(1);
+    c1();
+    expect(s1.remove).toHaveBeenCalledTimes(1);
 
-    expect(navigations).toEqual([]);
-    // No session means no record and no claim (AGENTS.md rule 14).
-    expect(store.map.has(PUSH_KEY)).toBe(false);
-    cleanup();
-  });
-
-  it("KIN-MOBILE-001 R7: the listener is removed when the layout unmounts", async () => {
-    const source = taps(null);
-    const store = memoryStore();
-    const navigations: string[] = [];
-    const cleanup = wirePush({
-      notifications: source.notifications,
-      session: async () => SESSION,
-      store,
-      navigate: (href) => navigations.push(href),
-    });
-
-    cleanup();
-
-    expect(source.remove).toHaveBeenCalledTimes(1);
-    // A late cold-start answer or a tap after teardown must not navigate.
-    source.live(response("approval", "appr-1", `${ORIGIN}/tasks/task-1`));
+    const s2 = taps();
+    const nav2: string[] = [];
+    const c2 = wirePush({ notifications: s2.notifications, session: async () => SESSION, store: memoryStore(), navigate: (h) => nav2.push(h) });
+    c2();
+    s2.live(response("approval", "appr-1", `${ORIGIN}/tasks/task-1`));
     await flush();
-    expect(navigations).toEqual([]);
-    cleanup();
-    expect(source.remove).toHaveBeenCalledTimes(1);
+    expect(nav2).toEqual([]);
+
+    const s3 = taps();
+    const backing = memoryStore();
+    const roStore: MemoryStore = { ...backing, map: backing.map, setItemAsync: async () => { throw new Error("read-only keychain"); } };
+    const nav3: string[] = [];
+    const c3 = wirePush({ notifications: s3.notifications, session: async () => SESSION, store: roStore, navigate: (h) => nav3.push(h) });
+    s3.live(response("approval", "appr-1", `${ORIGIN}/tasks/task-1?focus=appr-1`));
+    await flush();
+    expect(nav3).toEqual([]);
+    c3();
   });
 
-  it("KIN-MOBILE-001 R7: a second tap waits for the first tap to finish", async () => {
-    const source = taps(null);
-    const store = memoryStore();
-    const navigations: string[] = [];
+  it("KIN-MOBILE-001 R7: serializes concurrent taps and queues taps behind in-flight registration", async () => {
+    const s1 = taps();
+    const store1 = memoryStore();
+    const nav1: string[] = [];
     let calls = 0;
-    const cleanup = wirePush({
-      notifications: source.notifications,
-      session: async () => {
-        calls += 1;
-        if (calls === 1) await new Promise((resolve) => setTimeout(resolve, 20));
-        return SESSION;
-      },
-      store,
-      navigate: (href) => navigations.push(href),
+    const c1 = wirePush({
+      notifications: s1.notifications,
+      session: async () => (++calls === 1 ? (await new Promise((r) => setTimeout(r, 20)), SESSION) : SESSION),
+      store: store1,
+      navigate: (h) => nav1.push(h),
     });
-
-    source.live(response("approval", "appr-1", `${ORIGIN}/tasks/task-1`));
-    source.live(response("task", "task-2", `${ORIGIN}/tasks/task-2`));
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    s1.live(response("approval", "appr-1", `${ORIGIN}/tasks/task-1`));
+    s1.live(response("task", "task-2", `${ORIGIN}/tasks/task-2`));
+    await new Promise((r) => setTimeout(r, 40));
     await flush();
+    expect(nav1).toEqual(["/thread/task-1?focus=appr-1", "/thread/task-2"]);
+    expect(stored(store1)?.seenTarget).toBe("task:task-2");
+    c1();
 
-    expect(navigations).toEqual([
-      "/thread/task-1?focus=appr-1",
-      "/thread/task-2",
-    ]);
-    expect(stored(store)?.seenTarget).toBe("task:task-2");
-    cleanup();
-  });
-
-  it("KIN-MOBILE-001 R7: a rejected claim write does not navigate", async () => {
-    const source = taps(null);
-    const backing = memoryStore();
-    const store: MemoryStore = {
-      ...backing,
-      map: backing.map,
-      setItemAsync: async () => {
-        throw new Error("read-only keychain");
-      },
-    };
-    const navigations: string[] = [];
-    const cleanup = wirePush({
-      notifications: source.notifications,
-      session: async () => SESSION,
-      store,
-      navigate: (href) => navigations.push(href),
+    const backing = memoryStore({
+      installId: `push-${"4".repeat(32)}`, origin: null, rowId: null, askDismissed: false, seenTarget: null,
     });
-
-    source.live(response("approval", "appr-1", `${ORIGIN}/tasks/task-1?focus=appr-1`));
-    await flush();
-
-    expect(navigations).toEqual([]);
-    cleanup();
-  });
-
-  it("KIN-MOBILE-001 R7: a tap queued behind registration keeps the row and the claim", async () => {
-    const backing = memoryStore();
-    backing.map.set(
-      PUSH_KEY,
-      JSON.stringify({
-        installId: `push-${"4".repeat(32)}`,
-        origin: null,
-        rowId: null,
-        askDismissed: false,
-        seenTarget: null,
-      } satisfies PushRecord),
-    );
-
     let releaseWrite!: () => void;
     let markStarted!: () => void;
-    const writeHeld = new Promise<void>((resolve) => {
-      releaseWrite = resolve;
-    });
-    const writeStarted = new Promise<void>((resolve) => {
-      markStarted = resolve;
-    });
-    let blockRowWrite = true;
-    const store: MemoryStore = {
+    const writeHeld = new Promise<void>((r) => { releaseWrite = r; });
+    const writeStarted = new Promise<void>((r) => { markStarted = r; });
+    let block = true;
+    const store2: MemoryStore = {
       ...backing,
       map: backing.map,
       setItemAsync: async (key, value) => {
-        let rowId: string | null = null;
-        if (key === PUSH_KEY) {
-          try {
-            rowId = (JSON.parse(value) as PushRecord).rowId;
-          } catch {
-            rowId = null;
-          }
-        }
-        if (blockRowWrite && rowId === "row-1") {
-          blockRowWrite = false;
+        if (block && key === PUSH_KEY && (JSON.parse(value) as PushRecord).rowId === "row-1") {
+          block = false;
           markStarted();
           await writeHeld;
         }
         await backing.setItemAsync(key, value);
       },
     };
-
-    const registration = createPushRegistration({
-      store,
+    const reg = createPushRegistration({
+      store: store2,
       notifications: {
         getPermissionsAsync: async () => ({ granted: true, status: "granted" }),
         requestPermissionsAsync: async () => ({ granted: true, status: "granted" }),
         getDevicePushTokenAsync: async () => ({ type: "ios", data: "a".repeat(64) }),
       },
-      api: {
-        register: async () => ({ ok: true, data: { id: "row-1" } }),
-        remove: async () => ({ ok: true, data: undefined }),
-      },
+      api: { register: async () => ({ ok: true, data: { id: "row-1" } }), remove: async () => ({ ok: true, data: undefined }) },
     });
-    const registrationDone = registration.register({ session: SESSION });
+    const regDone = reg.register({ session: SESSION });
     await writeStarted;
 
-    const source = taps(null);
-    const navigations: string[] = [];
-    const cleanup = wirePush({
-      notifications: source.notifications,
-      session: async () => SESSION,
-      store,
-      navigate: (href) => navigations.push(href),
-    });
-    source.live(response("approval", "appr-1", `${ORIGIN}/tasks/task-1?focus=appr-1`));
+    const s2 = taps();
+    const nav2: string[] = [];
+    const c2 = wirePush({ notifications: s2.notifications, session: async () => SESSION, store: store2, navigate: (h) => nav2.push(h) });
+    s2.live(response("approval", "appr-1", `${ORIGIN}/tasks/task-1?focus=appr-1`));
     await flush(3);
-
     releaseWrite();
-    await registrationDone;
+    await regDone;
     await flush();
-
-    expect(navigations).toEqual(["/thread/task-1?focus=appr-1"]);
-    expect(stored(store)).toMatchObject({
-      origin: ORIGIN,
-      rowId: "row-1",
-      seenTarget: "approval:appr-1",
-    });
-    cleanup();
-    registration.dispose();
-  });
-
-  it("KIN-MOBILE-001 R7: a tap whose link points at another origin lands on the list, never that thread", async () => {
-    const source = taps(null);
-    const store = memoryStore();
-    const navigations: string[] = [];
-    const cleanup = wirePush({
-      notifications: source.notifications,
-      session: async () => SESSION,
-      store,
-      navigate: (href) => navigations.push(href),
-    });
-
-    source.live(
-      response("approval", "appr-1", "https://elsewhere.example.com/tasks/task-1"),
-    );
-    await flush();
-
-    expect(navigations).toEqual(["/list"]);
-    expect(stored(store)?.seenTarget).toBe("approval:appr-1");
-    cleanup();
-  });
-
-  it("KIN-NOTIFY-001: a task notification with no card lands on its conversation through wirePush", async () => {
-    const source = taps(null);
-    const store = memoryStore();
-    const navigations: string[] = [];
-    const cleanup = wirePush({
-      notifications: source.notifications,
-      session: async () => SESSION,
-      store,
-      navigate: (href) => navigations.push(href),
-    });
-
-    source.live(response("task", "task-7", `${ORIGIN}/tasks/task-7`));
-    await flush();
-
-    expect(navigations).toEqual(["/thread/task-7"]);
-    expect(stored(store)?.seenTarget).toBe("task:task-7");
-    cleanup();
+    expect(nav2).toEqual(["/thread/task-1?focus=appr-1"]);
+    expect(stored(store2)).toMatchObject({ origin: ORIGIN, rowId: "row-1", seenTarget: "approval:appr-1" });
+    c2();
+    reg.dispose();
   });
 });

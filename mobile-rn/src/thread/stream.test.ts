@@ -14,553 +14,295 @@ import {
 const TASK_ID = "task-1";
 const ORIGIN = "https://kin.example.com";
 
-function event(seq: number, type = "message", payload: TaskEvent["payload"] = {}): TaskEvent {
-  return {
-    task_id: TASK_ID,
-    event_epoch: 0,
-    seq,
-    ts: 1_000 + seq,
-    type,
-    payload,
-  };
-}
+const event = (seq: number, type = "message", payload: TaskEvent["payload"] = {}): TaskEvent => ({
+  task_id: TASK_ID,
+  event_epoch: 0,
+  seq,
+  ts: 1_000 + seq,
+  type,
+  payload,
+});
+const frame = (v: TaskEvent): string => `event: event\ndata: ${JSON.stringify({ kind: "event", data: v })}\n\n`;
+const task = (overrides: Partial<Task> = {}): Task => ({
+  id: TASK_ID, title: "A conversation", agent: "kin", cwd: "/work", prompt: "hello", model: "model-x",
+  status: "running", tokens_in: 1200, tokens_out: 345, created_at: 1, event_epoch: 0, ...overrides,
+});
+const taskFrame = (v: Task): string => `event: task_update\ndata: ${JSON.stringify({ kind: "task_update", data: v })}\n\n`;
 
-function frame(value: TaskEvent): string {
-  return `event: event\ndata: ${JSON.stringify({ kind: "event", data: value })}\n\n`;
-}
-
-type ChunkQueue = {
-  iterable: AsyncIterable<string>;
-  push(chunk: string): void;
-  end(): void;
-};
-
-function chunkQueue(): ChunkQueue {
+function chunkQueue() {
   const pending: string[] = [];
-  let waiting: ((result: IteratorResult<string>) => void) | null = null;
+  let waiting: ((r: IteratorResult<string>) => void) | null = null;
   let ended = false;
   return {
     iterable: {
-      [Symbol.asyncIterator](): AsyncIterator<string> {
-        return {
-          next(): Promise<IteratorResult<string>> {
-            if (pending.length > 0) {
-              return Promise.resolve({ done: false, value: pending.shift() as string });
-            }
-            if (ended) return Promise.resolve({ done: true, value: undefined });
-            return new Promise((resolve) => {
-              waiting = resolve;
-            });
-          },
-        };
-      },
+      [Symbol.asyncIterator]: (): AsyncIterator<string> => ({
+        next: () => {
+          if (pending.length > 0) return Promise.resolve({ done: false, value: pending.shift()! });
+          if (ended) return Promise.resolve({ done: true, value: undefined });
+          return new Promise((r) => { waiting = r; });
+        },
+      }),
     },
-    push(chunk) {
-      if (waiting) {
-        const resolve = waiting;
-        waiting = null;
-        resolve({ done: false, value: chunk });
-        return;
-      }
-      pending.push(chunk);
+    push(c: string) {
+      if (waiting) { const r = waiting; waiting = null; r({ done: false, value: c }); }
+      else pending.push(c);
     },
     end() {
       ended = true;
-      if (waiting) {
-        const resolve = waiting;
-        waiting = null;
-        resolve({ done: true, value: undefined });
-      }
+      if (waiting) { const r = waiting; waiting = null; r({ done: true, value: undefined }); }
     },
   };
 }
 
-type FakeStream = {
-  source: StreamSource;
-  requests: StreamRequest[];
-  connections: Array<{ push(chunk: string): void; end(): void }>;
-  failOpen(): void;
-};
-
-function fakeStream(): FakeStream {
+function fakeStream(mode: "normal" | "empty" | "reject" = "normal") {
   const requests: StreamRequest[] = [];
   const connections: Array<{ push(chunk: string): void; end(): void }> = [];
-  let failing = false;
+  let failing = mode === "reject";
   return {
     requests,
     connections,
-    failOpen() {
-      failing = true;
-    },
+    failOpen() { failing = true; },
     source: {
       async open(request): Promise<StreamConnection> {
         requests.push(request);
         if (failing) throw new Error("unreachable");
-        const queue = chunkQueue();
-        connections.push({ push: queue.push, end: queue.end });
-        return { status: 200, chunks: queue.iterable };
+        if (mode === "empty") return { status: 200, chunks: (async function* () {})() };
+        const q = chunkQueue();
+        connections.push({ push: q.push, end: q.end });
+        return { status: 200, chunks: q.iterable };
       },
-    },
+    } satisfies StreamSource,
   };
 }
 
-/** Retries run on the microtask queue so a test never waits on wall clock. */
-const immediate = (run: () => void): (() => void) => {
-  queueMicrotask(run);
-  return () => undefined;
-};
-
+const immediate = (run: () => void): (() => void) => (queueMicrotask(run), () => undefined);
 async function settle(): Promise<void> {
-  for (let i = 0; i < 6; i += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  }
+  for (let i = 0; i < 6; i += 1) await new Promise((r) => setTimeout(r, 0));
+}
+async function waitUntil(pred: () => boolean): Promise<void> {
+  const deadline = Date.now() + 2_000;
+  while (!pred() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
 }
 
 describe("KIN-MOBILE-001 R4 stream", () => {
   it("KIN-MOBILE-001 R4: reads only this task's event frames", () => {
     const mine = event(3);
-    const other = { ...event(4), task_id: "task-2" };
-
     expect(eventFromFrame(frame(mine), TASK_ID)).toEqual(mine);
-    expect(eventFromFrame(frame(other), TASK_ID)).toBeNull();
+    expect(eventFromFrame(frame({ ...event(4), task_id: "task-2" }), TASK_ID)).toBeNull();
     expect(eventFromFrame(": ping\n\n", TASK_ID)).toBeNull();
   });
 
-  it("KIN-MOBILE-001 R4: a duplicate seq is applied once", async () => {
-    const fake = fakeStream();
-    const seen: TaskEvent[] = [];
-    const stream = startTaskStream({
-      origin: ORIGIN,
-      token: "token",
-      taskId: TASK_ID,
-      source: fake.source,
-      onEvent: (value) => seen.push(value),
-    });
+  it("KIN-MOBILE-001 R4: duplicate seq applied once; reconnect resumes after last seq; snapshot resume drops replayed seq", async () => {
+    const f1 = fakeStream();
+    const seen1: TaskEvent[] = [];
+    const s1 = startTaskStream({ origin: ORIGIN, token: "token", taskId: TASK_ID, source: f1.source, onEvent: (v) => seen1.push(v), schedule: immediate });
     await settle();
-
-    fake.connections[0].push(frame(event(3)));
-    fake.connections[0].push(frame(event(3)));
+    f1.connections[0].push(frame(event(1)));
+    f1.connections[0].push(frame(event(1)));
+    f1.connections[0].push(frame(event(2)));
     await settle();
+    f1.connections[0].end();
+    await settle();
+    expect(seen1.map((v) => v.seq)).toEqual([1, 2]);
+    expect(f1.requests[1].afterSeq).toBe(2);
+    expect(f1.requests[1].url).toBe(`${eventsStreamUrl(ORIGIN)}?after_seq=2`);
+    f1.connections[1].push(frame(event(2)));
+    f1.connections[1].push(frame(event(3)));
+    await settle();
+    expect(seen1.map((v) => v.seq)).toEqual([1, 2, 3]);
+    s1.stop();
 
-    expect(seen.map((value) => value.seq)).toEqual([3]);
-    stream.stop();
+    const f2 = fakeStream();
+    const seen2: TaskEvent[] = [];
+    const s2 = startTaskStream({ origin: ORIGIN, token: "token", taskId: TASK_ID, source: f2.source, afterSeq: 2, onEvent: (v) => seen2.push(v) });
+    await settle();
+    expect(f2.requests[0].afterSeq).toBe(2);
+    expect(s2.lastSeq()).toBe(2);
+    f2.connections[0].push(frame(event(2)));
+    f2.connections[0].push(frame(event(3)));
+    await settle();
+    expect(seen2.map((v) => v.seq)).toEqual([3]);
+    expect(s2.lastSeq()).toBe(3);
+    s2.stop();
   });
 
-  it("KIN-MOBILE-001 R4: a reconnect resumes after the last applied seq", async () => {
+  it("KIN-MOBILE-001 R4: chunk from closed generation is dropped", async () => {
     const fake = fakeStream();
     const seen: TaskEvent[] = [];
-    const stream = startTaskStream({
-      origin: ORIGIN,
-      token: "token",
-      taskId: TASK_ID,
-      source: fake.source,
-      onEvent: (value) => seen.push(value),
-      schedule: immediate,
-    });
+    const stream = startTaskStream({ origin: ORIGIN, token: "token", taskId: TASK_ID, source: fake.source, onEvent: (v) => seen.push(v) });
     await settle();
-
-    fake.connections[0].push(frame(event(1)));
-    fake.connections[0].push(frame(event(2)));
-    await settle();
-    fake.connections[0].end();
-    await settle();
-
-    expect(seen.map((value) => value.seq)).toEqual([1, 2]);
-    expect(fake.requests.length).toBeGreaterThanOrEqual(2);
-    expect(fake.requests[1].afterSeq).toBe(2);
-    expect(fake.requests[1].url).toBe(`${eventsStreamUrl(ORIGIN)}?after_seq=2`);
-
-    // The resumed connection replays an applied seq; it must not redraw it.
-    fake.connections[1].push(frame(event(2)));
-    fake.connections[1].push(frame(event(3)));
-    await settle();
-    expect(seen.map((value) => value.seq)).toEqual([1, 2, 3]);
+    const conn = fake.connections[0];
     stream.stop();
-  });
-
-  it("KIN-MOBILE-001 R4: a snapshot resume drops a replayed seq at epoch 0", async () => {
-    const fake = fakeStream();
-    const seen: TaskEvent[] = [];
-    const stream = startTaskStream({
-      origin: ORIGIN,
-      token: "token",
-      taskId: TASK_ID,
-      source: fake.source,
-      afterSeq: 2,
-      onEvent: (value) => seen.push(value),
-    });
+    conn.push(frame(event(9)));
     await settle();
-
-    expect(fake.requests[0].afterSeq).toBe(2);
-    expect(stream.lastSeq()).toBe(2);
-    fake.connections[0].push(frame(event(2)));
-    fake.connections[0].push(frame(event(3)));
-    await settle();
-
-    expect(seen.map((value) => value.seq)).toEqual([3]);
-    expect(stream.lastSeq()).toBe(3);
-    stream.stop();
-  });
-
-  it("KIN-MOBILE-001 R4: a chunk from a closed stream's generation is dropped", async () => {
-    const fake = fakeStream();
-    const seen: TaskEvent[] = [];
-    const stream = startTaskStream({
-      origin: ORIGIN,
-      token: "token",
-      taskId: TASK_ID,
-      source: fake.source,
-      onEvent: (value) => seen.push(value),
-    });
-    await settle();
-    const connection = fake.connections[0];
-
-    stream.stop();
-    connection.push(frame(event(9)));
-    await settle();
-
     expect(seen).toEqual([]);
   });
 
-  it("KIN-MOBILE-001 R4: gives up after the reconnect cap and reports offline", async () => {
-    const opens: StreamRequest[] = [];
-    const source: StreamSource = {
-      async open(request): Promise<StreamConnection> {
-        opens.push(request);
-        throw new Error("unreachable");
-      },
-    };
-    const statuses: string[] = [];
+  it("KIN-MOBILE-001 R4: gives up after reconnect cap or stalled open and reports offline", async () => {
+    const rej = fakeStream("reject");
+    const statuses1: string[] = [];
     const onReconnect = jest.fn();
-    const stream = startTaskStream({
-      origin: ORIGIN,
-      token: "token",
-      taskId: TASK_ID,
-      source,
-      onEvent: () => undefined,
-      onStatus: (status) => statuses.push(status),
-      onReconnect,
-      schedule: immediate,
+    const s1 = startTaskStream({
+      origin: ORIGIN, token: "token", taskId: TASK_ID, source: rej.source,
+      onEvent: () => undefined, onStatus: (s) => statuses1.push(s), onReconnect, schedule: immediate,
     });
     await settle();
-    stream.stop();
-
-    expect(opens).toHaveLength(6);
+    s1.stop();
+    expect(rej.requests).toHaveLength(6);
     expect(onReconnect).not.toHaveBeenCalled();
-    expect(statuses[statuses.length - 1]).toBe("offline");
-  });
+    expect(statuses1[statuses1.length - 1]).toBe("offline");
 
-  it("KIN-MOBILE-001 R4: a stalled stream hits its bound and reports offline", async () => {
-    // Accepts the connection and never writes a byte.
-    const hangingFetch = jest.fn(
-      (_url: string, init?: RequestInit) =>
-        new Promise<Response>((_resolve, reject) => {
-          init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
-        }),
+    const hangingFetch = jest.fn((_u: string, init?: RequestInit) =>
+      new Promise<Response>((_r, reject) => { init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))); }),
     );
-    const statuses: string[] = [];
-    const source = createFetchStreamSource({
-      fetchImpl: hangingFetch as unknown as typeof fetch,
-      firstByteTimeoutMs: 20,
+    const statuses2: string[] = [];
+    const s2 = startTaskStream({
+      origin: ORIGIN, token: "token", taskId: TASK_ID,
+      source: createFetchStreamSource({ fetchImpl: hangingFetch as unknown as typeof fetch, firstByteTimeoutMs: 20 }),
+      onEvent: () => undefined, onStatus: (s) => statuses2.push(s),
+      backoff: { baseMs: 1, maxMs: 1, maxAttempts: 1 }, schedule: immediate,
     });
-
-    const stream = startTaskStream({
-      origin: ORIGIN,
-      token: "token",
-      taskId: TASK_ID,
-      source,
-      onEvent: () => undefined,
-      onStatus: (status) => statuses.push(status),
-      backoff: { baseMs: 1, maxMs: 1, maxAttempts: 1 },
-      schedule: immediate,
-    });
-
-    const deadline = Date.now() + 2_000;
-    while (!statuses.includes("offline") && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    stream.stop();
-
-    expect(statuses).toContain("offline");
+    await waitUntil(() => statuses2.includes("offline"));
+    s2.stop();
+    expect(statuses2).toContain("offline");
   });
 });
 
 describe("KIN-MOBILE-002 §3 慢 stream task rows", () => {
-  function task(overrides: Partial<Task> = {}): Task {
-    return {
-      id: TASK_ID,
-      title: "A conversation",
-      agent: "kin",
-      cwd: "/work",
-      prompt: "hello",
-      model: "model-x",
-      status: "running",
-      tokens_in: 1200,
-      tokens_out: 345,
-      created_at: 1,
-      event_epoch: 0,
-      ...overrides,
-    };
-  }
-
-  function taskFrame(value: Task): string {
-    return `event: task_update\ndata: ${JSON.stringify({ kind: "task_update", data: value })}\n\n`;
-  }
-
-  it("KIN-MOBILE-002 §3 慢: a task_update frame for this task reaches onTask", async () => {
+  it("KIN-MOBILE-002 §3 慢: task_update delivers only this task's rows to onTask", async () => {
     const fake = fakeStream();
     const seen: Task[] = [];
     const stream = startTaskStream({
-      origin: ORIGIN,
-      token: "token",
-      taskId: TASK_ID,
-      source: fake.source,
-      onEvent: () => undefined,
-      onTask: (value) => seen.push(value),
+      origin: ORIGIN, token: "token", taskId: TASK_ID, source: fake.source,
+      onEvent: () => undefined, onTask: (v) => seen.push(v),
     });
     await settle();
-
-    fake.connections[0].push(taskFrame(task({ tokens_in: 1200, tokens_out: 345 })));
+    fake.connections[0].push(taskFrame(task()));
+    fake.connections[0].push(taskFrame(task({ id: "task-2", tokens_in: 9000, tokens_out: 9000 })));
     await settle();
-
     expect(seen).toHaveLength(1);
-    expect(seen[0]?.tokens_in).toBe(1200);
-    expect(seen[0]?.tokens_out).toBe(345);
-    stream.stop();
-  });
-
-  it("KIN-MOBILE-002 §3 慢: a task_update frame for another task is dropped", async () => {
-    const fake = fakeStream();
-    const seen: Task[] = [];
-    const stream = startTaskStream({
-      origin: ORIGIN,
-      token: "token",
-      taskId: TASK_ID,
-      source: fake.source,
-      onEvent: () => undefined,
-      onTask: (value) => seen.push(value),
-    });
-    await settle();
-
-    fake.connections[0].push(taskFrame(task({ tokens_in: 1200, tokens_out: 345 })));
-    fake.connections[0].push(
-      taskFrame(task({ id: "task-2", tokens_in: 9000, tokens_out: 9000 })),
-    );
-    await settle();
-
-    expect(seen).toHaveLength(1);
-    expect(seen[0]?.id).toBe(TASK_ID);
-    expect(seen[0]?.tokens_in).toBe(1200);
+    expect(seen[0]).toMatchObject({ id: TASK_ID, tokens_in: 1200, tokens_out: 345 });
     stream.stop();
   });
 });
 
 describe("R-rn-stream-stability stream health", () => {
-  function bufferedFetch() {
+  it("R-rn-stream-stability: headers without bytes never report connected and hand over after two attempts", async () => {
     const opens: RequestInit[] = [];
-    const impl = jest.fn((_url: string, init?: RequestInit) => {
+    const impl = jest.fn((_u: string, init?: RequestInit) => {
       opens.push(init ?? {});
       return Promise.resolve({
         status: 200,
         body: {
-          getReader() {
-            return {
-              read: () =>
-                new Promise((_resolve, reject) => {
-                  init?.signal?.addEventListener("abort", () =>
-                    reject(new Error("aborted")),
-                  );
-                }),
-              cancel: async () => undefined,
-            };
-          },
+          getReader: () => ({
+            read: () => new Promise((_r, reject) => { init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))); }),
+            cancel: async () => undefined,
+          }),
         },
       } as unknown as Response);
     });
-    return { impl: impl as unknown as typeof fetch, opens };
-  }
-
-  it("R-rn-stream-stability: headers without bytes never report connected and hand over after two attempts", async () => {
-    const { impl, opens } = bufferedFetch();
     const statuses: string[] = [];
     const unavailable = jest.fn();
     const stream = startTaskStream({
-      origin: ORIGIN,
-      token: "token",
-      taskId: TASK_ID,
-      source: createFetchStreamSource({
-        fetchImpl: impl,
-        firstByteTimeoutMs: 20,
-      }),
-      onEvent: () => undefined,
-      onStatus: (status) => statuses.push(status),
-      onUnavailable: unavailable,
-      schedule: immediate,
-      backoff: { baseMs: 1, maxMs: 1 },
+      origin: ORIGIN, token: "token", taskId: TASK_ID,
+      source: createFetchStreamSource({ fetchImpl: impl as unknown as typeof fetch, firstByteTimeoutMs: 20 }),
+      onEvent: () => undefined, onStatus: (s) => statuses.push(s), onUnavailable: unavailable,
+      schedule: immediate, backoff: { baseMs: 1, maxMs: 1 },
     });
-
-    const deadline = Date.now() + 2_000;
-    while (unavailable.mock.calls.length === 0 && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    await waitUntil(() => unavailable.mock.calls.length > 0);
     stream.stop();
-
     expect(statuses).not.toContain("connected");
     expect(statuses).not.toContain("offline");
     expect(opens).toHaveLength(2);
     expect(unavailable).toHaveBeenCalledTimes(1);
   });
 
-  it("R-rn-stream-stability: connected is published only when the first byte arrives", async () => {
+  it("R-rn-stream-stability: connected requires first byte; two empty opens trigger unavailable", async () => {
     const fake = fakeStream();
     const statuses: string[] = [];
-    const stream = startTaskStream({
-      origin: ORIGIN,
-      token: "token",
-      taskId: TASK_ID,
-      source: fake.source,
-      onEvent: () => undefined,
-      onStatus: (status) => statuses.push(status),
-    });
+    const s1 = startTaskStream({ origin: ORIGIN, token: "token", taskId: TASK_ID, source: fake.source, onEvent: () => undefined, onStatus: (s) => statuses.push(s) });
     await settle();
-
-    expect(fake.requests).toHaveLength(1);
     expect(statuses).toEqual(["connecting"]);
-
     fake.connections[0].push(": ping\n\n");
     await settle();
-
     expect(statuses).toEqual(["connecting", "connected"]);
-    stream.stop();
-  });
+    s1.stop();
 
-  it("R-rn-stream-stability: an accepted stream that delivers no bytes twice is non-viable", async () => {
-    const opens: StreamRequest[] = [];
-    const source: StreamSource = {
-      async open(request): Promise<StreamConnection> {
-        opens.push(request);
-        return { status: 200, chunks: (async function* empty() {})() };
-      },
-    };
-    const statuses: string[] = [];
+    const empty = fakeStream("empty");
+    const s2Statuses: string[] = [];
     const unavailable = jest.fn();
-    const stream = startTaskStream({
-      origin: ORIGIN,
-      token: "token",
-      taskId: TASK_ID,
-      source,
-      onEvent: () => undefined,
-      onStatus: (status) => statuses.push(status),
-      onUnavailable: unavailable,
-      schedule: immediate,
-      backoff: { baseMs: 1, maxMs: 1 },
+    const s2 = startTaskStream({
+      origin: ORIGIN, token: "token", taskId: TASK_ID, source: empty.source,
+      onEvent: () => undefined, onStatus: (s) => s2Statuses.push(s), onUnavailable: unavailable,
+      schedule: immediate, backoff: { baseMs: 1, maxMs: 1 },
     });
     await settle();
-    stream.stop();
-
-    expect(opens).toHaveLength(2);
+    s2.stop();
+    expect(empty.requests).toHaveLength(2);
     expect(unavailable).toHaveBeenCalledTimes(1);
-    expect(statuses).toEqual(["connecting", "connecting"]);
+    expect(s2Statuses).toEqual(["connecting", "connecting"]);
   });
 
-  it("R-rn-stream-stability: a silent reconnect after bytes stays a retry, not a barren stream", async () => {
+  it("R-rn-stream-stability: silent reconnect after bytes stays a retry; failed retry reports count", async () => {
     const fake = fakeStream();
     const retries: Array<() => void> = [];
-    const schedule = (run: () => void): (() => void) => {
-      retries.push(run);
-      return () => undefined;
-    };
     const unavailable = jest.fn();
-    const stream = startTaskStream({
-      origin: ORIGIN,
-      token: "token",
-      taskId: TASK_ID,
-      source: fake.source,
-      onEvent: () => undefined,
-      onUnavailable: unavailable,
-      schedule,
-      backoff: { baseMs: 1, maxMs: 1 },
+    const s1 = startTaskStream({
+      origin: ORIGIN, token: "token", taskId: TASK_ID, source: fake.source,
+      onEvent: () => undefined, onUnavailable: unavailable,
+      schedule: (r) => (retries.push(r), () => undefined), backoff: { baseMs: 1, maxMs: 1 },
     });
     await settle();
-
     fake.connections[0].push(frame(event(1)));
     await settle();
     fake.connections[0].end();
     await settle();
-    expect(retries).toHaveLength(1);
-
-    retries.shift()?.();
-    await settle();
-    fake.connections[1].end();
-    await settle();
-    expect(retries).toHaveLength(1);
-
-    retries.shift()?.();
-    await settle();
-    fake.connections[2].end();
-    await settle();
-
+    retries.shift()?.(); await settle();
+    fake.connections[1].end(); await settle();
+    retries.shift()?.(); await settle();
+    fake.connections[2].end(); await settle();
     expect(unavailable).not.toHaveBeenCalled();
     expect(retries).toHaveLength(1);
-    stream.stop();
-  });
+    s1.stop();
 
-  it("R-rn-stream-stability: a retry reports how many attempts already failed", async () => {
-    const fake = fakeStream();
+    const fake2 = fakeStream();
     const reconnects: Array<[number, number]> = [];
-    const stream = startTaskStream({
-      origin: ORIGIN,
-      token: "token",
-      taskId: TASK_ID,
-      source: fake.source,
-      onEvent: () => undefined,
-      onReconnect: (afterSeq, failedAttempts) =>
-        reconnects.push([afterSeq, failedAttempts]),
-      schedule: immediate,
-      backoff: { baseMs: 1, maxMs: 1, maxAttempts: 3 },
+    const s2 = startTaskStream({
+      origin: ORIGIN, token: "token", taskId: TASK_ID, source: fake2.source,
+      onEvent: () => undefined, onReconnect: (seq, failed) => reconnects.push([seq, failed]),
+      schedule: immediate, backoff: { baseMs: 1, maxMs: 1, maxAttempts: 3 },
     });
     await settle();
-    fake.connections[0].push(frame(event(2)));
+    fake2.connections[0].push(frame(event(2)));
     await settle();
-
-    fake.failOpen();
-    fake.connections[0].end();
+    fake2.failOpen();
+    fake2.connections[0].end();
     await settle();
-
     expect(reconnects[0]).toEqual([2, 0]);
     expect(reconnects[1]?.[1]).toBe(1);
-    stream.stop();
+    s2.stop();
   });
 });
 
 describe("R-rn-reconnect-band-starvation starved attempts", () => {
-  it("R-rn-reconnect-band-starvation: a connection starved of bytes counts toward the reported failed attempts", async () => {
+  it("R-rn-reconnect-band-starvation: starved attempt increments failed count and real byte resets streak", async () => {
     const fake = fakeStream();
     const reconnects: Array<[number, number]> = [];
     const stream = startTaskStream({
-      origin: ORIGIN,
-      token: "token",
-      taskId: TASK_ID,
-      source: fake.source,
-      onEvent: () => undefined,
-      onReconnect: (afterSeq, failedAttempts) =>
-        reconnects.push([afterSeq, failedAttempts]),
-      schedule: immediate,
-      backoff: { baseMs: 1, maxMs: 1, maxAttempts: 5 },
+      origin: ORIGIN, token: "token", taskId: TASK_ID, source: fake.source,
+      onEvent: () => undefined, onReconnect: (seq, failed) => reconnects.push([seq, failed]),
+      schedule: immediate, backoff: { baseMs: 1, maxMs: 1, maxAttempts: 5 },
     });
     await settle();
     fake.connections[0].push(frame(event(2)));
     await settle();
-
     fake.connections[0].end();
     await settle();
     expect(reconnects[0]).toEqual([2, 0]);
     fake.connections[1].end();
     await settle();
+    expect(reconnects[1]).toEqual([2, 1]);
 
-    expect(reconnects[1]?.[1]).toBeGreaterThanOrEqual(1);
-
-    // A real byte resets the streak: the next retry is transient again.
     fake.connections[2].push(frame(event(3)));
     await settle();
     fake.connections[2].end();
@@ -569,142 +311,67 @@ describe("R-rn-reconnect-band-starvation starved attempts", () => {
     stream.stop();
   });
 
-  it("R-rn-reconnect-band-starvation: a connected stream reports the retry after its first silent attempt", async () => {
-    const fake = fakeStream();
-    const reconnects: Array<[number, number]> = [];
-    const stream = startTaskStream({
-      origin: ORIGIN,
-      token: "token",
-      taskId: TASK_ID,
-      source: fake.source,
-      onEvent: () => undefined,
-      onReconnect: (afterSeq, failedAttempts) =>
-        reconnects.push([afterSeq, failedAttempts]),
-      schedule: immediate,
-      backoff: { baseMs: 1, maxMs: 1, maxAttempts: 5 },
-    });
-    await settle();
-    fake.connections[0].push(frame(event(2)));
-    await settle();
-    fake.connections[0].end();
-    await settle();
-    expect(reconnects[0]).toEqual([2, 0]);
-
-    fake.connections[1].end();
-    await settle();
-    expect(reconnects[1]).toEqual([2, 1]);
-    stream.stop();
-  });
-
-  it("R-rn-reconnect-band-starvation: a starved attempt still stops at the stream's own bounds", async () => {
-    const opens: StreamRequest[] = [];
-    const source: StreamSource = {
-      async open(request): Promise<StreamConnection> {
-        opens.push(request);
-        return { status: 200, chunks: (async function* empty() {})() };
-      },
-    };
+  it("R-rn-reconnect-band-starvation: barren attempts stop at SSE_MAX_BARREN_ATTEMPTS; rejecting opens stop at maxAttempts", async () => {
+    const empty = fakeStream("empty");
     const unavailable = jest.fn();
     const reported: number[] = [];
-    const stream = startTaskStream({
-      origin: ORIGIN,
-      token: "token",
-      taskId: TASK_ID,
-      source,
-      onEvent: () => undefined,
-      onUnavailable: unavailable,
-      onReconnect: (_afterSeq, failedAttempts) => reported.push(failedAttempts),
-      schedule: immediate,
-      backoff: { baseMs: 1, maxMs: 1 },
+    const s1 = startTaskStream({
+      origin: ORIGIN, token: "token", taskId: TASK_ID, source: empty.source,
+      onEvent: () => undefined, onUnavailable: unavailable,
+      onReconnect: (_seq, failed) => reported.push(failed),
+      schedule: immediate, backoff: { baseMs: 1, maxMs: 1 },
     });
     await settle();
-    stream.stop();
-    expect(opens).toHaveLength(SSE_MAX_BARREN_ATTEMPTS);
+    s1.stop();
+    expect(empty.requests).toHaveLength(SSE_MAX_BARREN_ATTEMPTS);
     expect(unavailable).toHaveBeenCalledTimes(1);
     expect(reported).toEqual([1]);
 
-    // An opens-never-answer stream keeps its reconnect cap and its give-up.
-    const rejecting: StreamSource = {
-      async open(): Promise<StreamConnection> {
-        throw new Error("unreachable");
-      },
-    };
+    const rej = fakeStream("reject");
     const statuses: string[] = [];
     const reconnects: number[] = [];
-    const capped = startTaskStream({
-      origin: ORIGIN,
-      token: "token",
-      taskId: TASK_ID,
-      source: rejecting,
-      onEvent: () => undefined,
-      onStatus: (status) => statuses.push(status),
-      onReconnect: (_afterSeq, failedAttempts) => reconnects.push(failedAttempts),
-      schedule: immediate,
-      backoff: { baseMs: 1, maxMs: 1, maxAttempts: 3 },
+    const s2 = startTaskStream({
+      origin: ORIGIN, token: "token", taskId: TASK_ID, source: rej.source,
+      onEvent: () => undefined, onStatus: (s) => statuses.push(s),
+      onReconnect: (_seq, failed) => reconnects.push(failed),
+      schedule: immediate, backoff: { baseMs: 1, maxMs: 1, maxAttempts: 3 },
     });
     await settle();
-    capped.stop();
+    s2.stop();
     expect(statuses[statuses.length - 1]).toBe("offline");
     expect(reconnects).toEqual([]);
   });
 });
 
 describe("R-rn-hub-signin stream auth", () => {
-  function recording() {
-    const calls: Array<{ url: string; init: RequestInit }> = [];
-    const impl = jest.fn(async (input: string, init?: RequestInit) => {
-      calls.push({ url: input, init: init ?? {} });
+  it.each([
+    {
+      label: "node session uses bearer header",
+      session: { kind: "node", origin: ORIGIN, token: "fixture-token-not-real" } as const,
+      auth: "Bearer fixture-token-not-real",
+      credentials: undefined,
+    },
+    {
+      label: "hub session uses cookie and no bearer",
+      session: { kind: "hub", origin: ORIGIN } as const,
+      auth: undefined,
+      credentials: "include",
+    },
+  ])("R-rn-hub-signin: $label", async ({ session, auth, credentials }) => {
+    const calls: Array<{ init: RequestInit }> = [];
+    const impl = jest.fn(async (_input: string, init?: RequestInit) => {
+      calls.push({ init: init ?? {} });
       return {
         status: 200,
-        body: {
-          getReader() {
-            return {
-              read: async () => ({ done: true, value: undefined }),
-              cancel: async () => undefined,
-            };
-          },
-        },
+        body: { getReader: () => ({ read: async () => ({ done: true, value: undefined }), cancel: async () => undefined }) },
       } as unknown as Response;
+    }) as unknown as typeof fetch;
+    const conn = await createFetchStreamSource({ fetchImpl: impl }).open({
+      url: eventsStreamUrl(ORIGIN), afterSeq: 0, signal: new AbortController().signal, session,
     });
-    return { impl: impl as unknown as typeof fetch, calls };
-  }
-
-  async function open(
-    impl: typeof fetch,
-    request: Pick<StreamRequest, "session">,
-  ): Promise<void> {
-    const source = createFetchStreamSource({ fetchImpl: impl });
-    const connection = await source.open({
-      url: eventsStreamUrl(ORIGIN),
-      afterSeq: 0,
-      signal: new AbortController().signal,
-      ...request,
-    });
-    // Drain the empty body so the stream's cleanup runs before the assertion.
-    for await (const _chunk of connection.chunks) {
-      // no chunks in the fixture
-    }
-  }
-
-  it("R-rn-hub-signin: a node session streams with the bearer header", async () => {
-    const { impl, calls } = recording();
-
-    await open(impl, {
-      session: { kind: "node", origin: ORIGIN, token: "fixture-token-not-real" },
-    });
-
+    for await (const _ of conn.chunks) { /* empty fixture */ }
     const headers = calls[0].init.headers as Record<string, string>;
-    expect(headers.Authorization).toBe("Bearer fixture-token-not-real");
-    expect(calls[0].init.credentials).toBeUndefined();
-  });
-
-  it("R-rn-hub-signin: a hub session streams with the cookie and no bearer", async () => {
-    const { impl, calls } = recording();
-
-    await open(impl, { session: { kind: "hub", origin: ORIGIN } });
-
-    const headers = calls[0].init.headers as Record<string, string>;
-    expect(headers.Authorization).toBeUndefined();
-    expect(calls[0].init.credentials).toBe("include");
+    expect(headers.Authorization).toBe(auth);
+    expect(calls[0].init.credentials).toBe(credentials);
   });
 });
