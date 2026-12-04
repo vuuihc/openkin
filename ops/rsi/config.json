@@ -7,7 +7,10 @@
   "agent_cmd": [
     "/Users/vuuihc/.local/bin/claude",
     "-p",
-    "--dangerously-skip-permissions"
+    "--dangerously-skip-permissions",
+    "--verbose",
+    "--output-format",
+    "stream-json"
   ],
   "sprint": {
     "timeout_sec": 1800,

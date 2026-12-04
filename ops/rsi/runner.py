@@ -10,9 +10,12 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
+import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -82,24 +85,120 @@ def now_utc() -> str:
     return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def run_pg_cmd(argv: list[str], cwd: Path, log_fh: Any, timeout_sec: int, on_start: Any = None) -> tuple[int, bool]:
-    proc = subprocess.Popen(argv, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=log_fh, stderr=subprocess.STDOUT, start_new_session=True, text=True)
+def format_stream_line(raw: str) -> tuple[str | None, str | None]:
+    """Convert one Claude stream-json line (or plain line) into (log_text, step_summary)."""
+    stripped = raw.strip()
+    if not stripped:
+        return None, None
+    hhmmss = dt.datetime.now().strftime("%H:%M:%S")
+    if not stripped.startswith("{"):
+        return raw.rstrip("\n"), None
+    try:
+        ev = json.loads(stripped)
+    except json.JSONDecodeError:
+        return raw.rstrip("\n"), None
+    etype = ev.get("type")
+    if etype == "system":
+        if ev.get("subtype") == "init":
+            return f"[{hhmmss}] session={ev.get('session_id', '')} model={ev.get('model', '')}", "session started"
+        return None, None
+    if etype == "assistant":
+        lines, last_step = [], None
+        for block in ev.get("message", {}).get("content", []) or []:
+            if not isinstance(block, dict):
+                continue
+            btype = block.get("type")
+            if btype == "tool_use":
+                name = str(block.get("name", "tool"))
+                inp = block.get("input") or {}
+                arg = next((str(inp[k]) for k in ("file_path", "path", "command", "pattern", "description") if isinstance(inp, dict) and inp.get(k)), "")
+                arg = " ".join(arg.split())[:90]
+                last_step = f"tool: {name} {arg}".strip()
+                lines.append(f"[{hhmmss}] {last_step}")
+            elif btype == "text":
+                first = next((ln.strip() for ln in str(block.get("text", "")).splitlines() if ln.strip()), "")
+                if first:
+                    last_step = f"note: {first[:120]}"
+                    lines.append(f"[{hhmmss}] {last_step}")
+        return ("\n".join(lines), last_step) if lines else (None, None)
+    if etype == "result":
+        res = str(ev.get("result", "")).rstrip()
+        is_err = bool(ev.get("is_error", False))
+        step = f"done (is_error={is_err})"
+        body = f"[{hhmmss}] === result (is_error={is_err}) ===" + (f"\n{res}" if res else "")
+        return body, step
+    return None, None
+
+
+def run_pg_cmd(
+    argv: list[str],
+    cwd: Path,
+    log_fh: Any,
+    timeout_sec: int,
+    on_start: Any = None,
+    on_step: Any = None,
+    parse_stream: bool = False,
+) -> tuple[int, bool]:
+    if not parse_stream:
+        proc = subprocess.Popen(argv, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=log_fh, stderr=subprocess.STDOUT, start_new_session=True, text=True)
+        if on_start:
+            on_start(proc.pid)
+        try:
+            return proc.wait(timeout=timeout_sec), False
+        except subprocess.TimeoutExpired:
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(proc.pid, sig)
+                except ProcessLookupError:
+                    break
+                try:
+                    proc.wait(timeout=3)
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+            return 124, True
+
+    proc = subprocess.Popen(
+        argv,
+        cwd=str(cwd),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+        text=True,
+        bufsize=1,
+    )
     if on_start:
         on_start(proc.pid)
-    try:
-        return proc.wait(timeout=timeout_sec), False
-    except subprocess.TimeoutExpired:
+    timed_out = False
+
+    def kill_pg() -> None:
+        nonlocal timed_out
+        timed_out = True
         for sig in (signal.SIGTERM, signal.SIGKILL):
             try:
                 os.killpg(proc.pid, sig)
             except ProcessLookupError:
                 break
-            try:
-                proc.wait(timeout=3)
-                break
-            except subprocess.TimeoutExpired:
-                continue
-        return 124, True
+            time.sleep(0.2)
+
+    timer = threading.Timer(timeout_sec, kill_pg)
+    timer.daemon = True
+    timer.start()
+    try:
+        assert proc.stdout is not None
+        with proc.stdout:
+            for raw in proc.stdout:
+                text, step = format_stream_line(raw)
+                if text:
+                    log_fh.write(text + "\n")
+                    log_fh.flush()
+                if step and on_step:
+                    on_step(step)
+        rc = proc.wait()
+        return (124, True) if timed_out else (rc, False)
+    finally:
+        timer.cancel()
 
 
 def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -122,11 +221,75 @@ def cmd_status(root: Path) -> int:
     return 0
 
 
+def write_status_md(root: Path, cfg: dict[str, Any], st: dict[str, Any], phase: str = "") -> None:
+    """Render ops/rsi/STATUS.md for quick at-a-glance progress checks without babysitting."""
+    mode = cfg.get("mode", "off")
+    q_rel = cfg["polish" if mode == "polish" else "sprint"]["queue_file"]
+    q_path = root / q_rel
+    pending, done = parse_queue(q_path)
+    total = done + len(pending)
+    state_label = "RUNNING" if st.get("active_pid") else ("PAUSED" if st.get("paused") else "IDLE")
+    lines = [
+        f"# OpenKin RSI Status — {state_label}",
+        "",
+        f"- **Updated (UTC):** {now_utc()}",
+        f"- **Mode:** `{mode}` (`{q_rel}`: **{done}/{total}** done, **{len(pending)}** pending)",
+    ]
+    if st.get("paused"):
+        lines.append(f"- **Pause Reason:** {st.get('pause_reason') or 'manual'}")
+    if st.get("active_pid"):
+        lines.extend([
+            f"- **Active Item:** {st.get('active_item') or ''}",
+            f"- **Phase / PID:** {phase or 'running'} (`PID {st.get('active_pid')}`, started `{st.get('active_started_at') or ''}`)",
+            f"- **Last Step:** {st.get('active_step') or '(starting...)'}",
+            f"- **Live Log:** `{st.get('active_log') or ''}`",
+        ])
+    elif pending:
+        lines.append(f"- **Next Item:** {pending[0][1]}")
+    if st.get("last_run"):
+        lr = st["last_run"]
+        lines.append(f"- **Last Run:** `{lr.get('status')}` @ `{lr.get('ts')}` — {lr.get('item')}")
+    lines.extend(["", "## Queue"])
+    if q_path.is_file():
+        lines.extend(ln for ln in q_path.read_text(encoding="utf-8").splitlines() if re.match(r"^\s*-\s+\[[ xX]\]\s+", ln))
+    hist = list(st.get("history", []))[:8]
+    if hist:
+        lines.extend(["", "## Recent Runs", "| UTC | Status | Item | Log |", "| --- | --- | --- | --- |"])
+        for h in hist:
+            lines.append(f"| {h.get('ts', '')} | `{h.get('status', '')}` | {str(h.get('item', ''))[:60]} | `{h.get('log', '')}` |")
+    status_path = root / "ops/rsi/STATUS.md"
+    status_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = status_path.with_suffix(".tmp")
+    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    tmp.replace(status_path)
+
+
+def notify(title: str, message: str, open_path: Path | None = None) -> None:
+    """Send a desktop alert on critical events only (auto-pause or queue completion)."""
+    if os.environ.get("OPENKIN_RSI_NO_NOTIFY") == "1":
+        return
+    try:
+        tn = shutil.which("terminal-notifier") or ("/opt/homebrew/bin/terminal-notifier" if Path("/opt/homebrew/bin/terminal-notifier").exists() else None)
+        if tn:
+            cmd = [tn, "-title", title, "-message", message, "-group", "openkin-rsi"]
+            if open_path and open_path.exists():
+                cmd.extend(["-open", f"file://{open_path}"])
+            subprocess.run(cmd, check=False, capture_output=True, timeout=5)
+            return
+        osa = shutil.which("osascript") or "/usr/bin/osascript"
+        if Path(osa).exists():
+            script = f'display notification {json.dumps(message)} with title {json.dumps(title)}'
+            subprocess.run([osa, "-e", script], check=False, capture_output=True, timeout=5)
+    except Exception:
+        pass
+
+
 def cmd_mode(root: Path, mode: str) -> int:
     p = root / "ops/rsi/config.json"
     cfg = load_json(p)
     cfg["mode"] = mode
     save_json(p, cfg)
+    write_status_md(root, cfg, load_json(root / "ops/rsi/state.json"))
     print(f"mode={mode}")
     return 0
 
@@ -136,6 +299,7 @@ def cmd_pause(root: Path, reason: str) -> int:
     st = load_json(p)
     st["paused"], st["pause_reason"] = True, reason or "manual pause"
     save_json(p, st)
+    write_status_md(root, load_json(root / "ops/rsi/config.json"), st)
     print(f"paused: {st['pause_reason']}")
     return 0
 
@@ -145,13 +309,17 @@ def cmd_resume(root: Path) -> int:
     st = load_json(p)
     st["paused"], st["pause_reason"], st["consecutive_failures"] = False, "", 0
     save_json(p, st)
+    write_status_md(root, load_json(root / "ops/rsi/config.json"), st)
     print("resumed")
     return 0
 
 
-def record_failure(st: dict[str, Any], st_path: Path, cfg: dict[str, Any], info: dict[str, Any]) -> int:
+def record_failure(root: Path, st: dict[str, Any], st_path: Path, cfg: dict[str, Any], info: dict[str, Any]) -> int:
     st["active_pid"] = None
     st["active_item"] = None
+    st.pop("active_started_at", None)
+    st.pop("active_log", None)
+    st.pop("active_step", None)
     st["consecutive_failures"] = int(st.get("consecutive_failures", 0)) + 1
     st["last_run"] = info
     st["history"] = ([info] + list(st.get("history", [])))[:20]
@@ -160,6 +328,9 @@ def record_failure(st: dict[str, Any], st_path: Path, cfg: dict[str, Any], info:
         st["paused"] = True
         st["pause_reason"] = f"auto-paused after {st['consecutive_failures']} consecutive failures: {info['status']}"
     save_json(st_path, st)
+    write_status_md(root, cfg, st)
+    if st.get("paused"):
+        notify("OpenKin RSI 已暂停（需要介入）", f"{info['status']}: {str(info.get('item', ''))[:80]}", root / "ops/rsi/STATUS.md")
     return 1
 
 
@@ -219,11 +390,11 @@ def cmd_tick(root: Path, dry_run: bool, is_tick: bool) -> int:
             return 0
 
         dirty = git(
-            root, "status", "--porcelain", "--", ".", ":!ops/rsi/state.json", ":!ops/rsi/config.json",
+            root, "status", "--porcelain", "--", ".", ":!ops/rsi/state.json", ":!ops/rsi/config.json", ":!ops/rsi/STATUS.md",
             check=False,
         ).stdout.strip()
         if dirty:
-            return record_failure(st, st_path, cfg, {
+            return record_failure(root, st, st_path, cfg, {
                 "ts": now_utc(), "mode": mode, "item": item, "status": "dirty_root",
             })
 
@@ -238,19 +409,37 @@ def cmd_tick(root: Path, dry_run: bool, is_tick: bool) -> int:
         full_prompt = f"{prompt_txt.rstrip()}\n\n## Assigned Task\n- {item}\n"
         agent_argv = list(cfg["agent_cmd"]) + [full_prompt]
         timeout_sec = int(mode_cfg.get("timeout_sec", 1800))
+        parse_stream = "stream-json" in agent_argv
+        last_flush = [0.0]
+
+        def flush_live(phase: str = "agent") -> None:
+            now = time.monotonic()
+            if now - last_flush[0] < 2.0 and phase == "agent":
+                return
+            last_flush[0] = now
+            save_json(st_path, st)
+            write_status_md(root, cfg, st, phase=phase)
 
         def set_pid(pid: int) -> None:
             st["active_pid"] = pid
             st["active_item"] = item
+            st["active_started_at"] = now_utc()
+            st["active_log"] = str(log_path)
+            st["active_step"] = "starting..."
             save_json(st_path, st)
+            write_status_md(root, cfg, st, phase="agent")
+
+        def on_step(step: str) -> None:
+            st["active_step"] = step
+            flush_live("agent")
 
         with log_path.open("w", encoding="utf-8") as log_fh:
             log_fh.write(f"=== {now_utc()} mode={mode} item={item} ===\n")
             log_fh.flush()
-            rc, timed_out = run_pg_cmd(agent_argv, wt_dir, log_fh, timeout_sec, on_start=set_pid)
+            rc, timed_out = run_pg_cmd(agent_argv, wt_dir, log_fh, timeout_sec, on_start=set_pid, on_step=on_step, parse_stream=parse_stream)
             if timed_out or rc != 0:
                 cleanup_worktree(root, wt_dir)
-                return record_failure(st, st_path, cfg, {
+                return record_failure(root, st, st_path, cfg, {
                     "ts": now_utc(), "mode": mode, "item": item,
                     "status": "agent_timeout" if timed_out else f"agent_exit_{rc}",
                     "branch": branch, "log": str(log_path),
@@ -263,19 +452,22 @@ def cmd_tick(root: Path, dry_run: bool, is_tick: bool) -> int:
             ahead = int(git(wt_dir, "rev-list", "--count", "main..HEAD").stdout.strip() or "0")
             if ahead == 0:
                 cleanup_worktree(root, wt_dir)
-                return record_failure(st, st_path, cfg, {
+                return record_failure(root, st, st_path, cfg, {
                     "ts": now_utc(), "mode": mode, "item": item, "status": "no_changes",
                     "log": str(log_path),
                 })
 
             heavy = str(root / "ops/rsi/heavy.sh")
             check_argv = ["bash", heavy, *shlex.split(mode_cfg["check_cmd"])]
+            st["active_step"] = f"running {mode_cfg['check_cmd']}"
+            last_flush[0] = 0.0
+            flush_live("check")
             log_fh.write(f"\n=== check: {mode_cfg['check_cmd']} ===\n")
             log_fh.flush()
             chk_rc, chk_to = run_pg_cmd(check_argv, wt_dir, log_fh, timeout_sec)
             if chk_to or chk_rc != 0:
                 cleanup_worktree(root, wt_dir)
-                return record_failure(st, st_path, cfg, {
+                return record_failure(root, st, st_path, cfg, {
                     "ts": now_utc(), "mode": mode, "item": item,
                     "status": "check_timeout" if chk_to else f"check_exit_{chk_rc}",
                     "branch": branch, "log": str(log_path),
@@ -291,7 +483,7 @@ def cmd_tick(root: Path, dry_run: bool, is_tick: bool) -> int:
             if rb.returncode != 0:
                 git(wt_dir, "rebase", "--abort", check=False)
                 cleanup_worktree(root, wt_dir)
-                return record_failure(st, st_path, cfg, {
+                return record_failure(root, st, st_path, cfg, {
                     "ts": now_utc(), "mode": mode, "item": item, "status": "rebase_conflict",
                     "branch": branch, "log": str(log_path),
                 })
@@ -310,13 +502,20 @@ def cmd_tick(root: Path, dry_run: bool, is_tick: bool) -> int:
         }
         st["active_pid"] = None
         st["active_item"] = None
+        st.pop("active_started_at", None)
+        st.pop("active_log", None)
+        st.pop("active_step", None)
         st["consecutive_failures"] = 0
         st["last_run"] = info
         st["history"] = ([info] + list(st.get("history", [])))[:20]
         save_json(st_path, st)
+        write_status_md(root, cfg, st)
         if merged:
             git(root, "add", str(q_path.relative_to(root)), "ops/rsi/state.json")
             git(root, "commit", "-m", f"chore(ops): mark {slug} done")
+        remaining, _ = parse_queue(q_path)
+        if not remaining:
+            notify("OpenKin RSI 队列已完成", f"模式 {mode} 全部任务已完成，查看 STATUS.md 验收", root / "ops/rsi/STATUS.md")
         print(json.dumps(info, ensure_ascii=False))
         return 0
     finally:

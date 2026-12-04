@@ -54,6 +54,7 @@ data/local/
 .tmp/
 .gstack/
 ops/rsi/runs/
+ops/rsi/STATUS.md
 
 # Xcode & iOS build outputs
 DerivedData/

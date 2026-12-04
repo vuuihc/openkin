@@ -42,13 +42,22 @@ class RunnerTests(unittest.TestCase):
         self._git("add", "-A")
         self._git("commit", "-m", "init")
         self._prev_lock = os.environ.get("OPENKIN_RSI_LOCK")
+        self._prev_heavy = os.environ.get("OPENKIN_HEAVY_LOCK")
+        self._prev_notify = os.environ.get("OPENKIN_RSI_NO_NOTIFY")
         os.environ["OPENKIN_RSI_LOCK"] = str(self.lock)
+        os.environ["OPENKIN_HEAVY_LOCK"] = str(Path(self.tmp.name) / "heavy.lock")
+        os.environ["OPENKIN_RSI_NO_NOTIFY"] = "1"
 
     def tearDown(self) -> None:
-        if self._prev_lock is None:
-            os.environ.pop("OPENKIN_RSI_LOCK", None)
-        else:
-            os.environ["OPENKIN_RSI_LOCK"] = self._prev_lock
+        for key, prev in (
+            ("OPENKIN_RSI_LOCK", self._prev_lock),
+            ("OPENKIN_HEAVY_LOCK", self._prev_heavy),
+            ("OPENKIN_RSI_NO_NOTIFY", self._prev_notify),
+        ):
+            if prev is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = prev
         self.tmp.cleanup()
 
     def _git(self, *args: str) -> None:
@@ -136,3 +145,34 @@ class RunnerTests(unittest.TestCase):
         self._git("commit", "-am", "link node_modules cfg")
         self.assertEqual(runner.main(["--root", str(self.root), "run-once"]), 0)
         self.assertEqual(pkg.read_text().strip(), "keep")
+
+    def test_stream_json_updates_status_md_and_live_log(self) -> None:
+        cfg_path = self.root / "ops/rsi/config.json"
+        self._write_stub(
+            "printf '%s\\n' "
+            "'{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\",\"model\":\"claude-test\"}' "
+            "'{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Read\",\"input\":{\"file_path\":\"a.ts\"}}]}}' "
+            "'{\"type\":\"result\",\"is_error\":false,\"result\":\"done widget\"}' && echo ok > widget.txt"
+        )
+        self._write_config(mode="sprint", timeout_sec=10, check_cmd="true")
+        cfg = json.loads(cfg_path.read_text())
+        cfg["agent_cmd"] = [str(self.stub), "--verbose", "--output-format", "stream-json"]
+        cfg_path.write_text(json.dumps(cfg))
+        self._git("commit", "-am", "stream-json cfg")
+        self.assertEqual(runner.main(["--root", str(self.root), "run-once"]), 0)
+        st = json.loads((self.root / "ops/rsi/state.json").read_text())
+        log_txt = Path(st["last_run"]["log"]).read_text()
+        self.assertIn("tool: Read a.ts", log_txt)
+        self.assertIn("done widget", log_txt)
+        status_txt = (self.root / "ops/rsi/STATUS.md").read_text()
+        self.assertIn("OpenKin RSI Status — IDLE", status_txt)
+        self.assertIn("build widget", status_txt)
+
+    def test_heavy_lock_isolated_from_outer_lock(self) -> None:
+        outer_lock = Path(self.tmp.name) / "outer-heavy.lock"
+        outer_lock.mkdir()
+        (outer_lock / "pid").write_text(str(os.getpid()))
+        self._write_config(mode="sprint", timeout_sec=10, check_cmd="true")
+        self._git("commit", "-am", "outer heavy lock cfg")
+        self.assertEqual(runner.main(["--root", str(self.root), "run-once"]), 0)
+        self.assertTrue(outer_lock.is_dir())
