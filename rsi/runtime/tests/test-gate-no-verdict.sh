@@ -423,6 +423,33 @@ test_merge_log_without_a_verdict_line_is_no_verdict() {
   return 0
 }
 
+# 13b. The log can exist but be unreadable (mode 000 after a crash). It still judged nothing, so
+# the classifier keys on existence, not readability: the cycle retries with no attempt burned
+# instead of reaching the judge as `gate FAIL: ` with an empty reason.
+test_merge_unreadable_gate_log_is_no_verdict() {
+  local st="$T/ctrl/rsi/state" log="$T/nv-unreadable.log"
+  rm -rf "$st"; mkdir -p "$st/merge" "$st/sendback"
+  echo 1 > "$st/merge/t5.attempts"
+  : > "$log"; chmod 000 "$log"
+  run_cmd env RSI_CTRL="$T/ctrl" RSI_TEST_SHA=unread0000 bash "$MERGE" --no-verdict-check 45 t5 "$log" 137
+  [ "$RC" -eq 0 ] || fail "merge-unreadable: exit $RC, want 0 ($OUT)"
+  case "$OUT" in
+    *"no attempt burned"*) ;;
+    *) fail "merge-unreadable: '$OUT' does not say the cycle is a retry, not a sendback" ;;
+  esac
+  case "$OUT" in
+    *"signal 9"*) ;;
+    *) fail "merge-unreadable: the reason does not name the signal ($OUT)" ;;
+  esac
+  [ -z "$(ls -A "$st/sendback")" ] \
+    || fail "merge-unreadable: wrote a sendback: $(ls -A "$st/sendback")"
+  [ "$(cat "$st/merge/t5.attempts")" = 1 ] \
+    || fail "merge-unreadable: attempts moved to $(cat "$st/merge/t5.attempts")"
+  [ -f "$st/merge/t5.gate-unjudged.unread0000" ] \
+    || fail "merge-unreadable: no per-head retry marker at merge/t5.gate-unjudged.unread0000"
+  return 0
+}
+
 # 14. A permanently broken gate must not retry silently forever: the second unjudged cycle on
 # the same head leaves exactly ONE needs-ceo line naming PR, slug, SHA and reason; later cycles
 # still skip with no sendback and no attempt burned. Reverse: delete the marker.
@@ -531,7 +558,10 @@ exit 0'
   done
   # A log with no verdict line would qualify as "outside footprint" under the old rule; the guard
   # must keep the verifier from buying a second gate with a log that judged nothing.
-  printf '%s\n' "$noop" > "$rt/outside-tests.py"; chmod +x "$rt/outside-tests.py"
+  # outside_tests_only() runs this file with python3, so it must be Python, not /bin/sh: a shell
+  # stub exits 1 and the outside-footprint rule would never fire, leaving the guard at 3178
+  # unexercised.
+  printf 'import sys\nsys.exit(0)\n' > "$rt/outside-tests.py"
   printf '#!/bin/sh\necho 1\n' > "$rt/diff-size.sh"; chmod +x "$rt/diff-size.sh"
   : > "$rt/review-tier.py"; : > "$rt/slices.py"; : > "$rt/item_marker.py"; : > "$rt/lanes.py"
   runs="$T/one/gate-runs"
@@ -596,6 +626,7 @@ run test_check_sh_names_the_job_a_signal_interrupts
 run test_bisect_no_verdict_is_not_a_culprit
 run test_merge_empty_gate_log_after_a_sigkill_is_no_verdict
 run test_merge_log_without_a_verdict_line_is_no_verdict
+run test_merge_unreadable_gate_log_is_no_verdict
 run test_merge_unjudged_retry_is_bounded_and_escalates
 run test_merge_red_verdict_still_reaches_the_judge
 run test_batch_unjudged_gate_log_is_no_verdict

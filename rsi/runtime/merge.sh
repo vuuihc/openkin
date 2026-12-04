@@ -1418,7 +1418,7 @@ batch_gate_verdict() { # <log> <rc> -> PASS | NO_VERDICT:<reason> | FAIL:<steps>
 gate_no_verdict_reason() { # <log> [rc]
   local first rc
   rc="${2:-}"
-  [ -r "$1" ] || return 1
+  [ -e "$1" ] || return 1
   first="$(grep '^GATE_RESULT' "$1" 2>/dev/null | head -1)"
   if [ -z "$first" ]; then
     case "$rc" in
