@@ -726,7 +726,7 @@ export default function ConversationScreen({
     (text: string): Promise<SendOutcome> => {
       const thread = threadRef.current;
       if (thread === null) {
-        return Promise.resolve({ ok: false, reason: "stale" });
+        return Promise.resolve({ ok: false, reason: "stale", status: null });
       }
       const sentPick = pickedRef.current;
       return thread
@@ -734,8 +734,12 @@ export default function ConversationScreen({
         .then((outcome) => {
         // A stale answer belongs to a flow this screen no longer owns: the
         // prompt was never posted, so its pick still describes the next one.
+        // An offline or unreachable send never reached the node either: only
+        // the node's own refusal (a body-bearing answer) rejects the pick.
         const stale = !outcome.ok && outcome.reason === "stale";
-        if (!stale && !outcome.ok) clearRunDraft(sentPick);
+        if (!stale && !outcome.ok && outcome.message !== undefined) {
+          clearRunDraft(sentPick);
+        }
         return outcome;
       });
     },

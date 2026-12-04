@@ -26,7 +26,7 @@ if [[ -n "$SLUG" ]]; then
 elif [[ "$DRY" != 1 ]]; then
   precondition 'slug: a capture run needs the evidence directory name (--slug)'
 fi
-case "$JOURNEY" in list|thread|thread-focus|keyboard|approvals|usage) ;; *) precondition 'journey: choose list, thread, thread-focus, keyboard, approvals or usage' ;; esac
+case "$JOURNEY" in list|thread|thread-focus|keyboard|approvals|usage|run-settings) ;; *) precondition 'journey: choose list, thread, thread-focus, keyboard, approvals, usage or run-settings' ;; esac
 # The flow's own `timeout:` values are the real deadline; this outer bound only
 # catches a wedged Maestro, so it must exceed their sum. The two landing
 # journeys wait up to 778s across their steps (240s composer + 180s card after
@@ -37,9 +37,25 @@ case "$JOURNEY" in
   thread-focus) MAESTRO_LIMIT=800 ;;
   approvals) MAESTRO_LIMIT=800 ;;
   usage) MAESTRO_LIMIT=700 ;;
+  run-settings) MAESTRO_LIMIT=700 ;;
   keyboard) MAESTRO_LIMIT=600 ;;
   *) MAESTRO_LIMIT=420 ;;
 esac
+# The run-settings sheet's rows are switchable only when /api/machines names a
+# machine that offers agents. A standalone daemon answers about *other*
+# machines and never lists itself (internal/api/devices.go runsWork), and a
+# phone paired straight to it has no catalogue to pick from. This journey
+# therefore runs a second `kin serve --hub` as a Node: it says hello with the
+# same fake agent catalogue, and the app reads that hello as the machine to
+# send to. Every other journey keeps the daemon it has always photographed.
+wants_node() { [[ "$JOURNEY" == run-settings ]]; }
+# Gate 5 wants the 820 frame to show the answer's markdown table, and the open
+# run sheet covers the reading pane's lower half. Only the tablet has room
+# above the sheet for the table, so its flow lifts the answer by a fixed
+# gesture before the sheet opens; the phone frame keeps the sheet over the
+# beginning of the same long answer.
+SHOT_LIFT=0
+[[ "$DEVICE" == 'iPad Air 11-inch (M4)' ]] && SHOT_LIFT=1
 case "$SCHEME" in light|dark|both) ;; *) precondition 'scheme: choose light, dark or both' ;; esac
 case "$DEVICE" in
   'iPhone 17e') WIDTH=390; PIXELS=1170x2532 ;;
@@ -87,7 +103,7 @@ preserve_evidence() {
   printf 'status=%s\nreason=%s\n' "$status" "${EVIDENCE_REASON:-none}" >"$dest/failure.txt"
   # The seed's tail names the fixtures the run expected; the logs carry the
   # actual request/response. Tails only: a bundle is evidence, not an archive.
-  for log in java build daemon seed metro maestro; do
+  for log in java build daemon seed metro node maestro; do
     [[ -f "$BUILD_DIR/$log.log" ]] || continue
     tail -n 300 "$BUILD_DIR/$log.log" | redact >"$dest/$log.log"
   done
@@ -181,6 +197,8 @@ if [[ "$DRY" == 1 ]]; then
   # seed yet, so name the source rather than inventing an id.
   [[ "$JOURNEY" == thread-focus ]] && printf 'target=seed:j15\n'
   [[ "$JOURNEY" == approvals ]] && printf 'target=seed:j1\n'
+  wants_node && printf 'catalogue=node\n'
+  [[ "$JOURNEY" == run-settings ]] && printf 'lift=%s\n' "$SHOT_LIFT"
   for appearance in $SCHEMES; do
     printf 'appearance=%s\n' "$appearance"
     printf 'pixels=%s\n' "$PIXELS"
@@ -320,6 +338,22 @@ for ((i=0; i<30; i++)); do
   sleep 1
 done
 [[ "$READY" == 1 ]] || fail 'reading fixture did not finish before deadline'
+if wants_node; then
+  NODE_PORT="$(free_port)"
+  while [[ "$NODE_PORT" == "$PORT" || "$NODE_PORT" == "$METRO_PORT" ]]; do NODE_PORT="$(free_port)"; done
+  NODE_SECRET="$(bounded_run 10 curl -fsS --max-time 8 -X POST -H "Authorization: Bearer $KIN_TOKEN" -H 'Content-Type: application/json' -d '{"label":"capture-node"}' "$BASE/api/pairing/sessions" | python3 -c 'import json,sys; print(json.load(sys.stdin)["secret"])')"
+  NODE_TOKEN="$(bounded_run 10 curl -fsS --max-time 8 -X POST -H 'Content-Type: application/json' -d "{\"secret\":\"$NODE_SECRET\",\"label\":\"capture-node\"}" "$BASE/api/pairing/exchange" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+  mkdir -p "$BUILD_DIR/node-state"
+  KIN_STATE_DIR="$BUILD_DIR/node-state" timeout --kill-after=3 1200 "$BUILD_DIR/kin" serve --port "$NODE_PORT" --hub "$BASE" --token "$NODE_TOKEN" --allow-yolo --checkout-root off >"$BUILD_DIR/node.log" 2>&1 &
+  PIDS+=("$!")
+  unset NODE_SECRET NODE_TOKEN
+  NODE_READY=0
+  for ((i=0; i<60; i++)); do
+    if bounded_run 5 curl -fsS --max-time 3 -H "Authorization: Bearer $KIN_TOKEN" "$BASE/api/machines" | python3 -c 'import json,sys; sys.exit(0 if any(m.get("agents") for m in json.load(sys.stdin)) else 1)'; then NODE_READY=1; break; fi
+    sleep 1
+  done
+  [[ "$NODE_READY" == 1 ]] || fail 'node catalogue: no machine with agents appeared in /api/machines'
+fi
 if ! bounded_run 3 curl -fsS --max-time 2 "http://127.0.0.1:$METRO_PORT/" >/dev/null 2>&1; then
   # npx may use only the already installed package. No downloads or Expo login.
   timeout --kill-after=3 600 bash -c 'cd "$1"; exec npx --no-install expo start --offline --port "$2"' bash "$ROOT/mobile-rn" "$METRO_PORT" >"$BUILD_DIR/metro.log" 2>&1 & # bounds-ok: parent timeout bounds the Metro process tree
@@ -424,7 +458,7 @@ for appearance in $SCHEMES; do
   # Maestro picks its own device when none is named (`booted`), which with a
   # foreign simulator up is that device, not this run's. Pin every call to the
   # UDID resolved above.
-  bounded_run "$MAESTRO_LIMIT" maestro test --device "$SIM_UDID" -e PAIR_URL="$PAIR_URL" -e EXP_URL="$EXP_URL" ${TARGET_ENV[@]+"${TARGET_ENV[@]}"} --debug-output "$BUILD_DIR/maestro" "$ROOT/scripts/rn/flows/$JOURNEY.yaml" >"$BUILD_DIR/maestro.log" 2>&1 || fail 'Maestro journey'
+  bounded_run "$MAESTRO_LIMIT" maestro test --device "$SIM_UDID" -e PAIR_URL="$PAIR_URL" -e EXP_URL="$EXP_URL" -e SHOT_LIFT="$SHOT_LIFT" ${TARGET_ENV[@]+"${TARGET_ENV[@]}"} --debug-output "$BUILD_DIR/maestro" "$ROOT/scripts/rn/flows/$JOURNEY.yaml" >"$BUILD_DIR/maestro.log" 2>&1 || fail 'Maestro journey'
   # The tablet's 1180x820 reading is the same journey rotated after it reaches
   # its surface: the app must keep its state, so rotate here and let the
   # re-layout settle before the screenshot rather than re-running the flow.

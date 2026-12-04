@@ -1,0 +1,6 @@
+[
+  {"label": "the run-settings capture journey is refused, so the new surface has no evidence path (R-rn-thread-runsettings)", "file": "scripts/rn-capture.sh", "old": "usage|run-settings) ;; *)", "new": "usage) ;; *)", "test": "python3 -B scripts/rn-capture.test.py"},
+  {"label": "the run-settings journey plans a different journey, so it stops proving the new surface (R-rn-thread-runsettings)", "file": "scripts/rn-capture.test.py", "old": "result = self.run_capture(\"--journey\", \"run-settings\", \"--scheme\", \"both\",", "new": "result = self.run_capture(\"--journey\", \"list\", \"--scheme\", \"both\",", "test": "python3 -B scripts/rn-capture.test.py"},
+  {"label": "the run-settings journey loses its Node catalogue, so the sheet the shot photographs stays read-only (R-rn-thread-runsettings)", "file": "scripts/rn-capture.sh", "old": "wants_node() { [[ \"$JOURNEY\" == run-settings ]]; }", "new": "wants_node() { [[ \"$JOURNEY\" == list ]]; }", "test": "python3 -B scripts/rn-capture.test.py"},
+  {"label": "the tablet flow lifts the wrong device, so the 820 frame keeps the answer's table behind the sheet (R-rn-thread-runsettings)", "file": "scripts/rn-capture.sh", "old": "[[ \"$DEVICE\" == 'iPad Air 11-inch (M4)' ]] && SHOT_LIFT=1", "new": "[[ \"$DEVICE\" == 'iPhone 17e' ]] && SHOT_LIFT=1", "test": "python3 -B scripts/rn-capture.test.py"}
+]

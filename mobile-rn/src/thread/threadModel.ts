@@ -350,6 +350,13 @@ export type SendOutcome =
       ok: false;
       reason: TransportReason | "empty" | "stale";
       /**
+       * The HTTP status when the node answered; `null` when the request never
+       * reached it (an offline phone or an unreachable node). A pick is only
+       * reverted when the node itself refused it, so the composer reads this
+       * beside `message`.
+       */
+      status: number | null;
+      /**
        * The node's own refusal sentence when its body carried one (a refused
        * agent/permission pair, for example). The composer draws it verbatim
        * instead of pretending the pick applied.
@@ -1041,7 +1048,7 @@ export function createThread(options: ThreadOptions): Thread {
 
     async send(text, runSettings = null, baseline = null) {
       const trimmed = text.trim();
-      if (!trimmed) return { ok: false, reason: "empty" };
+      if (!trimmed) return { ok: false, reason: "empty", status: null };
       // Neither an offline node nor one still reconnecting takes a prompt; a
       // POST now would only fail. The composer is closed in both states, so
       // this guard is the model's own copy of the same rule.
@@ -1049,6 +1056,7 @@ export function createThread(options: ThreadOptions): Thread {
         return {
           ok: false,
           reason: state.banner === "unreachable" ? "unreachable" : "offline",
+          status: null,
         };
       }
       // A queue that still holds items (a failed flush keeps them) must keep
@@ -1076,7 +1084,9 @@ export function createThread(options: ThreadOptions): Thread {
         trimmed,
         promptRunConfig(baseline ?? taskRunSettings(task), runSettings),
       );
-      if (myGeneration !== generation) return { ok: false, reason: "stale" };
+      if (myGeneration !== generation) {
+        return { ok: false, reason: "stale", status: null };
+      }
       if (!result.ok) {
         // A refused send is handed back to the composer; keeping the local
         // copy too would draw the same words twice.
@@ -1091,6 +1101,7 @@ export function createThread(options: ThreadOptions): Thread {
         return {
           ok: false,
           reason: result.reason,
+          status: result.status,
           message: refusalMessage(result.data),
         };
       }

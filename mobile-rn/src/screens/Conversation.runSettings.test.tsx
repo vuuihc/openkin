@@ -1,4 +1,4 @@
-import { describe, expect, it, jest } from "@jest/globals";
+import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import {
   act,
   fireEvent,
@@ -7,6 +7,7 @@ import {
   within,
 } from "@testing-library/react-native";
 import { StyleSheet } from "react-native";
+import { focusNode } from "../a11y/focus";
 import type { Task, TaskEvent } from "../../../ui/src/api/contract";
 import type { Session } from "../auth/tokenStore";
 import { t } from "../i18n";
@@ -173,6 +174,19 @@ function renderConversation(fetchImpl: typeof fetch, memories: Memories = {}) {
   );
 }
 
+jest.mock("../a11y/focus", () => ({ focusNode: jest.fn(() => true) }));
+
+const focusMock = jest.mocked(focusNode);
+
+/** The testID of the node each recorded focus call landed on. */
+function focusedTestIDs(): unknown[] {
+  return focusMock.mock.calls.map(([ref]) => {
+    const current = (ref as { current?: { props?: Record<string, unknown> } })
+      ?.current;
+    return current?.props?.testID;
+  });
+}
+
 type Screen = Awaited<ReturnType<typeof renderConversation>>;
 async function openThreadSheet(screen: Screen) {
   await fireEvent.press(screen.getByTestId("conversation:run-settings"));
@@ -206,6 +220,10 @@ async function openIdle(fetchImpl: typeof fetch, memories: Memories = {}) {
 }
 
 describe("KIN-CONTINUE-001 §5 the conversation's run settings", () => {
+  beforeEach(() => {
+    focusMock.mockClear();
+  });
+
   it("KIN-CONTINUE-001 §5 起点: the entry names the task's agent model and permission before the sheet opens", async () => {
     const { fetchImpl } = recordingFetch(idleRouter());
     const screen = await openIdle(fetchImpl);
@@ -446,6 +464,55 @@ describe("KIN-CONTINUE-001 §5 the conversation's run settings", () => {
     await screen.unmount();
     const reopened = await openIdle(fetchImpl, memories);
     expect(entry(reopened)).toHaveTextContent(newer);
+  });
+
+  it("KIN-CONTINUE-001 §5 失败: an offline send keeps the pick because the node never refused it", async () => {
+    const { fetchImpl, calls } = recordingFetch(
+      idleRouter({
+        prompt: () => {
+          throw new TypeError("Network request failed");
+        },
+      }),
+    );
+    const screen = await openIdle(fetchImpl);
+
+    await openThreadSheet(screen);
+    await pickRow(screen, "model", "sonnet");
+    await send(screen, "offline words");
+    await waitFor(() => expect(promptCalls(calls)).toHaveLength(1));
+
+    // The POST never reached the node, so nothing refused the pick: the entry
+    // and the memory still carry sonnet for the next prompt.
+    await waitFor(() =>
+      expect(screen.getByTestId("conversation:composer").props.value).toBe(
+        "offline words",
+      ),
+    );
+    expect(entry(screen)).toHaveTextContent(
+      label("Claude Code", "sonnet", t("permission.default")),
+    );
+    expect(entry(screen)).not.toHaveTextContent(/opus/);
+  });
+
+  it("KIN-CONTINUE-001 §5: the sheet's × closes the model layer first, then the sheet returns focus to the entry", async () => {
+    const { fetchImpl } = recordingFetch(idleRouter());
+    const screen = await openIdle(fetchImpl);
+
+    await openThreadSheet(screen);
+    await fireEvent.press(screen.getByTestId("thread-row-model"));
+    expect(screen.getByTestId("thread-run-layer")).toBeTruthy();
+
+    // The first × dismisses the open layer only; the sheet stays.
+    await fireEvent.press(screen.getByTestId("thread-run-close"));
+    expect(screen.queryByTestId("thread-run-layer")).toBeNull();
+    expect(screen.getByTestId("thread-run-sheet")).toBeTruthy();
+
+    // The second × closes the sheet and puts the reader back on the entry.
+    await fireEvent.press(screen.getByTestId("thread-run-close"));
+    await waitFor(() => expect(screen.queryByTestId("thread-run-sheet")).toBeNull());
+    await waitFor(() =>
+      expect(focusedTestIDs()).toContain("conversation:run-settings"),
+    );
   });
 
 });

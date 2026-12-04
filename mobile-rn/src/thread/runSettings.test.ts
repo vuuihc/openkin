@@ -8,6 +8,8 @@ import {
   taskRunSettings,
 } from "./runSettings";
 import type { RunSettings } from "../start/startModel";
+import { normalizePermissionMode as sharedNormalize } from "../../../ui/src/lib/permissionMode";
+import { normalizePermissionMode } from "./permissionMode";
 
 /** KIN-CONTINUE-001 §5 — the pick, the body it becomes, and its memory. */
 
@@ -84,6 +86,27 @@ describe("KIN-CONTINUE-001 §5 the next prompt's run settings", () => {
       model: "sonnet",
       permissionMode: "default",
     });
+  });
+
+  it("KIN-CONTINUE-001 §5: the RN adapter normalizes every alias exactly like the shared function", () => {
+    // ADR 0036 §2 keeps the browser-bound module out of the RN closure; the
+    // adapter carries the pure rule, so this test pins the two to one answer.
+    const aliases: (string | null | undefined)[] = [
+      undefined,
+      null,
+      "",
+      "default",
+      "accept_edits",
+      "acceptEdits",
+      "accept-edits",
+      "yolo",
+      "bypass",
+      "bypassPermissions",
+      "something-else",
+    ];
+    for (const raw of aliases) {
+      expect(normalizePermissionMode(raw)).toBe(sharedNormalize(raw));
+    }
   });
 
   it("KIN-CONTINUE-001 §5: the body spells the permission field the endpoint reads", () => {

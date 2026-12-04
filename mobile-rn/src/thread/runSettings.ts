@@ -4,7 +4,7 @@
  */
 
 import type { FollowUpRequest, Task } from "../../../ui/src/api/contract";
-import { normalizePermissionMode } from "../../../ui/src/lib/permissionMode";
+import { normalizePermissionMode } from "./permissionMode";
 import type { RunSettings, StartDevice } from "../start/startModel";
 
 export type { RunSettings } from "../start/startModel";
