@@ -119,6 +119,22 @@ export function selectedRowFill(colors: Palette, scheme: Scheme): string {
   return `rgb(${painted[0]}, ${painted[1]}, ${painted[2]})`;
 }
 
+/**
+ * The split's open task id, decoded. The selection reaches the list as a URL
+ * segment (`app/list.tsx` and `app/thread/[id].tsx`), and a task id containing
+ * a reserved character arrives escaped — `/` as `%2F` — while a row's id is
+ * the decoded task id. Decoding once here lets a deep link or a pane switch
+ * mark its row (KIN-MOBILE-001 R3); a malformed escape stays as it arrived so
+ * the comparison never throws.
+ */
+function decodedSelection(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
 /** The list header band, and the bottom tab bar the list sits above. */
 export const LIST_HEADER_HEIGHT = 110;
 export const BOTTOM_TAB_INSET = 64;
@@ -495,8 +511,13 @@ export default function ConversationList({
   const styles = useMemo(() => makeStyles(colors, scheme), [colors, scheme]);
   // The split's open conversation, or null outside split mode. The list is an
   // opaque node to `SplitListLayout`, so the context is the one seam that
-  // carries the pane's id to the rows (KIN-MOBILE-001 R3).
-  const splitSelection = useSplitSelection();
+  // carries the pane's id to the rows (KIN-MOBILE-001 R3). The URL segment is
+  // decoded once here: a row compares against the task id, not its escape.
+  const splitSelectionSegment = useSplitSelection();
+  const splitSelection =
+    splitSelectionSegment === null
+      ? null
+      : decodedSelection(splitSelectionSegment);
   // A query is its own flow (KIN-MOBILE-001 §2 搜索): the container hands the
   // node's search view down, or — for a pure caller that only narrows the
   // page — no search at all. The project headings a search opened are not the

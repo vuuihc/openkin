@@ -59,21 +59,23 @@ function row(id: string): ConversationRow {
   };
 }
 
-function state(): ListViewState {
+function state(
+  rows: ConversationRow[] = [row("a1"), row("a2"), row("a3"), row("a4")],
+): ListViewState {
   const groups: DeviceGroup[] = [
     {
       id: "dev-a",
       label: "Laptop",
       isSelf: true,
       online: true,
-      count: 4,
+      count: rows.length,
       projects: [
         {
           key: "/work/alpha",
           label: "Alpha",
           open: true,
           lastActivityAt: 1000,
-          rows: [row("a1"), row("a2"), row("a3"), row("a4")],
+          rows,
         },
       ],
     },
@@ -85,10 +87,12 @@ function Harness({
   width,
   selected,
   focused,
+  rows,
 }: {
   width: number;
   selected: string | null;
   focused?: string;
+  rows?: ConversationRow[];
 }) {
   return (
     <SplitListLayout
@@ -101,7 +105,7 @@ function Harness({
           onQueryChange={() => {}}
           onRefresh={() => {}}
           query=""
-          state={state()}
+          state={state(rows)}
           t={t}
         />
       }
@@ -206,6 +210,21 @@ describe("KIN-MOBILE-001 R3: the split's selected conversation", () => {
     expect(
       screen.getByTestId("row:a1").props.accessibilityState?.selected ?? false,
     ).toBe(false);
+  });
+
+  it("KIN-MOBILE-001 R3: an encoded deep-link id still marks its row", async () => {
+    // A deep link whose task id contains a reserved character arrives as the
+    // URL segment `a%2F2`, while the row's id is the decoded `a/2`. The mark
+    // must follow the task id, not its escape, or the reader's own deep link
+    // lands on a list with no row highlighted (R-rn-split-selection rework).
+    const screen = await render(
+      <Harness rows={[row("a/2")]} selected="a%2F2" width={820} />,
+    );
+
+    expect(rowStyle(screen, "a/2").backgroundColor).toBe(expectedFill("light"));
+    expect(screen.getByTestId("row:a/2").props.accessibilityState).toEqual({
+      selected: true,
+    });
   });
 
   it("KIN-MOBILE-001 R3: the dark selected fill keeps the title and meta legible", async () => {

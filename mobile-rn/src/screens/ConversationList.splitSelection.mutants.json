@@ -40,5 +40,12 @@
     "old": "      <SplitSelectionProvider value={split ? selectedTaskId : null}>",
     "new": "      <SplitSelectionProvider value={selectedTaskId}>",
     "test": "cd mobile-rn && npx jest src/screens/ConversationList.splitSelection.test.tsx -t \"the phone stack does not mark a row\""
+  },
+  {
+    "label": "the selected row compares against the raw URL segment again (R-rn-split-selection)",
+    "file": "mobile-rn/src/screens/ConversationList.tsx",
+    "old": "      : decodedSelection(splitSelectionSegment);\n",
+    "new": "      : splitSelectionSegment;\n",
+    "test": "cd mobile-rn && npx jest src/screens/ConversationList.splitSelection.test.tsx -t \"an encoded deep-link id\""
   }
 ]
