@@ -368,7 +368,19 @@ def classify(soak):
                     default=samples[-1]["t_s"] + 1,
                 )
             ]
-            counts = [_count_marker(sample, marker) for sample in baseline_samples]
+            # A failed poll is unknown, not a zero: on 2026-12-04 the
+            # sampler's first 16 hierarchy probes were killed at the 15s bound
+            # during the baseline, while the transcript was on screen. Reading
+            # those empty samples as a closed transcript sends the operator to
+            # the wrong surface; name the blind baseline instead.
+            seen = [sample for sample in baseline_samples if not sample.get("error")]
+            if not seen:
+                reasons.append(
+                    f"the baseline was blind: none of {len(baseline_samples)} "
+                    "samples before the first disruption saw the transcript"
+                )
+                continue
+            counts = [_count_marker(sample, marker) for sample in seen]
             baseline = max(counts) if counts else 0
             if baseline < 1:
                 reasons.append(

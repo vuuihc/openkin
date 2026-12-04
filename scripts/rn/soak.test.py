@@ -312,6 +312,33 @@ class SoakClassifierTests(unittest.TestCase):
             "a reconnect lost it",
         )
 
+    def test_a_blind_baseline_is_not_reported_as_a_closed_transcript(self):
+        # The 2026-12-04 rerun: the sampler's first 16 hierarchy polls were
+        # killed at the 15s probe bound while the app was on the reading
+        # surface (the t=529 screenshot shows the answer), so every
+        # pre-disruption sample was an error. A failed poll is unknown, not a
+        # zero: the verdict must name the blind baseline, not infer a closed
+        # transcript from samples that never saw the screen.
+        payload = fixture()
+        disrupted = min(
+            phase["start_s"]
+            for phase in payload["phases"]
+            if phase["kind"] != "settle"
+        )
+        for sample in payload["samples"]:
+            if sample["t_s"] < disrupted:
+                sample["texts"] = []
+                sample["error"] = "hierarchy failed or timed out"
+        verdict = self.assert_red(payload, "baseline was blind")
+        self.assertNotIn("transcript was not open", " ".join(verdict["reasons"]))
+        # A successful baseline that simply lacks the marker keeps the old,
+        # accurate message: that is an answer that was not on screen.
+        payload = fixture()
+        for sample in payload["samples"]:
+            if sample["t_s"] < disrupted:
+                sample["texts"] = ["conversation:composer"]
+        self.assert_red(payload, "transcript was not open")
+
     def test_the_ten_minute_run_covers_the_planned_phases(self):
         self.assert_red(fixture(duration=590), "ten-minute floor")
         self.assert_red(fixture(blips=1), "short blip")
