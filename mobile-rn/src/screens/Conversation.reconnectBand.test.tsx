@@ -25,18 +25,6 @@ import type {
 import ConversationScreen from "./ConversationScreen";
 import ConversationView from "./ConversationView";
 
-/**
- * KIN-MOBILE-001 §8 慢 — the conversation page's reconnect has a waiting state.
- *
- * The signed cell says 「慢：重连期间顶部一条『正在重新连接』，不清空页面」
- * (docs/product/stories/KIN-MOBILE-001.md:134). The list already draws that
- * band (`ConversationList.tsx` `ResumeBand`); the conversation page only had
- * the offline sentence and its retry, so a press changed nothing on screen
- * while a slow catch-up ran. These cases drive the real thread model through
- * the screen: the stream and the REST catch-up are the same seams the R4/R7
- * suites use, and the catch-up is held on a promise the case releases.
- */
-
 const TASK_ID = "task-1";
 const ORIGIN = "https://kin.example.com";
 const TOKEN = "fixture-token-not-real";
@@ -117,13 +105,6 @@ function deferredReply(): {
   return { promise, resolve };
 }
 
-/**
- * The live stream seam. The first connection opens and stays silent — these
- * cases reach the offline banner through a refused prompt, so the stream must
- * not be the thing that fails. `holdOpen` makes every later open hang, which
- * is the slow reconnect: the catch-up below is then the only answer that can
- * settle the pending line, exactly the state the band is about.
- */
 type HeldStream = {
   source: StreamSource;
   opened: number[];
@@ -185,8 +166,6 @@ function fakeAppState(initial: AppStateStatus): {
 function route(url: string, catchUp: Promise<Reply>): Reply | Promise<Reply> {
   if (url.endsWith("/api/approvals?status=pending")) return { body: [] };
   if (url.endsWith("/api/user-questions?status=pending")) return { body: [] };
-  // A refused prompt is the fastest way to the offline banner without waiting
-  // out the stream's backoff; it is how the R7 suite reaches the same state.
   if (url.endsWith(`/api/tasks/${TASK_ID}/prompt`)) return { status: 500, body: {} };
   if (url.includes("since_seq=")) return catchUp;
   if (url.includes("/events")) return { body: HISTORY };
@@ -216,11 +195,6 @@ async function renderScreen(
   );
 }
 
-/**
- * Reach the offline band the way a person does: a send the node cannot take.
- * The refused words come back into the composer, which is the draft the
- * reconnect must not lose.
- */
 async function goOffline(screen: Screen): Promise<void> {
   await fireEvent.changeText(
     screen.getByTestId("conversation:composer"),
@@ -251,13 +225,9 @@ describe("KIN-MOBILE-001 §8 reconnect band", () => {
     // The state the reader is in: the offline sentence and its one retry.
     expect(screen.getByTestId("conversation:reconnect")).toBeTruthy();
 
-    // The stream that is about to be opened hangs, so the catch-up is the one
-    // answer that can settle the band; the press's repaint is observable.
     stream.holdOpen();
     await fireEvent.press(screen.getByTestId("conversation:reconnect"));
 
-    // The offline line is replaced at once, and with it the only control the
-    // band offered: there is nothing to press twice.
     await waitFor(() =>
       expect(screen.getByTestId("conversation:reconnect-band")).toBeTruthy(),
     );
@@ -288,10 +258,6 @@ describe("KIN-MOBILE-001 §8 reconnect band", () => {
       expect(screen.getByTestId("conversation:reconnect-band")).toBeTruthy(),
     );
 
-    // The catch-up is unreachable, but the replacement stream is still
-    // retrying: that failure is the same outage the band already names, not
-    // a newer fact, so 「正在重连…」 stays and the retry does not come back
-    // under a live retry series.
     await act(async () => {
       catchUp.resolve({ status: 500, body: {} });
     });
@@ -309,8 +275,6 @@ describe("KIN-MOBILE-001 §8 reconnect band", () => {
   });
 
   it("KIN-MOBILE-001 §8: a resume ending in any other reason never leaves the pending line stuck", async () => {
-    // A refusal that is not a lost network (404 -> rejected): the pending line
-    // must go, but the offline sentence would be a lie.
     const rejected = deferredReply();
     const firstStream = heldStream();
     const first = await renderScreen(
@@ -334,8 +298,6 @@ describe("KIN-MOBILE-001 §8 reconnect band", () => {
     expect(first.getByText("all green")).toBeTruthy();
     await first.unmount();
 
-    // A catch-up that answers successfully with nothing missed is the other
-    // exit that publishes nothing of its own; the band still must not stick.
     const empty = deferredReply();
     const secondStream = heldStream();
     const second = await renderScreen(
@@ -379,8 +341,6 @@ describe("KIN-MOBILE-001 §8 reconnect band", () => {
       appState.emit("active");
     });
 
-    // The foreground return is the same resume the retry starts: the offline
-    // line becomes the pending one, with no control and no full-screen cue.
     await waitFor(() =>
       expect(screen.getByTestId("conversation:reconnect-band")).toBeTruthy(),
     );
@@ -437,9 +397,6 @@ describe("KIN-MOBILE-001 §8 reconnect band", () => {
   });
 
   it("KIN-MOBILE-001 R4: the band lives outside the scrolling transcript and its appearance never scrolls the list", async () => {
-    // A long answer with a markdown table: the reading state the band has to
-    // stay visible over. Content height 2400 in an 800pt viewport leaves the
-    // live edge at offset 1600.
     const longAnswer = [
       "## 结论",
       "",
@@ -477,8 +434,6 @@ describe("KIN-MOBILE-001 §8 reconnect band", () => {
     );
     const list = screen.getByTestId("conversation:turns");
 
-    // The opening layout lands, then the reader settles at the live edge:
-    // distance 0, pinned, the opening move settled.
     await fireEvent(list, "contentSizeChange", 390, 2400);
     await fireEvent.scroll(list, {
       nativeEvent: {
@@ -504,8 +459,6 @@ describe("KIN-MOBILE-001 §8 reconnect band", () => {
       await waitFor(() =>
         expect(screen.getAllByText(t("app.reconnecting"))).toHaveLength(1),
       );
-      // The band is outside the list's own content, so no scroll position —
-      // and no transcript growth — can carry it out of the viewport.
       expect(
         within(screen.getByTestId("conversation:turns")).queryByTestId(
           "conversation:reconnect-band",
@@ -551,9 +504,6 @@ describe("KIN-MOBILE-001 §8 reconnect band", () => {
 
     const band = screen.getByTestId("conversation:reconnect-band");
     const style = StyleSheet.flatten(band.props.style);
-    // Absolutely positioned under the glass header: it takes no flow space,
-    // so the scroller's viewport is the same height with the band up or not,
-    // and a reader at the live edge stays inside the 48pt band without moving.
     expect(style.position).toBe("absolute");
     expect(style.top).toBe(headerTotalHeight(59));
     expect(style.marginTop ?? 0).toBe(0);
@@ -578,8 +528,6 @@ describe("KIN-MOBILE-001 §8 reconnect band", () => {
     const list = screen.getByTestId("conversation:turns");
     const scrollToEnd = jest.spyOn(FlatList.prototype, "scrollToEnd");
     try {
-      // The first layout is short: the opening move has nowhere to go, so the
-      // policy is still waiting to see the end.
       await fireEvent(list, "contentSizeChange", 390, 300);
       expect(scrollToEnd).toHaveBeenCalledTimes(1);
 

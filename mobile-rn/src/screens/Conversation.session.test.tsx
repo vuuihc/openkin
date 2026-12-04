@@ -8,19 +8,6 @@ import ConversationScreen, {
   SESSION_READ_TIMEOUT_MS,
 } from "./ConversationScreen";
 
-/**
- * R-rn-session-read-stall — the reading surface's own session read.
- *
- * A freshly paired phone used to open a conversation onto a skeleton that
- * never left: the screen's second Keychain read could stall behind the
- * pairing write with no bound and no error. The screen now waits a bounded
- * time, names the read failure and offers one retry, and still adopts an
- * answer that lands after the bound while the screen is mounted.
- *
- * The Keychain read and the network are injected, so nothing here touches
- * either.
- */
-
 const TASK_ID = "task-session";
 const ORIGIN = "https://kin.example.com";
 const TOKEN = "device-token";
@@ -150,8 +137,6 @@ describe("R-rn-session-read-stall the conversation's session read", () => {
         await jest.advanceTimersByTimeAsync(SESSION_READ_TIMEOUT_MS);
       });
 
-      // The bound names the read failure, not a refused session: the stored
-      // session was never read, so `pairing.expired` would be a lie.
       expect(screen.getByText(t("sessions.loadErrorHint"))).toBeTruthy();
       expect(screen.queryByText(t("pairing.expired"))).toBeNull();
       expect(screen.queryByLabelText(t("common.loading"))).toBeNull();
@@ -174,8 +159,6 @@ describe("R-rn-session-read-stall the conversation's session read", () => {
       });
       expect(screen.getByText(t("sessions.loadErrorHint"))).toBeTruthy();
 
-      // The Keychain answers after the deadline while the screen is still
-      // the one that asked: the answer replaces the failure (AGENTS.md §11).
       await act(async () => {
         held.answer(SESSION);
       });
@@ -209,8 +192,6 @@ describe("R-rn-session-read-stall the conversation's session read", () => {
         fireEvent.press(screen.getByTestId("conversation:retry"));
       });
 
-      // The retry is a fresh read, and the screen waits on it rather than
-      // leaving the old failure standing.
       expect(read).toHaveBeenCalledTimes(2);
       expect(screen.queryByText(t("sessions.loadErrorHint"))).toBeNull();
       expect(screen.getByLabelText(t("common.loading"))).toBeTruthy();
@@ -230,9 +211,6 @@ describe("R-rn-session-read-stall the conversation's session read", () => {
   it("KIN-MOBILE-001 R4: retry after a timed-out session read asks the Keychain a second time", async () => {
     jest.useFakeTimers();
     try {
-      // The real tokenStore against an in-memory Keychain: the first native
-      // read never answers, which is exactly the stall. Only the platform
-      // module is injected — the single-flight read under test is production.
       let reads = 0;
       const backend: SecureBackend = {
         getItemAsync: async () => {
@@ -257,8 +235,6 @@ describe("R-rn-session-read-stall the conversation's session read", () => {
         fireEvent.press(screen.getByTestId("conversation:retry"));
       });
 
-      // The retry reached the platform: a second native read, not the shared
-      // promise that never settled (R-rn-session-read-stall).
       await waitFor(() => expect(reads).toBe(2));
       await waitFor(() =>
         expect(screen.getByText("the answer is 42")).toBeTruthy(),

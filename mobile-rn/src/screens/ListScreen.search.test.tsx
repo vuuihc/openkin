@@ -7,28 +7,9 @@ import { t } from "../i18n";
 import { createListMemory } from "../list/listModel";
 import ListScreen from "./ListScreen";
 
-/**
- * KIN-MOBILE-001 §2「搜索」— the list's search must ask the node.
- *
- * `filterGroups` narrows only the ~20 rows the first page happens to hold, so
- * a conversation older than the page reads as 「没有匹配」 even though the
- * node has it. These cases pin the screen wiring: the debounced term reaches
- * `GET /api/tasks?q=`, the page and the search stay two flows, and every
- * moment has one status (TASTE 15). The model's own seven cases live in
- * `listModel.test.ts`.
- *
- * The Keychain and the network are injected; the container harness is the one
- * `ListScreen.test.tsx` uses (`storedSession`, `ok`, `task`, `MACHINES`).
- */
-
 const ORIGIN = "https://kin.example.com";
 const TOKEN = "test-token";
 
-/**
- * The signed window: three keystrokes inside it are one read, and the web
- * sibling's `SEARCH_DEBOUNCE_MS` is the same 200 ms. Written as a literal on
- * purpose — a mutant that changes the screen's constant must turn these red.
- */
 const DEBOUNCE_MS = 200;
 
 const MACHINES: Machine[] = [
@@ -233,8 +214,6 @@ describe("KIN-MOBILE-001 §2 list search — the screen asks the node", () => {
     await fireEvent.press(screen.getByTestId("list-search-clear"));
     await settle();
 
-    // Clearing is not a search: no read, and the page (with its footer) is
-    // exactly what the reader left.
     expect(node.searchUrls()).toHaveLength(sent);
     expect(screen.queryByText("Sunrise plan")).toBeNull();
     expect(screen.getByText("First conversation")).toBeTruthy();
@@ -261,8 +240,6 @@ describe("KIN-MOBILE-001 §2 list search — the screen asks the node", () => {
     expect(node.searchUrls()).toEqual([
       `${ORIGIN}/api/tasks?page=1&limit=20&q=zzz`,
     ]);
-    // The account has conversations; the term found none. Saying "no chats"
-    // here would blame the account for the reader's search.
     expect(
       screen.getByText(t("sessions.searchEmpty", { query: "zzz" })),
     ).toBeTruthy();
@@ -299,8 +276,6 @@ describe("KIN-MOBILE-001 §2 list search — the screen asks the node", () => {
     await fireEvent.changeText(screen.getByTestId("list-search"), "beta");
     await settle();
 
-    // The newer term failed; the rows the reader already had stay painted,
-    // with one sentence and one retry — never a blank screen.
     expect(screen.getByText("Alpha match")).toBeTruthy();
     expect(screen.getByText(t("sessions.loadError"))).toBeTruthy();
     expect(screen.getAllByTestId("list-search-retry")).toHaveLength(1);
@@ -334,9 +309,6 @@ describe("KIN-MOBILE-001 §2 list search — the screen asks the node", () => {
 
     await fireEvent.changeText(field, "alpha");
     await settle();
-    // alpha is still out at the node when the reader moves on. beta's own
-    // window has not closed yet, so the model has not been told about it:
-    // only the field says the reader is on beta now.
     await fireEvent.changeText(field, "beta");
     await act(async () => {
       oldAnswer.resolve({ body: [olderTask("m1", "Alpha match", 500)] });
@@ -371,9 +343,6 @@ describe("KIN-MOBILE-001 §2 list search — the screen asks the node", () => {
 
     const second = await renderList({ fetchImpl: node.fetchImpl, memory });
 
-    // The remembered term is in the field from the first frame, and the page
-    // filter is never painted as its answer: the row area is the loading
-    // state until the node answers (KIN-MOBILE-001 §2 离开再回来).
     expect(second.getByTestId("list-search").props.value).toBe("sunrise");
     expect(second.queryByText("First conversation")).toBeNull();
     expect(
@@ -415,8 +384,6 @@ describe("KIN-MOBILE-001 §2 list search — the screen asks the node", () => {
     await fireEvent.changeText(screen.getByTestId("list-search"), "beta");
     await settle();
 
-    // A node the phone cannot reach names the node, not the combined sentence;
-    // the match the reader already had stays painted (R-rn-offline-nits).
     expect(screen.getByText(t("pairing.nodeUnreachable"))).toBeTruthy();
     expect(screen.queryByText(t("sessions.loadError"))).toBeNull();
     expect(screen.getByText("Alpha match")).toBeTruthy();

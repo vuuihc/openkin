@@ -4,24 +4,11 @@ import { useColorScheme } from "react-native";
 import { palette, type Scheme } from "./tokens";
 import { useTheme } from "./useTheme";
 
-/**
- * KIN-MOBILE-002 R1a — the hook that picks a scheme.
- *
- * The platform answers "which appearance is the phone in", and the hook turns
- * it into one of the two palettes. The mock is the deep module rather than the
- * whole `react-native` package because the testing library needs the rest of
- * the package to render; the hook's own import goes through the package index's
- * getter, so it receives the mock too.
- */
-
 jest.mock("react-native/Libraries/Utilities/useColorScheme", () => ({
   __esModule: true,
   default: jest.fn(),
 }));
 
-// The package declares `ColorSchemeName | null`; an out-of-tree platform can
-// still hand back undefined at runtime, and the hook treats both alike, so the
-// mock is widened to say what the code actually has to survive.
 const systemScheme = jest.mocked(useColorScheme) as jest.MockedFunction<
   () => ReturnType<typeof useColorScheme> | undefined
 >;
@@ -66,8 +53,6 @@ describe("KIN-MOBILE-002 R1a theme", () => {
     const { result } = await renderHook(() => useTheme());
 
     expect(result.current.scheme).toBe("dark");
-    // The palette is a module constant: the hook must hand back that object,
-    // not a copy that a screen could mutate for every other screen.
     expect(result.current.colors).toBe(palette.dark);
     expect(result.current.spacing).toEqual({ xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, xxxl: 32 });
     expect(result.current.radius).toEqual({ bubble: 10, card: 12, sheet: 20, composer: 22 });
@@ -87,9 +72,6 @@ describe("KIN-MOBILE-002 R1a theme", () => {
 
     const { result } = await renderHook(() => useTheme());
 
-    // DESIGN.md's mono row (工具行/命令/代码) is the only type role that names a
-    // family: a tool row, command or code block spread from `type.mono` must be
-    // drawn monospace, so `mono` cannot be a second spelling of `caption`.
     expect(result.current.type.mono).toEqual({
       fontSize: 12,
       fontWeight: "400",
@@ -99,9 +81,6 @@ describe("KIN-MOBILE-002 R1a theme", () => {
   });
 
   it("KIN-MOBILE-002 R1a theme: no system preference resolves to light", async () => {
-    // `useColorScheme()` answers null before the platform has an appearance and
-    // on platforms that do not report one; the web resolves "system" to a
-    // concrete scheme too, so the hook must never hand back "system" or nothing.
     for (const none of [null, undefined]) {
       systemScheme.mockReturnValue(none);
       const { result } = await renderHook(() => useTheme());
@@ -111,9 +90,6 @@ describe("KIN-MOBILE-002 R1a theme", () => {
   });
 
   it("KIN-MOBILE-002 R1a theme: every ink step clears 4.5:1 on its background", () => {
-    // theme.css's own comments carry the measured numbers: text 16.0 (dark) /
-    // 17.0 (light), muted 6.1 / 6.6. Pinning them proves the port kept the
-    // values *and* that the formula below is the real WCAG one.
     const expected: Record<Scheme, { text: number; muted: number }> = {
       dark: { text: 16.0, muted: 6.1 },
       light: { text: 17.0, muted: 6.6 },

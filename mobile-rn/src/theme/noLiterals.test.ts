@@ -2,18 +2,6 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, expect, it } from "@jest/globals";
 
-/**
- * KIN-MOBILE-002 R1b — the guard that stops a colour literal coming back.
- *
- * `tokens.ts` is the one file allowed to spell a palette value; every screen
- * and app file paints through `useTheme()` instead. A colour counts only when
- * it is the whole content of a quoted string, so prose that mentions an issue
- * number (`ConversationView.tsx`'s `#779` comment) is not a colour.
- *
- * `"transparent"` is deliberately not a colour here: it is the absence of a
- * fill, and both glass surfaces depend on it to keep the blur showing.
- */
-
 const MOBILE_ROOT = path.resolve(__dirname, "../..");
 
 /** The colour spellings this guard treats as a literal. */
@@ -29,8 +17,6 @@ export type Hit = { file: string; line: number; value: string };
 export function scanned(relativePath: string): boolean {
   const normal = relativePath.split(path.sep).join("/");
   if (!/\.(ts|tsx)$/.test(normal)) return false;
-  // The token module is where the palette is written; tests may spell
-  // fixtures (the positive control below is one).
   if (normal.startsWith("src/theme/")) return false;
   if (/\.test\./.test(normal)) return false;
   return true;

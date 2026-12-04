@@ -7,22 +7,6 @@ import type { ThreadState } from "../thread/threadModel";
 import ConversationView from "./ConversationView";
 import { SHEET_DISMISS_DISTANCE } from "./sheetDrag";
 
-/**
- * KIN-MOBILE-001 §7 (`KIN-MOBILE-001.md:124`) — the reader's way back from the
- * usage sheet.
- *
- * The signed cell asks that closing the sheet returns the reader to the 用量
- * entry that opened it, whichever of the three close paths they used (the ×,
- * the scrim, the pull-down grabber). All three funnel through the sheet's one
- * `onClose` (`ProviderUsageSheet.tsx:113-117`), so the conversation view owns
- * the return move: the entry belongs to it, and a sheet rendered on its own
- * must not reach into the header.
- *
- * `focusNode` is mocked the way `ProviderUsage.firstOpen.test.tsx:28` mocks it,
- * so every assertion is about which node the view asked for, never a native
- * call.
- */
-
 jest.mock("../a11y/focus", () => ({ focusNode: jest.fn(() => true) }));
 
 const focusMock = jest.mocked(focusNode);
@@ -101,14 +85,10 @@ describe("KIN-MOBILE-001 §7 usage sheet return focus", () => {
     const screen = await render(conversation([agentTurn("here is the plan")]));
 
     await fireEvent.press(screen.getByTestId("conversation:usage"));
-    // Opening is the sheet's move, not the entry's: the reader is on the
-    // sheet's title while it is up (KIN-MOBILE-001.md:124).
     expect(focusedTestIDs()).not.toContain("conversation:usage");
 
     await fireEvent.press(screen.getByTestId("usage-close"));
 
-    // The move happens after the sheet is gone, so the entry is what the
-    // reader lands on, once.
     await waitFor(() =>
       expect(focusedTestIDs()).toContain("conversation:usage"),
     );
@@ -121,9 +101,6 @@ describe("KIN-MOBILE-001 §7 usage sheet return focus", () => {
   });
 
   it("KIN-MOBILE-001 §7: a sheet the reader never opened moves no focus", async () => {
-    // The entry effect legitimately moves the reader to the conversation's
-    // title on mount; the 用量 entry is not a stop until a close puts them
-    // back (no focus stealing, AGENTS.md §11).
     await render(conversation());
 
     expect(focusedTestIDs()).not.toContain("conversation:usage");
@@ -136,8 +113,6 @@ describe("KIN-MOBILE-001 §7 usage sheet return focus", () => {
     const handle = screen.getByTestId("usage-drag-handle", {
       includeHiddenElements: true,
     });
-    // The strip is hidden from the reader but the finger reaches it; a travel
-    // past the threshold is the third close path (`sheetDrag.ts:12`).
     const from = 300;
     const far = from + SHEET_DISMISS_DISTANCE + 24;
     await fireEvent(handle, "responderGrant", { nativeEvent: { pageY: from } });
@@ -159,9 +134,6 @@ describe("KIN-MOBILE-001 §7 usage sheet return focus", () => {
     );
     const moves = focusMock.mock.calls.length;
 
-    // A streamed append repaints the view while the sheet stays closed: the
-    // return move already happened, so the reader is not moved a second time
-    // (AGENTS.md §11).
     await screen.rerender(
       conversation([agentTurn("here is the plan"), agentTurn("and the rest")]),
     );

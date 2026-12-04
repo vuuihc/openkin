@@ -8,31 +8,8 @@ import {
 } from "../api/transport";
 import type { Session } from "../auth/tokenStore";
 
-/**
- * The generated schema is the contract and imports nothing, so this module
- * keeps the web client's dependency graph (zustand, DOM code) out of the RN
- * typecheck: `import type` from `@ui/api/client` would still make `tsc` walk
- * its imports (ADR 0036 §4's `tsc --noEmit` runs with mobile-rn deps only).
- */
 export type ProviderEntry = components["schemas"]["ProviderEntry"];
 export type UsageRow = components["schemas"]["UsageRow"];
-
-/**
- * KIN-MOBILE-001 R6 — the headless core of the provider/usage sheet.
- *
- * Read-only by construction: the only requests are the two GETs the web console
- * already makes (`listProviders`, `getUsageSummary` in `ui/src/api/client.ts`).
- * The view keeps `ProviderEntry[]` and the selected window's `UsageRow[]`
- * as-is; folding them into headline numbers is the shared formatter's job
- * (`ui/src/lib/usage.ts`), not a second copy here. Reason codes, never
- * sentences: R6's screen owns the i18n mapping.
- *
- * `usage.ts` cannot be imported on this branch: the R1 import contract scans
- * identifiers, and its `contextFill` names a local parameter and property
- * `window`, so the module reads as DOM-carrying. The rows therefore travel
- * unfolded and the R6 screen folds them once the shared module is importable
- * (ADR 0036 §5 forbids copying it into `mobile-rn/`).
- */
 
 export type UsageWindowDays = 7 | 30 | 90;
 
@@ -58,12 +35,6 @@ export type ProvidersView = {
   /** The window's rows exactly as the node returned them. */
   usage: UsageRow[];
   error?: ProvidersError;
-  /**
-   * Set when the usage read answered and only the provider list did not. A
-   * paired device token may read `/api/usage/summary` and not `/api/providers`
-   * (operator-only, `internal/api/api.go:528`), which is not a reason to hide
-   * the numbers the sheet exists to show: the screen degrades this one block.
-   */
   providerListError?: ProvidersError;
 };
 
@@ -132,8 +103,6 @@ function readProviders(raw: unknown): ProviderEntry[] | null {
   if (!isRecord(raw) || !Array.isArray(raw.providers)) return null;
   const values: unknown[] = raw.providers;
   const providers = values.filter(isProviderEntry);
-  // A list with a dropped entry would understate what the node offers, so a
-  // partly malformed answer is no answer at all.
   return providers.length === values.length ? providers : null;
 }
 
@@ -152,8 +121,6 @@ function isUsageRow(value: unknown): value is UsageRow {
     isCount(value.cache_eligible_input_tokens) &&
     typeof value.cache_status === "string" &&
     CACHE_STATUSES.has(value.cache_status) &&
-    // The node emits these three as a number or JSON null, never a string; a
-    // coerced "0.25" would otherwise reach the shared formatter as NaN%.
     (value.cost_usd === null || isCount(value.cost_usd)) &&
     (value.cache_hit_rate === null || isCount(value.cache_hit_rate)) &&
     (value.cache_coverage === null || isCount(value.cache_coverage))
@@ -178,10 +145,6 @@ function failureReason(
         !result.ok,
     )
     .map((result) => result.reason);
-  // An expired token outranks a rejected read, which outranks a dead network:
-  // the first is the actionable one for the owner. Between the two network
-  // causes the phone's own state wins, because the sheet names that one
-  // (R-rn-offline-cause).
   if (reasons.includes("expired")) return "expired";
   if (reasons.includes("rejected")) return "rejected";
   if (reasons.includes("offline")) return "offline";
@@ -196,14 +159,8 @@ export function createProvidersModel(options: ProvidersModelOptions): ProvidersM
     providers: [],
     usage: [],
   };
-  // Every read takes a generation before its first await. A read that lands
-  // after a newer one started must not touch shared state (AGENTS.md §11):
-  // switching 7 -> 30 while the 7-day answer is still in flight is the case.
   let flow = 0;
   let inFlight: AbortController | null = null;
-  // The status a reader last saw settled. A cancel mid-read restores it, so a
-  // sheet that closes and reopens before the next load does not sit on a
-  // skeleton forever (`cancel()` is the screen telling us it is gone).
   let lastSettled: ProvidersStatus = "loading";
   let lastSettledDays: UsageWindowDays = state.days;
 
@@ -228,31 +185,16 @@ export function createProvidersModel(options: ProvidersModelOptions): ProvidersM
       apiFetch<unknown>(origin, usageSummaryPath(days), request),
     ]);
 
-    // A late answer is dropped whole: not the status, not the rows, not the
-    // error. The newer flow already owns the view.
     if (flowId !== flow) return state;
     inFlight = null;
 
     if (!providersRead.ok || !usageRead.ok) {
       const reason = failureReason(providersRead, usageRead);
-      // An expired token is a pairing state, not a transient failure: the
-      // signed table's `未配对 / 过期` row says that surface shows no old usage
-      // (`不显示旧用量`), the same way `pairing.ts` drops its cached tasks on
-      // 401. Every other reason keeps the last good rows instead, and those
-      // rows belong to the window that last settled -- `state.days` already
-      // moved to the window this read asked for and never got.
       const expired = reason === "expired";
       if (!expired && usageRead.ok && !providersRead.ok) {
-        // The provider list alone failed: a device token is not allowed to
-        // read `/api/providers` and the usage read answered, so degrade one
-        // block rather than telling the owner the pairing link is invalid.
-        // A usage failure and an expired token still fail the whole sheet:
-        // the numbers are the subject, and a token state is a pairing state.
         const usage = readUsage(usageRead.data);
         if (usage !== null) {
           state = {
-            // Never "empty": with the list unreadable the device's provider
-            // count is unknowable, so a quiet window is a ready one.
             status: "ready",
             days,
             providers: state.providers,
@@ -285,9 +227,6 @@ export function createProvidersModel(options: ProvidersModelOptions): ProvidersM
     const providers = readProviders(providersRead.data);
     const usage = readUsage(usageRead.data);
     if (providers === null || usage === null) {
-      // The node answered 2xx with a shape this client cannot read. Treat it
-      // like a rejected read: keep the last good rows and say the refresh
-      // failed, rather than showing a half-read sheet.
       state = {
         ...state,
         status: "failed",
@@ -300,10 +239,6 @@ export function createProvidersModel(options: ProvidersModelOptions): ProvidersM
       return state;
     }
 
-    // "Empty" is the device-level message ("this device has no usage yet"):
-    // a configured provider with a quiet window stays `ready`, and the screen
-    // can still say the window itself is empty because `usage` is [].
-    // Built fresh, so a provider-list error from an older read is dropped.
     state = {
       status: providers.length === 0 && usage.length === 0 ? "empty" : "ready",
       days,
@@ -320,8 +255,6 @@ export function createProvidersModel(options: ProvidersModelOptions): ProvidersM
     load: () => load(),
     setWindow: (days) => (isUsageWindow(days) ? load(days) : load()),
     cancel: () => {
-      // Bumping the generation is the real cancellation: even a fetch that
-      // ignores the abort cannot land on this view.
       flow += 1;
       inFlight?.abort();
       inFlight = null;

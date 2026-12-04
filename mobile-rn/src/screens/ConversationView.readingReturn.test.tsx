@@ -7,21 +7,6 @@ import { createReadingMemory } from "../thread/readingMemory";
 import { t } from "../i18n";
 import ConversationView from "./ConversationView";
 
-/**
- * KIN-MOBILE-001 §3/§4 离开再回来 — reopening a conversation lands where the
- * reader was.
- *
- * The signed story promises 「滚动位置与正在读的那条保留；后台回来不跳回顶部」
- * (`docs/product/stories/KIN-MOBILE-001.md:81`) and 「已读位置保留」(`:92`).
- * `#729` keeps the page while the screen stays mounted; this suite is the
- * cross-mount half: Back pops the route, the view (with its refs) unmounts, and
- * the next mount must put the reader back.
- *
- * The harness is `ConversationView.reading.test.tsx`'s: layout is absent under
- * the test renderer, so the cases fire the same scroll and content-size events
- * the platform would, and `scrollToEnd`/`scrollToOffset` are the assertions.
- */
-
 const TASK_ID = "task-reading-place";
 const OTHER_ID = "task-elsewhere";
 const VIEWPORT_HEIGHT = 800;
@@ -129,8 +114,6 @@ describe("KIN-MOBILE-001 §3/§4 reopening a conversation", () => {
         offset: 0,
         animated: false,
       });
-      // The one open-at-the-end was the first mount's; the reopening restored
-      // instead of jumping to the newest segment.
       expect(scrollToEnd).toHaveBeenCalledTimes(1);
     } finally {
       scrollToOffset.mockRestore();
@@ -152,15 +135,11 @@ describe("KIN-MOBILE-001 §3/§4 reopening a conversation", () => {
       await first.unmount();
       expect(memory.read(TASK_ID)).toEqual({ offset: 3000, pinned: false });
 
-      // The reopening lays out only the list's initial window, so the restore
-      // clamps at that short content's own end...
       scrollToEnd.mockClear();
       const reopened = await renderView(turns, { readingMemory: memory });
       await contentHeight(reopened, 1200);
       await scrollTo(reopened, 400, 1200);
 
-      // ...and the rest of the thread lays out. The clamp is not the reader
-      // arriving: growth re-issues the move instead of following the end.
       await contentHeight(reopened, 4000);
       expect(scrollToOffset).toHaveBeenCalledTimes(2);
       expect(scrollToOffset).toHaveBeenNthCalledWith(1, {
@@ -173,8 +152,6 @@ describe("KIN-MOBILE-001 §3/§4 reopening a conversation", () => {
       });
       expect(scrollToEnd).not.toHaveBeenCalled();
 
-      // The platform delivers the restored offset: the restore is settled, so
-      // later growth neither retries it nor jumps to the newest segment.
       await scrollTo(reopened, 3000, 4000);
       await contentHeight(reopened, 4400);
       expect(scrollToOffset).toHaveBeenCalledTimes(2);
@@ -197,8 +174,6 @@ describe("KIN-MOBILE-001 §3/§4 reopening a conversation", () => {
       await scrollTo(first, 3000, 4000);
       await first.unmount();
 
-      // The restore is still short of its target when the reader drags: their
-      // place wins, and the arriving content must not drag them back.
       scrollToEnd.mockClear();
       const reopened = await renderView(turns, { readingMemory: memory });
       await contentHeight(reopened, 1200);
@@ -227,8 +202,6 @@ describe("KIN-MOBILE-001 §3/§4 reopening a conversation", () => {
       await scrollTo(first, 1600, 1600);
       await first.unmount();
 
-      // Content grew while the reader was away, so the place they left is no
-      // longer the end: the newest segment is what they came back for.
       const reopened = await renderView(turns, { readingMemory: memory });
       await contentHeight(reopened, 1800);
 
@@ -256,8 +229,6 @@ describe("KIN-MOBILE-001 §3/§4 reopening a conversation", () => {
       await contentHeight(reopened, 1600);
       expect(scrollToEnd).toHaveBeenCalledTimes(1);
 
-      // A new turn streams in while the reader sits at the restored place. A
-      // restored reader is not at the live edge, so growth must leave them be.
       await reopened.rerender(
         element([...turns, turn("three")], { readingMemory: memory }),
       );
@@ -282,8 +253,6 @@ describe("KIN-MOBILE-001 §3/§4 reopening a conversation", () => {
       await scrollTo(first, 0, 1600);
       await first.unmount();
 
-      // A different conversation reads its own entry, which is empty: it opens
-      // on its own newest segment.
       const other = await renderView(b, { readingMemory: memory }, OTHER_ID);
       await contentHeight(other, 1600);
       expect(scrollToEnd).toHaveBeenCalledTimes(2);
@@ -313,8 +282,6 @@ describe("KIN-MOBILE-001 §3/§4 reopening a conversation", () => {
     await contentHeight(view, 1600);
     await scrollTo(view, 0, 1600);
 
-    // The split route swaps the conversation in place: no unmount, a new id.
-    // The place belongs to the conversation it was observed in (AGENTS.md §11).
     await view.rerender(element(b, { readingMemory: memory }, OTHER_ID));
     expect(memory.read(TASK_ID)).toEqual({ offset: 0, pinned: false });
     expect(memory.read(OTHER_ID)).toBeNull();

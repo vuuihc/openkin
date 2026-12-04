@@ -11,20 +11,6 @@ import type { StreamSource } from "../thread/stream";
 import { t } from "../i18n";
 import ConversationScreen from "./ConversationScreen";
 
-/**
- * KIN-MOBILE-001 §5 失败 — a send the node refuses keeps the words.
- *
- * The story's execution cell promises 「失败：草稿留在 composer 并说明原因」
- * (docs/product/stories/KIN-MOBILE-001.md:101). The composer clears the box
- * as the words go to the model — that is what makes an accepted send feel
- * immediate — so the model's answer is what decides whether the words return:
- * `threadModel.send()` publishes the transport reason and answers
- * `{ ok: false, reason }`, and this suite is about the surface drawing that
- * answer as a restored draft plus one catalogue sentence.
- *
- * The Keychain and the network are injected, so nothing here touches either.
- */
-
 const TASK_ID = "task-1";
 const ORIGIN = "https://kin.example.com";
 const TOKEN = "test-token";
@@ -118,11 +104,6 @@ function storedSession(): Promise<Session | null> {
   return Promise.resolve({ kind: "node", origin: ORIGIN, token: TOKEN });
 }
 
-/**
- * A stream that opens and says nothing: these cases are about the composer,
- * and a real stream would make their routing fixtures answer an endpoint they
- * never meant to.
- */
 function silentSource(): StreamSource {
   return {
     async open() {
@@ -150,10 +131,6 @@ async function renderConversation(fetchImpl: typeof fetch) {
 
 describe("KIN-MOBILE-001 §5 failed sends", () => {
   it("KIN-MOBILE-001 §5 失败: a refused send keeps the words and draws the reason", async () => {
-    // A 500 is the node refusing to take the post; `api/transport.ts:97` maps
-    // every 5xx to the `unreachable` reason, so the composer's one line is the
-    // catalogue's sentence for that reason — the same sentence the offline
-    // banner above the transcript speaks.
     const { fetchImpl, calls } = recordingFetch((url) => {
       const pending = noPending(url);
       if (pending) return pending;
@@ -186,9 +163,6 @@ describe("KIN-MOBILE-001 §5 failed sends", () => {
   });
 
   it("KIN-MOBILE-001 §5 失败: an unreachable send keeps the words too", async () => {
-    // The transport itself fails (no route, like a phone with no network):
-    // `apiFetch` catches the rejection and reports the same `unreachable`
-    // reason, which flips the banner to offline.
     const { fetchImpl, calls } = recordingFetch((url) => {
       const pending = noPending(url);
       if (pending) return pending;
@@ -234,8 +208,6 @@ describe("KIN-MOBILE-001 §5 failed sends", () => {
   });
 
   it("KIN-MOBILE-001 §5: a second tap while the post is in flight posts once", async () => {
-    // The post stays open until the test releases it, so both taps happen
-    // while the node has not answered.
     let releasePrompt!: (reply: Reply) => void;
     const held = new Promise<Reply>((resolve) => {
       releasePrompt = resolve;
@@ -258,23 +230,17 @@ describe("KIN-MOBILE-001 §5 failed sends", () => {
     await fireEvent.press(screen.getByTestId("conversation:send"));
     await waitFor(() => expect(promptCalls(calls)).toHaveLength(1));
 
-    // The next thought is typed while the first post is still open. The tap
-    // must post nothing: without the change it posted a second prompt here.
     await fireEvent.changeText(
       screen.getByTestId("conversation:composer"),
       "second thought",
     );
     await fireEvent.press(screen.getByTestId("conversation:send"));
     expect(promptCalls(calls)).toHaveLength(1);
-    // The guard is the Send control's disabled state, not the empty box: the
-    // words are here, and the control says it cannot take them yet.
     expect(
       screen.getByTestId("conversation:send").props.accessibilityState
         ?.disabled,
     ).toBe(true);
 
-    // The node answers: the guard releases, the next thought was never posted,
-    // and it is still the draft.
     await act(async () => {
       releasePrompt({ body: task() });
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -290,8 +256,6 @@ describe("KIN-MOBILE-001 §5 failed sends", () => {
   });
 
   it("KIN-MOBILE-001 §5: an accepted send still clears the box at once", async () => {
-    // The shipped behaviour, and the reason the composer clears before the
-    // post: the box is empty while the node has not answered yet.
     let releasePrompt!: (reply: Reply) => void;
     const held = new Promise<Reply>((resolve) => {
       releasePrompt = resolve;

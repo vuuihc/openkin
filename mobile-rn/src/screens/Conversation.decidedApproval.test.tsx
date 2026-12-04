@@ -5,20 +5,6 @@ import { t } from "../i18n";
 import { projectThread, type ThreadState } from "../thread/threadModel";
 import ConversationView from "./ConversationView";
 
-/**
- * KIN-MOBILE-001 §6 离开再回来 — the line that asked reads its answer.
- *
- * Once a decision lands, the pending list stops listing the ask and the phone
- * used to leave 「需要你的审批 ↓」 in the transcript forever. The decided set
- * now comes from the events (proven in `threadModel.decidedApproval.test.ts`);
- * this suite is the surface: the same meta line the shared projection built
- * speaks the card's own settled title instead of the waiting sentence, and a
- * card that still waits keeps the waiting sentence.
- *
- * The turns are built by the real `projectThread`, so the line under test is
- * the production one, not a hand-written lookalike.
- */
-
 const TASK_ID = "task-1";
 
 function task(): Task {

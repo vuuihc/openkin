@@ -2,11 +2,6 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
-// Electron is resolved on first use, not at module load: `node --test` imports
-// this module for the environment resolvers (config.env.test.ts), and a CI
-// install with `--ignore-scripts` leaves the electron package unpatched — its
-// `require` throws before a single assertion runs. Only the functions that
-// touch the shell API load it, and only when the shell calls them.
 let cachedApp: typeof import("electron").app | null = null;
 
 function electronApp(): typeof import("electron").app {
@@ -23,12 +18,6 @@ const DEFAULT_DAEMON_PORT = 7777;
 /** Environment slice the resolvers read; `process.env` satisfies it. */
 export type ShellEnv = Record<string, string | undefined>;
 
-/**
- * KIN_PORT when it is an integer port (1–65535), else the daemon default.
- * `cmd/kin` reads the same variable, so an exported value keeps the shell and
- * the daemon it spawns on one port. Anything unparseable is ignored rather
- * than passed through: a typo must not move the shell off the daemon.
- */
 export function resolveDaemonPort(env: ShellEnv): number {
   const raw = env.KIN_PORT;
   if (raw === undefined || !/^\d+$/.test(raw)) return DEFAULT_DAEMON_PORT;
@@ -43,11 +32,6 @@ export function resolveStateDir(env: ShellEnv, home: string): string {
   return trimmed !== "" ? trimmed : join(home, ".kin");
 }
 
-/**
- * KIN_DESKTOP_USER_DATA when non-empty, else null. A measurement or test shell
- * sets this so its Electron singleton lock lives in a throwaway directory and
- * cannot collide with the live shell's.
- */
 export function resolveUserDataDir(env: ShellEnv): string | null {
   const raw = env.KIN_DESKTOP_USER_DATA;
   if (raw === undefined || raw.trim() === "") return null;
@@ -68,11 +52,6 @@ export function isDev(): boolean {
   return !electronApp().isPackaged;
 }
 
-/**
- * Path to the `kin` binary.
- * - Dev: repo-root `./kin` (cwd may be desktop/; walk up).
- * - Packaged: extraResources `kin` next to the app.
- */
 export function kinBinaryPath(): string {
   if (!isDev()) {
     // process.resourcesPath → …/Kin.app/Contents/Resources
@@ -98,14 +77,6 @@ export function trayIconPath(): string {
   return join(__dirname, "..", "assets", "trayTemplate.png");
 }
 
-/**
- * App / Dock / window icon.
- *
- * Always a PNG: macOS ships the bundle icon as `.icns`, but `nativeImage`
- * cannot decode that container and hands back an empty image, which used to
- * leave a packaged build with a logged warning and no runtime icon at all.
- * `assets/**` is inside the asar, so the PNG is there in both modes.
- */
 export function appIconPath(): string {
   const candidates = [
     join(electronApp().getAppPath(), "assets", "icon.png"),

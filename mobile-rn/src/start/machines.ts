@@ -1,8 +1,3 @@
-/**
- * KIN-START-002 — the machines a phone can send to, from `/api/machines` and
- * `/api/version` through the bounded `apiFetch`; a failed read is supporting,
- * never the list's failure (AGENTS.md rule 13).
- */
 
 import type { MachineInfo } from "../../../ui/src/api/client";
 import { apiFetch, type ApiFetchOptions } from "../api/transport";

@@ -3,20 +3,6 @@ import * as path from "node:path";
 import { describe, expect, it } from "@jest/globals";
 import { routeForPush, toHref, type PushContext, type PushRoute } from "./route";
 
-/**
- * KIN-MOBILE-001 §8 / R7 — where a tapped push lands.
- * KIN-NOTIFY-001 — the iPhone surface is this RN client; route.ts is its tap landing.
- *
- * The node sends `{"kin":{"kind","id","url"}}` (`internal/apns/apns.go`,
- * `payloadWith`) and the web console link inside `url` names the conversation
- * and, for a waiting item, the card (`internal/notify/notify.go`,
- * `pendingLink`). These tests pin the routing policy only: no notification
- * module, no native registration, no navigation.
- *
- * AGENTS.md rule 11 (a late answer keeps its origin) and rule 13 (no
- * unbounded wait on the path) each have a test below.
- */
-
 const HUB = "https://kin.example.com";
 const OTHER = "https://other.example.com";
 
@@ -27,10 +13,6 @@ function push(kind: string, id: string, url: string): unknown {
   };
 }
 
-/**
- * `seen` is the caller's durable delivery record (AGENTS.md rule 14): the call
- * claims the key and reports whether an earlier tap already claimed it.
- */
 function context(
   pairedOrigin: string | null = HUB,
 ): PushContext & { claimed: Set<string> } {
@@ -90,8 +72,6 @@ const KIND_ROUTES: ReadonlyArray<{
     route: { kind: "thread", taskId: "task-1" },
   },
   {
-    // Routine failure: no task, so the node links /routines and `id` is the
-    // routine. RN has no routines surface, so the list is the honest landing.
     kind: "routine",
     id: "routine-1",
     url: `${HUB}/routines`,
@@ -170,8 +150,6 @@ describe("KIN-MOBILE-001 R7 push routing", () => {
   });
 
   it("KIN-MOBILE-001 R7: a link on another origin is never followed", () => {
-    // `task` still routes: its id is the conversation, the off-origin link
-    // must not override it.
     expect(
       routeForPush(
         push("task", "task-1", `${OTHER}/tasks/task-9`),
@@ -179,8 +157,6 @@ describe("KIN-MOBILE-001 R7 push routing", () => {
       ),
     ).toEqual({ kind: "thread", taskId: "task-1" });
 
-    // An approval's id names the card, not the conversation, so without a
-    // trusted link there is nowhere to land but the list.
     expect(
       routeForPush(
         push("approval", "appr-1", `${OTHER}/tasks/task-9?focus=appr-1`),
@@ -207,8 +183,6 @@ describe("KIN-MOBILE-001 R7 push routing", () => {
   });
 
   it("KIN-MOBILE-001 R7: only a web link to the Hub is followed", () => {
-    // `file:` URLs have the origin "null" in both positions; matching them
-    // would turn a local path into a conversation id.
     expect(
       routeForPush(
         push("worker", "wrkr-1", "file:///tasks/task-1"),
@@ -265,8 +239,6 @@ describe("KIN-MOBILE-001 R7 push routing", () => {
   });
 
   it("KIN-MOBILE-001 R7: an approval without a conversation id lands on the list", () => {
-    // A taskless approval links /sessions; nothing in the payload names a
-    // conversation to open.
     expect(
       routeForPush(push("approval", "appr-1", `${HUB}/sessions`), context()),
     ).toEqual({ kind: "list" });
@@ -287,8 +259,6 @@ describe("KIN-MOBILE-001 R7 push routing", () => {
     });
     expect(ctx.claimed.has("approval:appr-1")).toBe(true);
 
-    // The key is kind + id: a question that happens to share the id is a
-    // different delivery.
     expect(
       routeForPush(
         push("question", "appr-1", `${HUB}/tasks/task-1?focus=appr-1`),
@@ -298,9 +268,6 @@ describe("KIN-MOBILE-001 R7 push routing", () => {
   });
 
   it("KIN-MOBILE-001 R7: a late tap from the previous Hub never crosses into the newly paired Hub (AGENTS.md 11)", () => {
-    // The phone re-paired to OTHER while a notification from HUB was in the
-    // notification centre. The stale tap carries HUB's link; routing reads the
-    // pairing that is current at tap time, so the old origin is never followed.
     const nowPairedElsewhere = context(OTHER);
     const staleTap = push(
       "approval",

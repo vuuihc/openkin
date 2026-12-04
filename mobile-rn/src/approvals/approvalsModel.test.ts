@@ -11,19 +11,6 @@ import {
   type PendingEntry,
 } from "./approvalsModel";
 
-/**
- * KIN-MOBILE-001 R5 — the approvals/questions headless core.
- *
- * These are the signed R5 acceptance rows (approve -> waiting -> handled with
- * the count dropping by one; failure restores the card with a reason; offline
- * blocks submit but keeps what was read) plus the two rules every async answer
- * in this client carries: a response for a replaced list is dropped
- * (AGENTS.md §11) and every wait has a bound (§13).
- *
- * The model returns stable reason codes and records, never sentences: R5b maps
- * them to the shared i18n catalogue.
- */
-
 const ORIGIN = "https://kin.example.com";
 const TOKEN = "fixture-token-not-real";
 
@@ -315,8 +302,6 @@ describe("KIN-MOBILE-001 R5 approvals and questions", () => {
     const first = model.approve("a1");
     expect(entryOf(model, "a1").phase).toBe("submitting");
 
-    // The screen reloads while the superseded decision is still on the wire.
-    // The replacement card is idle, not blocked as `busy` by the older request.
     await model.load();
     expect(entryOf(model, "a1").phase).toBe("idle");
 
@@ -363,8 +348,6 @@ describe("KIN-MOBILE-001 R5 approvals and questions", () => {
     expect(entryOf(model, "a1").phase).toBe("resolved");
     expect(model.getState().pendingCount).toBe(0);
 
-    // The older snapshot still lists a1 as pending: it must not re-pend the
-    // card or restore the count.
     stale.resolve(jsonResponse(200, [approval("a1")]));
     await refreshing;
 
@@ -502,8 +485,6 @@ describe("KIN-MOBILE-001 R5 approvals and questions", () => {
     expect(scoped.items.map((item) => item.id)).toEqual(["a2"]);
     expect(scoped.online).toBe(false);
 
-    // The model still addresses the node-wide list by id: a1 is scoped out of
-    // this conversation's view, yet the model keeps and can decide it.
     model.setOnline(true);
     await expect(model.approve("a1")).resolves.toMatchObject({ ok: true });
     const after = model.getState();

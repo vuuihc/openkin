@@ -4,16 +4,6 @@ import { StyleSheet, type ViewStyle } from "react-native";
 import { t } from "../i18n";
 import ScanSheet, { type ScanSheetProps } from "./ScanSheet";
 
-/**
- * KIN-MOBILE-001 R2 — the scan screen's camera surface.
- *
- * `expo-camera` is replaced by a movable stand-in: the suite sets the
- * permission the hook reports and whether the preview can mount, then drives
- * the same props the real native view would (a barcode result, a mount
- * error). That keeps the four honest states real renders rather than a second
- * guess about the platform.
- */
-
 type MockPermission = {
   granted: boolean;
   canAskAgain: boolean;
@@ -129,8 +119,6 @@ beforeEach(() => {
 describe("KIN-MOBILE-001 R2 scan sheet", () => {
   it("KIN-MOBILE-001 R2: the camera is requested only from the person's tap", async () => {
     mockPermission = UNDETERMINED;
-    // The system prompt stays open until the person answers it; while it is,
-    // a second tap must not ask again.
     let release!: (value: {
       granted: boolean;
       canAskAgain: boolean;

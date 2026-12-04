@@ -2,26 +2,10 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 
-/**
- * How the shell goes away.
- *
- * The lifecycle events are Electron's, so this cannot be exercised under
- * `node --test`; what is worth pinning is the shape — one handler, one cleanup,
- * one quit, nothing cancelled. The shell used to prevent `will-quit` and call
- * `app.quit()` from inside the handler, and Electron ignored that second
- * request while the first was unwinding: Cmd-Q closed the window and left the
- * process running until it was killed.
- *
- * Comments are stripped before anything is asserted: a commented-out call is
- * not a call, and matching raw source is how the first version of this file
- * stayed green on exactly the bug it was written to catch.
- */
 const RAW = readFileSync(
   existsSync("src/main.ts") ? "src/main.ts" : "desktop/src/main.ts",
   "utf8",
 );
-// Full-line comments only: a `/*` inside a string must not start a comment
-// that swallows the rest of the file.
 const SOURCE = RAW.replace(/^\s*\/\*[\s\S]*?\*\/\s*$/gm, "").replace(/^\s*\/\/.*$/gm, "");
 
 /** Every `app.on/once/addListener("event"` registration, whatever the spelling. */
@@ -56,14 +40,10 @@ function hasStatement(body: string, call: string): boolean {
 
 describe("quitting the shell", () => {
   it("registers one quit handler and never cancels a quit", () => {
-    // Any second handler, any spelling (`once`, single quotes), any
-    // `preventDefault` turns a quit into the zombie this change removed.
     assert.equal(registrations("will-quit").length, 0, "will-quit is handled again");
     assert.equal(registrations("before-quit").length, 1, "expected exactly one before-quit handler");
     const handler = handlerBody("before-quit");
     assert.doesNotMatch(handler, /preventDefault/);
-    // Exactly one statement, so a dead branch cannot sit beside the call. New
-    // work belongs in beginQuit, where the other quit paths get it too.
     const lines = handler
       .split("\n")
       .map((line) => line.trim())
@@ -76,9 +56,6 @@ describe("quitting the shell", () => {
       SOURCE.indexOf("function beginQuit"),
       SOURCE.indexOf("function quitApp"),
     );
-    // The guard has to come before the latch it checks: swapped, the first call
-    // sets `quitting` and returns, `prepareQuit` never runs, the close handler
-    // hides the window instead, and the quit is cancelled — the original bug.
     const guard = begin.indexOf("if (quitting) return;");
     assert.ok(guard > 0, "beginQuit does not guard against re-entry");
     assert.ok(
@@ -98,8 +75,6 @@ describe("quitting the shell", () => {
   });
 
   it("asks the app to quit exactly once, after the cleanup", () => {
-    // The nested-quit shape needs a second `app.quit()` anywhere; one in the
-    // whole file is the invariant, not one inside `quitApp`.
     assert.equal(SOURCE.match(/app\.quit\(\)/g)?.length, 1, "app.quit() is called more than once");
     const quit = SOURCE.slice(
       SOURCE.indexOf("function quitApp"),

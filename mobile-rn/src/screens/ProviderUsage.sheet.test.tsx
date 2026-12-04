@@ -14,20 +14,6 @@ import type { Session } from "../auth/tokenStore";
 import { t } from "../i18n";
 import ConversationScreen from "./ConversationScreen";
 
-/**
- * KIN-MOBILE-001 R6 (part 2) — the conversation mounts the provider/usage sheet.
- *
- * R6's screen is proven in `ProviderUsage.test.tsx` and its model in
- * `providersModel.test.ts`. This suite is about the mount: the conversation
- * header's 用量 entry opens the sheet, opening reads the node once, closing
- * returns to the same (never re-read) transcript and abandons an in-flight
- * read, the chosen window survives close-and-reopen in session memory (no
- * storage write), a conversation with no stored session draws no entry, and
- * the empty device's words come through the sheet unchanged (AGENTS.md §11).
- *
- * The Keychain and the network are injected, so nothing here touches either.
- */
-
 const mockSetItem = jest.fn(async (): Promise<void> => {});
 jest.mock("expo-secure-store", () => ({
   getItemAsync: jest.fn(async () => null),
@@ -296,8 +282,6 @@ describe("KIN-MOBILE-001 R6 provider/usage sheet mount", () => {
     await waitFor(() =>
       expect(screen.getByTestId("provider-usage-screen")).toBeTruthy(),
     );
-    // The model, not the sheet, kept the window: the reopen reads 7 again and
-    // the chip comes back selected.
     await waitFor(() =>
       expect(
         usageReads(calls).filter((call) => call.url.endsWith("?days=7")),
@@ -407,8 +391,6 @@ describe("KIN-MOBILE-001 R6 provider/usage sheet mount", () => {
     )?.init.signal;
     expect(signal?.aborted).toBe(false);
 
-    // Leaving the conversation disposes the model (AGENTS.md §11): the held
-    // answer is aborted, and its resolution reaches no publisher.
     await screen.unmount();
     expect(signal?.aborted).toBe(true);
     await act(async () => {
@@ -432,8 +414,6 @@ describe("KIN-MOBILE-001 R6 provider/usage sheet mount", () => {
       expect(screen.getByText(t("agents.emptyUsageDevice"))).toBeTruthy(),
     );
     expect(screen.getByText(t("agents.emptyUsageHint"))).toBeTruthy();
-    // Four zero tiles would be a lie: the sheet passes the empty branch
-    // straight through (`providersModel.ts:252-258`).
     expect(screen.queryAllByTestId(/^tile:/)).toHaveLength(0);
   });
 });

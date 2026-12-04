@@ -2,13 +2,6 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 
-/**
- * KIN-SETTINGS-002. The tray is Electron-bound and cannot load under
- * node:test, so the wiring is asserted on the source the same way
- * `sidecar.wiring.test.ts` does: the tray must render every UpdaterState
- * phase, must own no policy of its own (it only reads updaterState()), and
- * the shell must hand it the three actions the state machine exposes.
- */
 const read = (rel: string) =>
   readFileSync(existsSync(rel) ? rel : `src/${rel}`, "utf8");
 const TRAY = read("src/tray.ts");

@@ -23,18 +23,6 @@ import { t } from "../i18n";
 import ConversationScreen from "./ConversationScreen";
 import ConversationView from "./ConversationView";
 
-/**
- * KIN-MOBILE-001 R4b — the phone's read-only conversation.
- *
- * The projection itself is proven in `threadModel.test.ts`; this suite is
- * about the surface: does the view draw exactly the turns the shared
- * projection produced, does a loading read say so, does a failed read offer a
- * retry that re-reads, is the running state told, and is the back control a
- * signed 44pt target.
- *
- * The Keychain and the network are injected, so nothing here touches either.
- */
-
 const TASK_ID = "task-1";
 const ORIGIN = "https://kin.example.com";
 const TOKEN = "test-token";
@@ -71,9 +59,6 @@ function event(
   };
 }
 
-// One history with every shape the view has to draw: the ask, a standalone
-// error, then an agent turn carrying a reasoning note and a tool call before
-// its answer.
 const HISTORY: TaskEvent[] = [
   event(1, "message", {
     speaker: "user",
@@ -157,11 +142,6 @@ function routedFetch(route: Router): typeof fetch {
   }) as unknown as typeof fetch;
 }
 
-/**
- * The recording variant: every request's url and init, so a composer case can
- * assert the exact prompt or cancel the model posted — and that a queued or
- * withdrawn message posted nothing.
- */
 function recordingFetch(
   route: Router,
   calls: RecordedCall[] = [],
@@ -193,8 +173,6 @@ function cancelCalls(calls: RecordedCall[]): RecordedCall[] {
   );
 }
 
-// A round still going: no `result` has closed it, so the projection has a
-// round the stop control can end.
 const RUNNING_HISTORY: TaskEvent[] = [
   event(1, "message", {
     speaker: "user",
@@ -214,8 +192,6 @@ function storedSession(): Promise<Session | null> {
   return Promise.resolve({ kind: "node", origin: ORIGIN, token: TOKEN });
 }
 
-/** The default router: the task row and its event log, and the empty pending
- * lists the conversation has read beside them since R5c. */
 function historyFetch(status: Task["status"] = "succeeded"): typeof fetch {
   return routedFetch((url) => {
     if (url.endsWith("/api/approvals?status=pending")) return { body: [] };
@@ -226,11 +202,6 @@ function historyFetch(status: Task["status"] = "succeeded"): typeof fetch {
   });
 }
 
-/**
- * A stream that opens and says nothing. The default here keeps every existing
- * case on its snapshot: those tests are about the surface, and a real stream
- * would make their routing fixtures answer an endpoint they never meant to.
- */
 function silentSource(): StreamSource {
   return {
     async open() {
@@ -323,8 +294,6 @@ describe("KIN-MOBILE-001 R4 conversation", () => {
   it("KIN-MOBILE-001 R4: history renders grouped as the shared projection groups it", async () => {
     const screen = await renderConversation();
     const expected = spokenTexts(projectThread(HISTORY, task()));
-    // Guard the fixture itself: without these the assertion below would pass
-    // over an empty transcript.
     expect(expected).toContain("run the tests");
     expect(expected).toContain("the suite did not finish");
     expect(expected).toContain("checking the failing suite");
@@ -338,10 +307,6 @@ describe("KIN-MOBILE-001 R4 conversation", () => {
   });
 
   it("KIN-MOBILE-001 R4: the screen subscribes, so an event after the snapshot is drawn", async () => {
-    // The snapshot is not the conversation: a sent message, its reply and the
-    // round's end arrive on `/api/events`. A container that only calls
-    // `load()` shows the first frame forever; the simulator walk on
-    // 2026-11-25 sent a message and watched "运行中" never clear.
     const live = controlledSource();
     const screen = await renderConversation({
       fetchImpl: historyFetch("running"),
@@ -359,8 +324,6 @@ describe("KIN-MOBILE-001 R4 conversation", () => {
       live.push(
         `event: event\ndata: ${JSON.stringify({ kind: "event", data: reply })}\n\n`,
       );
-      // The reader consumes a chunk through a microtask chain; let it finish
-      // inside this act so its setState is not a warning.
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
@@ -374,8 +337,6 @@ describe("KIN-MOBILE-001 R4 conversation", () => {
   it("KIN-MOBILE-001 R4: loading says so before the read answers, then the transcript replaces it", async () => {
     const pending: Array<(response: Response) => void> = [];
     const fetchImpl = jest.fn((url: string) => {
-      // The pending lists are not this case's subject; answer them at once so
-      // the two deferred reads below are exactly the task row and its log.
       if (url.endsWith("/api/approvals?status=pending")) {
         return Promise.resolve(ok([]));
       }
@@ -388,8 +349,6 @@ describe("KIN-MOBILE-001 R4 conversation", () => {
     }) as unknown as typeof fetch;
     const screen = await renderConversation({ fetchImpl });
 
-    // The first load draws the message area's shape; its container speaks the
-    // one loading word (KIN-MOBILE-001 §3 slow state).
     await waitFor(() =>
       expect(screen.getByTestId("conversation-skeleton")).toBeTruthy(),
     );
@@ -411,8 +370,6 @@ describe("KIN-MOBILE-001 R4 conversation", () => {
   it("KIN-MOBILE-001 R4: a failed read shows the reason and retries", async () => {
     let calls = 0;
     const fetchImpl = routedFetch((url) => {
-      // The conversation's pending lists answer normally; the count below is
-      // about the task row and its log, which are what this case fails.
       if (url.endsWith("/api/approvals?status=pending")) return { body: [] };
       if (url.endsWith("/api/user-questions?status=pending")) return { body: [] };
       calls += 1;
@@ -505,8 +462,6 @@ describe("KIN-MOBILE-001 R4 conversation", () => {
       .getAllByTestId(/^conversation:(?:back|title|usage)$/)
       .map((cell) => cell.props.testID);
 
-    // The glass layer is decoration: the back control is still the first
-    // thing the reader can reach, then the title block, then usage.
     expect(cells).toEqual([
       "conversation:back",
       "conversation:title",
@@ -563,8 +518,6 @@ describe("KIN-MOBILE-001 R4 conversation", () => {
     // The words left the composer as they went to the model.
     expect(screen.getByTestId("conversation:composer").props.value).toBe("");
 
-    // The model publishes the accepted turn (a fresh read of the task); the
-    // message is on screen and the draft stays empty across that publish.
     screen.rerender(
       <ConversationScreen
         fetchImpl={recordingFetch(route, first.calls).fetchImpl}
@@ -573,12 +526,6 @@ describe("KIN-MOBILE-001 R4 conversation", () => {
         taskId={TASK_ID}
       />,
     );
-    // The sent words are already on screen from the local copy (KIN-MOBILE-001
-    // §5 立刻看到), so waiting for them no longer proves this rerender's read
-    // landed: the screen drops the composer while it builds the replacement
-    // thread. Both facts are asserted in one wait because an empty composer is
-    // also true of that loading render; only the ready publish, whose loaded
-    // transcript carries the words, satisfies both at once.
     await waitFor(() => {
       expect(screen.getByTestId("conversation:composer").props.value).toBe("");
       expect(screen.getByText("also check the lint")).toBeTruthy();
@@ -650,9 +597,6 @@ describe("KIN-MOBILE-001 R4 conversation", () => {
       expect(screen.getByText(t("chat.stoppedNote"))).toBeTruthy(),
     );
 
-    // The note is the task's durable status, not a transient banner: a later
-    // publish from the model (a fresh read) still has it, and the screen did
-    // not post a second cancel to get it.
     screen.rerender(
       <ConversationScreen
         fetchImpl={recordingFetch(route, first.calls).fetchImpl}
@@ -667,8 +611,6 @@ describe("KIN-MOBILE-001 R4 conversation", () => {
   });
 
   it("KIN-MOBILE-001 R4: offline keeps the draft, disables sending and says why", async () => {
-    // Every request fails the way a phone with no route fails: the read is
-    // unreachable, so the screen is offline with the pairing sentence.
     const { fetchImpl, calls } = recordingFetch(() =>
       Promise.reject(new TypeError("Network request failed")),
     );
@@ -695,13 +637,9 @@ describe("KIN-MOBILE-001 R4 conversation", () => {
     await fireEvent.press(send);
     expect(promptCalls(calls)).toHaveLength(0);
 
-    // A later publish — the failed re-read behind the retry — does not lose
-    // what the person typed.
     const reads = (): RecordedCall[] =>
       calls.filter((call) => call.url.endsWith("/events"));
     const before = reads().length;
-    // The view's own retry: the approvals section draws one too when every
-    // read failed, and this case is about the thread's.
     await fireEvent.press(screen.getByTestId("conversation:retry"));
     await waitFor(() => expect(reads().length).toBeGreaterThan(before));
     await waitFor(() =>

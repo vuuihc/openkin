@@ -50,8 +50,6 @@ export class AppTray {
     this.loginEnabled = app.getLoginItemSettings().openAtLogin;
     this.rebuildMenu();
 
-    // Left-click → design popover (2a). Do NOT setContextMenu on macOS —
-    // that would steal left-click for the native menu.
     this.tray.on("click", (_event, bounds) => {
       const b = bounds?.width ? bounds : this.tray?.getBounds();
       if (b) this.handlers.togglePopover(b);
@@ -177,19 +175,11 @@ export class AppTray {
     ];
 
     this.menu = Menu.buildFromTemplate(template);
-    // Non-macOS: attach as default context menu (right-click).
-    // macOS uses right-click → popUpContextMenu so left-click can open the popover.
     if (process.platform !== "darwin") {
       this.tray.setContextMenu(this.menu);
     }
   }
 
-  /**
-   * KIN-SETTINGS-002. The update block is a version line (always) plus one
-   * action item whose label follows the UpdaterState the main process last
-   * published: check / download / install, with progress and failures
-   * rendered as disabled lines rather than dialogs.
-   */
   private updateMenuItems(): MenuItemConstructorOptions[] {
     const version = this.handlers.currentVersion();
     const state = this.handlers.updaterState();

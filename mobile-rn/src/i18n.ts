@@ -1,18 +1,3 @@
-/**
- * KIN-MOBILE-001 R2b — the RN i18n adapter from ADR 0036 §2.
- *
- * Same signatures as `ui/src/i18n/index.ts` (`t`, `getLocale`, `setLocale`,
- * `subscribeLocale`) over shared catalogs plus phone-only labels. It touches
- * no browser global: the web module persists the locale in
- * `localStorage` and syncs tabs through `window`, which the RN bundle may not
- * reference. The catalogs are imported in place; the default locale is `zh`,
- * exactly as on the web.
- *
- * The catalogs are reached by relative path rather than the `@ui/*` alias so
- * the same module resolves under tsconfig, Metro and the jest-expo preset
- * (which does not read tsconfig `paths`). Phone-only disclosure labels extend
- * both catalogs here, without changing the shared console catalogue.
- */
 
 import sharedEn from "../../ui/src/i18n/locales/en";
 import sharedZh from "../../ui/src/i18n/locales/zh";
@@ -45,15 +30,6 @@ const zh = {
       failedCalls: "{count} 个失败",
     },
   },
-  /**
-   * KIN-MOBILE-002 R2 — the signed connect screen's phone-only labels. The
-   * shared catalogue keeps the Hub-first wording the console uses; the phone
-   * frame names the screen 连接 and puts a label above every box.
-   *
-   * R-rn-offline-cause: the shared `unreachable` sentence keeps its generic
-   * "no network, or node offline" wording; the phone can tell the two apart
-   * with expo-network, so these two name one cause and one action each.
-   */
   pairing: {
     ...sharedZh.pairing,
     pairTitle: "连接",
@@ -69,11 +45,6 @@ const zh = {
     deviceOffline: "手机没有网络，请恢复网络后再试",
     nodeUnreachable: "节点没有响应，请确认节点在线后再试",
   },
-  /**
-   * R-rn-qr-pair — phone-only, because the console pairs from the browser and
-   * has no camera surface of its own. The secret is never interpolated into a
-   * sentence; the origin is not shown here at all.
-   */
   start: {
     ...sharedZh.start,
     entryShort: "新建",

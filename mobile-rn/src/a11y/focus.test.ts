@@ -2,15 +2,6 @@ import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { AccessibilityInfo, findNodeHandle } from "react-native";
 import { focusNode } from "./focus";
 
-/**
- * KIN-MOBILE-001 R5 — the reader-focus seam.
- *
- * The seam exists so the screen's tests can mock one function instead of
- * React Native's module getters; here the seam itself is proven against a
- * mocked platform: a handle is what `setAccessibilityFocus` takes, and a ref
- * with nothing behind it must move nothing (AGENTS.md §13).
- */
-
 jest.mock("react-native", () => ({
   AccessibilityInfo: { setAccessibilityFocus: jest.fn() },
   findNodeHandle: jest.fn(),

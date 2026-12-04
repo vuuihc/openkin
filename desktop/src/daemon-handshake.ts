@@ -1,31 +1,3 @@
-/**
- * The shell's first conversation with a daemon: ask whether one answers, give
- * a daemon that is already on the machine its chance, otherwise spawn one and
- * poll until it answers.
- *
- * The order is the point. Everything here sits between Electron starting and
- * `sidecar.ensureRunning()` resolving, and the window is only shown after that
- * — so every step that is not the daemon is a step the person waits through:
- *
- * - **Health first.** One GET to loopback answers whether anything is up. The
- *   expected-version label needs a whole `kin version` process, and nothing
- *   about the decision needs it; running that process in front of the probe
- *   made the shell pay for its own handshake before asking the question.
- * - **Ask often.** A spawning daemon is polled at `HEALTH_POLL_MS`, the same
- *   50 ms cadence `scripts/startup-baseline.sh` uses, so the readiness edge is
- *   the daemon's boot plus at most one poll instead of a quarter second.
- * - **Labels are bounded.** The version strings are cosmetic — a mismatch
- *   warning and a status label. One that never arrives must not hold the
- *   result, so each gets at most `LABEL_WAIT_MS` once health answers.
- *
- * The rival-daemon wait is not this module's invention: `waitForRival` is
- * injected and carries `daemon-rival.ts`'s safety rule — a kin process on this
- * machine gets its chance to answer before a second daemon is started.
- *
- * Pure by construction: every side effect (probe, spawn, versions, clock) is a
- * parameter, so `daemon-handshake.test.ts` can hold the order and the cadence
- * without Electron.
- */
 
 import type { RivalOutcome } from "./daemon-rival.ts";
 
@@ -89,14 +61,9 @@ export async function bringUpDaemon(
   const healthTimeoutMs = opts.healthTimeoutMs ?? HEALTH_TIMEOUT_MS;
   const labelWaitMs = opts.labelWaitMs ?? LABEL_WAIT_MS;
 
-  // The cheapest question first: is a daemon already answering? This used to
-  // sit behind a `kin version` exec, which cost more than the answer.
   let healthy = await opts.probeHealth();
   if (!current()) return { state: "superseded" };
 
-  // The label is only ever a warning or a status string. Start it now — it is
-  // a process, and the daemon work below gives it time — and await it only
-  // after health answers.
   const expected = labelled(opts.binaryVersion());
 
   if (!healthy && !opts.ownsChild()) {
@@ -109,8 +76,6 @@ export async function bringUpDaemon(
   }
 
   if (healthy) {
-    // Health just answered, so this request can go out now and overlap with
-    // the expected-version label instead of following it.
     const running = labelled(opts.probeVersion());
     const [version, expectedVersion] = await Promise.all([
       within(running, null, labelWaitMs, sleep),
@@ -138,8 +103,6 @@ export async function bringUpDaemon(
   if (wait.state === "superseded") return { state: "superseded" };
   if (wait.state === "timeout") return { state: "unhealthy" };
 
-  // `wait.version` was started the moment health answered; the expected label
-  // has had the daemon's whole boot to finish.
   const [version, expectedVersion] = await Promise.all([
     within(wait.version, null, labelWaitMs, sleep),
     within(expected, null, labelWaitMs, sleep),
@@ -172,8 +135,6 @@ async function waitForHealth(
   const deadline = o.now() + o.healthTimeoutMs;
   while (o.now() < deadline) {
     if (await probeHealth()) {
-      // Start the version request at the instant health answers: it is one
-      // loopback round trip, not another edge after the poll.
       return { state: "healthy", version: labelled(probeVersion()) };
     }
     if (!o.current()) return { state: "superseded" };

@@ -46,8 +46,6 @@ export default function ScanSheet({
     return () => { visit.current += 1; subscription.remove(); };
   }, [getPermission]);
 
-  // Expo's native simulator can mount without either ready or mountError.
-  // Bound startup too: a preview that never starts is an unavailable camera.
   useEffect(() => {
     if (!granted || ready || mountError) return;
     const timer = setTimeout(() => setMountError(true), 8_000);

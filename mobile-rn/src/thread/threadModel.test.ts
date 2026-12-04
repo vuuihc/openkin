@@ -16,16 +16,6 @@ import {
 } from "./threadModel";
 import type { StreamConnection, StreamRequest, StreamSource } from "./stream";
 
-/**
- * KIN-MOBILE-001 R4 — the headless conversation model.
- *
- * The history row compares against the shared projection itself, not a
- * hand-written expectation: R4's contract is that the phone groups the
- * transcript exactly as the web console does. The live round (streamed
- * appends, send queue, stop row) drives the same model through the stream
- * seam the R4a transport exposes.
- */
-
 const TASK_ID = "task-1";
 const ORIGIN = "https://kin.example.com";
 const TOKEN = "fixture-token-not-real";
@@ -62,10 +52,6 @@ function event(
   };
 }
 
-// A transcript with the two things the shared projection reads differently on
-// either side of the terminal status: an intermediate reasoning note and a
-// tool call. Running, the note is body text and the tool is its own card;
-// settled, both fold into one process card.
 const HISTORY: TaskEvent[] = [
   event(1, "message", {
     speaker: "user",
@@ -267,11 +253,6 @@ function liveThread(
   });
 }
 
-/**
- * The catch-up route a reconnect calls; RUNNING's high-water mark is seq 3.
- * `extra` may answer any URL first (a dynamic log, a persona); null falls
- * through to the quiet default.
- */
 function reconnectFetch(
   extra: (url: string) => Reply | Promise<Reply> | null = () => null,
 ): typeof fetch {
@@ -325,9 +306,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     expect(snapshot.turns).toEqual(expected);
     expect(snapshot.running).toBe(true);
 
-    // The live split, not one collapsed card: the reasoning note is body text
-    // and the tool keeps its own card. Without `mergeProcessRuns(..., true)`
-    // the note folds into the tool card and this shape fails.
     const agent = snapshot.turns[1];
     if (agent?.kind !== "agent") throw new Error("expected an agent turn");
     const progress = agent.items.filter((item) => item.kind === "progress");
@@ -462,8 +440,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
       expect(turn).toBe(first[index]);
     });
 
-    // A late event changes the agent turn and only that turn: the user turn
-    // above it is reused, so a memoized row can skip the repaint.
     const changed = projectThread(
       [
         ...HISTORY,
@@ -656,8 +632,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     model.cancelQueued(queued.id);
     expect(model.getState().sendQueue.map((item) => item.text)).toEqual(["first", "second"]);
 
-    // One round ends: exactly one queued prompt opens the next round; the
-    // rest wait for that new round's own `result`.
     fake.connections[0].push(frame(event(4, "result", { is_error: false })));
     await settle();
     expect(prompts).toEqual(["first"]);
@@ -689,14 +663,10 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     await settle();
     expect(await model.send("first")).toEqual({ ok: true, queued: true });
 
-    // The round's result starts the flush; its POST is still in flight when
-    // the person sends again, which must land behind the item being sent.
     fake.connections[0].push(frame(event(4, "result", { is_error: false })));
     await settle();
     expect(prompts).toEqual(["first"]);
     expect(await model.send("second")).toEqual({ ok: true, queued: true });
-    // The item being posted stays visible (and cancellable) until its POST
-    // answers; the new send lands behind it.
     expect(model.getState().sendQueue.map((item) => item.text)).toEqual(["first", "second"]);
 
     firstPrompt.resolve({ body: task() });
@@ -731,16 +701,12 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     await settle();
     expect(await model.send("keep")).toEqual({ ok: true, queued: true });
 
-    // A rejected prompt is the person's text, not a lost send: it stays in
-    // the queue (cancellable) and the round is not retried in a tight loop.
     fake.connections[0].push(frame(event(4, "result", { is_error: false })));
     await settle();
     expect(prompts).toEqual(["keep"]);
     expect(model.getState().sendQueue.map((item) => item.text)).toEqual(["keep"]);
     expect(model.getState().banner).toBeNull();
 
-    // A new send behind a retained item keeps the queue's order instead of
-    // posting past it.
     expect(await model.send("later")).toEqual({ ok: true, queued: true });
     expect(model.getState().sendQueue.map((item) => item.text)).toEqual(["keep", "later"]);
     const later = model.getState().sendQueue[1];
@@ -780,16 +746,12 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     // Back to the list: the whole route and its model go away.
     first.close();
 
-    // The same conversation opened again lands on the same queue, with the
-    // row still addressed by the id the withdraw control knows.
     const reopenedFake = fakeStream();
     const reopened = liveThread(fetchImpl, reopenedFake.source, { queueMemory: memory });
     await reopened.start();
     await settle();
     expect(reopened.getState().sendQueue.map((item) => item.text)).toEqual(["first"]);
     expect(reopened.getState().sendQueue[0]?.id).toBe(first.getState().sendQueue[0]?.id);
-    // The round that was running is still running: reopening reads it, and
-    // must not post the queued words a second time.
     expect(reopened.getState().running).toBe(true);
     expect(prompts).toEqual([]);
 
@@ -815,8 +777,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
         prompts.push(body.prompt);
         return { body: task() };
       }
-      // The conversation was left after its round finished; nothing is running
-      // to carry the queue, so the reopen itself is what has to send it.
       return url.endsWith("/events")
         ? { body: HISTORY }
         : { body: task({ status: "succeeded" }) };
@@ -849,8 +809,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
         prompts.push(body.prompt);
         return accepted.promise;
       }
-      // Before the answer the round the accepted prompt opened is running;
-      // after it the conversation is idle and the history is the durable log.
       return url.endsWith("/events")
         ? { body: didAccept ? HISTORY : RUNNING }
         : { body: didAccept ? task({ status: "succeeded" }) : task() };
@@ -861,28 +819,19 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     await first.start();
     await settle();
     expect(await first.send("first")).toEqual({ ok: true, queued: true });
-    // The queue is owed in the shared memory before the round ends, so the
-    // empty memory after the close is a settlement, not a store that never
-    // held anything.
     expect(memory.read(TASK_ID).map((item) => item.text)).toEqual(["first"]);
 
-    // The round ends and the queued prompt is dispatched; its POST is still
-    // unanswered, so the row is still drawn.
     firstFake.connections[0].push(frame(event(4, "result", { is_error: false })));
     await settle();
     expect(prompts).toEqual(["first"]);
     expect(first.getState().sendQueue.map((item) => item.text)).toEqual(["first"]);
 
-    // Back while that answer is in flight: the node may have accepted it, and
-    // the answer cannot land on this closed model to settle the row.
     first.close();
     didAccept = true;
     accepted.resolve({ body: task({ status: "running" }) });
     await settle();
     expect(memory.read(TASK_ID)).toEqual([]);
 
-    // The conversation opened again is idle (the accepted prompt's round is
-    // over): a memory that still owed the words would post them a second time.
     const reopened = liveThread(fetchImpl, fakeStream().source, { queueMemory: memory });
     await reopened.start();
     await settle();
@@ -939,8 +888,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
       await settle();
 
       expect(model.getState().running).toBe(false);
-      // Without updating the task row first, the projection still sees a
-      // running task and keeps the two process cards of the live split.
       expect(model.getState().turns).toEqual(
         projectThread([...openRound, tail], task({ status: expected.status })),
       );
@@ -975,11 +922,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     await settle();
     expect(model.getState().turns).toEqual([]);
 
-    // The first connection carried nothing and dropped. The retry's durable
-    // catch-up is the only source of the missed event, and it is epoch 0:
-    // an epoch seeded at -1 from the empty list would filter it out.
-    // A heartbeat is the daemon's opening byte; only bytes make the stream
-    // "connected", and only a connected stream reconnects with a catch-up.
     fake.connections[0].push(": ping\n\n");
     await settle();
     fake.connections[0].end();
@@ -1066,8 +1008,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     expect(rewritten).toContain("rewritten");
     expect(rewritten).not.toContain("do it");
 
-    // A hole in the new epoch must start its own repair: the old-epoch one is
-    // no longer the answer this model is waiting for.
     fake.connections[0].push(
       frame({ ...event(4, "message", { speaker: "kin", content: "four" }), event_epoch: 1 }),
     );
@@ -1075,9 +1015,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     expect(catchUps).toHaveLength(2);
     expect(catchUps[1].url).toContain("since_seq=1");
 
-    // The old-epoch repair answering late cannot repaint the new tail, and it
-    // must not clear the newer repair still in flight: another hole in the new
-    // epoch has to reuse that repair, not open a third fetch.
     catchUps[0].reply([event(5, "message", { speaker: "kin", content: "stale" })]);
     await settle();
     fake.connections[0].push(
@@ -1116,10 +1053,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     await settle();
     expect(await model.send("after")).toEqual({ ok: true, queued: true });
 
-    // The stream drops, so the round's `result` arrives only through the
-    // reconnect's durable catch-up; the model must still end the round and
-    // send the queued prompt. The opening heartbeat makes the stream
-    // connected (headers alone are not), which is what arms the reconnect.
     fake.connections[0].push(": ping\n\n");
     await settle();
     fake.connections[0].end();
@@ -1141,8 +1074,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
         return { body: canceled };
       }
       if (url.endsWith("/events")) return { body: RUNNING };
-      // The task row carries the cancel after the POST, which is exactly what
-      // makes the stopped meta row survive a reload.
       return { body: stopped ? canceled : task() };
     });
     const model = liveThread(fetchImpl, fake.source);
@@ -1158,8 +1089,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     );
     expect(stoppedKeys).toHaveLength(1);
 
-    // The row is derived from the task's persisted status, so a fresh read
-    // shows it without any local memory of the tap.
     const reloaded = await loadThread(ORIGIN, TOKEN, TASK_ID, { fetchImpl });
     const reloadKeys = metaKeys(reloaded.turns).filter((key) => key.startsWith("stopped-"));
     expect(reloadKeys).toEqual(stoppedKeys);
@@ -1174,8 +1103,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
         prompts.push(String(url));
         return { body: task() };
       }
-      // The reconnect's durable catch-up carries `?since_seq=`, so match the
-      // path rather than the suffix: both answers are the same event list.
       return url.includes("/events") ? { body: RUNNING } : { body: task() };
     });
     const model = liveThread(fetchImpl, fake.source, {
@@ -1220,9 +1147,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     await settle();
     expect(model.getState().banner).toBe("unreachable");
 
-    // A retried start is a fresh subscription: the dead stream is replaced, a
-    // second connection opens and the banner clears. Without the replacement,
-    // `startStream` returns early and the model reports ready with no stream.
     fake.allowOpen();
     await model.start();
     await settle();
@@ -1270,8 +1194,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     const model = liveThread(fetchImpl, fakeStream().source);
     await model.load();
 
-    // The composer already cleared at tap; until the POST answers, this local
-    // copy is the only thing the transcript can draw.
     const sending = model.send("ship it");
 
     const turns = model.getState().turns;
@@ -1300,8 +1222,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     await model.send("ship it");
     expect(pendingTurns(model.getState().turns)).toHaveLength(1);
 
-    // The daemon writes the visible user event at accept time; when it lands,
-    // the local copy hands over: one bubble, the server's.
     const landed = event(8, "message", {
       speaker: "user",
       role: "user",
@@ -1313,8 +1233,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     expect(pendingTurns(model.getState().turns)).toEqual([]);
     expect(userTexts(model.getState().turns)).toEqual(["run the tests", "ship it"]);
 
-    // A replayed event cannot settle a second time (there is nothing left to
-    // settle) nor duplicate the bubble.
     fake.connections[0].push(frame(landed));
     await settle();
     expect(userTexts(model.getState().turns)).toEqual(["run the tests", "ship it"]);
@@ -1330,8 +1248,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     await model.load();
     const before = model.getState().turns;
 
-    // The screen puts the words back in the composer on failure; a lingering
-    // bubble would show them twice.
     expect(await model.send("ship it")).toEqual({ ok: false, reason: "unreachable" });
     expect(pendingTurns(model.getState().turns)).toEqual([]);
     expect(model.getState().turns).toEqual(before);
@@ -1361,8 +1277,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     expect(userTexts(model.getState().turns)).toEqual(["ok", "ok"]);
     expect(pendingTurns(model.getState().turns)).toHaveLength(1);
 
-    // History already holds "ok"; an event after the send but about something
-    // else must not let that older copy settle the new bubble.
     fake.connections[0].push(
       frame(
         event(3, "message", {
@@ -1406,9 +1320,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     const sending = model.send("ship it");
     expect(pendingTurns(model.getState().turns)).toHaveLength(1);
 
-    // A retry rewrites the tail at a new epoch; the old seqs no longer mean
-    // what they did, so a copy whose send began in the old timeline could
-    // never be settled by anything in the new one.
     fake.connections[0].push(
       frame({
         ...event(1, "message", {
@@ -1457,8 +1368,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     const sending = model.send("ship it");
     expect(pendingTurns(model.getState().turns)).toHaveLength(1);
 
-    // The read finds the rewritten timeline: the copy from the old one goes
-    // with it, rather than sitting at the end of the new transcript forever.
     rewritten = true;
     await model.load();
     expect(pendingTurns(model.getState().turns)).toEqual([]);
@@ -1483,9 +1392,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     });
     const model = liveThread(fetchImpl, fakeStream().source);
 
-    // The composer is live while the shell's first read is in flight (signed
-    // §3), and that read was served before the daemon accepted the prompt, so
-    // the history it brings cannot carry the echo.
     const loading = model.load();
     await model.send("ship it");
     expect(pendingTurns(model.getState().turns)).toHaveLength(1);
@@ -1494,8 +1400,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     firstEvents.resolve({ body: HISTORY });
     await loading;
 
-    // The first timeline lands under the copy, not over it: `startSeq 0` means
-    // the copy's own echo can still settle it once the stream delivers it.
     expect(pendingTurns(model.getState().turns)).toHaveLength(1);
     expect(userTexts(model.getState().turns)).toEqual(["run the tests", "ship it"]);
     model.close();
@@ -1516,8 +1420,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
 
     fake.connections[0].push(frame(event(4, "result", { is_error: false })));
     await settle();
-    // The daemon writes the visible user event at accept time, so the echo can
-    // reach the stream while the flush's POST is still unanswered.
     fake.connections[0].push(
       frame(
         event(5, "message", {
@@ -1552,8 +1454,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     const sending = model.send("ship it");
     expect(pendingTurns(model.getState().turns)).toHaveLength(1);
 
-    // Closing owns nothing: the bubble goes with the screen, and the late POST
-    // answer cannot put it back (AGENTS.md §11).
     model.close();
     expect(pendingTurns(model.getState().turns)).toEqual([]);
 
@@ -1598,8 +1498,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
     await model.send("flushed");
     expect(pendingTurns(model.getState().turns)).toEqual([]);
 
-    // The round ends and the flush POST succeeds: the queue row it stood in
-    // for goes away and the transcript takes the words in that same update.
     fake.connections[0].push(frame(event(4, "result", { is_error: false })));
     await settle();
 
@@ -1625,23 +1523,6 @@ describe("KIN-MOBILE-001 R4 thread model", () => {
   });
 });
 
-/**
- * KIN-MOBILE-001 §8 慢 — the resume's waiting state belongs to the model.
- *
- * `resume()` is the one path a retry press and a foreground return both take.
- * The band must appear the moment it starts (before the first await, so the
- * press repaints at once), no second press may open a second catch-up, and
- * every exit settles the banner — a successful catch-up that publishes nothing
- * of its own must still clear it, or the sentence sticks forever.
- */
-/**
- * KIN-MOBILE-002 §3 慢 — the count on the running round's activity line.
- *
- * The number is the task row's own cumulative `tokens_in + tokens_out`, never
- * a client estimate and never a sum of the frames seen: a later row replaces
- * the earlier one. A failed read keeps the last known count, because the
- * activity line must not blank while the transcript it belongs to stays up.
- */
 describe("KIN-MOBILE-002 §3 慢 activity token count", () => {
   it("KIN-MOBILE-002 §3 慢: a task_update frame grows the running conversation's token count", async () => {
     const fetchImpl = routedFetch((url) =>
@@ -1723,24 +1604,15 @@ describe("KIN-MOBILE-001 §8 resume band", () => {
     const painted: Array<ThreadState["banner"]> = [];
     model.subscribe((next) => painted.push(next.banner));
 
-    // The reconnect is slow: the new stream's open hangs, so the catch-up is
-    // the only answer that can settle the band.
     fake.holdOpen();
     const first = model.resume();
-    // Published before the first await: the press repaints immediately rather
-    // than after the round trip.
     expect(model.getState().banner).toBe("resuming");
 
-    // A second press while the first flight is open is a no-op, not a second
-    // catch-up. The held open never reaches `connections`, so the one
-    // connection is the original stream.
     expect(await model.resume()).toBe(model.getState());
     await settle();
     expect(fake.connections).toHaveLength(1);
     expect(painted.filter((banner) => banner === "resuming")).toHaveLength(1);
 
-    // A successful catch-up with nothing missed publishes no update of its
-    // own, so `resume()` itself must take the sentence down.
     catchUp.resolve({ body: [] });
     await first;
     await settle();
@@ -1751,16 +1623,12 @@ describe("KIN-MOBILE-001 §8 resume band", () => {
 
   it("KIN-MOBILE-001 §8: a stream that connects first clears the pending line before the catch-up answers", async () => {
     const { model, fake, catchUp } = await offlineModel();
-    // The replacement connection opens at once while the catch-up is still
-    // held: the sentence belongs to the network, so the network clears it.
     fake.allowOpen();
     const first = model.resume();
     expect(model.getState().banner).toBe("resuming");
 
     await settle();
     expect(fake.connections).toHaveLength(2);
-    // Headers are not the network being back: the opening byte is. Only then
-    // may the pending sentence come down.
     expect(model.getState().banner).toBe("resuming");
     fake.connections[1].push(": ping\n\n");
     await settle();
@@ -1786,10 +1654,6 @@ describe("KIN-MOBILE-001 §8 resume band", () => {
     await first;
     await settle();
 
-    // The catch-up failed, but that failure is the same outage the retry
-    // series is already naming — not a newer fact. 「正在重连…」 stays the one
-    // sentence on screen until the stream gives up or bytes arrive, instead
-    // of turning into 「网络不可达」 under a live retry series.
     expect(model.getState().banner).toBe("resuming");
     expect(painted.filter((banner) => banner === "unreachable")).toEqual([]);
     model.close();
@@ -1816,8 +1680,6 @@ describe("KIN-MOBILE-001 §8 resume band", () => {
     const painted: Array<ThreadState["banner"]> = [];
     model.subscribe((next) => painted.push(next.banner));
 
-    // The reading stream spends its own retry budget first, so the press
-    // starts from the failure sentence exactly like the other resume tests.
     fake.failOpen();
     fake.connections[0].end();
     await settle();
@@ -1827,22 +1689,16 @@ describe("KIN-MOBILE-001 §8 resume band", () => {
     await settle();
     expect(model.getState().banner).toBe("unreachable");
 
-    // The press paints the pending sentence; the replacement stream's first
-    // open fails and parks its own retry on the manual schedule.
     const first = model.resume();
     expect(model.getState().banner).toBe("resuming");
     await settle();
     expect(retries).toHaveLength(3);
 
-    // The catch-up fails unreachable. The band stays: the retry series is
-    // still live, and only its give-up is the newer, stronger fact.
     catchUp.resolve({ status: 500, body: {} });
     await first;
     await settle();
     expect(model.getState().banner).toBe("resuming");
 
-    // Spend the replacement stream's retries to `maxAttempts`: the give-up
-    // is the last word, and nothing repaints the pending sentence over it.
     retries[2]();
     await settle();
     retries[3]();
@@ -1862,8 +1718,6 @@ describe("KIN-MOBILE-001 §8 resume band", () => {
     const first = model.resume();
     expect(model.getState().banner).toBe("resuming");
 
-    // The catch-up fails at the network layer and the phone itself reports no
-    // network: that answer is precise, so it outranks the pending sentence.
     catchUp.reject(new Error("network down"));
     await first;
     await settle();
@@ -1926,18 +1780,6 @@ describe("KIN-MOBILE-001 §8 resume band", () => {
   });
 });
 
-/**
- * KIN-MOBILE-001 §8 慢 — an *automatic* reconnect is quiet the first time.
- *
- * A Wi-Fi flap used to paint 「正在重连…」 the instant the stream dropped, even
- * when the retry healed within a second, so ordinary phone-network jitter read
- * as an app that keeps disconnecting. `stream.ts` now reports `connected` only
- * when a byte arrives and tells `onReconnect` how many retries have already
- * failed; the model keeps the first retry silent and paints the band only when
- * a retry follows a failed one. The band is a sentence, not a reload: the
- * turns already read stay exactly as they were, and the queue a band held back
- * is sent the moment the connection is back.
- */
 describe("KIN-MOBILE-001 §8 慢 auto reconnect band", () => {
   it("KIN-MOBILE-001 §8 慢: the first connect paints no reconnecting band", async () => {
     const fake = fakeStream();
@@ -1950,9 +1792,6 @@ describe("KIN-MOBILE-001 §8 慢 auto reconnect band", () => {
 
     expect(fake.connections).toHaveLength(1);
     expect(model.getState().banner).toBeNull();
-    // A first connect is not a reconnect: the stream's first `connecting`
-    // (never connected, no accepted-but-silent attempt) must never paint the
-    // retry sentence.
     expect(painted).not.toContain("resuming");
     model.close();
   });
@@ -1977,8 +1816,6 @@ describe("KIN-MOBILE-001 §8 慢 auto reconnect band", () => {
     await settle();
     expect(fake.connections).toHaveLength(2);
 
-    // The retry is the first one of this outage, so nothing is painted while
-    // it is in flight — a one-second reconnect must not flash a sentence.
     expect(painted).not.toContain("resuming");
     expect(model.getState().banner).toBeNull();
     // A sentence-free reconnect is not a reload either: the same rows.
@@ -2013,17 +1850,12 @@ describe("KIN-MOBILE-001 §8 慢 auto reconnect band", () => {
     await settle();
     expect(retries).toHaveLength(1);
 
-    // The first retry of the outage is the transient one: it is quiet even
-    // though its own open fails and schedules another attempt.
     retries[0]();
     await settle();
     expect(retries).toHaveLength(2);
     expect(painted).not.toContain("resuming");
     expect(model.getState().banner).toBeNull();
 
-    // The next attempt follows a failed one: that is the repeated failure the
-    // person needs to read. It opens, but headers are not bytes — the band
-    // stays up until the opening byte arrives.
     fake.allowOpen();
     retries[1]();
     await settle();
@@ -2062,13 +1894,9 @@ describe("KIN-MOBILE-001 §8 慢 auto reconnect band", () => {
     await settle();
     retries[0]();
     await settle();
-    // The second attempt follows a failed retry, so it paints the pending
-    // line before its own open fails.
     retries[1]();
     await settle();
 
-    // The give-up is the newer, stronger fact and must be the last word
-    // rather than leaving `resuming` up on a dead connection.
     expect(painted).toContain("resuming");
     expect(model.getState().banner).toBe("unreachable");
     model.close();
@@ -2076,8 +1904,6 @@ describe("KIN-MOBILE-001 §8 慢 auto reconnect band", () => {
 
   it("KIN-MOBILE-001 §8 慢: a quiet reconnect whose catch-up ends the round flushes the queue", async () => {
     const fake = fakeStream();
-    // A retry this test fires by hand, so the reconnect and its catch-up can
-    // be observed between attempts instead of racing the immediate scheduler.
     const retries: Array<() => void> = [];
     const manual = (run: () => void): (() => void) => {
       retries.push(run);
@@ -2090,8 +1916,6 @@ describe("KIN-MOBILE-001 §8 慢 auto reconnect band", () => {
         return { body: task({ status: "running" }) };
       }
       if (url.includes("since_seq=")) {
-        // The daemon finished the round while the stream was dead: only the
-        // reconnect's catch-up can deliver its `result`.
         return { body: [event(4, "result", { is_error: false })] };
       }
       return null;
@@ -2112,15 +1936,10 @@ describe("KIN-MOBILE-001 §8 慢 auto reconnect band", () => {
     await settle();
     expect(retries).toHaveLength(1);
 
-    // The first retry is quiet: no band holds the queue back, and the
-    // catch-up's recovered result ends the round, so the held row goes out
-    // without waiting for the stream to deliver a byte.
     retries[0]();
     await settle();
 
     expect(model.getState().banner).toBeNull();
-    // The recovered result ended the old round; the flushed prompt opened
-    // the next one, exactly as a stream-delivered result would.
     expect(model.getState().running).toBe(true);
     expect(prompts).toHaveLength(1);
     expect(model.getState().sendQueue).toEqual([]);
@@ -2129,17 +1948,6 @@ describe("KIN-MOBILE-001 §8 慢 auto reconnect band", () => {
   });
 });
 
-/**
- * R-rn-reconnect-band-starvation — a network that takes the connection and
- * then starves it.
- *
- * A buffering proxy or a captive portal answers the stream request with
- * headers and then delivers no byte. The stream is not live and nothing
- * dropped, so the report must come from the accepted-but-silent attempts
- * themselves: by the second one, the person has waited through a real stall
- * and the band is the one cue for it (TASTE 15). A one-drop blip keeps its
- * quiet first retry (#971/#983), and the band comes down on the first byte.
- */
 describe("R-rn-reconnect-band-starvation starved stream", () => {
   /** The stream seam, recording the resume cursor of every attempt. */
   function recordingStream(): {
@@ -2171,13 +1979,9 @@ describe("R-rn-reconnect-band-starvation starved stream", () => {
     const painted: Array<ThreadState["banner"]> = [];
     model.subscribe((next) => painted.push(next.banner));
 
-    // The first connection is accepted and delivers nothing, then closes the
-    // way a buffering proxy's response eventually does.
     fake.connections[0].end();
     await settle();
 
-    // The retry is open and silent: that is the state the reader must be able
-    // to name instead of watching a transcript that never moves.
     expect(fake.connections).toHaveLength(2);
     expect(model.getState().banner).toBe("resuming");
     expect(painted).toContain("resuming");
@@ -2185,9 +1989,6 @@ describe("R-rn-reconnect-band-starvation starved stream", () => {
   });
 
   it("R-rn-reconnect-band-starvation: a stream that connected before the starvation paints on the retry after its silent attempt", async () => {
-    // #986: the reading stream was live before the network starved it, so the
-    // first retry after the drop is the quiet blip and the retry after that
-    // first silence is the second retry -- the one that must paint.
     const fake = recordingStream();
     const model = liveThread(reconnectFetch(), fake.source);
     await model.start();
@@ -2202,8 +2003,6 @@ describe("R-rn-reconnect-band-starvation starved stream", () => {
     expect(fake.connections).toHaveLength(2);
     expect(model.getState().banner).toBeNull();
 
-    // The first retry was accepted and delivered nothing. The retry that
-    // follows it carries the proof, so the band is up as it opens.
     fake.connections[1].end();
     await settle();
     expect(fake.connections).toHaveLength(3);
@@ -2220,9 +2019,6 @@ describe("R-rn-reconnect-band-starvation starved stream", () => {
     const painted: Array<ThreadState["banner"]> = [];
     model.subscribe((next) => painted.push(next.banner));
 
-    // A live stream, one drop, one quiet retry: the transient case #971/#983
-    // keep sentence-free, even though the stream was silent before the drop
-    // for as long as the opening byte took.
     fake.connections[0].push(": ping\n\n");
     await settle();
     fake.connections[0].end();
@@ -2255,8 +2051,6 @@ describe("R-rn-reconnect-band-starvation starved stream", () => {
     await settle();
     expect(model.getState().banner).toBeNull();
 
-    // Its close is an ordinary drop now, and the next request resumes after
-    // the event that byte delivered, not from zero.
     fake.connections[1].end();
     await settle();
     expect(fake.connections).toHaveLength(3);
@@ -2265,15 +2059,6 @@ describe("R-rn-reconnect-band-starvation starved stream", () => {
   });
 });
 
-/**
- * R-rn-stream-stability — SSE accepted but unable to deliver bytes.
- *
- * A proxy in front of the node can buffer the response: the headers arrive,
- * the opening frame never does, and retrying cannot fix it. The model then
- * uses the durable log itself as the live channel — one read in flight at the
- * contiguous cursor, stopped on close — and the same merge owns order and
- * `(event_epoch, seq)` identity.
- */
 describe("R-rn-stream-stability durable fallback", () => {
   /** Every open is accepted and produces no byte: the buffering signature. */
   function barrenSource(): StreamSource {
@@ -2304,17 +2089,12 @@ describe("R-rn-stream-stability durable fallback", () => {
       return () => undefined;
     };
     const since: number[] = [];
-    // The first catch-up sees a hole (seq 4 is not written yet), so the
-    // cursor stays at 3; the next read re-asks from 3 and the log now has
-    // 4, 5 and 6 — the merge fills the hole and drops the replayed 5.
     const batches: TaskEvent[][] = [
       [message(5, "five")],
       [message(4, "four"), message(5, "five"), message(6, "six")],
     ];
     const fetchImpl = routedFetch((url) => {
       if (url.includes("since_seq=") || url.endsWith("/events")) {
-        // The first `/events` read is the initial load; the poll is the one
-        // carrying since_seq.
         if (!url.includes("since_seq=")) return { body: RUNNING };
         since.push(sinceOf(url));
         return { body: batches.shift() ?? [] };
@@ -2325,8 +2105,6 @@ describe("R-rn-stream-stability durable fallback", () => {
     await model.start();
     await settle();
 
-    // The stream was accepted twice and said nothing; the first durable read
-    // starts from the contiguous cursor (RUNNING ends at seq 3).
     expect(since).toEqual([3]);
     const first = JSON.stringify(model.getState().turns);
     expect(first).toContain("five");
@@ -2386,8 +2164,6 @@ describe("R-rn-stream-stability durable fallback", () => {
     pending[0]([message(5, "late")]);
     await settle();
 
-    // The answer arrived after the screen closed: it must not repaint the
-    // transcript, and the closed poll must not schedule another read.
     expect(model.getState().turns).toBe(before.turns);
     expect(JSON.stringify(model.getState().turns)).not.toContain("late");
     expect(ticks).toHaveLength(1);
@@ -2415,8 +2191,6 @@ describe("R-rn-stream-stability durable fallback", () => {
     await model.start();
     await settle();
 
-    // The first fallback read has settled, so the next tick is parked in the
-    // scheduler and close has a real cancellation to own.
     expect(sinceReads).toBe(1);
     expect(ticks).toHaveLength(1);
 
@@ -2483,17 +2257,10 @@ describe("R-rn-stream-stability durable fallback", () => {
     await model.start();
     await settle();
 
-    // The first fallback read failed: the sentence is up, the 重试 is drawn,
-    // and the next read is parked on the armed tick.
     expect(sinceReads).toBe(1);
     expect(model.getState().banner).toBe("unreachable");
     expect(ticks).toHaveLength(1);
 
-    // The press, with the armed tick never advanced: it must read now.
-    // Only the press window is recorded: a starved stream that has never
-    // connected paints its own band on its second silent attempt before it
-    // hands over (`R-rn-reconnect-band-starvation`), which belongs to the
-    // network, not to this durable retry.
     banners.length = 0;
     await model.resume();
     await settle();
@@ -2551,8 +2318,6 @@ describe("R-rn-stream-stability durable fallback", () => {
     expect(model.getState().banner).toBe("unreachable");
     const opensBeforeRetry = streamOpens;
 
-    // Two presses while the retry's read is still unanswered: the in-flight
-    // read already is the retry, so neither may add another.
     await model.resume();
     await model.resume();
     await settle();
@@ -2598,8 +2363,6 @@ describe("R-rn-stream-stability durable fallback", () => {
     await model.start();
     await settle();
 
-    // The fallback is working: the first read succeeded, so no sentence is up
-    // and the next tick is armed.
     expect(sinceReads).toBe(1);
     expect(model.getState().banner).toBeNull();
     expect(ticks).toHaveLength(1);
@@ -2637,8 +2400,6 @@ describe("R-rn-stream-stability durable fallback", () => {
       }
       if (url.endsWith("/events")) {
         eventsReads += 1;
-        // The initial load is epoch 0; the fallback's refetch from the start
-        // of the rewritten tail answers the new epoch in full.
         return {
           body:
             eventsReads === 1
@@ -2652,9 +2413,6 @@ describe("R-rn-stream-stability durable fallback", () => {
     await model.start();
     await settle();
 
-    // The old epoch's rows are gone, and the cursor restarted at the new
-    // tail (no `since_seq` means 0): a cursor from the old epoch cannot
-    // address the rewritten log.
     const rendered = JSON.stringify(model.getState().turns);
     expect(rendered).toContain("rewritten");
     expect(rendered).not.toContain("do it");
@@ -2664,19 +2422,6 @@ describe("R-rn-stream-stability durable fallback", () => {
   });
 });
 
-/**
- * R-rn-stream-soak — ten simulated minutes on a flaky phone network.
- *
- * #971 (`1e9b056f`) made an automatic reconnect quiet the first time and the
- * transcript merge idempotent, and unit-tested single cycles. The parity
- * inventory's `R-rn-stream-stability` row asks for the soak proof: ten minutes
- * without a band that flaps, and without a lost or duplicated event. This
- * drives the production model through fourteen reconnect cycles — flaps, deep
- * outages, two give-ups, and a buffering proxy that hands over to the durable
- * fallback — on a hand-fired clock. No simulator and no real time: every retry
- * delay the stream asks for is recorded and summed with the scripted uptime
- * between drops.
- */
 describe("R-rn-stream-soak — ten simulated minutes", () => {
   /** How long each connection carried events between two drops. */
   const CYCLE_UPTIME_MS = 45_000;
@@ -2688,8 +2433,6 @@ describe("R-rn-stream-soak — ten simulated minutes", () => {
 
   it("R-rn-stream-soak: ten simulated minutes of flaky network paint the band only for outages that survive a retry", async () => {
     const fake = fakeStream();
-    // Every wait the stream asks for is recorded with its delay and fired by
-    // hand. The virtual clock is what the test owns; nothing sleeps.
     type Wait = { run: () => void; delayMs: number; cancelled: boolean };
     const waits: Wait[] = [];
     const delays: number[] = [];
@@ -2701,17 +2444,12 @@ describe("R-rn-stream-soak — ten simulated minutes", () => {
         wait.cancelled = true;
       };
     };
-    // The fallback poll is armed, never fired: this soak proves the handover,
-    // not the poll's cadence (the durable-fallback suite owns that).
     const pollWaits: Array<() => void> = [];
     const pollSchedule = (run: () => void): (() => void) => {
       pollWaits.push(run);
       return () => undefined;
     };
 
-    // The server's authoritative log: the initial read's RUNNING prefix, then
-    // every event this soak's daemon writes. A stream delivers what it can; any
-    // reconnect catches up from its own cursor through `since_seq`.
     const log: TaskEvent[] = [...RUNNING];
     let nextSeq = 4;
     let written = 0;
@@ -2732,10 +2470,6 @@ describe("R-rn-stream-soak — ten simulated minutes", () => {
       backoff: { baseMs: 500, maxMs: 15_000, maxAttempts: 5 },
     });
 
-    // The banner as the screen repaints it: a value change is one appearance,
-    // while the model may publish the same sentence on every retry. A paint
-    // caused by the person's own 重试 is tagged so an automatic flap can never
-    // hide in it.
     let lastBanner: ThreadState["banner"] = null;
     const paints: Array<{ banner: ThreadState["banner"]; manual: boolean }> = [];
     let manualResume = false;
@@ -2756,8 +2490,6 @@ describe("R-rn-stream-soak — ten simulated minutes", () => {
       written += 1;
       const next = event(nextSeq, "message", {
         speaker: "kin",
-        // A fixed-width counter keeps every server message a distinct string,
-        // so one occurrence can be counted without a prefix matching another.
         content: `soak ${label} ${String(written).padStart(3, "0")}`,
         visibility: { user: true, task: true },
       });
@@ -2800,8 +2532,6 @@ describe("R-rn-stream-soak — ten simulated minutes", () => {
       await settle();
     }
 
-    // The soak opens on a healthy, already-connected stream (the first connect
-    // is not a reconnect and has its own case above).
     await model.start();
     await settle();
     expect(model.getState().status).toBe("ready");
@@ -2810,10 +2540,6 @@ describe("R-rn-stream-soak — ten simulated minutes", () => {
     expect(model.getState().banner).toBeNull();
     expectTranscript();
 
-    /**
-     * A one-second Wi-Fi flap: the connection drops and the first retry heals
-     * it. Nothing may appear on screen.
-     */
     async function flap(label: string): Promise<void> {
       const paintMark = paints.length;
       await drop();
@@ -2832,11 +2558,6 @@ describe("R-rn-stream-soak — ten simulated minutes", () => {
       virtualMs += CYCLE_UPTIME_MS;
     }
 
-    /**
-     * A real outage: at least two consecutive opens fail before one lands.
-     * The band appears once, and the durable catch-up is the only way the
-     * events the daemon wrote meanwhile reach the transcript.
-     */
     async function deep(failedOpens: number, label: string): Promise<void> {
       const paintMark = paints.length;
       // Written while the phone is off the air: no stream can deliver these.
@@ -2853,8 +2574,6 @@ describe("R-rn-stream-soak — ten simulated minutes", () => {
       const opensBefore = fake.connections.length;
       await fireWait();
       expect(fake.connections).toHaveLength(opensBefore + 1);
-      // The daemon replays past the cursor, and the merge drops the seq the
-      // catch-up already applied: one row, not two.
       connection().push(frame(missed[1]));
       connection().push(frame(writeMessage(`${label} live`)));
       await settle();
@@ -2868,11 +2587,6 @@ describe("R-rn-stream-soak — ten simulated minutes", () => {
       virtualMs += CYCLE_UPTIME_MS;
     }
 
-    /**
-     * The outage that outlives the retry budget: five failed opens reach
-     * `offline`. The give-up sentence is the last word — no late retry may
-     * repaint the pending band over it.
-     */
     async function giveUp(): Promise<void> {
       const paintMark = paints.length;
       fake.failOpen();
@@ -2914,12 +2628,6 @@ describe("R-rn-stream-soak — ten simulated minutes", () => {
       virtualMs += CYCLE_UPTIME_MS;
     }
 
-    /**
-     * A give-up whose manual retry lands on a buffering proxy: the response is
-     * accepted, no byte arrives, twice — the stream stops retrying and the
-     * durable log becomes the live channel. The person then reopens a real
-     * stream, which is what the soak continues on.
-     */
     async function proxyHandover(label: string): Promise<void> {
       const paintMark = paints.length;
       await giveUp();
@@ -2928,9 +2636,6 @@ describe("R-rn-stream-soak — ten simulated minutes", () => {
       manualResume = true;
       try {
         const resumed = model.resume();
-        // The press's own pending line is published synchronously; the
-        // starved retry the new stream reports afterwards is the network's
-        // paint, not the person's (`R-rn-reconnect-band-starvation`).
         manualResume = false;
         await settle();
         // First accepted, empty response.
@@ -2959,8 +2664,6 @@ describe("R-rn-stream-soak — ten simulated minutes", () => {
       expect(fake.connections).toHaveLength(opens);
       expectTranscript();
 
-      // The person reopens the conversation: a real stream takes the channel
-      // back from the poll.
       await model.start();
       await settle();
       connection().push(frame(writeMessage(`${label} reopened`)));
@@ -2970,10 +2673,6 @@ describe("R-rn-stream-soak — ten simulated minutes", () => {
       virtualMs += CYCLE_UPTIME_MS;
     }
 
-    /**
-     * The last flap carries the round's own `result`: the retry recovers and
-     * the conversation settles, still without a band.
-     */
     async function finalFlap(): Promise<void> {
       const paintMark = paints.length;
       await drop();
@@ -2988,10 +2687,6 @@ describe("R-rn-stream-soak — ten simulated minutes", () => {
       expectTranscript("succeeded");
     }
 
-    // Fourteen reconnect cycles: seven flaps, four deep outages, two
-    // give-ups (one recovered by a stream, one by the fallback). A flap is
-    // what Ethan's one-second Wi-Fi walk produced; the deep ones and the two
-    // give-ups are the outages a person must be able to read.
     await flap("flap-01");
     await deep(2, "deep-02");
     await flap("flap-03");
@@ -3011,27 +2706,15 @@ describe("R-rn-stream-soak — ten simulated minutes", () => {
     const automaticResuming = paints.filter(
       (paint) => paint.banner === "resuming" && !paint.manual,
     );
-    // Four deep outages and two give-ups, plus the starved retry inside the
-    // proxy handover: a network that accepts the connection and delivers no
-    // byte paints on the retry that follows, then the fallback owns the
-    // channel (R-rn-reconnect-band-starvation). The seven flaps painted
-    // nothing.
     expect(automaticResuming).toHaveLength(7);
     expect(
       paints.filter((paint) => paint.banner === "resuming" && paint.manual),
     ).toHaveLength(2);
     // Every cycle ended in a readable state, never on the pending sentence.
     expect(paints[paints.length - 1].banner).toBeNull();
-    // Ten simulated minutes: 13 full cycles of 45 s uptime between drops plus
-    // every retry delay the stream actually asked to wait (8 flap drops at
-    // 0.5 s, including the final one; three 2-open outages at 3.5 s; one
-    // 3-open outage at 7.5 s; two give-ups at 15.5 s; one barren retry at
-    // 0.5 s). Pinned so the simulated clock cannot silently shrink.
     expect(virtualMs).toBe(638_500);
     expect(delays.length).toBe(32);
     expect(catchUps.length).toBeGreaterThanOrEqual(12);
-    // Final recovery: the banner is down and the last thing the stream did was
-    // carry the round's result into the transcript.
     expect(model.getState().banner).toBeNull();
     expect(model.getState().running).toBe(false);
     expect(model.getState().status).toBe("ready");

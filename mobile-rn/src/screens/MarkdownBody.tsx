@@ -1,22 +1,3 @@
-/**
- * KIN-MOBILE-002 R4a/R4b — one agent message, drawn block by block.
- *
- * The blocks come from the console's own parse (`ui/src/lib/markdownBlocks.ts`,
- * imported by relative path) rather than a second implementation: a heading is
- * a heading, `- item` lines are a list, a fenced sample is mono code, `> quote`
- * is a quoted block and `---` is a 1pt rule. A message that is only a paragraph
- * is still the one `<Text>` the view drew before this module existed.
- *
- * No colour is written here. Sizes and weights are local; every colour comes
- * from the view's `textStyle` or from the `styles` prop, which
- * `ConversationView` builds from its own literals (the token layer, R1b,
- * takes them over).
- *
- * R4b: inline runs come from the console's other parse
- * (`ui/src/lib/markdownInline.ts`) — bold, italic, code and a link's label
- * draw as emphasis instead of their markers. A fenced block and a table cell
- * stay literal: a sample is text, not prose.
- */
 
 import { useMemo, type ReactNode } from "react";
 import {
@@ -53,11 +34,6 @@ export type MessageBodyProps = {
 
 const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 
-/**
- * One text run as nested `<Text>`: strong is bold, em is italic, code is a
- * mono run on the fill, a link's label takes link ink and an underline. No
- * inline syntax returns the bare string, so the common case is untouched.
- */
 function inlineChildren(
   text: string,
   styles: MessageBodyStyles | undefined,
@@ -100,8 +76,6 @@ function inlineChildren(
 export function MessageBody({ text, textStyle, styles }: MessageBodyProps) {
   const blocks = useMemo(() => splitBlocks(text), [text]);
 
-  // The common case: no block syntax at all. Draw the one `<Text>` the view
-  // drew before, so a plain answer paints exactly as it did.
   if (blocks.length === 0) return <Text style={textStyle} />;
   if (blocks.length === 1 && blocks[0].type === "p") {
     return (
@@ -231,8 +205,6 @@ const sheet = StyleSheet.create({
     height: 1,
   },
   inlineCode: {
-    // A touch under the body size, as the console's code run is: mono at the
-    // body's own size reads larger than the prose around it.
     fontFamily: MONO,
     fontSize: 15,
   },

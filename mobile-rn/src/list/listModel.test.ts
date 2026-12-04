@@ -27,13 +27,6 @@ import {
   type ListViewState,
 } from "./listModel";
 
-/**
- * KIN-MOBILE-001 R3 — the conversation list's headless model.
- *
- * The fixture is the signed three-level shape: three machines, two projects on
- * two of them, twelve-plus conversations. No real hostnames, ids or tokens.
- */
-
 function task(
   partial: Partial<Task> & Pick<Task, "id" | "cwd" | "created_at">,
 ): Task {
@@ -143,9 +136,6 @@ describe("KIN-MOBILE-001 R3 list model — grouping", () => {
   });
 
   it("KIN-MOBILE-001 R3: an unnamed device heads with the catalogue's own word", () => {
-    // A device whose list has not loaded yet has neither a machine label nor
-    // an id to fall back to. The heading must be a real catalogue word, not a
-    // key path the reader would see as literal text.
     const groups = buildListGroups(
       [task({ id: "u1", cwd: "/work/alpha", created_at: 1 })],
       { selfDeviceId: "", t: realT, formatTime },
@@ -183,8 +173,6 @@ describe("KIN-MOBILE-001 R3 list model — grouping", () => {
     });
     const groups = applyFolds(groupsOf(), store);
     const laptop = groups[0]!;
-    // The default opened alpha; a stored close beats it. Beta was folded by
-    // default; a stored open beats that.
     expect(laptop.projects[0]!.open).toBe(false);
     expect(laptop.projects[1]!.open).toBe(true);
   });
@@ -290,8 +278,6 @@ describe("KIN-MOBILE-001 R3 list model — request state", () => {
     const before = controller.state().groups;
 
     const state = await controller.load();
-    // No network on the phone is not the node refusing: the cached rows stay
-    // and the surface says 离线 rather than blaming the read.
     expect(state.groups).toBe(before);
     expect(state.status).toBe("offline");
     expect(state.error).toBe("offline");
@@ -328,8 +314,6 @@ describe("KIN-MOBILE-001 R3 list model — request state", () => {
     const state = await controller.load();
     expect(state.status).toBe("failed");
     expect(state.error).toBe("expired");
-    // One read per endpoint (the page, the two pending lists and the project
-    // records), and not a single retry of the dead token.
     expect(calls).toBe(4);
     expect(taskCalls).toBe(1);
   });
@@ -392,15 +376,6 @@ function serverQuestion(taskId: string, id = `question-${taskId}`): UserQuestion
   return { id, task_id: taskId } as unknown as UserQuestion;
 }
 
-/**
- * One fake node for the controller's four parallel reads, routed by path.
- * Handlers receive their own call number, so a test can make the second
- * pending read fail while the first stays good.
- *
- * A server search is its own route: the page's exact URL keeps matching
- * `listTasksPath()` byte for byte, and only a URL carrying `&q=` reaches
- * `search`, which is told the decoded term. `urls` records every request.
- */
 function controllerFetch(handlers: {
   tasks: (call: number) => Response | Promise<Response>;
   search?: (term: string, call: number) => Response | Promise<Response>;
@@ -527,9 +502,6 @@ describe("KIN-MOBILE-001 R5 list model — server pending counts", () => {
     await controller.load();
     expect(pendingRows(controller.state())).toEqual([["a1", 1]]);
 
-    // The tasks read still works; only one of the two pending lists is down.
-    // The rows and their counts stay exactly as they were, and the list is not
-    // blamed for a read the reader never asked to be authoritative.
     approvalsFail = true;
     const state = await controller.load();
 
@@ -570,8 +542,6 @@ describe("KIN-MOBILE-001 R5 list model — server pending counts", () => {
       selfDeviceId: "dev-a",
       t,
       formatTime,
-      // The first tasks and approvals reads belong to the older load; the
-      // second pair describes the page the reader is looking at now.
       fetchImpl: ((input: string) => {
         const url = String(input);
         if (url.endsWith(listTasksPath())) {
@@ -598,9 +568,6 @@ describe("KIN-MOBILE-001 R5 list model — server pending counts", () => {
     await newer;
     expect(pendingRows(controller.state())).toEqual([["newer", 1]]);
 
-    // The older page's counts arrive with its tasks, long after the newer
-    // answer landed. Both are dropped whole: no older row, and no older count
-    // leaking onto the newer row either.
     olderPage.resolve(response([pageTask("older", 1000)]));
     await older;
 
@@ -619,21 +586,7 @@ function deferred<T>(): {
   return { promise, resolve };
 }
 
-/**
- * KIN-MOBILE-001 R3 — older pages (`before` paging).
- *
- * The node pages by task id: `GET /api/tasks?page=1&limit=20&before=<oldest
- * loaded id>`. The web list has scrolled this way since the list shipped
- * (`ui/src/components/sessions/SessionList.tsx` `loadOlder()`); these cases
- * pin the phone's cursor rule, its stop rule and the two answers it must
- * refuse (a duplicate request and a page a refresh has superseded).
- */
 describe("KIN-MOBILE-001 R3 list model — older pages", () => {
-  /**
-   * rNN..rMM. Task ids are ULIDs, so a higher number is a newer row: the
-   * server's `id DESC` page runs newest to oldest, and the smallest id on it
-   * is the `before` cursor.
-   */
   function pageOf(from: number, count: number): Task[] {
     return Array.from({ length: count }, (_, i) => {
       const n = from + i;
@@ -718,8 +671,6 @@ describe("KIN-MOBILE-001 R3 list model — older pages", () => {
     expect(ended.hasMore).toBe(false);
     expect(rowIds(ended)).toHaveLength(24);
 
-    // A further end reach must not send a request, let alone read the same
-    // cursor again.
     const again = await controller.loadOlder();
     expect(again).toBe(ended);
     expect(calls).toBe(2);
@@ -765,8 +716,6 @@ describe("KIN-MOBILE-001 R3 list model — older pages", () => {
     expect(rowIds(failed)).toHaveLength(20);
     expect(failed.hasMore).toBe(true);
     expect(failed.olderError).toBe("unreachable");
-    // The page itself is still the good one; the failure belongs to the
-    // footer, not to the list's own status.
     expect(failed.error).toBeNull();
     expect(failed.status).toBe("ready");
 
@@ -857,8 +806,6 @@ describe("KIN-MOBILE-001 R3 list model — older pages", () => {
     );
     await source.load();
     const snapshot = await source.loadOlder();
-    // The snapshot carries the raw rows, so the restore has something to
-    // merge the re-read first page into.
     expect(snapshot.tasks).toHaveLength(24);
 
     let reread = 0;
@@ -960,8 +907,6 @@ describe("KIN-MOBILE-001 R3 list memory", () => {
     expect(pendingRows(controller.state())).toHaveLength(14);
 
     const folded = controller.toggleProject("dev-a", "/work/beta");
-    // The page behind the fold is the restored one, not a fresh loading
-    // state: every row is still there and only the fold moved.
     expect(folded.status).toBe("ready");
     expect(pendingRows(folded)).toHaveLength(14);
     const beta = folded.groups
@@ -979,9 +924,6 @@ describe("KIN-MOBILE-001 R3 list memory", () => {
       formatTime,
       store: createMemoryFoldStore(),
     };
-    // A failure is a network fact about the moment. Restoring it would trap
-    // the mount on an error it never retries, so the controller starts on
-    // loading and the mount reads.
     const failed = createListController({
       ...options,
       initialState: {
@@ -1016,14 +958,6 @@ describe("KIN-MOBILE-001 R3 list memory", () => {
   });
 });
 
-/**
- * KIN-MOBILE-001 R3 — the heading's name comes from the project record.
- *
- * `/api/projects` is the authority for a project's identity and name; a cwd is
- * only one of its addresses. The web list already adapts those records in
- * `ui/src/components/sessions/SessionList.tsx:670-692`; the phone reads the
- * same endpoint through the same shared bucketing rule.
- */
 describe("KIN-MOBILE-001 R3 list model — project names", () => {
   const alphaRecord = {
     id: "p1",
@@ -1056,9 +990,6 @@ describe("KIN-MOBILE-001 R3 list model — project names", () => {
       "[seed] Project Alpha",
       "beta",
     ]);
-    // The heading keeps the record's first root as its key, so folds, search
-    // and the stored order keep answering to the same bucket; both roots' rows
-    // file under it.
     expect(projects[0]!.key).toBe("/work/alpha");
     expect(projects[0]!.rows.map((row) => row.id)).toEqual(["pa1", "pa2"]);
     // A folder no record claims keeps its own heading and the folder's name.
@@ -1113,9 +1044,6 @@ describe("KIN-MOBILE-001 R3 list model — project names", () => {
       "[seed] Project Alpha",
     );
 
-    // The task page keeps answering; only the names' read is down. The list
-    // keeps its rows and the names it already learned — a failed name read is
-    // not a failed page.
     projectsFail = true;
     const state = await controller.load();
     expect(state.status).toBe("ready");
@@ -1124,8 +1052,6 @@ describe("KIN-MOBILE-001 R3 list model — project names", () => {
       "a1",
     ]);
 
-    // A controller that never read the records is not failed either: with no
-    // record, the folder's own name is the honest heading.
     const fresh = createListController({
       origin: "http://kin.example.com",
       selfDeviceId: "dev-a",
@@ -1185,18 +1111,6 @@ describe("KIN-MOBILE-001 row time production wiring", () => {
   });
 });
 
-/**
- * KIN-MOBILE-001 §2 — the list search asks the node, not only the loaded page.
- *
- * The signed cell reads 「展开项目、滚动、搜索、点一条对话」 with
- * 「…搜索词保留」. `filterGroups` narrows only the ~20 rows the first page
- * holds, so a conversation older than the page is invisible to it. The node
- * already answers `GET /api/tasks?q=` (`internal/api/api.go`,
- * `internal/store/store.go`): title / prompt / cwd / agent / id, case
- * insensitive, LIKE-escaped, term capped at 200 characters. These cases pin
- * the model half — the transport path and the controller's second flow. The
- * screen wiring is R-rn-list-search-server-b.
- */
 describe("KIN-MOBILE-001 §2 list model — server search", () => {
   /** A controller over the fixture machines, wired to the recording fake node. */
   function searchController(
@@ -1217,8 +1131,6 @@ describe("KIN-MOBILE-001 §2 list model — server search", () => {
     const controller = searchController({
       urls,
       tasks: () => response([pageTask("a1", 1000), pageTask("a2", 900)]),
-      // z9 is yesterday's conversation: it is not on the loaded page, so only
-      // a server read can draw it.
       search: () => response([pageTask("z9", 50)]),
     });
     await controller.load();
@@ -1272,8 +1184,6 @@ describe("KIN-MOBILE-001 §2 list model — server search", () => {
 
     newAnswer.resolve(response([pageTask("n1", 900)]));
     await newer;
-    // The old term answers last. Its rows belong to a question the reader has
-    // already replaced, so the answer is dropped whole (AGENTS.md rule 11).
     oldAnswer.resolve(response([pageTask("o1", 100)]));
     const late = await older;
 
@@ -1326,8 +1236,6 @@ describe("KIN-MOBILE-001 §2 list model — server search", () => {
     });
 
     const pending = controller.search("sunrise");
-    // A full page read completes while the search is still out; the two are
-    // separate flows, so neither supersedes the other's answer.
     const page = await controller.load();
     expect(page.status).toBe("ready");
 
@@ -1372,8 +1280,6 @@ describe("KIN-MOBILE-001 §2 list model — server search", () => {
       }),
     });
     await controller.load();
-    // The default opens only the newest project, alpha. Beta is folded, so a
-    // search that did not open its matches would hide its own row.
     expect(
       controller.state().groups[0]!.projects.map((project) => [
         project.key,
@@ -1391,8 +1297,6 @@ describe("KIN-MOBILE-001 §2 list model — server search", () => {
       ?.projects.find((project) => project.key === "/work/beta");
     expect(beta?.open).toBe(true);
     expect(groupRowIds(view.groups)).toEqual(["b9"]);
-    // A search never writes the reader's folds: clearing the term hands them
-    // back exactly as they were.
     expect(store.read()).toEqual({});
 
     // The fold the reader flips afterwards is still the page's own.
@@ -1412,8 +1316,6 @@ describe("KIN-MOBILE-001 §2 list model — server search", () => {
 
     const view = await controller.search("nothing");
 
-    // "No matches" is a ready answer with nothing in it; an empty device
-    // heading would be a list that says the machines have no conversations.
     expect(view).toEqual({
       query: "nothing",
       status: "ready",

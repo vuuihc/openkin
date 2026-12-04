@@ -147,9 +147,6 @@ describe("deduping the same event", () => {
     for (let i = 0; i < NotifyDeduper.MAX_SEEN; i++) {
       assert.equal(dedupe.remember(event(i)), true);
     }
-    // One more insertion evicts the oldest key, so it can be shown again; the
-    // newest one is still remembered. An unbounded set would keep every task
-    // id forever.
     assert.equal(dedupe.remember(event(NotifyDeduper.MAX_SEEN)), true);
     assert.equal(dedupe.remember(event(0)), true);
     assert.equal(dedupe.remember(event(NotifyDeduper.MAX_SEEN)), false);
@@ -180,9 +177,6 @@ describe("opening the event's link", () => {
   });
 
   it("takes the path out of the node's absolute link, wherever it points", () => {
-    // The node writes ui.base_url, which can be the Hub URL while this shell
-    // loads the console from localhost. Only the path is ever opened, so the
-    // host must not decide whether the tap lands.
     assert.equal(
       safeNotifyPath("https://kin.example.com/tasks/01ABC?from=push", origin),
       "/tasks/01ABC?from=push",
@@ -194,8 +188,6 @@ describe("opening the event's link", () => {
   });
 
   it("falls back to the conversation list for anything else", () => {
-    // The list is the landing because every row there carries the waiting
-    // count; the inbox it used to name is gone.
     for (const url of [
       "https://evil.example/admin?focus=a1",
       "javascript:alert(1)",
@@ -215,8 +207,6 @@ describe("opening the event's link", () => {
   });
 
   it("opens a tray approval in its conversation, or the list without one", () => {
-    // The tray row knows which task the approval belongs to; landing on the
-    // card is the same destination a push names.
     assert.equal(approvalPath("appr-1", "01ABC"), "/tasks/01ABC?focus=appr-1");
     assert.equal(approvalPath("appr-1"), "/sessions");
   });
@@ -231,16 +221,12 @@ describe("opening the event's link", () => {
   };
 
   it("opens the task an event names when its link is missing or unusable", () => {
-    // The banner text can be right while the link is not: the task id is the
-    // destination the event names, so the list must not win over it.
     assert.equal(notifyOpenPath(taskEvent), "/tasks/01ABC");
     assert.equal(notifyOpenPath({ ...taskEvent, url: "javascript:alert(1)" }), "/tasks/01ABC");
     assert.equal(notifyOpenPath({ ...taskEvent, url: "https://evil.example/admin" }), "/tasks/01ABC");
   });
 
   it("keeps a destination the node did write, even when the event names a task", () => {
-    // The link is the node's own answer; only a link that names no destination
-    // is replaced by the task id.
     assert.equal(notifyOpenPath({ ...taskEvent, url: "/sessions" }), "/sessions");
     assert.equal(notifyOpenPath({ ...taskEvent, url: "/routines" }), "/routines");
     assert.equal(
@@ -250,8 +236,6 @@ describe("opening the event's link", () => {
   });
 
   it("never turns a task id into anything but a task path", () => {
-    // The id arrives on the bus, so it gets the same "known route" treatment
-    // as a link: anything that could escape /tasks/ is not a task id.
     for (const taskId of ["../settings", "a/b", "a b", "javascript:alert(1)", ""]) {
       assert.equal(notifyOpenPath({ ...taskEvent, task_id: taskId }), "/sessions", taskId);
     }
@@ -268,8 +252,6 @@ describe("approval actions", () => {
   });
 });
 
-// The display policy, exercised without Electron: the shell is only allowed to
-// show what parseNotifyEvent accepted, and a click must land on a console path.
 class FakeNotification {
   options: NotificationOptions;
   showCount = 0;
@@ -353,17 +335,10 @@ describe("showing a notification", () => {
     assert.equal(created[0]?.showCount, 1);
 
     created[0]?.emitClick();
-    // The node wrote the Hub origin; this shell is on localhost. Only the path
-    // is opened, so the tap still names the approval.
     assert.deepEqual(opened, ["/tasks/01ABC?focus=appr-1"]);
   });
 
   it("opens the task a banner names when its link is missing", () => {
-    // A latent empty/unusable-link hole, not the reported tap: every link the
-    // node writes is a console route the shell already opens, so the chain is
-    // whole for shipped events. The reported tap stays unexplained; the
-    // leading candidate is a banner created before a relaunch and clicked
-    // after it.
     const { notifier, created, opened } = fakeNotifier({
       origin: () => "http://127.0.0.1:7777",
     });
@@ -381,8 +356,6 @@ describe("showing a notification", () => {
   });
 
   it("still opens the list for an event that names neither a task nor a path", () => {
-    // The fallback is the security floor, not the bug: an event that names no
-    // destination must land where the waiting counts are.
     const { notifier, created, opened } = fakeNotifier();
     notifier.onNotify({
       kind: "task",
@@ -421,8 +394,6 @@ describe("showing a notification", () => {
   });
 
   it("names the path it opened in the shell log", (t) => {
-    // The tap report could not tell which layer lost the path because the log
-    // line did not carry it. One resolution feeds the click and the log.
     const log = t.mock.method(console, "log");
     const { notifier } = fakeNotifier({
       origin: () => "http://127.0.0.1:7777",
@@ -463,8 +434,6 @@ describe("showing a notification", () => {
     notifier.onNotify(approval);
     assert.equal(created.length, 0);
 
-    // The reader looked away; the node rebroadcasts the same event. It was
-    // already presented in the window, so it is not news now.
     focused = false;
     notifier.onNotify(approval);
     assert.equal(created.length, 0);
@@ -486,8 +455,6 @@ describe("showing a notification", () => {
     assert.equal(created.length, 1);
     notifier.onNotify({ ...quota, status: "resumed", title: "Provider quota available" });
     assert.equal(created.length, 2);
-    // The waiting banner is the slot the resumed state takes over; leaving it
-    // behind stacks two macOS notifications for one task.
     assert.equal(created[0]?.closeCount, 1);
     assert.equal(created[1]?.closeCount, 0);
 
@@ -500,8 +467,6 @@ describe("showing a notification", () => {
   });
 
   it("closes the banner it forgets when the slot map is full", () => {
-    // A long-lived shell sees more events than the map holds. Dropping a key
-    // without closing its banner leaves a window nothing can dismiss.
     const { notifier, created } = fakeNotifier();
     for (let i = 0; i <= Notifier.MAX_SHOWN; i++) {
       notifier.onNotify({ ...approval, id: `appr-${i}`, task_id: `task-${i}` });
@@ -529,8 +494,6 @@ describe("showing a notification", () => {
     notifier.onNotify(quota);
     assert.equal(created.length, 1);
 
-    // The reader opened the task; the wait ended while they were reading it.
-    // No second banner, but the stale "waiting" one must not survive.
     viewing = "t1";
     notifier.onNotify({ ...quota, status: "resumed", title: "Provider quota available" });
     assert.equal(created.length, 1);

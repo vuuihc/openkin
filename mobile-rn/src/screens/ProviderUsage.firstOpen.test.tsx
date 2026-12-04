@@ -10,21 +10,6 @@ import type {
 import ProviderUsage from "./ProviderUsage";
 import ProviderUsageSheet from "./ProviderUsageSheet";
 
-/**
- * KIN-MOBILE-001 R6 — the usage sheet's first open.
- *
- * Two signed §7 cells own this suite (`KIN-MOBILE-001.md:123-124`): the slow
- * state is a sheet skeleton with 关闭 always usable, and the sheet is modal, so
- * the reader's focus enters its title. The model's opening view is `loading`
- * with both lists empty (`providersModel.ts:172-177`), which is exactly the
- * first open; a refresh keeps the rows it already had and must not cover them
- * with placeholders.
- *
- * The skeleton is decorative: one spoken loading word, no role, no handler.
- * `focusNode` is mocked like `Approvals.test.tsx:15` so the assertion is about
- * which node the screen asks for, not about a native call.
- */
-
 jest.mock("../a11y/focus", () => ({ focusNode: jest.fn(() => true) }));
 
 const focusMock = jest.mocked(focusNode);
@@ -107,10 +92,6 @@ describe("KIN-MOBILE-001 R6 usage sheet first open", () => {
     );
 
     expect(screen.getByTestId("usage-skeleton")).toBeTruthy();
-    // Four tile-shaped placeholders in the real 2×2 rhythm and three rows.
-    // The rows sit in a block hidden from the reader, so only the default
-    // query proves they are not reader stops; the pointer view still counts
-    // them.
     expect(screen.getAllByTestId("usage-skeleton-tile")).toHaveLength(4);
     expect(screen.queryByTestId("usage-skeleton-bar")).toBeNull();
     expect(
@@ -170,8 +151,6 @@ describe("KIN-MOBILE-001 R6 usage sheet first open", () => {
     // 关闭始终可用 while the read is in flight (`KIN-MOBILE-001.md:123`).
     await fireEvent.press(screen.getByTestId("usage-close"));
     expect(onClose).toHaveBeenCalledTimes(1);
-    // The scrim is a pointer target outside the modal card, so the reader
-    // never stops on it; a finger still closes the sheet with it.
     await fireEvent.press(
       screen.getByTestId("usage-sheet-scrim", { includeHiddenElements: true }),
     );
@@ -244,8 +223,6 @@ describe("KIN-MOBILE-001 R6 usage sheet first open", () => {
   });
 
   it("KIN-MOBILE-001 R6: the caption is gone from a first load", async () => {
-    // The real catalogue, not the identity stub: the old sentence was a bare
-    // `usage.loading` text node, and this row replaces it with the skeleton.
     const loadingWord = translate("usage.loading");
     const screen = await render(
       <ProviderUsage

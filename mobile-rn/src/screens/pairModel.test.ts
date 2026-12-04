@@ -1,17 +1,7 @@
 import { describe, expect, it } from "@jest/globals";
 import type { AppState, PairingReason } from "../auth/pairing";
-// The phone's adapter extends the shared catalogs in place; the phone-only
-// keys this screen renders are only resolvable through it (TASTE 10).
 import { en, t, zh } from "../i18n";
 import { bootHref, pairView } from "./pairModel";
-
-/**
- * KIN-MOBILE-001 R2b — the pairing screen's pure view-model.
- *
- * The screen itself is a thin renderer over these functions, so every sentence
- * choice and every enabled state is proven here without a renderer (ADR 0036
- * §3 keeps component tests for R3).
- */
 
 function lookup(tree: unknown, path: string): string | undefined {
   let current: unknown = tree;
@@ -57,8 +47,6 @@ describe("KIN-MOBILE-001 R2b pairing view-model", () => {
     for (const view of failures) {
       expect(view.landing).toBeNull();
       expect(view.bodyKey).not.toBeNull();
-      // The model has no instruction to drop the typed text; the screen keeps it
-      // so a retry needs no retyping.
       expect(Object.keys(view).sort()).toEqual(
         ["actionKey", "bodyKey", "canSubmit", "headingKey", "landing"].sort(),
       );
@@ -90,8 +78,6 @@ describe("KIN-MOBILE-001 R2b pairing view-model", () => {
   it("KIN-MOBILE-001 R2b: a paired state lands on the list route and an unpaired one on pairing", () => {
     expect(bootHref(state("list", "none"))).toBe("/list");
     expect(bootHref(state("pairing", "none"))).toBe("/pair");
-    // An expired token is not a fresh entry: the pairing screen must render
-    // its reason sentence on the first frame, so the href carries it.
     expect(bootHref(state("pairing", "expired"))).toBe("/pair?reason=expired");
     expect(bootHref(state("pairing", "rejected"))).toBe("/pair");
 
@@ -118,8 +104,6 @@ describe("KIN-MOBILE-001 R2b pairing view-model", () => {
         ["en", en],
       ] as const) {
         const value = lookup(catalog, key);
-        // `t()` falls back to the dotted path, so a missing key is a visible
-        // row that reads `pairing.expired`; both checks below catch it.
         expect({ key, locale, value }).toEqual({
           key,
           locale,
@@ -146,8 +130,6 @@ describe("KIN-MOBILE-001 R2b pairing view-model", () => {
     expect(connected).not.toContain("{");
     expect(connected).not.toContain("}");
 
-    // The same fallback the web layer uses: an unknown dotted path reads as
-    // itself rather than throwing or rendering nothing.
     expect(t("pairing.doesNotExist")).toBe("pairing.doesNotExist");
   });
 });

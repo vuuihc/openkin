@@ -1,25 +1,9 @@
 import { afterEach, describe, expect, it, jest } from "@jest/globals";
 import { apiFetch, NETWORK_PROBE_TIMEOUT_MS } from "./transport";
 
-/**
- * The production default probe reads `expo-network`. Every case below that
- * cares about the split injects its own probe; the one case that names the
- * default mocks the module, because its native side does not exist under Jest.
- */
 jest.mock("expo-network", () => ({
   getNetworkStateAsync: async () => ({ isConnected: false }),
 }));
-
-/**
- * R-rn-offline-cause — one network-layer failure, two sentences.
- *
- * A rejected fetch, a timeout and a body-read abort are the same at the
- * transport's edge; only the phone's own connectivity tells 设备离线 from
- * 网络不可达. The probe is injected here exactly as production injects
- * `expo-network`, so these cases pin the split without a native module.
- * HTTP failures never ask the probe: a 401 is an expired link and a 5xx is a
- * node that answered, whatever the radio says.
- */
 
 const ORIGIN = "https://kin.example.com";
 const PATH = "/api/tasks";
@@ -66,8 +50,6 @@ describe("R-rn-offline-cause transport reasons", () => {
   });
 
   it("R-rn-offline-cause: with no injected probe the transport reads expo-network, so a phone with no radio reports offline", async () => {
-    // No `networkProbe`: this is the path production uses, where the screen
-    // passes nothing and `readNetworkState` consults the platform module.
     const result = await apiFetch(ORIGIN, PATH, { fetchImpl: failingFetch() });
 
     expect(result).toEqual({ ok: false, status: null, reason: "offline" });
@@ -130,9 +112,6 @@ describe("R-rn-offline-cause transport reasons", () => {
 
     expect(settled).toHaveBeenCalledTimes(1);
     expect(NETWORK_PROBE_TIMEOUT_MS).toBeGreaterThan(20);
-    // The request promise itself settles unreachable once its probe bound
-    // expires; the case does not await it, so a mutant that removes the bound
-    // fails this assertion instead of stalling the suite.
     jest.clearAllTimers();
   });
 });

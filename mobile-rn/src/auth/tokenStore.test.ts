@@ -7,15 +7,6 @@ import {
   type SecureBackend,
 } from "./tokenStore";
 
-/**
- * R-rn-hub-signin — the one Keychain entry now holds either a node pairing or
- * a Hub sign-in.
- *
- * The installed app wrote `{origin, token}` before this change, so an entry
- * without `kind` must keep reading as a node session. A Hub session has no
- * secret in the Keychain: its credential is the native cookie jar.
- */
-
 function memoryStore(): SecureBackend & { entries: Map<string, string> } {
   const entries = new Map<string, string>();
   return {
@@ -78,14 +69,6 @@ describe("R-rn-hub-signin token store", () => {
   });
 });
 
-/**
- * R-rn-session-read-stall — the read path a freshly paired phone takes.
- *
- * Pairing writes the session, the list reads it, and the conversation opened
- * next reads it again. That second native call is what stalled behind the
- * pairing write. These cases pin the two in-memory answers — what this run
- * wrote, and one shared read in flight — without touching the stored shape.
- */
 function countingStore(): {
   store: SecureBackend & { entries: Map<string, string> };
   reads: () => number;
@@ -125,9 +108,6 @@ describe("R-rn-session-read-stall token store", () => {
       return nativeWrite(key, value);
     };
 
-    // The pairing write is still settling when the conversation asks for the
-    // session: the answer is the one this run just wrote, not a second
-    // Keychain read that can queue behind the write.
     const write = writeSession(NODE, store);
     await expect(readSession(store)).resolves.toEqual(NODE);
     expect(reads()).toBe(0);
@@ -150,8 +130,6 @@ describe("R-rn-session-read-stall token store", () => {
 
     const first = readSession(store);
     const second = readSession(store);
-    // Both callers are in flight before the platform answers: the second
-    // joined the first read instead of starting its own.
     release();
 
     await expect(Promise.all([first, second])).resolves.toEqual([null, null]);
@@ -165,8 +143,6 @@ describe("R-rn-session-read-stall token store", () => {
     let calls = 0;
     store.getItemAsync = async (key) => {
       calls += 1;
-      // The first native call never settles: this is the read that left the
-      // conversation on its skeleton.
       if (calls === 1) return await new Promise<string | null>(() => undefined);
       return native(key);
     };
@@ -177,8 +153,6 @@ describe("R-rn-session-read-stall token store", () => {
     void readSession(store);
     expect(calls).toBe(1);
 
-    // The conversation's retry opts out of the single-flight promise: a read
-    // that never answered must not be joined a second time.
     const fresh = readSession(store, { fresh: true });
     expect(calls).toBe(2);
 
@@ -193,8 +167,6 @@ describe("R-rn-session-read-stall token store", () => {
 
     await clearSession(store);
 
-    // The post-clear read asks the Keychain again and finds nothing; the
-    // written answer cannot be resurrected into a signed-out screen.
     await expect(readSession(store)).resolves.toBeNull();
     expect(reads()).toBe(1);
   });

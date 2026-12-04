@@ -27,13 +27,6 @@ import type { ApprovalsScreenProps } from "./Approvals";
 import ConversationScreen from "./ConversationScreen";
 import ConversationView from "./ConversationView";
 
-/**
- * The section is a function component and this RTL build exposes only host
- * nodes, so the test records the props the conversation handed it while the
- * real section still renders. Embedded mode draws no badge, and this is the
- * only place the mounted `pendingCount` is observable — it is the view state
- * the screen produced, not a second source.
- */
 const mockSectionProps: Array<import("./Approvals").ApprovalsSectionProps> = [];
 jest.mock("./Approvals", () => {
   const actual =
@@ -46,19 +39,6 @@ jest.mock("./Approvals", () => {
     },
   };
 });
-
-/**
- * KIN-MOBILE-001 R5c — the conversation mounts the approval it is waiting on.
- *
- * R5's model and R5b's cards are proven in their own suites. This one is about
- * the mount: the conversation route reads the node's pending lists, shows only
- * the cards whose record belongs to this task above the transcript, sends the
- * same decision the web console sends, keeps a handled row and restores a
- * failed card, draws nothing when nothing is pending, and aborts the pending
- * read when the person leaves (AGENTS.md §11).
- *
- * The Keychain and the network are injected, so nothing here touches either.
- */
 
 const TASK_ID = "task-1";
 const ORIGIN = "https://kin.example.com";
@@ -247,11 +227,6 @@ async function renderConversation(
   );
 }
 
-/**
- * The slice of `AppState` the conversation subscribes to. `currentState` is
- * what the screen reads before its first transition, so the fake tracks it:
- * the real module reports the platform's current status there.
- */
 function fakeAppState(): {
   port: AppStateLike;
   emit: (status: AppStateStatus) => void;
@@ -316,19 +291,13 @@ describe("KIN-MOBILE-001 R5 conversation approvals", () => {
     expect(screen.queryByTestId("card:approval:a-other")).toBeNull();
     expect(screen.queryByText("rm -rf /tmp/other")).toBeNull();
 
-    // What blocks the next turn is a sibling of the scroller, docked above the
-    // composer, so it stays in reach at every scroll position (TASTE §18).
     const dock = screen.getByTestId("conversation:approvalDock");
     expect(within(dock).getByTestId("card:approval:a1")).toBeTruthy();
-    // It is not a row of the transcript: scrolling two screens down must not
-    // carry the card the turn is waiting on out of view.
     expect(
       within(screen.getByTestId("conversation:turns")).queryByTestId(
         "card:approval:a1",
       ),
     ).toBeNull();
-    // The dock sits before the composer in draw order, so the composer stays
-    // reachable below it.
     expect(
       screen
         .getAllByTestId(/^conversation:(approvalDock|composerDock)$/)
@@ -337,9 +306,6 @@ describe("KIN-MOBILE-001 R5 conversation approvals", () => {
   });
 
   it("KIN-MOBILE-002 R5d: a conversation without a composer still docks the card", async () => {
-    // `ConversationScreen` passes `onSend` only once a thread loaded, so a
-    // failed read leaves no composer. The card that blocks the turn must not
-    // leave with it: the dock is outside that conditional.
     const screen = await render(
       <SafeAreaProvider
         initialMetrics={{
@@ -363,9 +329,6 @@ describe("KIN-MOBILE-001 R5 conversation approvals", () => {
       ),
     ).toBeTruthy();
     expect(screen.queryByTestId("conversation:composerDock")).toBeNull();
-    // The dock is the last child here, so the composer's home-indicator
-    // clearance moves onto it: the Approve/Deny row must not sit in the
-    // gesture band (the composer suite pins the same number).
     const dock = StyleSheet.flatten(
       screen.getByTestId("conversation:approvalDock").props.style,
     );
@@ -388,8 +351,6 @@ describe("KIN-MOBILE-001 R5 conversation approvals", () => {
     const screen = await renderConversation(fetchImpl);
 
     await waitFor(() => expect(screen.getByTestId("approve:a1")).toBeTruthy());
-    // The pending count is the section's own view state (embedded mode draws
-    // no badge): read it from the mounted section, not a second source.
     const mounted = (): number =>
       mockSectionProps[mockSectionProps.length - 1].state.pendingCount;
     await waitFor(() => expect(mounted()).toBe(2));
@@ -522,8 +483,6 @@ describe("KIN-MOBILE-001 R5 conversation approvals", () => {
     const { fetchImpl } = routedFetch((url) => {
       if (url === `${ORIGIN}/api/approvals?status=pending`) {
         approvalReads += 1;
-        // The Mac handled the same approval while the phone was away; the
-        // server no longer offers it, so a fresh read must not draw it.
         return { body: approvalReads === 1 ? [only] : [] };
       }
       if (url === `${ORIGIN}/api/user-questions?status=pending`) {
@@ -541,8 +500,6 @@ describe("KIN-MOBILE-001 R5 conversation approvals", () => {
 
     await leaveAndReturn(app);
 
-    // One read on the return edge; the settled card is absent from its answer
-    // and so leaves the screen instead of staying pressed-but-rejected.
     await waitFor(() =>
       expect(screen.queryByTestId("card:approval:a1")).toBeNull(),
     );
@@ -561,8 +518,6 @@ describe("KIN-MOBILE-001 R5 conversation approvals", () => {
     const { fetchImpl } = routedFetch(async (url) => {
       if (url === `${ORIGIN}/api/approvals?status=pending`) {
         approvalReads += 1;
-        // Hold the return read so the screen is inspected while it is still
-        // on the wire, not after it landed.
         if (approvalReads === 2) await held;
         return { body: [only] };
       }
@@ -580,9 +535,6 @@ describe("KIN-MOBILE-001 R5 conversation approvals", () => {
     await leaveAndReturn(app);
     await waitFor(() => expect(approvalReads).toBe(2));
 
-    // Still pending on the server: the card keeps its place and its idle
-    // phase while the read is in flight, and the transcript already read is
-    // not replaced by the first-load skeleton (TASTE 15).
     expect(
       screen.getByTestId("approve:a1").props.accessibilityState?.disabled,
     ).toBe(false);
@@ -611,8 +563,6 @@ describe("KIN-MOBILE-001 R5 conversation approvals", () => {
     const { fetchImpl } = routedFetch((url) => {
       if (url === `${ORIGIN}/api/approvals?status=pending`) {
         approvalReads += 1;
-        // The node cannot answer the return read: a disconnect must not erase
-        // what the person has already seen (the model's stale-but-usable rule).
         return approvalReads === 1 ? { body: [only] } : { status: 503, body: {} };
       }
       if (url === `${ORIGIN}/api/user-questions?status=pending`) {
@@ -632,8 +582,6 @@ describe("KIN-MOBILE-001 R5 conversation approvals", () => {
       expect(screen.queryByText(t("inbox.loading"))).toBeNull(),
     );
 
-    // The card survives the failed read, still idle and operable, and nothing
-    // claims a decision was made.
     expect(
       screen.getByTestId("approve:a1").props.accessibilityState?.disabled,
     ).toBe(false);

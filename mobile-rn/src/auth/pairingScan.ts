@@ -1,18 +1,3 @@
-/**
- * KIN-MOBILE-001 R2 — the scan intake for the node's printed QR.
- *
- * The node prints one code: the same `?pairing=1&token=…` link the paste box
- * accepts. A scan is read by that same parser (`parsePairingLink`), never by a
- * second link format, and handed to the same submit (`pairing.pairWithLink`),
- * never to a second exchange call. This module adds only what the camera needs
- * on top of the paste box: a code that names no node is refused before any
- * network round trip, and a second scan while the first is in flight is
- * dropped instead of queued (AGENTS.md §11).
- *
- * The scanned text is a secret. It is passed straight to the submit and kept
- * nowhere: nothing this module returns carries the token or the raw text, so a
- * screen can store the result without holding a credential.
- */
 
 import type { AppState, PairingReason } from "./pairing";
 import { parsePairingLink, type PairingLinkFailure } from "./pairingLink";
@@ -32,12 +17,6 @@ export type ScanRead =
   | { ok: true; origin: string }
   | { ok: false; reason: PairingLinkFailure };
 
-/**
- * Read a scanned string the way the paste box would, minus the secret. Only
- * the origin comes back: it is safe to render while the submit is in flight.
- * An app-scheme link (`kin://…`) names no node, so the submit would reject it
- * after a round trip; a scan refuses it up front with the parser's own reason.
- */
 export function readScan(raw: string): ScanRead {
   const parsed = parsePairingLink(raw);
   if (!parsed.ok) return { ok: false, reason: parsed.reason };
@@ -61,18 +40,9 @@ export type ScanStart =
 
 export type ScanFlow = {
   attempt(raw: string): ScanStart;
-  /**
-   * The screen is leaving. An answer that lands afterwards is `dropped`, never
-   * a navigation or a sentence about a scan nobody is looking at.
-   */
   cancel(): void;
 };
 
-/**
- * One generation per accepted scan. The duplicate check and the generation
- * bump happen before the first `await`, so two camera callbacks in the same
- * tick cannot both start a submit.
- */
 export function createScanFlow(
   submit: (raw: string) => Promise<AppState>,
 ): ScanFlow {
@@ -95,8 +65,6 @@ export function createScanFlow(
             ? { kind: "paired" }
             : { kind: "failed", reason: state.reason };
         } catch {
-          // The submit's own contract is a state, but a throw must still leave
-          // the camera screen with a sentence rather than a stuck spinner.
           return my === flow
             ? { kind: "failed", reason: "rejected" }
             : { kind: "dropped" };

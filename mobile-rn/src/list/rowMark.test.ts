@@ -1,15 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
 import { rowMark } from "./rowMark";
 
-/**
- * KIN-MOBILE-002 R3 — the row's status mark, decided without a renderer.
- *
- * The mark is shape + colour double-coded (`mobile-rn/DESIGN.md`: 蓝点运行、
- * 橙三角待批带计数、红方块失败、灰点已完成). An approval outranks every
- * status: a running task that is also waiting on the person is the row the eye
- * must land on first.
- */
-
 describe("KIN-MOBILE-002 R3 row mark", () => {
   it("KIN-MOBILE-002 R3: a pending approval outranks every status and marks a triangle", () => {
     expect(rowMark({ status: "running", pending: 2 })).toEqual({
@@ -54,8 +45,6 @@ describe("KIN-MOBILE-002 R3 row mark", () => {
       shape: "none",
       tone: "grey",
     });
-    // A status the vocabulary does not draw (for example a waiting row whose
-    // approval has not reached this read yet) is not an invented mark either.
     expect(rowMark({ status: "waiting_approval", pending: 0 })).toEqual({
       shape: "none",
       tone: "grey",

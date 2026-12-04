@@ -1,11 +1,3 @@
-/**
- * KIN-MOBILE-001 R3 — the conversation list, phone presentation.
- *
- * Pure: it renders the view state the model produced and calls back with the
- * task id. Every user-visible word arrives through `t`; every row is one
- * ≥44pt target with a title line and a metadata line (KIN-CONTINUE-007).
- * Routing, data loading and transport stay outside this component.
- */
 
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -53,30 +45,10 @@ export const ROW_HEIGHT = 56;
 export const MARK_SLOT_WIDTH = 10;
 export const MARK_GAP = 8;
 
-/**
- * The paint a row or a project heading takes while a finger holds it. The
- * held state is Pressable's own; this is the one colour both surfaces share.
- * Kept as the light-scheme value for the suites that import it; the rendered
- * style takes `colors.fillStrong` so dark mode gets the dark step.
- */
 export const PRESSED_BG = palette.light.fillStrong;
 
-/**
- * The keyboard ring's colour (KIN-MOBILE-001 §2). Visual only: the ring never
- * becomes a second accessibility element, and it paints on the row's own box
- * so the 56pt height does not move.
- */
 export const FOCUS_RING = palette.light.focusRing;
 
-/**
- * The selected row's tint (KIN-MOBILE-001 R3, KIN-CONTINUE-007). The signed
- * 820 frame paints the open row in its light blue selected fill:
- * `wash(blue, 0.08)` over the white row is rgb(235, 245, 255), within three
- * RGB units of the signed value. Dark takes a stronger wash so the tint reads
- * on the dark page while the title keeps >12:1 and the meta line >4.5:1
- * contrast (proven in the selection suite). Below 768 the split publishes no
- * selection, so the phone stack paints as before.
- */
 export const SELECTED_WASH_ALPHA: Record<Scheme, number> = {
   light: 0.08,
   dark: 0.22,
@@ -96,12 +68,6 @@ function channelsOf(color: string): [number, number, number] {
   return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
 }
 
-/**
- * The selected row's opaque fill. A row style replaces its background rather
- * than layering over it, so a translucent `wash()` would let the page grey
- * show through and land ~30 RGB units off the signed fill; compositing the
- * wash over the row's own base keeps the signed value in both schemes.
- */
 export function selectedRowFill(colors: Palette, scheme: Scheme): string {
   const washed = wash(colors.blue, SELECTED_WASH_ALPHA[scheme]);
   const rgba = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(washed);
@@ -119,14 +85,6 @@ export function selectedRowFill(colors: Palette, scheme: Scheme): string {
   return `rgb(${painted[0]}, ${painted[1]}, ${painted[2]})`;
 }
 
-/**
- * The split's open task id, decoded. The selection reaches the list as a URL
- * segment (`app/list.tsx` and `app/thread/[id].tsx`), and a task id containing
- * a reserved character arrives escaped — `/` as `%2F` — while a row's id is
- * the decoded task id. Decoding once here lets a deep link or a pane switch
- * mark its row (KIN-MOBILE-001 R3); a malformed escape stays as it arrived so
- * the comparison never throws.
- */
 function decodedSelection(segment: string): string {
   try {
     return decodeURIComponent(segment);
@@ -142,16 +100,8 @@ export const BOTTOM_TAB_INSET = 64;
 /** A provider that reports nothing is a device without a status-bar inset. */
 const NO_INSETS: EdgeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 
-/**
- * How long a failed scroll waits for the list to lay an off-window row out
- * before placing it again. One retry only; a newer move supersedes it.
- */
 const SCROLL_RETRY_MS = 100;
 
-/**
- * Whole rows one 820×1180 coarse-pointer screenful holds, computed from the
- * same constants the rows use. The signed floor is 10 (KIN-CONTINUE-007).
- */
 export function rowsOnScreen(
   screenHeight: number,
   header = LIST_HEADER_HEIGHT,
@@ -186,11 +136,6 @@ export type ConversationListProps = {
   /** The current search term; the container owns it and the fold it makes. */
   query: string;
   onQueryChange: (next: string) => void;
-  /**
-   * The node's answer for the active term (KIN-MOBILE-001 §2 搜索). Present
-   * only while a term is active: the page and the search are two flows, so
-   * `state` keeps describing the page behind the search.
-   */
   search?: ListSearchView;
   /** Ask the node again for the same term after a failed or offline search. */
   onSearchRetry?: () => void;
@@ -201,46 +146,17 @@ export type ConversationListProps = {
   initialFocusId?: string;
   /** Every move of the ring, so the route can remember where the reader was. */
   onFocusChange?: (rowId: string) => void;
-  /**
-   * Bumped only when the list route itself regains focus (Back from a pushed
-   * conversation). Distinct from the data epoch the container re-reads on: a
-   * split open/switch/close is not a return and must not move the reader.
-   */
   returnFocusEpoch?: number;
-  /**
-   * A network state, not a steady one: present only while the screen is
-   * reconnecting or has given up. It draws above the list header and never
-   * over a row.
-   */
   resume?: ResumeBandState;
-  /**
-   * The stored Hub session was confirmed on a plaintext origin (ADR 0037 §4).
-   * One honest line stays in the list header while that origin is in use; it
-   * never blocks a row.
-   */
   insecure?: boolean;
-  /**
-   * Ask the container for the page before the oldest loaded row. Absent on
-   * the pre-session frame, where there is no controller to ask.
-   */
   onLoadOlder?: () => void;
 };
 
-/**
- * The slice of React Native's key event this screen reads. `KeyDownEvent` is
- * assignable to it; the test renderer can deliver the same two fields without
- * a native key pipeline.
- */
 type ListKeyEvent = {
   nativeEvent: { key: string };
   preventDefault?: () => void;
 };
 
-/**
- * The reconnect band. One control at most: while the refresh is in flight
- * there is nothing to press, and after it gives up the single retry is the
- * reader's one manual action (KIN-MOBILE-001 §8).
- */
 function ResumeBand({
   resume,
   styles,
@@ -254,8 +170,6 @@ function ResumeBand({
     <View style={styles.resumeBand} testID="list-resume-band">
       <Text
         accessibilityLiveRegion="polite"
-        // Android speaks the polite region; the offline state is also an
-        // alert so iOS announces it and everyone hears the failure once.
         accessibilityRole={resume.status === "offline" ? "alert" : undefined}
         style={styles.resumeText}
       >
@@ -277,16 +191,6 @@ function ResumeBand({
   );
 }
 
-/**
- * The list's last row: the way past the first page (KIN-MOBILE-001 R3).
- *
- * Three states, one control at most: while an older page is in flight there
- * is nothing to press; after it fails the retry is the reader's one manual
- * action; a can-load page offers the button. An exhausted list draws nothing,
- * exactly as the web list hides its button. The button exists so a
- * keyboard/reader user can page without the scroll gesture `onEndReached`
- * needs, and it takes the signed ≥44pt floor like every other control.
- */
 function OlderFooter({
   state,
   styles,
@@ -298,8 +202,6 @@ function OlderFooter({
   t: ConversationListProps["t"];
   onLoadOlder: () => void;
 }) {
-  // Exhausted (or never loaded): the web hides its button, and so does this
-  // footer. A short page cleared `hasMore`.
   if (state.hasMore !== true) return null;
   if (state.loadingOlder === true) {
     return (
@@ -335,12 +237,6 @@ function OlderFooter({
   );
 }
 
-/**
- * The row's status mark: a View-drawn shape and a token colour, never an icon
- * font or a new dependency (KIN-MOBILE-002 R3). Decorative by contract — the
- * row's spoken name already carries the signed status word — so the whole
- * slot hides itself from the screen reader.
- */
 function RowMark({
   mark,
   colors,
@@ -377,8 +273,6 @@ function RowMark({
           testID="mark-square"
         />
       ) : mark.shape === "triangle" ? (
-        // A zero-width box whose bottom border is the triangle; a View border
-        // is how RN draws a shape without an asset.
         <View
           style={{
             borderBottomColor: tone,
@@ -397,12 +291,6 @@ function RowMark({
   );
 }
 
-/**
- * The list's shape before its first answer: one device heading bar and three
- * row bars. The bars are decorative and are neither rows nor accessible stops;
- * the one spoken word is the container's label (KIN-MOBILE-001 §2 慢 and
- * 键盘与焦点: every real row is one stop, a bar is none).
- */
 function ListSkeleton({ styles, t }: { styles: Styles; t: ConversationListProps["t"] }) {
   return (
     <View
@@ -434,14 +322,6 @@ function errorKey(reason: ListViewState["olderError"]): string {
   }
 }
 
-/**
- * The search's one sentence, by the cause the transport reported. `status`
- * only says the search failed; `error` says whether the phone or the node is
- * the one to fix (R-rn-offline-nits). `isDisconnected` deliberately shares
- * `offline` between both network causes, so the status vocabulary cannot
- * answer this. A refusal the reader cannot act on differently (expired link,
- * rejected request) keeps the generic load-failed sentence, as #959 left it.
- */
 function searchErrorKey(search: ListSearchView): string {
   switch (search.error) {
     case "offline":
@@ -465,11 +345,6 @@ function sectionsOf(groups: readonly DeviceGroup[]): Section[] {
   });
 }
 
-/**
- * Where a row sits for `scrollToLocation`: its section and its item index in
- * that section's data. Project headings occupy item indices too, so a row is
- * not at its position among rows alone.
- */
 function locateRow(
   sections: readonly Section[],
   rowId: string,
@@ -503,40 +378,19 @@ export default function ConversationList({
   insecure = false,
   onLoadOlder,
 }: ConversationListProps) {
-  // The device's own insets, read by the list so both presentations agree: a
-  // missing provider is a device that reports none, exactly as the
-  // conversation header reads it (`ConversationView.tsx:776`).
   const insets = useContext(SafeAreaInsetsContext) ?? NO_INSETS;
   const { colors, scheme } = useTheme();
   const styles = useMemo(() => makeStyles(colors, scheme), [colors, scheme]);
-  // The split's open conversation, or null outside split mode. The list is an
-  // opaque node to `SplitListLayout`, so the context is the one seam that
-  // carries the pane's id to the rows (KIN-MOBILE-001 R3). The URL segment is
-  // decoded once here: a row compares against the task id, not its escape.
   const splitSelectionSegment = useSplitSelection();
   const splitSelection =
     splitSelectionSegment === null
       ? null
       : decodedSelection(splitSelectionSegment);
-  // A query is its own flow (KIN-MOBILE-001 §2 搜索): the container hands the
-  // node's search view down, or — for a pure caller that only narrows the
-  // page — no search at all. The project headings a search opened are not the
-  // reader's folds, so toggling them during a search would write a fold
-  // nobody can see.
   const searching = query.trim() !== "";
   const searchActive = searching && search !== undefined;
-  // The rows the reader sees: the node's matches while a term is active, the
-  // page otherwise. The page's own state keeps describing the page behind it.
   const shownGroups = searchActive ? search!.groups : state.groups;
-  // An empty device (`includeEmptyDevices`) still yields a section, and a
-  // SectionList with sections never draws `ListEmptyComponent` — so an empty
-  // read would show a bare heading instead of the empty/offline words.
   const hasRows = shownGroups.some((device) => device.count > 0);
   const sections = hasRows ? sectionsOf(shownGroups) : [];
-  // Nothing to show yet: no answer has landed and there is no cached page.
-  // A page being refreshed keeps its rows and draws no skeleton (TASTE 15).
-  // A search obeys the same rule: a newer term keeps the matches already
-  // painted, and only a term with nothing to show is the loading shape.
   const searchPending =
     searchActive && (search!.status === "idle" || search!.status === "loading");
   const searchFailed =
@@ -546,42 +400,26 @@ export default function ConversationList({
     (searchPending && !hasRows);
   const listRef = useRef<SectionList<Entry, Section>>(null);
   const restored = useRef(false);
-  // The visible conversation rows in paint order. Project headings are not
-  // rows: the arrows skip them and Enter on one does nothing.
   const rowIds = sections.flatMap((section) =>
     section.data.flatMap((entry) =>
       entry.kind === "row" ? [entry.row.id] : [],
     ),
   );
-  // The ring's row. A row that a fold or a query hides keeps the id: no ring
-  // is drawn while it is gone, and it comes back when the row does.
   const [focusedId, setFocusedId] = useState(initialFocusId);
   // While the caret is in the search field the arrows belong to the text.
   const [searchFocused, setSearchFocused] = useState(false);
-  // The row the last keyboard move asked the list to reveal. A failed scroll
-  // retries against it, and a newer move replaces it (AGENTS.md rule 11).
   const pendingScroll = useRef<{
     sectionIndex: number;
     itemIndex: number;
   } | null>(null);
-  // The row nodes a return can move the reader to. SectionList paints only
-  // the rows near the viewport, so the ringed row may not be committed yet.
   const rowRefs = useRef(new Map<string, PressableInstance>());
-  // The row a return is still waiting to see painted. Its ref callback is the
-  // only signal that the row exists now: no timer, no retry loop (AGENTS §13).
   const pendingReturn = useRef<string | null>(null);
-  // The epoch this list mounted with is the baseline: only a later change is a
-  // return, so the first paint (including a restored ring) moves nothing.
   const returnBaseline = useRef(returnFocusEpoch);
   // A draft return lands on the entry that opened it, never on a row.
   const headerStartRef = useRef<PressableInstance | null>(null);
   const deviceStartRefs = useRef(new Map<string, PressableInstance>());
   const startReturn = useRef<string | null>(null);
 
-  // KIN-MOBILE-001 §2「返回时焦点回到那一行」: when the route reports that the
-  // list itself regained focus, move the reader once to the row the ring is on.
-  // The split's data-only epoch never reaches this prop, so opening, switching
-  // or closing the conversation beside the list cannot steal the reader.
   useEffect(() => {
     if (returnBaseline.current === returnFocusEpoch) return;
     returnBaseline.current = returnFocusEpoch;
@@ -598,8 +436,6 @@ export default function ConversationList({
         return;
       }
     }
-    // A deep link straight into a conversation never had an originating row:
-    // nothing to return to, and the first row is not it.
     if (focusedId === "") return;
     const node = rowRefs.current.get(focusedId);
     if (node == null) {
@@ -610,11 +446,6 @@ export default function ConversationList({
     focusNode({ current: node });
   }, [returnFocusEpoch, focusedId]);
 
-  /**
-   * A reader action that moves them off the rows drops a return still waiting
-   * for its row to paint: a focus move that lands later would steal them from
-   * wherever they are now (AGENTS.md rule 11).
-   */
   const dropPendingReturn = () => {
     pendingReturn.current = null;
     startReturn.current = null;
@@ -627,9 +458,6 @@ export default function ConversationList({
     setFocusedId(rowId);
     onFocusChange?.(rowId);
     if (!scroll) return;
-    // The list is virtualized: a row past the fold is painted nowhere, so the
-    // ring would be invisible and Enter would open a row the reader cannot
-    // see. Reveal the row the ring lands on.
     const where = locateRow(sections, rowId);
     if (where === null) return;
     pendingScroll.current = where;
@@ -649,8 +477,6 @@ export default function ConversationList({
     if (key === "Enter") {
       const target = openRow(rowIds, focusedId);
       if (target !== null) {
-        // The list is leaving for the conversation: a return still waiting
-        // for a row must not land behind it (AGENTS.md rule 11).
         dropPendingReturn();
         onOpen(target);
       }
@@ -703,8 +529,6 @@ export default function ConversationList({
             autoCapitalize="none"
             autoCorrect={false}
             onChangeText={(next) => {
-              // A query the reader is typing changes which rows can paint;
-              // a return waiting for one of them is no longer their context.
               dropPendingReturn();
               onQueryChange(next);
             }}
@@ -745,14 +569,8 @@ export default function ConversationList({
       */}
     <SectionList<Entry, Section>
       ref={listRef}
-      // The handler seam, and the pure map behind it, are landed here; RN
-      // 0.88.1 delivers key-down to Views only on Android and only with the
-      // native `enableKeyEvents` flag, which no app-level prop turns on. A
-      // native key source (or a future RN) drives this path; see the PR body.
       onKeyDown={handleKeyDown}
       onScrollToIndexFailed={(info) => {
-        // The row is past the rendered window, so it has no measured frame:
-        // jump near its estimated offset, then place it once it is laid out.
         listRef.current
           ?.getScrollResponder()
           ?.scrollTo({ y: info.averageItemLength * info.index, animated: false });
@@ -769,8 +587,6 @@ export default function ConversationList({
       }}
       sections={sections}
       style={styles.screen}
-      // iOS takes the restored offset before content lays out; the scroll
-      // responder below covers the platforms that ignore it.
       contentOffset={{ x: 0, y: initialOffset }}
       onContentSizeChange={() => {
         if (restored.current || initialOffset === 0) return;
@@ -781,13 +597,8 @@ export default function ConversationList({
       }}
       onScroll={(event) => onScrollOffset?.(event.nativeEvent.contentOffset.y)}
       scrollEventThrottle={16}
-      // `'handled'`, not `'always'`: a tap a row handles opens it with the
-      // keyboard still up, while a tap on empty space still dismisses.
       keyboardShouldPersistTaps="handled"
       testID="list-scroller"
-      // Reaching the end asks for the page before the oldest row. The model
-      // is the guard (in-flight, exhausted, a narrowing query); the screen
-      // only reports the gesture.
       onEndReached={() => onLoadOlder?.()}
       onEndReachedThreshold={0.2}
       keyExtractor={(item) =>
@@ -870,8 +681,6 @@ export default function ConversationList({
               }}
               disabled={searching}
               onPress={() => {
-                // The reader folded or unfolded a project; a return that was
-                // waiting for a hidden row must not land after that.
                 dropPendingReturn();
                 onToggleProject?.(item.deviceId, item.project.key);
               }}
@@ -897,22 +706,13 @@ export default function ConversationList({
         ]
           .filter((part): part is string => Boolean(part))
           .join(" · ");
-        // The row button is one accessible element; a child's label is never
-        // read while the row has focus, so the count joins the row's words.
         const pendingLabel =
           row.pending > 0
             ? t("sessions.pendingApprovals", { count: row.pending })
             : null;
         const focused = row.id === focusedId;
-        // The split's open conversation (KIN-MOBILE-001 R3): a fill plus a
-        // spoken selected state. Distinct from `focused`, the keyboard ring.
         const selected = row.id === splitSelection;
-        // The design's shape + colour mark (KIN-MOBILE-002 R3): decorative,
-        // because the row's spoken name already carries the status word.
         const mark = rowMark(row);
-        // An iOS grouped list closes the group on its last row: no separator
-        // follows the last conversation row of a device section (a folded
-        // project heading may still follow it).
         const lastRow = !section.data
           .slice(index + 1)
           .some((entry) => entry.kind === "row");
@@ -929,16 +729,11 @@ export default function ConversationList({
                 return;
               }
               rowRefs.current.set(row.id, node);
-              // A return that landed before this row was painted waits here;
-              // the first committed ref is the row's arrival.
               if (pendingReturn.current !== row.id) return;
               pendingReturn.current = null;
               focusNode({ current: node });
             }}
             onPress={() => {
-              // A tapped row is where the reader left the list, so the ring
-              // rests there when they come back. `focusRow` drops a waiting
-              // return too, but tapping the row already ringed early-returns.
               dropPendingReturn();
               focusRow(row.id);
               onOpen(row.id);
@@ -1041,8 +836,6 @@ export default function ConversationList({
         <View style={styles.empty}>
           {searchActive ? (
             searchFailed ? (
-              // The node did not answer the term: the search failed, never the
-              // list. One sentence and one retry (TASTE 15).
               <>
                 <Text accessibilityRole="alert" style={styles.emptyTitle}>
                   {t(searchErrorKey(search!))}
@@ -1058,16 +851,11 @@ export default function ConversationList({
                 </Pressable>
               </>
             ) : search!.status === "ready" ? (
-              // The node answered and the term found nothing. Saying "no
-              // chats" would blame the account for the reader's search.
               <Text style={styles.emptyTitle}>
                 {t("sessions.searchEmpty", { query: search!.query })}
               </Text>
             ) : null
           ) : state.status === "empty" ? (
-            // The empty list names the state and where a chat comes from
-            // (KIN-MOBILE-001 §2 空), then points at the header's 新建
-            // (KIN-START-002 §1), in the catalogue's own words.
             <>
               <Text style={styles.emptyTitle}>{t("sessions.empty")}</Text>
               <Text style={styles.emptyHint}>{t("sessions.deviceEmpty")}</Text>
@@ -1077,10 +865,6 @@ export default function ConversationList({
             </>
           ) : state.status === "failed" || state.status === "offline" ? (
             resume ? (
-              // The band already carries the reason and the one retry; with no
-              // cached rows this repeats neither. While the series is still
-              // running the empty screen is loading, not failed (KIN-MOBILE-001
-              // §8: no cache shows a loading state, not an error).
               <>
                 <Text style={styles.emptyTitle}>
                   {resume.status === "resuming"
@@ -1114,8 +898,6 @@ export default function ConversationList({
               </>
             )
           ) : searching ? (
-            // The page is fine; the query simply has no row. Saying "no
-            // chats" here would blame the account for the reader's filter.
             <Text style={styles.emptyTitle}>
               {t("sessions.searchEmpty", { query: query.trim() })}
             </Text>
@@ -1126,9 +908,6 @@ export default function ConversationList({
       refreshing={state.status === "loading"}
       stickySectionHeadersEnabled={false}
       ListFooterComponent={
-        // The footer continues the first page. A query narrows the loaded
-        // rows only (server-side search is its own story), so "load older"
-        // under a search would page something the filter never sees.
         searching || onLoadOlder == null ? undefined : (
           <OlderFooter
             onLoadOlder={onLoadOlder}
@@ -1232,8 +1011,6 @@ const makeStyles = (colors: Palette, scheme: Scheme) => StyleSheet.create({
     fontWeight: "600",
   },
   insecureMarker: {
-    // The same status wash the offline banner uses; the line names the risk
-    // without taking the screen over.
     backgroundColor: wash(colors.orange, 0.15),
     color: colors.orangeInk,
     fontSize: 13,
@@ -1394,8 +1171,6 @@ const makeStyles = (colors: Palette, scheme: Scheme) => StyleSheet.create({
   },
   resumeBand: {
     alignItems: "center",
-    // The network state is the design's orange band; it sits above the list
-    // in the column and never paints over a row.
     backgroundColor: wash(colors.orange, 0.15),
     flexDirection: "row",
     gap: 12,
@@ -1424,15 +1199,10 @@ const makeStyles = (colors: Palette, scheme: Scheme) => StyleSheet.create({
     // A row paints its own surface: it must not inherit the platform's white.
     backgroundColor: colors.bg,
     marginHorizontal: 16,
-    // The visible separator is the inset hairline drawn below (a border
-    // cannot be inset); the row keeps the token on its own box, which is the
-    // separator the theme suite reads.
     borderBottomColor: colors.hairlineStrong,
     justifyContent: "center",
     // The design's ≥54pt grouped row; the whole box is the touch target.
     minHeight: ROW_HEIGHT,
-    // A group's last entry (last row or folded project heading) carries the
-    // card's 14pt corners; clipping keeps the focused ring inside them.
     overflow: "hidden",
     paddingHorizontal: 16,
     paddingVertical: 8,
@@ -1468,14 +1238,9 @@ const makeStyles = (colors: Palette, scheme: Scheme) => StyleSheet.create({
     backgroundColor: colors.fillStrong,
   },
   rowSelected: {
-    // The split's open conversation: the signed blue fill, painted under the
-    // pressed step so a held row still answers the finger. It sets no
-    // geometry, so the 44pt floor and the group's corners do not move.
     backgroundColor: selectedRowFill(colors, scheme),
   },
   rowFocused: {
-    // A ring on the row's own box: the fixed height absorbs the border, so
-    // neither ROW_HEIGHT nor the 44pt floor moves.
     borderColor: colors.focusRing,
     borderWidth: 2,
   },

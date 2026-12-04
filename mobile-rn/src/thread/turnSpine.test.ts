@@ -10,11 +10,6 @@ import {
   type SpineContext,
 } from "./turnSpine";
 
-/**
- * KIN-MOBILE-002 R4b — one case per rule in the spine's decision table, plus
- * the case that makes "the running turn" mean the newest agent turn.
- */
-
 const message = (key: string, text: string): ChatItem => ({
   kind: "message",
   key,
@@ -156,8 +151,6 @@ describe("KIN-MOBILE-002 R4b round outcome", () => {
       }),
     ];
     const clean = [userTurn("问"), agentTurn(message("m1", "答完了"))];
-    // The note belongs to a newer ask with no agent work: it must not repaint
-    // the older answer red.
     const laterStop = [
       userTurn("问"),
       agentTurn(message("m1", "答完了")),

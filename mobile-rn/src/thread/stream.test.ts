@@ -11,14 +11,6 @@ import {
   type StreamSource,
 } from "./stream";
 
-/**
- * KIN-MOBILE-001 R4 — the stream's identity and bounds.
- *
- * These are the R4 acceptance rows that are protocol, not screen: a chunk is
- * applied once, a reconnect resumes after the last seq, a closed stream's late
- * chunk is dropped, and a stalled stream reports offline instead of hanging.
- */
-
 const TASK_ID = "task-1";
 const ORIGIN = "https://kin.example.com";
 
@@ -187,9 +179,6 @@ describe("KIN-MOBILE-001 R4 stream", () => {
   });
 
   it("KIN-MOBILE-001 R4: a snapshot resume drops a replayed seq at epoch 0", async () => {
-    // A caller holding a snapshot starts at `afterSeq: 2`. The first live
-    // event carries `event_epoch: 0`, the contract's first epoch; it must not
-    // be mistaken for a rewritten tail that resets the cursor to 0.
     const fake = fakeStream();
     const seen: TaskEvent[] = [];
     const stream = startTaskStream({
@@ -234,10 +223,6 @@ describe("KIN-MOBILE-001 R4 stream", () => {
   });
 
   it("KIN-MOBILE-001 R4: gives up after the reconnect cap and reports offline", async () => {
-    // Every open rejects, so the cap is the only thing that ends the loop.
-    // The count is pinned literally, not from RECONNECT_MAX_ATTEMPTS: the
-    // contract is the number the caller experiences (1 initial open + 5
-    // retries), so weakening the constant must turn this red.
     const opens: StreamRequest[] = [];
     const source: StreamSource = {
       async open(request): Promise<StreamConnection> {
@@ -300,12 +285,6 @@ describe("KIN-MOBILE-001 R4 stream", () => {
   });
 });
 
-/**
- * KIN-MOBILE-002 §3 慢 — the running round's activity line reads the task row
- * the daemon republishes after every usage event. The stream is where that
- * frame enters the phone, so the identity filter lives here, beside the event
- * filter: only this task's row may move this conversation's count.
- */
 describe("KIN-MOBILE-002 §3 慢 stream task rows", () => {
   function task(overrides: Partial<Task> = {}): Task {
     return {
@@ -369,8 +348,6 @@ describe("KIN-MOBILE-002 §3 慢 stream task rows", () => {
     );
     await settle();
 
-    // The positive half reddens on the missing wiring; the assertion on the
-    // id is what a filter that accepts every row fails.
     expect(seen).toHaveLength(1);
     expect(seen[0]?.id).toBe(TASK_ID);
     expect(seen[0]?.tokens_in).toBe(1200);
@@ -379,10 +356,6 @@ describe("KIN-MOBILE-002 §3 慢 stream task rows", () => {
 });
 
 describe("R-rn-stream-stability stream health", () => {
-  /**
-   * A buffering proxy: the response headers arrive, the body read never
-   * resolves, and only the stream's own first-byte bound ends the attempt.
-   */
   function bufferedFetch() {
     const opens: RequestInit[] = [];
     const impl = jest.fn((_url: string, init?: RequestInit) => {
@@ -432,15 +405,8 @@ describe("R-rn-stream-stability stream health", () => {
     }
     stream.stop();
 
-    // Accepted is not connected: no byte ever arrived, so the stream must
-    // never claim it is live (`connected` would clear the offline sentence in
-    // the model and hide a dead transport).
     expect(statuses).not.toContain("connected");
-    // The fallback owns the network state now; the stream does not also
-    // declare itself offline and paint a second, competing banner.
     expect(statuses).not.toContain("offline");
-    // Two accepted-but-barren attempts are the evidence; a third retry would
-    // be retrying a buffering proxy that cannot heal.
     expect(opens).toHaveLength(2);
     expect(unavailable).toHaveBeenCalledTimes(1);
   });
@@ -469,8 +435,6 @@ describe("R-rn-stream-stability stream health", () => {
   });
 
   it("R-rn-stream-stability: an accepted stream that delivers no bytes twice is non-viable", async () => {
-    // No fetch source here: the attempt itself is the evidence. A 200 that
-    // ends without a byte (or hangs until the reader's own bound) is barren.
     const opens: StreamRequest[] = [];
     const source: StreamSource = {
       async open(request): Promise<StreamConnection> {
@@ -525,9 +489,6 @@ describe("R-rn-stream-stability stream health", () => {
     await settle();
     expect(retries).toHaveLength(1);
 
-    // Two accepted reconnects then close without a byte. A slow network can
-    // do exactly this; because this stream already delivered bytes, neither
-    // one is evidence of a buffering proxy.
     retries.shift()?.();
     await settle();
     fake.connections[1].end();
@@ -566,9 +527,6 @@ describe("R-rn-stream-stability stream health", () => {
     fake.connections[0].end();
     await settle();
 
-    // The first retry after a delivered byte is the transient case the model
-    // keeps quiet (0); the next one follows a failed attempt (1) and may say
-    // so. The stream reports the fact; the model owns the sentence.
     expect(reconnects[0]).toEqual([2, 0]);
     expect(reconnects[1]?.[1]).toBe(1);
     stream.stop();
@@ -594,17 +552,12 @@ describe("R-rn-reconnect-band-starvation starved attempts", () => {
     fake.connections[0].push(frame(event(2)));
     await settle();
 
-    // One drop, then two attempts that are accepted (2xx) and deliver no
-    // byte: a proxy buffering the response, not a stream that closed.
     fake.connections[0].end();
     await settle();
     expect(reconnects[0]).toEqual([2, 0]);
     fake.connections[1].end();
     await settle();
 
-    // The attachment: the starved attempt before this retry is a failure the
-    // person already waited through, so the retry reports it instead of
-    // passing for another transient first retry.
     expect(reconnects[1]?.[1]).toBeGreaterThanOrEqual(1);
 
     // A real byte resets the streak: the next retry is transient again.
@@ -617,10 +570,6 @@ describe("R-rn-reconnect-band-starvation starved attempts", () => {
   });
 
   it("R-rn-reconnect-band-starvation: a connected stream reports the retry after its first silent attempt", async () => {
-    // #986's stall shape: the stream was connected and applying bytes, then
-    // the network starved it. The first retry after the drop is the transient
-    // blip #971/#983 keep quiet; the retry after that first silent attempt is
-    // the second retry, and the stream reports the failure it proves.
     const fake = fakeStream();
     const reconnects: Array<[number, number]> = [];
     const stream = startTaskStream({
@@ -641,8 +590,6 @@ describe("R-rn-reconnect-band-starvation starved attempts", () => {
     await settle();
     expect(reconnects[0]).toEqual([2, 0]);
 
-    // Accepted, then starved: this attempt is the evidence the model was
-    // missing, so the retry that follows it must not pass for a first retry.
     fake.connections[1].end();
     await settle();
     expect(reconnects[1]).toEqual([2, 1]);
@@ -650,8 +597,6 @@ describe("R-rn-reconnect-band-starvation starved attempts", () => {
   });
 
   it("R-rn-reconnect-band-starvation: a starved attempt still stops at the stream's own bounds", async () => {
-    // Every attempt is accepted and silent: the stream still hands over to
-    // the caller's fallback after SSE_MAX_BARREN_ATTEMPTS, exactly as before.
     const opens: StreamRequest[] = [];
     const source: StreamSource = {
       async open(request): Promise<StreamConnection> {
@@ -676,9 +621,6 @@ describe("R-rn-reconnect-band-starvation starved attempts", () => {
     stream.stop();
     expect(opens).toHaveLength(SSE_MAX_BARREN_ATTEMPTS);
     expect(unavailable).toHaveBeenCalledTimes(1);
-    // A stream that never connected still reports the accepted-but-silent
-    // attempt before its one retry: that retry is a real failure, not a
-    // transient first one, so the model has a fact to paint.
     expect(reported).toEqual([1]);
 
     // An opens-never-answer stream keeps its reconnect cap and its give-up.
@@ -703,8 +645,6 @@ describe("R-rn-reconnect-band-starvation starved attempts", () => {
     await settle();
     capped.stop();
     expect(statuses[statuses.length - 1]).toBe("offline");
-    // A stream that never got a response has nothing to resume, so it never
-    // reports a reconnect; only the accepted-but-silent shape counts.
     expect(reconnects).toEqual([]);
   });
 });

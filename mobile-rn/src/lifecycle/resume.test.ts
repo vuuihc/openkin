@@ -11,15 +11,6 @@ import {
   type ResumeStatus,
 } from "./resume";
 
-/**
- * KIN-MOBILE-001 R7 — the JS half of background reconnect.
- *
- * The story's 「离开再回来」beats are the contract: coming back after a real
- * absence refreshes and continues from the last applied seq without replay;
- * the reader's place is not thrown away. All waits here are fake timers, so
- * the backoff is measured rather than slept through.
- */
-
 function fakeAppState(): {
   port: AppStateLike;
   emit: (status: AppStateStatus) => void;
@@ -143,8 +134,6 @@ describe("KIN-MOBILE-001 R7 resume on foreground", () => {
   it("KIN-MOBILE-001 R7: an inactive-then-background walk starts the absence at the first event", async () => {
     const { app, refreshList } = setup();
 
-    // iOS sends inactive first, then background. Measuring from `background`
-    // would shave time off the absence; the controller keeps the first one.
     app.emit("inactive");
     await jest.advanceTimersByTimeAsync(RESUME_THRESHOLD_MS / 2);
     app.emit("background");
@@ -279,8 +268,6 @@ describe("KIN-MOBILE-001 R7 manual retry", () => {
     const { app, refreshList, statuses, controller } = setup({
       refreshList: async () => {
         calls += 1;
-        // The first series exhausts its bound; only the reader's press gets
-        // the refresh that finally succeeds.
         return calls <= MAX_RESUME_ATTEMPTS
           ? { ok: false, reason: "unreachable" }
           : { ok: true };
@@ -304,8 +291,6 @@ describe("KIN-MOBILE-001 R7 manual retry", () => {
   });
 
   it("KIN-MOBILE-001 R7: a manual retry while resuming, after dispose, or after expired is a no-op", async () => {
-    // While the first series is still in flight, a press joins it instead of
-    // starting a second series.
     const gate = deferred<RefreshOutcome>();
     const { app, refreshList, controller } = setup({
       refreshList: () => gate.promise,
@@ -386,8 +371,6 @@ describe("KIN-MOBILE-001 R7 manual retry", () => {
     await settle();
     expect(controller.status()).toBe("resuming");
 
-    // The reader's press starts a fresh series, capped like the first one: a
-    // retry can never become a loop.
     for (let i = 0; i < MAX_RESUME_ATTEMPTS; i += 1) {
       await jest.advanceTimersByTimeAsync(RETRY_CAP_MS);
     }

@@ -12,20 +12,6 @@ import {
   type PushRecord,
 } from "./register";
 
-/**
- * KIN-MOBILE-001 §8 / R7 — the phone registers itself with the node.
- *
- * The node contract already exists and is not changed here: `POST
- * /api/push/devices` answers `201 {"id":…}` (`internal/api/push_devices.go:163`)
- * and `DELETE /api/push/devices/{id}` answers `204` (`:232`). What is missing
- * on this branch is the phone half: obtain the APNs token, register once per
- * install, keep the row id, and delete a previous node's row when the phone
- * pairs somewhere else.
- *
- * Every dependency is injected, so these cases need no native module or HTTP.
- * The device token is a capability and must never be persisted.
- */
-
 const ORIGIN = "https://kin.example.com";
 const OTHER = "https://other.example.com";
 const SESSION: Session = { kind: "node", origin: ORIGIN, token: "node-token-a" };
@@ -77,11 +63,6 @@ function notifications() {
 type RegisterInput = Parameters<PushApi["register"]>[0];
 type RemoveInput = Parameters<PushApi["remove"]>[0];
 
-/**
- * A recording node API. `calls` keeps the cross-call order the "old row first"
- * rule is about; the returned ids are stable so a second launch can prove it
- * keeps one row.
- */
 function recordingApi(
   handlers: {
     register?: (input: RegisterInput) => Promise<PushApiResult<{ id: string }>>;
@@ -292,8 +273,6 @@ describe("KIN-MOBILE-001 R7 push registration", () => {
     fake.emit("active");
     await flush();
 
-    // The second event joins the retry already in flight instead of starting a
-    // second registration (AGENTS.md §11).
     expect(recorder.register).toHaveBeenCalledTimes(1);
     expect(platform.getDevicePushTokenAsync).toHaveBeenCalledTimes(2);
     expect(registration.status()).toBe("registered");
@@ -319,8 +298,6 @@ describe("KIN-MOBILE-001 R7 push registration", () => {
       appState: fake.appState,
     });
 
-    // A launch with a denied permission only probes; the sheet offers system
-    // settings and never prompts or registers.
     const probed = await registration.probe({ session: SESSION });
     expect(probed.status).toBe("denied");
     expect(platform.requestPermissionsAsync).not.toHaveBeenCalled();
@@ -406,9 +383,6 @@ describe("KIN-MOBILE-001 R7 push registration", () => {
       } satisfies PushRecord),
     });
     const platform = notifications();
-    // This build cannot obtain a token, so the new registration fails after the
-    // old row's deletion; the record must not still name the old row or the
-    // next launch would retry a deletion that can never succeed.
     platform.getDevicePushTokenAsync.mockImplementation(async () => {
       throw new Error("no remote push token in this build");
     });
@@ -490,8 +464,6 @@ describe("KIN-MOBILE-001 R7 push registration", () => {
       globalThis.fetch = originalFetch;
     }
 
-    // The phone half of the node contract: one authenticated POST carrying the
-    // APNs token and the build's environment, never the token in the URL.
     expect(requests).toHaveLength(1);
     expect(requests[0].url).toBe(`${ORIGIN}/api/push/devices`);
     expect(requests[0].init.method).toBe("POST");
@@ -522,5 +494,4 @@ describe("KIN-MOBILE-001 R7 push ask visibility", () => {
     );
   });
 });
-
 

@@ -20,19 +20,6 @@ import { t } from "../i18n";
 import ConversationView from "./ConversationView";
 import type { ApprovalsScreenProps } from "./Approvals";
 
-/**
- * KIN-MOBILE-002 R4b — the reading surface's spine, bubble and inline
- * emphasis, drawn in the real conversation.
- *
- * The spine is the phone's signature (DESIGN.md "活动脊"): every agent turn
- * carries a 3pt left edge whose colour is the round's state. The person's own
- * message is a right-aligned blue bubble, and inline bold, italic, code and
- * link labels come from the console's shared inline parse.
- *
- * `useColorScheme` is mocked at the platform module the hook imports, as
- * `theme.test.ts` does. A case reads one scheme per render.
- */
-
 jest.mock("react-native/Libraries/Utilities/useColorScheme", () => ({
   __esModule: true,
   default: jest.fn(),
@@ -457,8 +444,6 @@ describe("KIN-MOBILE-002 R4d the agent identity row", () => {
     });
     expect(name.props.numberOfLines).toBe(1);
 
-    // The dot is decoration; the name is the row's meaning. It is hidden from
-    // accessibility, so the query opts in to hidden elements.
     const dot = view.getByTestId("conversation:turn:0:identity-dot", {
       includeHiddenElements: true,
     });

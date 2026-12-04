@@ -30,14 +30,6 @@ import type {
   ListViewState,
 } from "../list/listModel";
 
-/**
- * KIN-MOBILE-001 R3 — the conversation list screen.
- *
- * The view state is hand-built so the test is about presentation: which rows
- * show under which heading, the 44pt floor, the pending number, and the four
- * non-ready states. Grouping itself is proven in `listModel.test.ts`.
- */
-
 const t = (key: string): string => key;
 
 function row(
@@ -88,11 +80,6 @@ function state(overrides: Partial<ListViewState> = {}): ListViewState {
   return { status: "ready", groups, error: null, ...overrides };
 }
 
-/**
- * The synthetic touch a responder event carries. `Pressable` resolves its
- * `style` function from Pressability's own press-in signal, so a test that
- * wants the held state has to deliver that signal, not call a handler.
- */
 function touchEvent() {
   return {
     currentTarget: { measure: () => {} },
@@ -160,11 +147,7 @@ describe("KIN-MOBILE-001 R3 conversation list screen", () => {
     const screen = await renderList();
     const badge = screen.getByText("2");
     expect(badge).toBeTruthy();
-    // The number is not the only channel: the catalogue sentence is the
-    // accessibility label (TASTE 11/18 — never state by colour or glyph alone).
     expect(screen.getByLabelText("sessions.pendingApprovals")).toBeTruthy();
-    // The row button is one accessible element, so the sentence must also be
-    // on the row itself — a child badge's label is not read while it has focus.
     expect(screen.getByTestId("row:a1").props.accessibilityLabel).toBe(
       "a1 title · kin · t1000 · sessions.statusSucceeded · sessions.pendingApprovals",
     );
@@ -218,8 +201,6 @@ describe("KIN-MOBILE-001 R3 conversation list screen", () => {
     );
     expect(resting.backgroundColor).not.toBe(PRESSED_BG);
 
-    // A finger lands: Pressability's grant/activation turns the row's style
-    // function into the held array before any navigation can happen.
     await fireEvent(
       screen.getByTestId("row:a1"),
       "responderGrant",
@@ -230,9 +211,6 @@ describe("KIN-MOBILE-001 R3 conversation list screen", () => {
         .backgroundColor,
     ).toBe(PRESSED_BG);
 
-    // Lifting the finger returns the row to its resting paint. Pressable holds
-    // the pressed state for its minimum press duration, so the release is a
-    // transition to wait for, not a synchronous repaint.
     await fireEvent(
       screen.getByTestId("row:a1"),
       "responderRelease",
@@ -285,9 +263,6 @@ describe("KIN-MOBILE-001 R3 conversation list screen", () => {
     const screen = await renderList({ status: "loading", groups: [] });
 
     const skeleton = screen.getByTestId("list-skeleton");
-    // The loading sentence is spoken once by the shape's container; the bars
-    // themselves carry no words (the old lone sentence is no longer drawn).
-    // `accessible` is what makes that one label a stop at all on iOS.
     expect(skeleton.props.accessible).toBe(true);
     expect(skeleton.props.accessibilityLabel).toBe("sessions.loading");
     expect(screen.getByTestId("list-skeleton-heading")).toBeTruthy();
@@ -296,8 +271,6 @@ describe("KIN-MOBILE-001 R3 conversation list screen", () => {
   });
 
   it("KIN-MOBILE-001 §2: a refresh with rows keeps them and draws no skeleton", async () => {
-    // A cached page being refreshed is a page, not a first load: the rows stay
-    // and no skeleton takes their place (TASTE 15).
     const screen = await renderList({ status: "loading" });
     expect(screen.getByText("a1 title")).toBeTruthy();
     expect(screen.getByTestId("row:a1")).toBeTruthy();
@@ -345,17 +318,12 @@ describe("KIN-MOBILE-001 R3 conversation list screen", () => {
   });
 
   it("KIN-MOBILE-001 §2 空: the empty list names no entry the client does not draw", async () => {
-    // This caller draws no 新建 entry — no bottom bar, no + row — so the
-    // empty list must not tell the reader to tap one. The real catalogue is
-    // used here: the identity `t` other cases pass would never carry the words.
     const screen = await renderList(
       { status: "empty", groups: [] },
       { t: realT },
     );
     expect(screen.getByText(realT("sessions.empty"))).toBeTruthy();
     expect(screen.queryByText(realT("sessions.emptyHint"))).toBeNull();
-    // A caller with no draft route draws no entry, so it names none either;
-    // the caller that does draw one adds the third line (Start.entry.test).
     expect(screen.queryByText(realT("start.emptyHint"))).toBeNull();
     // Not only that key: no rendered word names the missing control.
     expect(screen.queryByText(/新建/)).toBeNull();
@@ -363,9 +331,6 @@ describe("KIN-MOBILE-001 R3 conversation list screen", () => {
   });
 
   it("KIN-MOBILE-001 R3: an empty-device group does not hide the empty or offline state", async () => {
-    // `listModel` builds with `includeEmptyDevices: true`, so a paired machine
-    // with nothing in it still yields a group with `count: 0`. A section list
-    // with any section never draws `ListEmptyComponent`; the words must win.
     const groups: DeviceGroup[] = [
       {
         id: "dev-empty",
@@ -399,8 +364,6 @@ describe("KIN-MOBILE-001 R3 conversation list screen", () => {
     );
 
     const band = screen.getByText("app.reconnecting");
-    // A polite live region: the reader hears the reconnect once, without
-    // being interrupted mid-row.
     expect(band.props.accessibilityLiveRegion).toBe("polite");
     // Nothing to press while the refresh is still in flight.
     expect(screen.queryByText("pairing.retry")).toBeNull();
@@ -411,8 +374,6 @@ describe("KIN-MOBILE-001 R3 conversation list screen", () => {
   it("KIN-MOBILE-001 R7: the offline band's retry meets the 44pt floor and calls back once", async () => {
     const onRetry = jest.fn();
     const screen = await renderList(
-      // A failed read is already drawing its own reason line; the resume band
-      // must still be one band, not a second stacked banner.
       { status: "failed", error: "unreachable" },
       { resume: { status: "offline", onRetry } },
     );
@@ -439,8 +400,6 @@ describe("KIN-MOBILE-001 R3 conversation list screen", () => {
       { resume: { status: "offline", onRetry } },
     );
 
-    // Empty view + band would otherwise print the same sentence and offer two
-    // different retries (one direct read, one resume series).
     expect(offline.getAllByText("pairing.unreachable")).toHaveLength(1);
     expect(offline.getAllByText("pairing.retry")).toHaveLength(1);
     expect(offline.getByTestId("list-resume-retry")).toBeTruthy();
@@ -450,14 +409,10 @@ describe("KIN-MOBILE-001 R3 conversation list screen", () => {
       { status: "offline", groups: [], error: "unreachable" },
       { resume: { status: "resuming", onRetry } },
     );
-    // No cache while the series is still running is a loading screen, not an
-    // error screen with a control the reader should not press yet.
     expect(resuming.getByText("sessions.loading")).toBeTruthy();
     expect(resuming.queryByText("sessions.loadError")).toBeNull();
     expect(resuming.queryByText("pairing.retry")).toBeNull();
 
-    // The band's sentence is the generic network one; a refused link keeps its
-    // own signed words even with no rows cached.
     const rejected = await renderList(
       { status: "failed", groups: [], error: "rejected" },
       { resume: { status: "offline", onRetry } },
@@ -479,8 +434,6 @@ describe("KIN-MOBILE-001 R3 conversation list screen", () => {
     const screen = await renderList({}, { onQueryChange });
     const field = screen.getByTestId("list-search");
 
-    // One catalogue word for the hint and the spoken name: a second string
-    // would be a second chance to say something else.
     expect(field.props.accessibilityLabel).toBe("sessions.searchPlaceholder");
     expect(field.props.placeholder).toBe("sessions.searchPlaceholder");
 
@@ -524,8 +477,6 @@ describe("KIN-MOBILE-001 R3 conversation list screen", () => {
       { status: "ready", groups: [] },
       { query: "  zzz  ", t: realT },
     );
-    // The shared catalogue carries the sentence on both locales; the screen
-    // passes the trimmed query as the parameter, never a second copy.
     expect(
       screen.getByText(realT("sessions.searchEmpty", { query: "zzz" })),
     ).toBeTruthy();
@@ -548,8 +499,6 @@ describe("KIN-MOBILE-001 R3 list place", () => {
       const screen = await renderList({}, { initialOffset: 240 });
       const scroller = screen.getByTestId("list-scroller");
 
-      // iOS places the list at the restored offset before content lays out;
-      // the cross-platform restore lands once, after it does.
       expect(scroller.props.contentOffset).toEqual({ x: 0, y: 240 });
       await fireEvent(scroller, "contentSizeChange", 390, 4000);
       await fireEvent(scroller, "contentSizeChange", 390, 4200);
@@ -587,18 +536,8 @@ describe("KIN-MOBILE-001 R3 list place", () => {
 });
 
 describe("KIN-MOBILE-001 §2 list keyboard focus", () => {
-  /**
-   * The ring's colour, restated here. A screen reverted to `origin/main`
-   * exports no `FOCUS_RING`, so comparing two imported values would make the
-   * ring assertions pass while nothing is painted.
-   */
   const RING = palette.light.focusRing;
 
-  /**
-   * Every move now asks the list to reveal the row it landed on. The real
-   * `scrollToLocation` reaches VirtualizedList's index machinery, which the
-   * test renderer does not measure; the spy records the request instead.
-   */
   let scrollToLocation: ReturnType<typeof jest.spyOn>;
   beforeEach(() => {
     scrollToLocation = jest
@@ -701,16 +640,12 @@ describe("KIN-MOBILE-001 §2 list keyboard focus", () => {
     const screen = await renderList({ groups });
     const scroller = screen.getByTestId("list-scroller");
 
-    // 18 rows is more than one phone screenful (rowsOnScreen(844) is 12), so
-    // the later moves land on rows the first frame never painted.
     for (let press = 0; press < 14; press += 1) {
       await fireEvent(scroller, "keyDown", {
         nativeEvent: { key: "ArrowDown" },
       });
     }
 
-    // The project heading is item 0, so the fourteenth row, r14, is item 14
-    // of section 0 — and every move asked the list to reveal it.
     expect(scrollToLocation).toHaveBeenCalledTimes(14);
     expect(scrollToLocation).toHaveBeenLastCalledWith({
       sectionIndex: 0,
@@ -728,8 +663,6 @@ describe("KIN-MOBILE-001 §2 list keyboard focus", () => {
 
     await fireEvent(field, "focus");
     await fireEvent(scroller, "keyDown", { nativeEvent: { key: "ArrowDown" } });
-    // While the caret is in the field the arrows belong to the text, not the
-    // list: no ring moves and nothing opens.
     expect(ringOf(screen, "a1")).toBe(RING);
     expect(ringOf(screen, "a2")).toBeUndefined();
     expect(onOpen).not.toHaveBeenCalled();
@@ -750,13 +683,6 @@ describe("KIN-MOBILE-001 §2 list keyboard focus", () => {
   });
 });
 
-/**
- * KIN-MOBILE-001 R3 — the older-page footer.
- *
- * The first page is 20 conversations; the footer is the way past it, for a
- * thumb that reaches the end and for a keyboard/reader user who never
- * scrolls (`onEndReached` needs a gesture, a button does not).
- */
 describe("KIN-MOBILE-001 R3 conversation list — older page footer", () => {
   function listElement(
     onLoadOlder: () => void,
@@ -786,8 +712,6 @@ describe("KIN-MOBILE-001 R3 conversation list — older page footer", () => {
     await fireEvent.press(screen.getByTestId("list-older"));
     expect(onLoadOlder).toHaveBeenCalledTimes(1);
 
-    // In flight: the control gives way to the loading sentence, so a second
-    // tap has nothing to press.
     await screen.rerender(
       listElement(onLoadOlder, { hasMore: true, loadingOlder: true }),
     );

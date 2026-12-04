@@ -37,8 +37,6 @@ const NO_INSETS: EdgeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 /** Every Hub refusal has a sentence; the transport reasons keep their names. */
 const HUB_REASON_KEYS: Record<HubReason, string> = {
   expired: "pairing.expired",
-  // `rejected` on this screen is the Hub refusing a sign-in, not a dead
-  // pairing link.
   rejected: "pairing.hubRejected",
   offline: "pairing.deviceOffline",
   // A Hub is not a node: keep the shared generic sentence for its silence.
@@ -47,15 +45,6 @@ const HUB_REASON_KEYS: Record<HubReason, string> = {
   "no-accounts": "pairing.hubNoAccounts",
 };
 
-/**
- * R-rn-hub-signin — the pairing screen now offers a Hub first.
- *
- * One primary action at a time: the Hub address, then the methods
- * `/api/auth/status` listed, then (secondary) the single-node pairing link the
- * app has always accepted. A browser sign-in leaves the app; its callback is
- * completed by the root layout and the same singleton, so this screen only
- * shows the waiting note. Typed values are never cleared by a failure.
- */
 export default function PairScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -76,27 +65,17 @@ export default function PairScreen() {
   const [hubTyped, setHubTyped] = useState(initialHub);
   const [hubStatus, setHubStatus] = useState<HubStatus | null>(null);
   const [hubBusy, setHubBusy] = useState(false);
-  // The plaintext origin whose warning is on screen, awaiting the person's
-  // decision. Null means no card; it is never set from a request.
   const [plaintextOrigin, setPlaintextOrigin] = useState<string | null>(null);
-  // The exact origin the person confirmed with 仍然继续. A confirmation is
-  // consent for that origin only, and an edit clears it (ADR 0037 §2).
   const confirmed = useRef<string | null>(null);
   const [hubReason, setHubReason] = useState<HubReason | null>(
-    // The boot reason arrives in the URL; a Hub-first screen must show it
-    // even when the node-pairing section below stays collapsed.
     params.reason === "expired" ? "expired" : null,
   );
   const [hubErrorCode, setHubErrorCode] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  // The signed screen's segment, not a route: switching never clears a typed
-  // address, email, password or node link.
   const [segment, setSegment] = useState<"hub" | "node">("hub");
   const [revealed, setRevealed] = useState(false);
 
-  // The Hub flow and the node flow own separate generations: interleaving
-  // them must not leave either `hubBusy` or `busy` stuck true.
   const hubFlow = useRef(0);
   const nodeFlow = useRef(0);
   const inputRef = useRef<TextInputInstance>(null);
@@ -110,8 +89,6 @@ export default function PairScreen() {
     [],
   );
 
-  // A connect link can land while this screen is already mounted; the route
-  // replaces its params rather than remounting, so sync the field here.
   useEffect(() => {
     if (typeof params.hub === "string" && params.hub !== "") {
       setHubTyped(params.hub);
@@ -157,11 +134,6 @@ export default function PairScreen() {
     [],
   );
 
-  /**
-   * The decision is local, never a probe: `/api/auth/status` is itself a
-   * request that would send any stale `kin_session` cookie in cleartext before
-   * consent (ADR 0037 §3).
-   */
   const probe = useCallback(() => {
     if (hubBusy || hubTyped.trim() === "") return;
     if (normalizeHubOrigin(hubTyped) !== null) {
@@ -171,8 +143,6 @@ export default function PairScreen() {
     }
     const plaintext = normalizeHubOrigin(hubTyped, { allowInsecure: true });
     if (plaintext === null) {
-      // Not a Hub address at all: no request, the refusal sentence the
-      // normalizer has always produced.
       setHubErrorCode(null);
       setHubReason("insecure");
       return;
@@ -215,8 +185,6 @@ export default function PairScreen() {
           : await hubSignIn.signInWithPassword(origin, email.trim(), password);
       if (my !== hubFlow.current) return;
       if (result.ok) {
-        // A Hub session replaces whatever node token retired earlier; the
-        // list route's boot read must not bounce back to /pair?reason=expired.
         pairing.clearRetired();
         router.replace("/list");
         return;
@@ -348,12 +316,8 @@ export default function PairScreen() {
                   // A refused sign-in belongs to the address it was tried on.
                   setHubErrorCode(null);
                   setHubReason(null);
-                  // A confirmation belongs to the exact address it was given
-                  // for: any edit drops it, and the warning asks again.
                   confirmed.current = null;
                   setPlaintextOrigin(null);
-                  // A changed address is a different Hub: the methods listed
-                  // for the previous one do not apply.
                   if (hubStatus !== null && value !== hubStatus.origin) {
                     setHubStatus(null);
                   }

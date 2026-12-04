@@ -1,8 +1,3 @@
-/**
- * KIN-START-002 — the phone's new-conversation draft, headless: the target
- * (D4), the device's agent / model / permission, whether send is allowed and
- * why not, and the app-session draft (D3). Pure: no React, fetch or storage.
- */
 
 import type { Task } from "../../../ui/src/api/contract";
 import type { Machine } from "../../../ui/src/lib/devices";
@@ -47,11 +42,6 @@ export type RunSettings = {
   permissionMode: string;
 };
 
-/**
- * KIN-START-003: what the device read behind a sheet is doing. `offline` is
- * not a failure: the cached devices or values stay readable and are marked
- * stale. The route follows the list's live handoff; tests inject a state.
- */
 export type StartReadState = "ready" | "loading" | "failed" | "offline";
 
 export type StartDraftState = {
@@ -87,12 +77,6 @@ export function createStartDraftMemory(
 /** The one draft the phone keeps for this app session. */
 export const sharedStartDraft: StartDraftMemory = createStartDraftMemory();
 
-/**
- * What the list hands the draft route: the devices it has already read, how
- * that read went, and the list's own refresh. The draft's loading, failed and
- * offline states are therefore the list's real ones, and 重试 re-reads the
- * list instead of pretending a fresh read happened.
- */
 export type StartHandoff = {
   devices: readonly StartDevice[];
   status: ListStatus;
@@ -168,11 +152,6 @@ function agentsOf(machine: Machine | undefined): StartAgent[] {
     });
 }
 
-/**
- * The path as a task spelled it, not the lower-cased heading key a
- * case-sensitive filesystem would refuse. A multi-root record's rows answer
- * first; the page's tasks and finally the key are the fallbacks.
- */
 function cwdOf(project: ProjectGroup, tasks: readonly Task[]): string {
   const byId = new Map(tasks.map((task) => [task.id, task]));
   for (const row of project.rows) {
@@ -187,10 +166,6 @@ function cwdOf(project: ProjectGroup, tasks: readonly Task[]): string {
   return project.key;
 }
 
-/**
- * The list's groups as the draft sees them. The grouping is not recomputed;
- * machines add only online state and the agents each one offers.
- */
 export function buildStartDevices(
   groups: readonly DeviceGroup[],
   tasks: readonly Task[] = [],
@@ -248,11 +223,6 @@ export function settingsFor(
   };
 }
 
-/**
- * KIN-START-003: the target sheet lists online devices first. The list is
- * already activity-ordered, so the partition is stable: two online devices
- * keep their relative order, and an offline device never moves above one.
- */
 export function orderDevicesForTarget(
   devices: readonly StartDevice[],
 ): StartDevice[] {
@@ -262,11 +232,6 @@ export function orderDevicesForTarget(
   ];
 }
 
-/**
- * KIN-START-003 step 5: picking another agent re-reads that agent's models and
- * permissions. A value the new agent does not offer falls back to its default;
- * the previous agent's model is never silently carried over.
- */
 export function runSettingsForAgent(
   agent: StartAgent,
   current: RunSettings | null,
@@ -304,10 +269,6 @@ export function targetFor(
   };
 }
 
-/**
- * D4: the most recent active online device and its most recent project. The
- * list is already activity-ordered; no online device means no target.
- */
 export function defaultTarget(
   devices: readonly StartDevice[],
 ): StartTarget | null {

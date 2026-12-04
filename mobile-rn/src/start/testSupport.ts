@@ -47,10 +47,6 @@ export const CODEX: StartDevice["agents"][number] = {
   defaultPermission: "yolo",
 };
 
-/**
- * KIN-START-003 fixtures: an offline device listed first, two online devices
- * with different defaults, one device with no projects and one with no agent.
- */
 export function sheetDevices(): StartDevice[] {
   return [
     {

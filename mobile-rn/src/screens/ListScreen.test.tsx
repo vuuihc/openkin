@@ -22,16 +22,6 @@ import ListScreen from "./ListScreen";
 import { palette } from "../theme/tokens";
 import { FOCUS_RING } from "./ConversationList";
 
-/**
- * KIN-MOBILE-001 R3 — the list route wired to the stored session.
- *
- * The model's grouping, folds and request state are proven in
- * `listModel.test.ts`; this suite is about the container: does a stored
- * session reach the pure screen, does a row report its task id, does a missing
- * session ask for pairing, and does a failed refresh keep what was read.
- * The Keychain and the network are injected, so nothing here touches either.
- */
-
 const ORIGIN = "https://kin.example.com";
 const TOKEN = "test-token";
 
@@ -141,8 +131,6 @@ describe("KIN-MOBILE-001 R7 resume on the list route", () => {
       // Only the task page is counted; the pending lists answer empty here.
       if (!input.endsWith(listTasksPath())) return ok([]);
       calls += 1;
-      // The initial read answers at once; the resume read is held so the
-      // screen can be inspected while it is still re-reading.
       if (calls === 2) await gate;
       return ok([task()]);
     }) as unknown as typeof fetch;
@@ -322,8 +310,6 @@ describe("KIN-MOBILE-001 R7 resume on the list route", () => {
       expect(screen.getByText(t("pairing.unreachable"))).toBeTruthy();
       expect(calls).toBe(MAX_RESUME_ATTEMPTS + 2);
 
-      // The network is back and the reader pulls again: one good read is proof
-      // the band's claim (no network / node offline) is no longer true.
       failing = false;
       await act(async () => {
         fireEvent(root, "refresh");
@@ -420,8 +406,6 @@ describe("KIN-MOBILE-001 R7 resume on the list route", () => {
 
     screen.unmount();
     release();
-    // A dropped answer schedules no React update and no navigation, so this
-    // flush needs no act(): there is nothing left to render.
     await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();
@@ -467,9 +451,6 @@ describe("KIN-MOBILE-001 R5 pending counts on the list route", () => {
     expect(taskReads).toBe(1);
     expect(approvalReads).toBe(1);
 
-    // The approval is decided inside the pushed conversation; Back refocuses
-    // this mounted list and the route bumps the epoch. The badge must fall
-    // because the second read says so, not because anything decremented it.
     approved = true;
     await screen.rerender(<ListScreen {...props} focusEpoch={1} />);
 
@@ -488,8 +469,6 @@ describe("KIN-MOBILE-001 R5 pending counts on the list route", () => {
       return { body: [] };
     });
 
-    // A route that bumped its epoch before this screen mounted (a focus event
-    // during the boot read): the value is the baseline, not a return.
     const screen = await renderList({ fetchImpl, focusEpoch: 1 });
     await waitFor(() =>
       expect(screen.getByText("First conversation")).toBeTruthy(),
@@ -506,8 +485,6 @@ describe("KIN-MOBILE-001 R3 list route", () => {
     await waitFor(() => expect(screen.getByText("First conversation")).toBeTruthy());
     expect(screen.getByText("Laptop")).toBeTruthy();
     expect(screen.getByText("▾ alpha")).toBeTruthy();
-    // The row's metadata line is the agent, the injected clock, and the
-    // catalogue word for the status (never a status code).
     expect(
       screen.getByText(`kin · t1000 · ${t("sessions.statusSucceeded")}`),
     ).toBeTruthy();
@@ -554,9 +531,6 @@ describe("KIN-MOBILE-001 R3 list route", () => {
     const onNeedsPairing = jest.fn();
     const screen = await renderList({ onNeedsPairing, readSessionImpl: noSession });
     await waitFor(() => expect(onNeedsPairing).toHaveBeenCalledTimes(1));
-    // Nothing pretends a list was read: the boot frame is the list's shape,
-    // with no rows and no empty-list or failure words. The loading sentence
-    // is the shape's spoken label, not a drawn line.
     expect(screen.getByTestId("list-skeleton").props.accessibilityLabel).toBe(
       t("sessions.loading"),
     );
@@ -576,11 +550,6 @@ describe("KIN-MOBILE-001 R3 list route", () => {
     const screen = await renderList({ fetchImpl });
     await waitFor(() => expect(screen.getByText("First conversation")).toBeTruthy());
 
-    // Pull-to-refresh: the list's own gesture, fired on the scroll view that
-    // owns the handler (RNTL stops bubbling a non-native event next major).
-    // Pull-to-refresh: fire the list's own refresh handler on the element that
-    // carries it rather than bubbling a non-native event up from a row (RNTL
-    // stops that bubbling in its next major).
     const root = screen.root;
     if (!root) throw new Error("the list rendered no root");
     await fireEvent(root, "refresh");
@@ -668,8 +637,6 @@ describe("KIN-MOBILE-001 R3 list route", () => {
     await fireEvent.press(screen.getByTestId("project:/work/alpha"));
     expect(screen.queryByText("First conversation")).toBeNull();
 
-    // The fold is the reader's state, not a render artifact: a repaint of the
-    // same mounted screen keeps it closed.
     await screen.rerender(element);
     expect(screen.queryByText("First conversation")).toBeNull();
     expect(screen.getByText("▸ alpha")).toBeTruthy();
@@ -678,10 +645,6 @@ describe("KIN-MOBILE-001 R3 list route", () => {
 
 describe("KIN-MOBILE-001 §2 first frame", () => {
   it("KIN-MOBILE-001 §2: the boot frame draws the list's shape before the first read answers", async () => {
-    // The stored-session read is the boot decision, so holding *it* open puts
-    // the screen in the pre-controller frame. (Holding the list read alone
-    // would let a loading ConversationList answer for the boot frame and the
-    // test would pass without the new branch.)
     let releaseSession!: () => void;
     const sessionGate = new Promise<Session | null>((resolve) => {
       releaseSession = () => resolve({ kind: "node", origin: ORIGIN, token: TOKEN });
@@ -689,13 +652,9 @@ describe("KIN-MOBILE-001 §2 first frame", () => {
     const readSessionImpl = jest.fn(() => sessionGate);
 
     const screen = await renderList({ readSessionImpl });
-    // The list's own shape holds the frame: a device bar and three rows, not
-    // a lone centred wheel.
     expect(screen.getByTestId("list-skeleton")).toBeTruthy();
     expect(screen.getByTestId("list-skeleton-heading")).toBeTruthy();
     expect(screen.getAllByTestId("list-skeleton-row")).toHaveLength(3);
-    // The wheel is gone, not merely hidden behind the shape: no spinner node
-    // and no element carrying the old spinner's label.
     const spinners =
       screen.root?.queryAll((node) =>
         /activityindicator/i.test(node.type),
@@ -744,8 +703,6 @@ describe("KIN-MOBILE-001 R3 list search", () => {
     expect(screen.getByText("▸ beta")).toBeTruthy();
 
     await fireEvent.changeText(screen.getByTestId("list-search"), "SECOND");
-    // The match is visible because the query opens its project for the
-    // duration of the search...
     expect(screen.getByText("Second conversation")).toBeTruthy();
     expect(screen.getByText("▾ beta")).toBeTruthy();
     // ...without touching the reader's folds: clearing must hand them back.
@@ -782,8 +739,6 @@ describe("KIN-MOBILE-001 R3 list memory and restore", () => {
       expect(taskReads).toBe(1);
 
       await fireEvent.changeText(first.getByTestId("list-search"), "first");
-      // A real scroll writes this field; `ConversationList.test.tsx` proves
-      // the scroll → callback wiring, and this case measures the remount.
       memory.write({ offset: 180 });
       await first.unmount();
 
@@ -791,8 +746,6 @@ describe("KIN-MOBILE-001 R3 list memory and restore", () => {
       await waitFor(() =>
         expect(second.getByTestId("list-search").props.value).toBe("first"),
       );
-      // The stored page answers the first paint: the rows are there without
-      // a skeleton and without a second read.
       expect(second.getByText("First conversation")).toBeTruthy();
       expect(second.queryByTestId("list-skeleton")).toBeNull();
       expect(taskReads).toBe(1);
@@ -809,9 +762,6 @@ describe("KIN-MOBILE-001 R3 list memory and restore", () => {
       );
       expect(scrollTo).toHaveBeenCalledWith({ x: 0, y: 180, animated: false });
 
-      // A content-size change schedules VirtualizedList's own update on a
-      // 50ms timer. Let it land inside act and take the screen down, so the
-      // next case starts with no open act scope.
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 150));
       });
@@ -835,11 +785,6 @@ describe("KIN-MOBILE-001 R3 list memory and restore", () => {
     memory.write({ offset: 180 });
     await first.unmount();
 
-    // Hold the session read so the screen stays on its pre-session frame — the
-    // one that mounts a refreshing SectionList. iOS's refresh control calls
-    // setContentOffset(y - height) at mount, and the scroll view reports that
-    // as onScroll; a top-edge bounce reports the same. Neither is a resting
-    // place, and neither may replace the place Back restores.
     let release: (session: Session | null) => void = () => {};
     const heldSession = new Promise<Session | null>((resolve) => {
       release = resolve;
@@ -910,8 +855,6 @@ describe("KIN-MOBILE-001 R3 list memory and restore", () => {
     // The stored page answers the remount; no second read.
     expect(taskReads).toBe(1);
 
-    // The model behind a restored page must be the restored page, not a fresh
-    // loading state: a fold keeps the rows instead of wiping them.
     await fireEvent.press(second.getByTestId("project:/work/beta"));
     expect(second.getByText("Second conversation")).toBeTruthy();
     expect(second.getByText("First conversation")).toBeTruthy();
@@ -947,8 +890,6 @@ describe("KIN-MOBILE-001 R3 list memory and restore", () => {
       expect(second.getByText(t("pairing.unreachable"))).toBeTruthy(),
     );
 
-    // The restored rows are the controller's own page, so a failed refresh
-    // keeps them, and the failure is not the page a later remount restores.
     expect(second.getByText("First conversation")).toBeTruthy();
     expect(memory.readSnapshot(ORIGIN)?.status).toBe("ready");
   });
@@ -978,14 +919,10 @@ describe("KIN-MOBILE-001 R3 list memory and restore", () => {
     await fireEvent(root, "refresh");
     await waitFor(() => expect(taskReads).toBe(2));
 
-    // The route mounts again while the first mount is still alive; the new
-    // mount claims the memory and restores the stored page without a read.
     const second = await renderList({ fetchImpl, memory });
     await waitFor(() => expect(second.getByText("alpha page")).toBeTruthy());
     expect(taskReads).toBe(2);
 
-    // The old refresh lands on its still-mounted screen, but the memory
-    // belongs to the newer mount: the stored page must not become its page.
     await act(async () => {
       releaseOld();
     });
@@ -1035,8 +972,6 @@ describe("KIN-MOBILE-001 R3 list memory and restore", () => {
     memory.write({ offset: 180 });
     await first.unmount();
 
-    // Back from a conversation: the route remounts and restores its place,
-    // then the bumped epoch asks the server for fresh counts.
     const second = await render(<ListScreen {...props} focusEpoch={0} />);
     await waitFor(() =>
       expect(second.getByText("First conversation")).toBeTruthy(),
@@ -1049,8 +984,6 @@ describe("KIN-MOBILE-001 R3 list memory and restore", () => {
     await second.rerender(<ListScreen {...props} focusEpoch={1} />);
     await waitFor(() => expect(taskReads).toBe(2));
 
-    // #703's re-read still happens, and the reader's place does not move:
-    // the restored rows stay and no loading skeleton takes their place.
     expect(second.getByText("First conversation")).toBeTruthy();
     expect(second.getByText("Second conversation")).toBeTruthy();
     expect(second.queryByTestId("list-skeleton")).toBeNull();
@@ -1060,8 +993,6 @@ describe("KIN-MOBILE-001 R3 list memory and restore", () => {
   });
 
   it("KIN-MOBILE-001 §2: the ring is on the row the reader left", async () => {
-    // Restated here so a reverted ConversationList (which exports nothing)
-    // cannot make both sides of a ring assertion undefined.
     const RING = palette.light.focusRing;
     expect(FOCUS_RING).toBe(RING);
     const fetchImpl = routedFetch((url) => {
@@ -1100,8 +1031,6 @@ describe("KIN-MOBILE-001 R3 list memory and restore", () => {
     expect(memory.read().focusedRowId).toBe("a2");
     await first.unmount();
 
-    // Back from the conversation: the ring is on the row the reader left and
-    // the arrows continue from there.
     const second = await renderList({ fetchImpl, memory });
     await waitFor(() => expect(second.getByTestId("row:a2")).toBeTruthy());
     expect(
@@ -1124,9 +1053,6 @@ describe("KIN-MOBILE-001 R3 list memory and restore", () => {
       return { body: [task()] };
     });
     const memory = createListMemory();
-    // This build never stores a failure, so only an older build could have
-    // left one behind. It is a network fact, not a page: restoring it would
-    // trap the mount on an error it never retries.
     memory.writeSnapshot(ORIGIN, {
       status: "failed",
       groups: [],

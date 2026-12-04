@@ -2,15 +2,6 @@ import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { render, waitFor } from "@testing-library/react-native";
 import { pairing, type AppState } from "../src/auth/pairing";
 
-/**
- * KIN-MOBILE-001 R2 — the splash leaves on the Keychain's answer.
- *
- * `src/bootSplash.visual.test.tsx` owns the approved brand frame. This suite
- * owns the ordering: the first frame must not wait for the node's list read.
- * The unfixed tree called the full `startRoute` here, so a never-answering
- * node pinned the person on the splash.
- */
-
 const mockRouter = { replace: jest.fn() };
 
 jest.mock("expo-router", () => ({

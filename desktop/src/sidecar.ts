@@ -18,11 +18,6 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-/**
- * `kin serve`'s exit status when another daemon owns this machine's state
- * directory (EX_TEMPFAIL, shared with cmd/kin). It is not a crash: the state
- * directory, and with it the phone's daemon, belongs to that other process.
- */
 const STATE_DIR_BUSY_EXIT = 75;
 
 export type SidecarStatus =
@@ -46,10 +41,6 @@ export class Sidecar {
     return this.weStarted;
   }
 
-  /**
-   * True when the last thing to touch the daemon was Stop (or quit), not a
-   * failed start. A background recovery must not undo that.
-   */
   get isStopped(): boolean {
     return this.stopping;
   }
@@ -106,13 +97,6 @@ export class Sidecar {
     }
   }
 
-  /**
-   * Ensure a daemon is reachable.
-   * If one is already up with a matching version, attach without spawning.
-   * If up with a different version, attach anyway (do not kill foreign daemons)
-   * and log a warning — port conflict would make a second spawn fail.
-   * If down, spawn our binary.
-   */
   async ensureRunning(): Promise<SidecarStatus> {
     if (this.ensurePromise) return this.ensurePromise;
     const pending = this.ensureRunningOnce();
@@ -127,9 +111,6 @@ export class Sidecar {
   private async ensureRunningOnce(): Promise<SidecarStatus> {
     const generation = ++this.generation;
     this.stopping = false;
-    // The order lives in daemon-handshake.ts so it can be held by a test:
-    // health first, the version label beside it, and a spawned daemon polled
-    // at the fast cadence. Nothing about the window's gate changes here.
     let outcome: HandshakeOutcome;
     try {
       outcome = await bringUpDaemon({
@@ -137,13 +118,6 @@ export class Sidecar {
         binaryVersion: () => this.binaryVersion(),
         probeVersion: () => this.probeVersion(),
         ownsChild: () => this.child !== null,
-        // Nothing answers, but a kin process may be on its way back. On a
-        // machine set up as a node, launchd restarts the installed daemon
-        // seconds after a rebuild kills its listener — a window longer than one
-        // health probe. A second daemon spawned here would share the database
-        // with the first while keeping its own bus, and the console would watch
-        // the wrong one; see daemon-rival.ts. A cold machine has no such process
-        // and spawns at once.
         waitForRival: () =>
           waitForRivalDaemon({
             listRivals: () => listKinDaemonPids(DAEMON_PORT),
@@ -154,9 +128,6 @@ export class Sidecar {
         isCurrent: () => generation === this.generation && !this.stopping,
       });
     } catch (err) {
-      // The handshake's probes and spawn report failure as outcomes; this is
-      // the boundary that keeps an unexpected throw inside the handshake from
-      // rejecting ensureRunning(), which callers do not try/catch.
       this.status = {
         state: "unavailable",
         reason: err instanceof Error ? err.message : String(err),
@@ -187,8 +158,6 @@ export class Sidecar {
         this.restartTimer = null;
       }
       const owned = this.weStarted && this.child !== null;
-      // Only two known versions can disagree. A label that missed the bounded
-      // wait is "unknown", which is not evidence of drift.
       if (
         outcome.expected &&
         outcome.version !== "unknown" &&
@@ -229,11 +198,6 @@ export class Sidecar {
     return this.status;
   }
 
-  /**
-   * Start `kin supervise` and wire its lifecycle. Reports the pid, or the
-   * reason no process exists, so the handshake can treat both as its spawn
-   * step without owning Electron's child handling.
-   */
   private spawnDaemon(): SpawnResult {
     const bin = kinBinaryPath();
     if (!existsSync(bin)) {
@@ -246,12 +210,7 @@ export class Sidecar {
     let child: ChildProcess;
     try {
       child = spawn(bin, ["supervise"], {
-        // The daemon is a durable background service. It must outlive the
-        // Electron shell when the user quits the menu-bar app.
         stdio: ["ignore", "ignore", "ignore"],
-        // Explicit on top of the inherited environment: the child must agree
-        // with the port and state directory the shell probes and reads. The
-        // resolved values are today's defaults when nothing was exported.
         env: {
           ...process.env,
           KIN_PORT: String(DAEMON_PORT),
@@ -269,9 +228,6 @@ export class Sidecar {
     this.child = child;
     this.weStarted = true;
     const pid = child.pid ?? -1;
-    // Named as soon as the process exists, not only once it is healthy: a
-    // launcher interrupted during the health wait must still know which
-    // supervisor this shell owns, so cleanup never has to guess from a port.
     console.log(`[kin-desktop] daemon spawned pid=${pid}`);
     child.on("exit", (code, signal) => {
       if (this.child !== child) return;
@@ -285,16 +241,11 @@ export class Sidecar {
         this.weStarted = false;
         this.status = {
           state: "unavailable",
-          // A busy state directory is the one exit worth naming: it means the
-          // machine is already being served, not that the daemon broke.
           reason:
             code === STATE_DIR_BUSY_EXIT
               ? "another kin daemon already owns this machine's state directory"
               : `daemon exited (code=${code})`,
         };
-        // A busy state directory is not a crash, and retrying cannot change
-        // it: the other daemon owns that directory until it stops. So do not restart
-        // here; the shell's own recovery, or the next Start, asks again.
         if (!this.stopping && code !== STATE_DIR_BUSY_EXIT) this.scheduleRestart();
       }
     });
@@ -320,10 +271,6 @@ export class Sidecar {
     return this.ensureRunning();
   }
 
-  /**
-   * Stop the daemon only if this shell spawned it.
-   * External daemons are left alone on app quit.
-   */
   async stopIfOwned(): Promise<void> {
     this.stopping = true;
     this.invalidatePendingEnsure();
@@ -362,10 +309,6 @@ export class Sidecar {
     this.child = null;
   }
 
-  /**
-   * Release the Electron shell without stopping the daemon. Used on app quit:
-   * explicit tray "Stop daemon" remains the destructive operation.
-   */
   detach(): void {
     this.stopping = true;
     this.invalidatePendingEnsure();

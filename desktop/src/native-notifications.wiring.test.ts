@@ -51,8 +51,6 @@ describe("routing a notify message into the shell", () => {
   });
 
   it("works with no APNs credential, device row, or provider involved", () => {
-    // The desktop channel is a bus message. Nothing about Apple is on this
-    // path, so a node that has never configured APNs still reaches the Mac.
     const { events, sink } = recorder();
     assert.equal(
       routeNotifyMessage(

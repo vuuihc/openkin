@@ -8,15 +8,6 @@ import {
   type FailureReason,
 } from "./boot-failure.ts";
 
-/**
- * What the shell says when the daemon never arrives.
- *
- * The handshake's reason string is diagnostic text: it can name a binary path
- * or a port, so it is classified here into one of four sentences and never
- * rendered. Both languages are asserted because the launch surface is the one
- * screen a person cannot reach the settings page from.
- */
-
 const REASONS: FailureReason[] = ["rival", "missing", "crash", "unknown"];
 
 describe("a daemon that never arrives", () => {
@@ -43,8 +34,6 @@ describe("a daemon that never arrives", () => {
   });
 
   it("failure copy names the language it wrote", () => {
-    // The page sets its `lang` from this, so English lines are not announced
-    // with a Chinese voice (and vice versa).
     assert.equal(failureLocale("en-US"), "en");
     assert.equal(failureLocale("EN-gb"), "en");
     assert.equal(failureLocale("zh-Hans"), "zh-Hans");
@@ -72,8 +61,6 @@ describe("a daemon that never arrives", () => {
     assert.equal(reasonFrom(null), "unknown");
     assert.equal(reasonFrom(undefined), "unknown");
 
-    // Whatever the text carries — a home directory, a port — only a class
-    // comes back.
     for (const raw of [
       "kin binary not found at /Users/someone/.kin/node/kin",
       "daemon never answered on :7777",

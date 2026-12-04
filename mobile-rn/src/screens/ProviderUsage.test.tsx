@@ -13,20 +13,6 @@ import type {
 } from "../providers/providersModel";
 import ProviderUsage from "./ProviderUsage";
 
-/**
- * KIN-MOBILE-001 R6 — the provider/usage screen, phone presentation.
- *
- * The view state is hand-built from the R6 model's own types, so these rows are
- * about presentation: the four headline tiles folded by the shared formatter,
- * the 7/30/90 window chips, the read-only provider list, the 44pt floor, and
- * the non-ready states. Reads, the window kept in session memory and the
- * late-answer drop are proven in `providersModel.test.ts`.
- *
- * The tile expectations come from `summarizeUsage` itself, not from numbers
- * typed a second time here: a shift in the shared fold must reach this screen
- * without an edit in this file.
- */
-
 const t = (key: string): string => key;
 
 const TILE_KEYS = ["spend", "tokens", "cache", "tasks"] as const;
@@ -118,8 +104,6 @@ function foldValue(rows: UsageRow[], key: TileKey): string {
   const totals = summarizeUsage(rows);
   switch (key) {
     case "spend":
-      // `formatCost` is the web client's display rule (ui/src/api/client.ts:2832);
-      // it is not in the shared fold, so the test restates its two branches.
       return `$${totals.cost.toFixed(3)}`;
     case "tokens":
       return formatTokenCount(totals.tokens);
@@ -198,8 +182,6 @@ describe("KIN-MOBILE-001 R6 provider/usage screen", () => {
         t={t}
       />,
     );
-    // A device that never ran a session is a device fact, not a window one:
-    // the range sentence would tell the reader to try another range.
     expect(device.getByText("agents.emptyUsageDevice")).toBeTruthy();
     expect(device.queryByText("agents.emptyUsage")).toBeNull();
     expect(device.getByText("agents.emptyUsageHint")).toBeTruthy();
@@ -215,8 +197,6 @@ describe("KIN-MOBILE-001 R6 provider/usage screen", () => {
       />,
     );
     expect(quiet.getByText("Primary fixture")).toBeTruthy();
-    // A configured provider with a quiet window: the range line, not the
-    // device-level hint (providersModel.ts:252-258).
     expect(quiet.getByText("agents.emptyUsage")).toBeTruthy();
     expect(quiet.queryByText("agents.emptyUsageDevice")).toBeNull();
     expect(quiet.queryByText("agents.emptyUsageHint")).toBeNull();
@@ -305,8 +285,6 @@ describe("KIN-MOBILE-001 R6 provider/usage screen", () => {
       within(inactive).queryByText("settings.provider.activeBadge"),
     ).toBeNull();
 
-    // Read-only: the web row's use / edit / delete controls do not come along
-    // (story §7 "不把 provider 配置的编辑带进 RN").
     for (const action of ["edit", "use", "delete"]) {
       expect(screen.queryByText(`settings.provider.${action}`)).toBeNull();
     }
@@ -332,8 +310,6 @@ describe("KIN-MOBILE-001 R6 provider/usage screen", () => {
         t={t}
       />,
     );
-    // The first read draws the usage-shaped skeleton, and its one spoken word
-    // is the loading sentence the bare caption used to be (story §7 "sheet 骨架").
     expect(loading.getByTestId("usage-skeleton")).toBeTruthy();
     expect(loading.getByTestId("usage-skeleton").props.accessibilityLabel).toBe(
       "usage.loading",
@@ -375,15 +351,11 @@ describe("KIN-MOBILE-001 R6 provider/usage screen", () => {
       />,
     );
     expect(expired.getByText("pairing.expired")).toBeTruthy();
-    // The model cleared the rows on an expired token; the screen must not put
-    // a zero or an em-dash tile back in their place.
     expect(expired.queryAllByTestId(/^tile:/)).toHaveLength(0);
     expect(expired.queryAllByText(/^\$/)).toHaveLength(0);
   });
 
   it("KIN-MOBILE-001 R6: a first read with nothing cached shows its reason instead of em-dash tiles", async () => {
-    // The model's opening view (`providersModel.ts:172-177`): both lists are
-    // empty until the first read settles, so no tile has anything to show.
     const initial = await render(
       <ProviderUsage
         onSelectWindow={() => {}}
@@ -397,8 +369,6 @@ describe("KIN-MOBILE-001 R6 provider/usage screen", () => {
     expect(initial.queryByText("usage.loading")).toBeNull();
     expect(initial.queryAllByTestId(/^tile:/)).toHaveLength(0);
 
-    // A first read that failed kept no rows (`stale: false`), so the notice
-    // names the transport reason and no "—" tile stands in for data.
     const rejected = await render(
       <ProviderUsage
         onRefresh={() => {}}
@@ -450,9 +420,6 @@ describe("KIN-MOBILE-001 R6 provider/usage screen", () => {
       />,
     );
 
-    // The reason is the phone's own, so the one sentence names the fix the
-    // reader can make; the node sentence would send them to the wrong place
-    // (R-rn-offline-cause).
     expect(screen.getByText("pairing.deviceOffline")).toBeTruthy();
     expect(screen.queryByText("pairing.unreachable")).toBeNull();
     expect(screen.queryByText("pairing.nodeUnreachable")).toBeNull();
@@ -479,8 +446,6 @@ describe("KIN-MOBILE-001 R6 provider/usage screen", () => {
         foldValue(THIRTY_DAY_ROWS, key),
       );
     }
-    // The reader must not be told the pairing link is invalid: it is not, and
-    // re-pairing would not help.
     expect(screen.queryByText("pairing.rejected")).toBeNull();
     expect(screen.queryByTestId("usage-retry")).toBeNull();
     expect(screen.getByTestId("usage-provider-list-error")).toBeTruthy();
@@ -516,8 +481,6 @@ describe("KIN-MOBILE-001 R6 provider/usage screen", () => {
       />,
     );
 
-    // The control for the notice path: a failed read keeps the whole-sheet
-    // sentence and its retry, and never the section-level line.
     expect(screen.getByText("pairing.rejected")).toBeTruthy();
     expect(screen.getByTestId("usage-retry")).toBeTruthy();
     expect(screen.queryByTestId("usage-provider-list-error")).toBeNull();

@@ -2,15 +2,6 @@ import { describe, expect, it, jest } from "@jest/globals";
 import { apiFetch, listProjectsPath, listTasksPath } from "./transport";
 import type { Session } from "../auth/tokenStore";
 
-/**
- * KIN-MOBILE-001 R2 — the transport's two bounds (AGENTS.md §13).
- *
- * The other transport behaviours (absolute URL, header-only bearer, status
- * mapping) are proven through `pairing.test.ts`, which drives this same
- * adapter for every R2 acceptance row. Only a request held open proves the
- * timeout and the caller's abort end the wait, so those two live here.
- */
-
 const ORIGIN = "https://kin.example.com";
 const TOKEN = "fixture-token-not-real";
 
@@ -26,12 +17,6 @@ function hangingFetch() {
   );
 }
 
-/**
- * A runtime whose `fetch()` resolves as soon as the headers arrive — the
- * browser / Node-undici shape, not React Native's (see `bodyCompleteFetch`).
- * The signal is ignored on purpose: a synthetic `json()` that never settles is
- * exactly the stall the request timer must bound in that shape.
- */
 function stalledBodyFetch(status: number, json: () => Promise<unknown>) {
   return jest.fn(
     async (_input: string, _init?: RequestInit) =>
@@ -43,14 +28,6 @@ function stalledBodyFetch(status: number, json: () => Promise<unknown>) {
   );
 }
 
-/**
- * The shape the phone actually runs: React Native's `fetch` is whatwg-fetch
- * 3.6.20, which resolves on `xhr.onload` — after the whole body has arrived.
- * A body that stalls therefore keeps `fetch()` itself pending, never a
- * post-headers `json()`, so only the request timer's abort ends the call.
- * This test is a guard for that production path, not red-first evidence for
- * the `aborted()` race: `main` already bounds the pending fetch.
- */
 function bodyCompleteFetch() {
   const calls: Array<{ url: string; init: RequestInit }> = [];
   const impl = jest.fn((input: string, init?: RequestInit) => {
@@ -91,9 +68,6 @@ describe("KIN-MOBILE-001 R2 transport bounds", () => {
         timeoutMs: 20,
       });
 
-      // The request left the client; the body never completed, so the fetch
-      // promise never resolved at headers (as it would on a browser). Only
-      // the timer's abort ended it, and the caller got a bounded reason.
       expect(calls).toHaveLength(1);
       expect(calls[0].init.signal?.aborted).toBe(true);
       expect(result).toEqual({ ok: false, status: null, reason: "unreachable" });
@@ -203,11 +177,6 @@ describe("KIN-MOBILE-001 R2 transport bounds", () => {
   );
 });
 
-/**
- * The status mapping and header rules R2a proved only indirectly through
- * `pairing.test.ts`. Restored here so a change to the adapter fails on the
- * adapter's own test, not in a pairing scenario several calls away.
- */
 describe("KIN-MOBILE-001 R2 transport contract", () => {
   function response(status: number): Response {
     return {
@@ -299,22 +268,15 @@ describe("KIN-MOBILE-001 R2 transport contract", () => {
   });
 
   it("KIN-MOBILE-001 §2: the tasks URL carries an encoded q only when there is a term", () => {
-    // A blank term is today's string byte for byte: every existing call site
-    // and assertion keeps matching it.
     expect(listTasksPath()).toBe("/api/tasks?page=1&limit=20");
     expect(listTasksPath(20)).toBe("/api/tasks?page=1&limit=20");
     expect(listTasksPath(20, "   ")).toBe("/api/tasks?page=1&limit=20");
-    // A term is the node's own `q` filter (title / prompt / cwd / agent / id).
-    // The client does not clamp it: the node owns the 200-character bound.
     expect(listTasksPath(20, " a b&c ")).toBe(
       "/api/tasks?page=1&limit=20&q=a%20b%26c",
     );
   });
 
   it("KIN-MOBILE-001 R2: the projects read asks the endpoint the console asks", () => {
-    // The phone learns a project's name from the same records the web console
-    // reads; the list controller's fourth read depends on this exact path, and
-    // `holderOnly` on the server lets a paired device token read it.
     expect(listProjectsPath).toBe("/api/projects");
   });
 });

@@ -6,22 +6,6 @@ import { SplitSelectionProvider } from "./splitSelection";
 import { useTheme } from "../theme/useTheme";
 import type { Palette } from "../theme/tokens";
 
-/**
- * KIN-MOBILE-001 R3 — the list's split presentation (KIN-CONTINUE-007).
- *
- * Pure: it decides nothing about data and dispatches no request of its own
- * (the list and the conversation each bring their own bounded read), so it
- * adds no wait that could go unbounded. The right pane is keyed by the
- * selected task id: a selection change remounts the conversation instead of
- * letting the previous conversation's late answer paint under the new title
- * (AGENTS.md §11). Below 768 the list alone is rendered — the phone stack
- * lives in the routes, not here.
- *
- * The list keeps the same host wrapper in both modes, so crossing 768 on
- * rotation does not remount the list and lose its scroll position (TASTE 15);
- * only the width and the right pane change.
- */
-
 export type SplitListLayoutProps = {
   /** The window width in points, straight from the platform. */
   width: number;
@@ -60,9 +44,6 @@ export default function SplitListLayout({
         <View
           style={[
             styles.listColumn,
-            // `flex: 1` would put `flexBasis: 0` on the row's main axis and
-            // override the signed width, so the split column opts out of both
-            // grow and shrink and takes the width below.
             split
               ? { flexGrow: 0, flexShrink: 0, width: layout.listWidth }
               : styles.stackColumn,
@@ -118,8 +99,6 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     overflow: "hidden",
   },
   root: {
-    // The right pane paints nothing of its own: without this the empty pane
-    // shows the navigator's white screen under a dark list (EVIDENCE.md D4).
     backgroundColor: colors.bg,
     flex: 1,
   },

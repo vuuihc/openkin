@@ -1,14 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
 import { isRowKey, moveRow, openRow } from "./listKeys";
 
-/**
- * KIN-MOBILE-001 §2 — the conversation list's keyboard map.
- *
- * Pure functions only: which row an arrow lands on, where the ends hold, and
- * which row Enter may open. The ring and the route memory are the screen's,
- * proven in `ConversationList.test.tsx` and `ListScreen.test.tsx`.
- */
-
 describe("KIN-MOBILE-001 §2 list keys", () => {
   it("KIN-MOBILE-001 §2: ArrowDown moves to the next conversation row", () => {
     expect(moveRow(["a1", "a2", "a3"], "a1", "ArrowDown")).toBe("a2");
@@ -25,16 +17,12 @@ describe("KIN-MOBILE-001 §2 list keys", () => {
 
   it("KIN-MOBILE-001 §2: a fresh list enters at the first row from either arrow", () => {
     const ids = ["a1", "a2", "a3"];
-    // No ring yet: ArrowUp must not fall into the hidden-id branch and land
-    // on the off-screen last row.
     expect(moveRow(ids, "", "ArrowDown")).toBe("a1");
     expect(moveRow(ids, "", "ArrowUp")).toBe("a1");
   });
 
   it("KIN-MOBILE-001 §2: a folded-away row does not trap the arrows", () => {
     const ids = ["a1", "a2", "a3"];
-    // The ring stayed on a row a fold or a search hid: down enters at the
-    // first visible row, up at the last.
     expect(moveRow(ids, "gone", "ArrowDown")).toBe("a1");
     expect(moveRow(ids, "gone", "ArrowUp")).toBe("a3");
     // An empty page keeps the id it cannot move.

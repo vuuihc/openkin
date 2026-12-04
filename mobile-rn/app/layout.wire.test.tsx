@@ -6,27 +6,6 @@ import {
   type Session,
 } from "../src/auth/tokenStore";
 
-/**
- * KIN-MOBILE-001 §8 / R7 — the root layout mounts the tap wiring.
- *
- * `src/push/wire.test.ts` proves what a tap does once `wirePush` runs; this
- * suite proves the app actually starts it. The root layout is the only place
- * that owns navigation for the whole app, so it is the only surface that can
- * turn a banner tap into a route on a cold start and on a live tap. The router
- * is mocked at `expo-router` as `list.focus.test.tsx` does; `wirePush`,
- * `route.ts` and the real `readSession` run against a memory Keychain.
- *
- * The two loaders (`secureStoreBackend`, `expoPushNotifications`) are mocked
- * because each resolves its native module through `import()`, which Jest
- * cannot run without `--experimental-vm-modules`; that flag breaks module
- * mocking for the rest of the suite, so the seam sits one level above the
- * native module. What this suite pins is the mount, the navigation and the
- * teardown, not the adapter's forwarding.
- *
- * AGENTS.md rule 11: the subscription is removed on unmount and a response that
- * lands afterwards navigates nothing.
- */
-
 const ORIGIN = "https://kin.example.com";
 const SESSION: Session = {
   kind: "node",
@@ -158,8 +137,6 @@ describe("KIN-MOBILE-001 R7 root layout push wiring", () => {
     const screen = await render(<RootLayout />);
     await waitFor(() => expect(mockTapListener).not.toBeNull());
 
-    // The payload names both the conversation and the waiting card; the wire
-    // resolves the paired origin from the stored session before it routes.
     await act(async () => {
       mockTapListener?.(
         tapResponse("approval", "appr-1", `${ORIGIN}/tasks/task-1?focus=appr-1`),

@@ -10,16 +10,6 @@ import { palette } from "../theme/tokens";
 import { t } from "../i18n";
 import ConversationView from "./ConversationView";
 
-/**
- * KIN-MOBILE-002 R4a — block markdown in the real conversation.
- *
- * The phone runs the console's own block parse (`ui/src/lib/markdownBlocks.ts`)
- * rather than a second renderer: a heading is a heading, `- item` lines are a
- * bulleted list, a fenced sample is mono code, `> quote` is a quoted block and
- * `---` is a rule. A message that is only a paragraph stays the single `<Text>`
- * it was, and a table keeps its horizontal scroll.
- */
-
 const TASK_ID = "task-markdown";
 
 function state(turns: Turn[]): ThreadState {

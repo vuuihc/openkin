@@ -1,8 +1,3 @@
-/**
- * KIN-START-002 — the phone's full-screen draft: target, prompt, one
- * run-settings sheet entry, send. D3: session-only; D5/D6: nothing is created
- * before send and a failure keeps the draft.
- */
 
 import {
   useCallback,
@@ -93,9 +88,6 @@ function initialTarget(
   if (deviceId !== undefined && deviceId !== "") {
     const device = devices.find((item) => item.id === deviceId);
     if (device) {
-      // The list's device heading names only the device. A project this
-      // session already applied on that device is the reader's target; the
-      // device's first project is only the fallback.
       const kept =
         remembered !== null &&
         remembered.deviceId === device.id &&
@@ -129,8 +121,6 @@ export default function StartScreen({
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const memory = draft ?? sharedStartDraft;
-  // Both sheets read the live handoff: the list writes it on open and on
-  // every later read, so they see the read the list is in right now.
   const handoff = useSyncExternalStore(
     subscribeStartHandoff,
     readStartHandoffState,
@@ -173,8 +163,6 @@ export default function StartScreen({
   const sendRef = useRef<PressableInstance | null>(null);
   const targetRef = useRef<PressableInstance | null>(null);
   const runRef = useRef<PressableInstance | null>(null);
-  // The run sheet's layer-first dismiss, registered while it is mounted. The
-  // sheet shell asks it before closing so a second layer closes alone.
   const runDismiss = useRef<(() => boolean) | null>(null);
   const gateRunDismiss = useCallback(() => runDismiss.current?.() ?? false, []);
   const registerRunDismiss = useCallback(
@@ -263,8 +251,6 @@ export default function StartScreen({
   const closeSheet = useCallback(() => {
     const closed = sheet;
     setSheet(null);
-    // Esc and every close control return reader focus to the row that opened
-    // the sheet; a sheet that was never open moves nothing.
     if (closed === "target") focusNode(targetRef);
     if (closed === "settings") focusNode(runRef);
   }, [sheet]);
@@ -273,8 +259,6 @@ export default function StartScreen({
     (next: StartTarget) => {
       const nextDevice = devices.find((item) => item.id === next.deviceId);
       setTarget(next);
-      // KIN-START-003 §6: the three values converge on the new device's
-      // defaults; the reader's old model is not carried across devices.
       setSettings(nextDevice ? defaultSettings(nextDevice) : null);
       setRecomputed(true);
       setAnnouncement(appT("start.targetUpdated"));
@@ -301,10 +285,6 @@ export default function StartScreen({
         : `${target.deviceLabel} · ${target.projectLabel}`;
 
   return (
-    // KIN-START-002 §3: the keyboard box wraps the prompt and the footer, so
-    // typing lifts the whole draft (send included) above the keyboard. Same
-    // shape as the conversation (ConversationView.tsx:1301) and pairing
-    // (app/pair.tsx:276) surfaces: iOS pads, Android shrinks.
     <KeyboardAvoidingView
       behavior={Platform.OS === "ios" ? "padding" : "height"}
       keyboardVerticalOffset={0}

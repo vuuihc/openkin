@@ -12,10 +12,6 @@ import (
 
 const maxSuperviseRestarts = 3
 
-// runSupervise keeps the daemon alive independently of Electron. The
-// supervisor is intentionally a small process wrapper: task/workspace state
-// remains durable in the daemon's store, while a crashed child gets a bounded
-// restart opportunity without becoming an unbounded fork loop.
 func runSupervise(ctx context.Context, serveArgs []string) error {
 	for attempt := 0; attempt <= maxSuperviseRestarts; attempt++ {
 		args := append([]string{"serve"}, serveArgs...)
@@ -41,11 +37,6 @@ func runSupervise(ctx context.Context, serveArgs []string) error {
 				if ctx.Err() != nil {
 					return nil
 				}
-				// The child refused because another daemon owns the state
-				// directory. Restarting it would only repeat the refusal, and
-				// the directory frees up when that daemon stops — so report it
-				// and let whatever restarts us (launchd, the desktop shell)
-				// decide when to try again.
 				if exitsWith(err, stateDirBusyExit) {
 					return errStateDirBusy
 				}

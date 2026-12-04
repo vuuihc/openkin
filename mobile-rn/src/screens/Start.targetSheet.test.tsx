@@ -155,8 +155,6 @@ describe("KIN-START-003 the target sheet", () => {
       }
       expect(screen.queryByTestId("start-target-apply")).toBeNull();
       expect(screen.getByTestId("start-target").props.accessibilityLabel).toBe(applied);
-      // Reopening starts from the applied target: Alpha is 当前 again and the
-      // un-applied Studio selection is gone.
       await fireEvent.press(screen.getByTestId("start-target"));
       expect(
         within(screen.getByTestId("start-device:dev-a")).getByText(t("start.current")),
@@ -237,8 +235,6 @@ describe("KIN-START-003 the target sheet", () => {
   });
 
   it("KIN-START-003 step 3: re-entering from the same device heading keeps the project the draft already applied", async () => {
-    // The draft memory is what an apply left behind; the list's device
-    // heading names the device only, so its first project must not win.
     const draft = createStartDraftMemory({
       deviceId: "dev-a",
       projectKey: "/work/reports",

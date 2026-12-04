@@ -16,24 +16,6 @@ import type {
 } from "../thread/stream";
 import ConversationScreen from "./ConversationScreen";
 
-/**
- * KIN-MOBILE-001 §6 慢 / 空 / 失败 / 断线 — the approvals card on a dead node.
- *
- * The signed cell is 「断线：禁用提交并说明，已读的审批不消失」
- * (docs/product/stories/KIN-MOBILE-001.md §6). The model and the card already
- * carry both halves — `ApprovalsState.online`, `entryActionable`, the dimmed
- * buttons and the `pairing.unreachable` banner — but nothing in production
- * ever told the approvals model the node was unreachable, so `online` stayed
- * `true` for the life of every conversation. These cases drive the real screen
- * through the same seams the R5/R7 suites use: the conversation's own offline
- * truth (`ThreadState.banner`) is the one fact the card must follow.
- *
- * The mapping the production wiring pins: only `"offline"` disables. A
- * `"resuming"` banner stays actionable, because the retry is already in flight
- * and the node may answer; a decision that still fails takes the card's own
- * failure path. `null` is online.
- */
-
 const TASK_ID = "task-1";
 const APPROVAL_ID = "a1";
 const ORIGIN = "https://kin.example.com";
@@ -148,12 +130,6 @@ function deferredReply(): {
   return { promise, resolve };
 }
 
-/**
- * The live stream seam. The first connection opens and stays silent — these
- * cases reach the offline banner through a refused prompt, so the stream must
- * not be the thing that fails. `holdOpen` makes every later open hang, which
- * is the reconnect the person starts with the band's one retry.
- */
 type HeldStream = {
   source: StreamSource;
   opened: number[];
@@ -190,8 +166,6 @@ function route(url: string, catchUp: Promise<Reply>): Reply | Promise<Reply> {
     return { body: approval("approved") };
   }
   if (url.endsWith("/api/user-questions?status=pending")) return { body: [] };
-  // A refused prompt is the fastest way to the offline banner without waiting
-  // out the stream's backoff; it is how the R7 suite reaches the same state.
   if (url.endsWith(`/api/tasks/${TASK_ID}/prompt`)) return { status: 500, body: {} };
   if (url.includes("since_seq=")) return catchUp;
   if (url.includes("/events")) return { body: HISTORY };
@@ -226,11 +200,6 @@ async function waitForCard(screen: Screen): Promise<void> {
   await waitFor(() => expect(screen.getByTestId(CARD)).toBeTruthy());
 }
 
-/**
- * Reach the offline banner the way a person does: a send the node cannot take.
- * The refused words come back into the composer, which is the draft the
- * reconnect must not lose.
- */
 async function goOffline(screen: Screen): Promise<void> {
   await fireEvent.changeText(
     screen.getByTestId("conversation:composer"),
@@ -278,17 +247,12 @@ describe("KIN-MOBILE-001 R5 approvals offline", () => {
   it("R-rn-offline-cause: an unreachable banner also disables the approval card", async () => {
     const catchUp = deferredReply();
     const stream = heldStream();
-    // The refused prompt is a 500: the node answered, so the transport keeps
-    // 网络不可达 without asking the phone's probe.
     const { fetchImpl } = routedFetch((url) => route(url, catchUp.promise));
     const screen = await renderScreen(fetchImpl, stream);
     await waitForCard(screen);
 
     await goOffline(screen);
 
-    // The conversation names the node — the banner and the failed send's line
-    // both draw it — and the card that blocks the next turn is closed by the
-    // same fact (KIN-MOBILE-001 §6 断线).
     expect(
       screen.getAllByText(t("pairing.nodeUnreachable")).length,
     ).toBeGreaterThan(0);
@@ -335,8 +299,6 @@ describe("KIN-MOBILE-001 R5 approvals offline", () => {
         .props.accessibilityState.disabled,
     ).toBe(true);
 
-    // The person takes the band's one retry; the stream open hangs and the
-    // durable catch-up is the only answer that can settle the reconnect.
     stream.holdOpen();
     await fireEvent.press(screen.getByTestId("conversation:reconnect"));
     await waitFor(() =>
@@ -349,8 +311,6 @@ describe("KIN-MOBILE-001 R5 approvals offline", () => {
       expect(screen.queryByTestId("conversation:reconnect-band")).toBeNull(),
     );
 
-    // The same card, with no reload, is the person's again — and one press is
-    // exactly one decision on the wire.
     const dock = screen.getByTestId("conversation:approvalDock");
     const approve = within(dock).getByTestId(APPROVE);
     expect(approve.props.accessibilityState.disabled).toBe(false);
@@ -378,8 +338,6 @@ describe("KIN-MOBILE-001 R5 approvals offline", () => {
       expect(screen.getByTestId("conversation:reconnect-band")).toBeTruthy(),
     );
 
-    // A resume in flight may yet answer: the retry is already the recovery, so
-    // the card stays open and a decision that still fails takes its own path.
     const dock = screen.getByTestId("conversation:approvalDock");
     expect(
       within(dock).getByTestId(APPROVE).props.accessibilityState.disabled,
@@ -387,16 +345,12 @@ describe("KIN-MOBILE-001 R5 approvals offline", () => {
     expect(
       within(dock).getByTestId(DENY).props.accessibilityState.disabled,
     ).toBe(false);
-    // The offline sentence is gone from the card; the conversation's pending
-    // line owns the wait.
     expect(within(dock).queryByText(t("pairing.unreachable"))).toBeNull();
   });
 
   it("R-rn-offline-cause: an offline phone's dock names the device, not the node", async () => {
     const catchUp = deferredReply();
     const stream = heldStream();
-    // A thrown fetch is a network-layer failure, so the phone's own probe is
-    // what names the cause — and it says the radio is off.
     const { fetchImpl } = routedFetch((url) => {
       if (url.endsWith(`/api/tasks/${TASK_ID}/prompt`)) {
         throw new TypeError("Network request failed");
@@ -417,8 +371,6 @@ describe("KIN-MOBILE-001 R5 approvals offline", () => {
       expect(screen.getByTestId("conversation:reconnect")).toBeTruthy(),
     );
 
-    // The card that blocks the next turn follows the thread's own cause: the
-    // dock tells the reader to restore the network, not to wake the node.
     const dock = screen.getByTestId("conversation:approvalDock");
     expect(within(dock).getByText(t("pairing.deviceOffline"))).toBeTruthy();
     expect(within(dock).queryByText(t("pairing.unreachable"))).toBeNull();
@@ -433,8 +385,6 @@ describe("KIN-MOBILE-001 R5 approvals offline", () => {
 
     await goOffline(screen);
 
-    // 已读的审批不消失: the disconnect disables the decision, it does not
-    // erase the record the person has already seen.
     const dock = screen.getByTestId("conversation:approvalDock");
     expect(within(dock).getByTestId(CARD)).toBeTruthy();
     expect(within(dock).getByText("npm test --workspace api")).toBeTruthy();

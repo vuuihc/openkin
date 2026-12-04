@@ -5,31 +5,10 @@ import { focusNode } from "../a11y/focus";
 import type { ThreadState } from "../thread/threadModel";
 import ConversationView from "./ConversationView";
 
-/**
- * KIN-MOBILE-001 §3 (`KIN-MOBILE-001.md:80`) — where the reader starts when a
- * conversation opens.
- *
- * The signed cell asks three things of entry: the reader lands at the message
- * area's top rather than the composer (先读再写), VoiceOver starts at the
- * conversation's title, and the back control is the first stop. This view is
- * mounted whole by both routes (`app/list.tsx`, `app/thread/[id].tsx`), so the
- * entry seam is the view's own: one move per conversation, never repeated by a
- * repaint or a streamed append (AGENTS.md §11).
- *
- * `focusNode` is mocked the way `ProviderUsage.firstOpen.test.tsx:28,30,89`
- * mocks it, so every assertion is about which node the screen asked for, never
- * about a native call; the seam itself is proven in `a11y/focus.test.ts`.
- */
-
 jest.mock("../a11y/focus", () => ({ focusNode: jest.fn(() => true) }));
 
 const focusMock = jest.mocked(focusNode);
 
-/**
- * The props of the node each focus call landed on, captured when it landed.
- * The ref itself is stable across renders, so reading it later would show the
- * latest header text, not the text the reader was moved to.
- */
 const focusSnapshots: Array<Record<string, unknown> | undefined> = [];
 
 const t = (key: string): string => key;
@@ -132,11 +111,6 @@ describe("KIN-MOBILE-001 §3 conversation entry focus", () => {
   });
 
   it("KIN-MOBILE-001 §3: a conversation that opens while its read is still pending starts at the title the read names", async () => {
-    // The container mounts the view before the read answers, with
-    // `threadModel.emptyState`: `title: ""` (`threadModel.ts:134`), so the
-    // header speaks the untitled placeholder. The real name lands with the
-    // read (`threadModel.ts:295`), which is the first moment a move can
-    // announce the conversation.
     const screen = await render(
       <ConversationView
         onBack={jest.fn()}
@@ -146,8 +120,6 @@ describe("KIN-MOBILE-001 §3 conversation entry focus", () => {
       />,
     );
 
-    // Moving on the placeholder would place the reader on "Untitled" and never
-    // re-announce, so the slow state waits for the name (§3 慢).
     expect(focusMock).not.toHaveBeenCalled();
 
     await screen.rerender(
@@ -165,8 +137,6 @@ describe("KIN-MOBILE-001 §3 conversation entry focus", () => {
 
     expect(focusMock).toHaveBeenCalledTimes(1);
     expect(focusedNodeProps()?.testID).toBe("conversation:title");
-    // The node the move landed on already spoke the real name, not the
-    // placeholder the header showed a moment earlier (§3 慢).
     expect(focusedTexts()).toEqual(["Morning planning"]);
   });
 
@@ -181,8 +151,6 @@ describe("KIN-MOBILE-001 §3 conversation entry focus", () => {
     );
     expect(focusMock).not.toHaveBeenCalled();
 
-    // The read failed with no task row to name the conversation: there is
-    // nothing left to wait for, so the placeholder is its announced name.
     await screen.rerender(
       <ConversationView
         onBack={jest.fn()}
@@ -194,8 +162,6 @@ describe("KIN-MOBILE-001 §3 conversation entry focus", () => {
     expect(focusMock).toHaveBeenCalledTimes(1);
     expect(focusedTexts()).toEqual(["sessions.untitled"]);
 
-    // A name that lands after the settle is still the same entry: the reader
-    // is not moved a second time (AGENTS.md §11).
     await screen.rerender(
       <ConversationView
         onBack={jest.fn()}
@@ -217,8 +183,6 @@ describe("KIN-MOBILE-001 §3 conversation entry focus", () => {
     );
     expect(focusMock).toHaveBeenCalledTimes(1);
 
-    // Same conversation, new state object: a streamed append repaints with a
-    // longer transcript, and the read settling changes the status.
     await screen.rerender(
       <ConversationView
         onBack={jest.fn()}
@@ -248,8 +212,6 @@ describe("KIN-MOBILE-001 §3 conversation entry focus", () => {
     );
     expect(focusMock).toHaveBeenCalledTimes(1);
 
-    // The split route swaps the conversation in place (`app/list.tsx:166`);
-    // that is a new entry, not a repaint of the old one.
     await screen.rerender(
       <ConversationView
         onBack={jest.fn()}
@@ -282,8 +244,6 @@ describe("KIN-MOBILE-001 §3 conversation entry focus", () => {
       .getAllByTestId(/^conversation:(?:back|title)$/)
       .map((cell) => cell.props.testID);
 
-    // The glass layer precedes the row and is decoration; the back control is
-    // still the header's first stop, then the title inside its block.
     expect(cells).toEqual(["conversation:back", "conversation:title"]);
   });
 
@@ -297,8 +257,6 @@ describe("KIN-MOBILE-001 §3 conversation entry focus", () => {
       />,
     );
 
-    // Nothing raises the keyboard on entry (先读再写): focus is the person's
-    // own move into the box, never the route's.
     expect(
       screen.getByTestId("conversation:composer").props.autoFocus,
     ).toBeFalsy();

@@ -8,17 +8,6 @@ import {
 } from "./notifications.ts";
 import type { NotifyEvent } from "./native-notifications.ts";
 
-/**
- * The join between a banner click and the window.
- *
- * Each layer has its own suite — `notifications.test.ts` pins click →
- * `openPath`, `boot-window.test.ts` pins the coordinator → host edge, and
- * `window.wiring.test.ts` pins the host adapter. None walked the real chain
- * through every launch phase, so a tap that named a task could land on the
- * conversation list with every layer green. The adapter below is exactly
- * `main.ts:77-83` and the click callback is exactly `main.ts:518`.
- */
-
 class FakeNotification {
   options: NotificationOptions;
   showCount = 0;
@@ -184,17 +173,11 @@ describe("a notification click reaches the window", () => {
       "a terminal failure must not load a console that is not there",
     );
 
-    // The recovery retry finds a daemon: the console replaces the failure page
-    // at the path the tap named, not at `/`.
     boot.settle("ready");
     assert.deepEqual(consoles(win.calls), ["console:/tasks/01ABC"]);
   });
 
   it("a banner with no link still opens the task it names", () => {
-    // The whole chain for a latent empty-link event: no shipped producer
-    // writes `url: ""`, so this pins the fallback rather than the reported
-    // tap, which stays unexplained (leading candidate: a banner created
-    // before a relaunch and clicked after it).
     const { boot, win, created, notifier } = shell();
     boot.start();
     boot.settle("ready");

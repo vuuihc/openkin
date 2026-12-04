@@ -1,20 +1,3 @@
-/**
- * KIN-MOBILE-001 R5b — the approvals and questions screen, phone presentation.
- *
- * Pure: it renders the view state the R5 model produced and calls back with
- * the ids and the chosen option. Reads, transitions, bounds and stale-answer
- * drops stay in `approvalsModel.ts`; this file owns only the cards, the four
- * non-ready states, and the mapping from stable codes to the shared i18n
- * catalogue (the model deliberately carries no sentences).
- *
- * Every action is one ≥44pt control with a reader label naming both the verb
- * and its object (TASTE 11), and a settled card announces its result once
- * through the single polite live region (AGENTS.md §11: the list that asked
- * owns the answer, so nothing here keeps its own copy of an item).
- *
- * This file draws no route: the standalone screen and the conversation's
- * embedded section are the same body, so one card never reads two ways.
- */
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Ref, RefObject } from "react";
@@ -40,13 +23,6 @@ import type {
 } from "../approvals/approvalsModel";
 import type { Approval } from "../../../ui/src/api/contract";
 
-/**
- * The frame's command face (`KIN-MOBILE-002.figma/frames/04-phone-composer-
- * approval.svg` names `ui-monospace,'SF Mono',Menlo`). iOS does not resolve
- * the generic `monospace` family and silently paints SF Pro, so the command
- * read as body text in the 820 capture; the conversation's tool rows and
- * markdown code use this same pair.
- */
 const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 
 export type Translate = (
@@ -57,13 +33,6 @@ export type Translate = (
 export type ApprovalsScreenProps = {
   state: ApprovalsState;
   t: Translate;
-  /**
-   * The conversation's own banner named the phone as the cause. The dock's
-   * disabled sentence then names the device, not the node
-   * (R-rn-offline-cause; `ConversationView` passes `state.banner ===
-   * "offline"`). Absent on the standalone screen, which keeps the shared
-   * generic sentence.
-   */
   offline?: boolean;
   onApprove: (id: string) => void;
   onDeny: (id: string) => void;
@@ -73,22 +42,10 @@ export type ApprovalsScreenProps = {
   onRefresh?: () => void;
 };
 
-/**
- * Whether an entry may send an answer now: it must still be idle and the phone
- * must be online. A failure restores `idle`, so a failed card becomes operable
- * again; a handled one (`resolved`) never does.
- */
 export function entryActionable(entry: PendingEntry, online: boolean): boolean {
   return online && entry.phase === "idle";
 }
 
-/**
- * Move the reader once, on the transition into a settled state within this
- * mount. The ref remembers the previous value across renders, so a card that
- * arrives already handled after a reload takes no focus: the list that asked
- * owns that answer (AGENTS.md §11). A submit in flight changes neither target,
- * so the pressed control keeps the reader where it is.
- */
 function useReaderFocus(
   target: boolean,
   ref: RefObject<ViewInstance | null>,
@@ -104,11 +61,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/**
- * Run one haptic without letting it speak. The taptic engine is a device
- * courtesy, not part of the decision: a phone that cannot vibrate (or a jest
- * render with no native module) must not break the card that just landed.
- */
 function fireHaptic(call: () => Promise<unknown>): void {
   try {
     void Promise.resolve(call()).catch(() => undefined);
@@ -117,18 +69,6 @@ function fireHaptic(call: () => Promise<unknown>): void {
   }
 }
 
-/**
- * KIN-MOBILE-002 R5 — one haptic per approval outcome (DESIGN.md:41):
- * an approved or denied card gives one medium impact plus one success
- * notification as the decision lands, a failed write gives one error
- * notification instead, and nothing is felt on the press itself.
- *
- * The ref of the previous phase is the whole guard: a card that mounts already
- * resolved (a reload, or the list that answered while this screen was away)
- * fires nothing, and a repaint while resolved fires nothing again. Only the
- * transition out of `submitting` is an outcome this card witnessed
- * (AGENTS.md §11: the late answer belongs to the flow that asked).
- */
 function useApprovalHaptics(entry: ApprovalEntry): void {
   const previous = useRef(entry.phase);
 
@@ -137,8 +77,6 @@ function useApprovalHaptics(entry: ApprovalEntry): void {
     previous.current = entry.phase;
     if (before !== "submitting") return;
 
-    // A failed write returns to idle with the failure still on the card; that
-    // transition, not a resolved card, is where the error receipt belongs.
     if (entry.phase === "idle" && entry.failure) {
       fireHaptic(() =>
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error),
@@ -198,12 +136,6 @@ function decidedApproval(entry: ApprovalEntry): ApprovalEntry["approval"]["decis
     : entry.approval.decision;
 }
 
-/**
- * The one-line title a decision reads as. The settled card and the transcript
- * line that asked both speak this sentence, so a decision never reads two ways
- * (AGENTS.md §24): the conversation draws it after a reload, when the pending
- * list no longer carries the row (KIN-MOBILE-001 §6 离开再回来).
- */
 export function approvalDecisionTitle(
   decision: Approval["decision"],
   t: Translate,
@@ -507,11 +439,6 @@ function QuestionCard({
   );
 }
 
-/**
- * The card a conversation's `?focus=` named (KIN-MOBILE-001 §6/§8). The dock
- * draws it first and hands the container its node, so the screen reader lands
- * on the card the notification was about instead of the first waiting one.
- */
 export type ApprovalsReveal = {
   /** The entry key the dock leads with (`approval:<id>` / `question:<id>`). */
   key: string;
@@ -520,18 +447,7 @@ export type ApprovalsReveal = {
 };
 
 export type ApprovalsSectionProps = ApprovalsScreenProps & {
-  /**
-   * Hosted inside another scroller (the conversation). An embedded section
-   * draws no screen title row and no all-clear block — a conversation shows a
-   * card only when there is one — and owns no `ScrollView` of its own.
-   */
   embedded?: boolean;
-  /**
-   * The named card, when a push or deep link asked for one. The section still
-   * owns no scroller: the reveal is an order, never a scroll (the standalone
-   * screen below owns the page's one `ScrollView`), so the phone never nests
-   * two vertical scrollers.
-   */
   reveal?: ApprovalsReveal;
 };
 
@@ -549,8 +465,6 @@ export function ApprovalsSection({
 }: ApprovalsSectionProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  // The chosen option is a draft for the card that asked, held against the
-  // revision it was chosen under: a replaced list starts clean (AGENTS.md §11).
   const [choices, setChoices] = useState<
     Record<string, { revision: number; option: string }>
   >({});
@@ -565,12 +479,6 @@ export function ApprovalsSection({
     }));
   };
 
-  // A named card leads the dock across kinds: the conversation's reveal order
-  // already put it at the head of `state.items`, so this section only lifts
-  // that head out of its kind's group and keeps the two labels for the
-  // remainder. A list whose head is not the named card (a later read replaced
-  // it) renders exactly as before. With no reveal the arrays are the same ones
-  // as always.
   const named =
     reveal !== undefined && state.items[0]?.key === reveal.key
       ? state.items[0]
@@ -702,11 +610,6 @@ export function ApprovalsSection({
   );
 }
 
-/**
- * The standalone screen: the same section, owning the page's one scroller.
- * The conversation docks `ApprovalsSection` above its composer as a sibling of
- * its own scroller, so the phone never nests two vertical `ScrollView`s.
- */
 export default function Approvals(props: ApprovalsScreenProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -744,12 +647,6 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     fontSize: 15,
     fontWeight: "600",
   },
-  /**
-   * 批准 is the card's one filled control: the brand pigment with the ink
-   * `theme.css` assigns to it, at the frame's button radius. 拒绝 is its
-   * outlined counterpart in red ink, so the safe action never reads as the
-   * destructive one (KIN-MOBILE-002 R5, the frame's approval card).
-   */
   approve: {
     backgroundColor: colors.blue,
     borderRadius: 22,
@@ -812,10 +709,6 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   detail: {
     color: colors.secondary,
-    // iOS ignores the generic `monospace` family and falls back to SF Pro, so
-    // the command read as body text in the 820 capture. Name the real family
-    // the frame asks for (`DESIGN.md:27`, frame 04), the same way the
-    // conversation's tool rows and markdown code do.
     fontFamily: MONO,
     fontSize: 13,
   },

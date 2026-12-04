@@ -11,18 +11,6 @@ import { createDraftMemory, type DraftMemory } from "../thread/draftMemory";
 import type { StreamSource } from "../thread/stream";
 import ConversationScreen from "./ConversationScreen";
 
-/**
- * KIN-MOBILE-001 §5 离开再回来 — a draft outlives the conversation route.
- *
- * The signed story promises 「草稿、队列与滚动位置保留；不重复发送」
- * (docs/product/stories/KIN-MOBILE-001.md:103). The composer's text used to be
- * component state, so Back to the list unmounted it. This suite mounts the real
- * container, unmounts it and mounts it again with the same injected
- * `DraftMemory`: the reopening is the phone's pop-and-reopen, without a router.
- *
- * The Keychain and the network are injected, so nothing here touches either.
- */
-
 const TASK_A = "task-a";
 const TASK_B = "task-b";
 const ORIGIN = "https://kin.example.com";
@@ -127,10 +115,6 @@ function taskRoute(
   return null;
 }
 
-/**
- * Both conversations served from one router. A prompt accepts by default; a
- * case injects its own to refuse or to hold the post open.
- */
 function conversations(
   options: {
     prompt?: (taskId: string) => Reply | Promise<Reply>;
@@ -159,11 +143,6 @@ function storedSession(): Promise<Session | null> {
   return Promise.resolve({ kind: "node", origin: ORIGIN, token: TOKEN });
 }
 
-/**
- * A stream that opens and says nothing: these cases are about the composer,
- * and a real stream would make their routing fixtures answer an endpoint they
- * never meant to.
- */
 function silentSource(): StreamSource {
   return {
     async open() {
@@ -238,8 +217,6 @@ describe("KIN-MOBILE-001 §5 leaving and coming back", () => {
     expect(memory.read(TASK_A)).toBe("already sent");
     await fireEvent.press(first.getByTestId("conversation:send"));
 
-    // The words go to the node, and the box and the memory let them go at
-    // once — reopening must not bring back a message already on its way.
     await waitFor(() => expect(promptCalls(calls, TASK_A)).toHaveLength(1));
     expect(first.getByTestId("conversation:composer").props.value).toBe("");
     expect(memory.read(TASK_A)).toBe("");
@@ -285,8 +262,6 @@ describe("KIN-MOBILE-001 §5 leaving and coming back", () => {
 
   it("KIN-MOBILE-001 §5 失败: a refused send's restored words also survive a leave", async () => {
     const memory = createDraftMemory();
-    // A 500 is the node refusing the post; `api/transport.ts:97` maps every
-    // 5xx to the `unreachable` reason.
     const { fetchImpl, calls } = recordingFetch(
       conversations({ prompt: () => ({ status: 500, body: {} }) }),
     );
@@ -300,8 +275,6 @@ describe("KIN-MOBILE-001 §5 leaving and coming back", () => {
     await fireEvent.press(first.getByTestId("conversation:send"));
 
     await waitFor(() => expect(promptCalls(calls, TASK_A)).toHaveLength(1));
-    // The refusal put the words back in the box; the memory is what a leave
-    // would otherwise lose.
     await waitFor(() =>
       expect(first.getByTestId("conversation:composer").props.value).toBe(
         "这条不能丢",

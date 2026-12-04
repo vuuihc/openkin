@@ -14,33 +14,11 @@ import type { ApprovalEntry, ApprovalsState } from "../approvals/approvalsModel"
 import { palette } from "../theme/tokens";
 import Approvals from "./Approvals";
 
-/**
- * KIN-MOBILE-002 R5 — the approval card's signed visual.
- *
- * The frame (`KIN-MOBILE-002.figma/frames/04-phone-composer-approval.svg`) and
- * the story's acceptance row (`KIN-MOBILE-002.md:130`) ask for one obvious
- * primary: 批准 is the single filled blue control on the right, 拒绝 its
- * outlined counterpart on the left, the command still readable in mono, and
- * the waiting card orange-edged on the elevated surface. This suite pins that
- * at element/style level in both
- * schemes; KIN-MOBILE-001 R5b's behaviour (reads, transitions, focus,
- * the four non-ready states) is proven in `Approvals.test.tsx`.
- *
- * `useColorScheme` is mocked at the platform module `useTheme()` imports, the
- * same seam `theme.test.ts` and the R6 suite use, so the two schemes are real
- * renders rather than a second palette guess.
- */
-
 jest.mock("react-native/Libraries/Utilities/useColorScheme", () => ({
   __esModule: true,
   default: jest.fn(),
 }));
 
-/**
- * KIN-MOBILE-002 R5 — the taptic engine is the outcome's receipt. The mock
- * keeps both calls observable and returns a resolved promise, which is what
- * `fireHaptic` expects from a device that can vibrate.
- */
 jest.mock("expo-haptics", () => ({
   __esModule: true,
   ImpactFeedbackStyle: { Medium: "medium" },
@@ -60,12 +38,6 @@ const t = (key: string): string => key;
 
 const COMMAND = "ls -la";
 
-/**
- * The command's family as `Approvals.tsx` selects it per platform: iOS silently
- * ignores the generic `monospace` family and paints SF Pro, so the app names
- * Menlo there. Pinning the same selection keeps the assertion true on Android,
- * where `monospace` is the family the platform really resolves.
- */
 const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 
 function approval(id: string, createdAt = 1): Approval {
@@ -122,12 +94,6 @@ function labelStyle(screen: Screen, id: string, text: string): TextStyle {
   return StyleSheet.flatten(control.getByText(text).props.style) as TextStyle;
 }
 
-/**
- * Every control the reader can press inside one card, as flattened styles.
- * Enumerating by role (rather than by the two known testIDs) is what makes
- * "approve is the only filled button" a real statement: a third control that
- * gained a fill would fail it too.
- */
 function cardButtons(
   screen: Screen,
   cardID: string,
@@ -184,9 +150,6 @@ describe("KIN-MOBILE-002 R5 approval card visual", () => {
       systemScheme.mockReturnValue(scheme);
       const screen = await renderScreen();
 
-      // The one filled control: the brand pigment, the frame's 10pt button
-      // radius from the token scale, and the assigned on-brand ink — not a
-      // contrast guess (theme.css:189-195 records the pair as assigned).
       const approve = style(screen, "approve:a1");
       expect(approve.backgroundColor).toBe(palette[scheme].blue);
       expect(approve.borderRadius).toBe(22);
@@ -252,21 +215,11 @@ describe("KIN-MOBILE-002 R5 approval card visual", () => {
       const command = StyleSheet.flatten(
         screen.getByText(COMMAND).props.style,
       ) as TextStyle;
-      // iOS silently ignores the generic `monospace` family and paints SF Pro:
-      // the 820 capture showed the command as body text even though the style
-      // said `monospace`. Pin the family the platform really resolves.
       expect(command.fontFamily).toBe(MONO);
     }
   });
 });
 
-/**
- * KIN-MOBILE-002 R5 — the decision is felt once (DESIGN.md:41, the story's
- * acceptance row `KIN-MOBILE-002.md:130`): a card that lands approved or denied
- * gives one medium impact plus one success notification, a failed write gives
- * one error notification instead, and a card that was already resolved when it
- * appeared gives nothing — the receipt belongs to the flow that pressed.
- */
 describe("KIN-MOBILE-002 R5 approval haptics", () => {
   const RESOLVED: Partial<ApprovalEntry> = {
     phase: "resolved",
@@ -304,8 +257,6 @@ describe("KIN-MOBILE-002 R5 approval haptics", () => {
       pendingCount: 0,
     });
 
-    // The card really is drawn resolved; only the receipt is withheld, because
-    // this screen did not witness the decision (AGENTS.md §11).
     expect(screen.getByTestId("result:approval:a1")).toBeTruthy();
     expect(impactAsync).not.toHaveBeenCalled();
     expect(notificationAsync).not.toHaveBeenCalled();
@@ -319,8 +270,6 @@ describe("KIN-MOBILE-002 R5 approval haptics", () => {
     screen.rerender(
       screenElement({
         items: [
-          // approvalsModel.ts:451 lands a failed write on idle with the
-          // failure kept; the card is still pending in the list.
           approvalEntry("a1", {
             phase: "idle",
             failure: { reason: "rejected", status: 403 },

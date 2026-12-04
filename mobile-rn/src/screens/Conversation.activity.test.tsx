@@ -5,21 +5,6 @@ import type { Session } from "../auth/tokenStore";
 import type { StreamSource } from "../thread/stream";
 import ConversationScreen from "./ConversationScreen";
 
-/**
- * KIN-MOBILE-001 §2/§4 — the conversation's one outward run signal.
- *
- * The split layout puts this conversation beside the list. The detail pane
- * learns a send opened a round (and later that the round ended) from the
- * thread's own state; the row beside it only re-reads when something bumps
- * the route's focus epoch. This suite pins the producer: exactly one signal
- * per real `running` transition, never on the first settled read (the list's
- * initial load already covers it) and never on a streamed token that leaves
- * the running fact unchanged (TASTE 15: no repaint on a timer or on every
- * chunk).
- *
- * The Keychain and the network are injected, so nothing here touches either.
- */
-
 const TASK_ID = "task-1";
 const ORIGIN = "https://kin.example.com";
 const TOKEN = "test-token";
@@ -56,8 +41,6 @@ function event(
   };
 }
 
-// A finished round: the snapshot that opens the conversation is terminal, so
-// the send below is the first transition this visit.
 const HISTORY: TaskEvent[] = [
   event(1, "message", {
     speaker: "user",
@@ -103,10 +86,6 @@ function storedSession(): Promise<Session | null> {
   return Promise.resolve({ kind: "node", origin: ORIGIN, token: TOKEN });
 }
 
-/**
- * A stream that opens and says nothing. A case that does not deliver events
- * stays on its snapshot, exactly as the conversation suite's default does.
- */
 function silentSource(): StreamSource {
   return {
     async open() {
@@ -120,9 +99,6 @@ function silentSource(): StreamSource {
   };
 }
 
-/**
- * A stream the test drives: each push is one decoded chunk.
- */
 function controlledSource(): {
   source: StreamSource;
   opens: () => number;
@@ -215,8 +191,6 @@ describe("KIN-MOBILE-001: the conversation tells the split list when a run start
     await send(screen, "keep going");
 
     await waitFor(() => expect(onRunChanged).toHaveBeenCalledTimes(1));
-    // Taken after the publish cycle that drew the accepted turn: a duplicate
-    // signal from that same fact would show here.
     expect(onRunChanged).toHaveBeenCalledTimes(1);
   });
 
@@ -236,8 +210,6 @@ describe("KIN-MOBILE-001: the conversation tells the split list when a run start
     await send(screen, "keep going");
     await waitFor(() => expect(onRunChanged).toHaveBeenCalledTimes(1));
 
-    // A streamed message chunk repaints the transcript; the round is still
-    // running, so the list has nothing new to read.
     const chunk = event(5, "message", {
       speaker: "kin",
       content: "still working",
@@ -282,8 +254,6 @@ describe("KIN-MOBILE-001: the conversation tells the split list when a run start
   });
 
   it("KIN-MOBILE-001 §3: the first read does not tell the list", async () => {
-    // Opening a conversation whose round is already going is not news: the
-    // list beside it read the same server moment when it loaded.
     const onRunChanged = jest.fn();
     const screen = await renderConversation({
       fetchImpl: routedFetch((url) => {

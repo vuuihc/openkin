@@ -4,16 +4,6 @@ import tseslint from "typescript-eslint";
 import { afterAll, describe, expect, it } from "vitest";
 import kin from "./index.js";
 
-/**
- * The rules, against their own cases rather than against the tree.
- *
- * The tree is the other half and it is a different question: `npm run lint`
- * proves the tree satisfies the rules today, and these prove the rules can
- * fail. Both are needed — a rule with no failing case is a rule whose
- * `create()` might be returning `{}` — and neither is a substitute for the
- * other. The cases below are written as the smallest source that shows the
- * difference between the two.
- */
 RuleTester.describe = describe;
 RuleTester.it = it;
 RuleTester.itOnly = it.only;
@@ -26,9 +16,6 @@ const tester = new RuleTester({
   },
 });
 
-// A slice of `theme.colors.kin`, including the names that read like other
-// things (`text`, `hairline`) — the first version of this fixture left them
-// out, and the rule correctly reported a class that does exist.
 const colours = [
   "bg",
   "blue",
@@ -48,8 +35,6 @@ tester.run("no-undefined-token", kin.rules["no-undefined-token"], {
     { code: 'const a = "bg-kin-blue text-kin-muted";', options: [{ colours }] },
     { code: "const a = `bg-kin-elevated/60 ${x}`;", options: [{ colours }] },
     { code: 'const a = "hover:bg-kin-blue/15 ring-kin-focus-ring";', options: [{ colours }] },
-    // Not a colour utility: `kin-btn` is a component class in `index.css`, and
-    // `--kin-blue` is a token reference, not a class.
     { code: 'const a = "kin-btn kin-btn-primary";', options: [{ colours }] },
     {
       code: 'const a = "bg-[var(--kin-fill)] border-[var(--kin-hairline)]";',
@@ -57,11 +42,6 @@ tester.run("no-undefined-token", kin.rules["no-undefined-token"], {
     },
     // A dead name in prose is not a call site.
     { code: 'const doc = "write bg-kin-* here";', options: [{ colours }] },
-    // The three spellings of a class list, all read. The plain JSX attribute
-    // is the one that matters: it is how the tree spells a class list in the
-    // great majority of its call sites, and the first version of these rules
-    // read tokens, which made it invisible — `className="…"` is a `JSXText`
-    // token, not a `String` one, so only the braced spellings were checked.
     {
       code: 'const C = () => <button className="bg-kin-blue text-kin-muted" />;',
       options: [{ colours }],
@@ -71,8 +51,6 @@ tester.run("no-undefined-token", kin.rules["no-undefined-token"], {
       code: "const C = () => <button className={`bg-kin-elevated/60 ${x}`} />;",
       options: [{ colours }],
     },
-    // The side-lettered form is the same axis, and every declared name that
-    // contains a dash has to survive the exact-name check.
     {
       code: 'const a = "border-t-kin-hairline-strong divide-x-kin-fill md:ring-kin-focus-ring";',
       options: [{ colours }],
@@ -107,8 +85,6 @@ tester.run("no-undefined-token", kin.rules["no-undefined-token"], {
       errors: [{ messageId: "undefined", data: { name: "bg-kin-purple" } }],
     },
     {
-      // Extending a declared name is the same defect: `blue` exists,
-      // `blue-foo` does not, and the class emits nothing either way.
       code: 'const a = "text-kin-blue-foo";',
       options: [{ colours }],
       errors: [{ messageId: "undefined", data: { name: "text-kin-blue-foo" } }],
@@ -118,10 +94,6 @@ tester.run("no-undefined-token", kin.rules["no-undefined-token"], {
       options: [{ colours }],
       errors: [{ messageId: "undefined", data: { name: "border-t-kin-nope" } }],
     },
-    // The other two spellings of a class list, failing rather than passing:
-    // the valid cases above say "this one is read correctly", which is only
-    // half a claim — a rule that ignored the spelling entirely would pass them
-    // too, and that is exactly how the plain-attribute blind spot survived S6.
     {
       code: 'const C = () => <button className={"bg-kin-purple"} />;',
       options: [{ colours }],
@@ -135,8 +107,6 @@ tester.run("no-undefined-token", kin.rules["no-undefined-token"], {
   ],
 });
 
-// A slice of the width ladder, in the shape `eslint.config.js` builds: the
-// value as the config writes it, spaces and all.
 const widths = [
   { axis: "max-w", name: "max-w-page", value: "920px" },
   { axis: "max-w", name: "max-w-menu", value: "240px" },
@@ -149,10 +119,6 @@ tester.run("no-arbitrary-literal", kin.rules["no-arbitrary-literal"], {
   valid: [
     { code: 'const a = "text-body text-hero";', options: [{ widths }] },
     { code: 'const a = "rounded-lg leading-prose tracking-label";', options: [{ widths }] },
-    // The axes with their own rules, and the widths that are *supposed* to stay
-    // literal: a control's box, `min-h`'s 480, a label's truncation cap. The
-    // last one is the difference between this rule and the two above it — a
-    // width is refused only when a step already names the value.
     {
       code: 'const a = "max-w-[160px] min-h-[480px] gap-[3px] w-5 min-w-[44px]";',
       options: [{ widths }],
@@ -160,16 +126,12 @@ tester.run("no-arbitrary-literal", kin.rules["no-arbitrary-literal"], {
     { code: 'const a = "max-w-[45%] sm:max-w-[18rem]";', options: [{ widths }] },
     // A `var()` is a token, and the axes that take one are read by name.
     { code: 'const a = "text-[var(--kin-text)]";', options: [{ widths }] },
-    // The blind spot this rule shared with the one above, in its own axis: the
-    // plain JSX attribute is where a size is actually typed.
     { code: 'const C = () => <div className="text-body leading-prose" />;', options: [{ widths }] },
   ],
   invalid: [
     {
       code: 'const a = "text-[13px]";',
       options: [{ widths }],
-      // The whole message, once: the rule's value is in *what* it names, and
-      // `messageId` alone would not show that the axis is in the text.
       errors: [
         {
           message:
@@ -209,8 +171,6 @@ tester.run("no-arbitrary-literal", kin.rules["no-arbitrary-literal"], {
       options: [{ widths }],
       errors: [{ messageId: "offLadder" }],
     },
-    // The width half. The first case is the whole message, because the fix is
-    // the point of the rule and a `messageId` would not show that it names one.
     {
       code: 'const a = "mx-auto max-w-[920px] px-4";',
       options: [{ widths }],
@@ -221,9 +181,6 @@ tester.run("no-arbitrary-literal", kin.rules["no-arbitrary-literal"], {
         },
       ],
     },
-    // The same value in the other unit: the config writes px, the tree may
-    // write rem, and a step that only matched one spelling would be a step
-    // nobody is held to.
     {
       code: 'const a = "max-w-[57.5rem]";',
       options: [{ widths }],
@@ -243,8 +200,6 @@ tester.run("no-arbitrary-literal", kin.rules["no-arbitrary-literal"], {
         { messageId: "named", data: { value: "max-w-[min(100%,420px)]", name: "max-w-sheet" } },
       ],
     },
-    // `min-w-` is not `w-`: the two axes hold different steps, and the
-    // lookbehind is what keeps one from reading as the other.
     {
       code: 'const C = () => <div className={"w-[300px]"} />;',
       options: [{ widths }],
@@ -258,8 +213,6 @@ tester.run("no-arbitrary-literal", kin.rules["no-arbitrary-literal"], {
   ],
 });
 
-// The added-file bans run only on files a branch adds; tests and the facade
-// render controls on purpose and are exempt.
 tester.run("no-raw-button", kin.rules["no-raw-button"], {
   valid: [
     { code: 'const C = () => <Button type="button">Go</Button>;' },
@@ -277,8 +230,6 @@ tester.run("no-create-portal", kin.rules["no-create-portal"], {
     { code: 'import { createRoot } from "react-dom/client"; createRoot(el);' },
     // A member on an unresolved object is somebody else's method.
     { code: "overlay.createPortal(el, root);" },
-    // Same name, different lexical binding: a parameter, then a shadowed
-    // default import.
     { code: "function C(createPortal) { return createPortal(el, root); }" },
     {
       code: 'import ReactDOM from "react-dom"; function C(ReactDOM) { return ReactDOM.createPortal(el, root); }',
@@ -351,9 +302,6 @@ tester.run("no-arbitrary-z-index", kin.rules["no-arbitrary-z-index"], {
   ],
 });
 
-// The legacy vocabulary the Astryx migration left behind. Both rules run in
-// the ordinary config as well, so an existing file cannot quietly re-spell a
-// primitive; these cases prove the rules can say no.
 tester.run("no-legacy-class", kin.rules["no-legacy-class"], {
   valid: [
     { name: "a colour class is not a component class", code: 'const c = "bg-kin-blue";' },
@@ -439,9 +387,6 @@ tester.run("no-raw-overlay-role", kin.rules["no-raw-overlay-role"], {
   ],
 });
 
-/** The ordinary config through ESLint itself: the two new bans apply to
- * existing product files, and the same facade/test exemptions the guard uses
- * keep the shared primitives and their cases outside them. */
 describe("eslint.config.js", () => {
   const source = 'export const Fixture = () => <div className="kin-btn-primary" role="dialog" />;';
 
@@ -470,9 +415,6 @@ describe("eslint.config.js", () => {
   });
 });
 
-/** The guard config through ESLint itself: a disable directive ordinary lint
- * supports must not read as "rule not found", and an unused one must not fail
- * the scoped run under `--max-warnings 0`. */
 describe("eslint.guard.config.js", () => {
   it("accepts a react-hooks disable directive and still reports the bans", async () => {
     const ui = fileURLToPath(new URL("../", import.meta.url));

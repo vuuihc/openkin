@@ -2,9 +2,6 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { Updater, type UpdaterEnv, type UpdaterState } from "./updater-wiring.ts";
 
-// KIN-SETTINGS-002: the updater state machine — check → available →
-// downloading → downloaded, with every failure mode reported, never swallowed.
-
 type Note = { title: string; body: string };
 
 function makeEnv(overrides: Partial<UpdaterEnv> = {}): {
@@ -20,8 +17,6 @@ function makeEnv(overrides: Partial<UpdaterEnv> = {}): {
   const notes: Note[] = [];
   const opened: string[] = [];
   const cleared: string[] = [];
-  // `answer` is the knob tests flip; the counting stays in the default
-  // implementation so an override can never hide a call.
   const calls = { confirms: 0, quits: 0, answer: false };
   const env: UpdaterEnv = {
     appVersion: () => "0.3.2",

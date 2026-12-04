@@ -1,19 +1,3 @@
-/**
- * KIN-MOBILE-001 §8 / R7 — the routing policy for a tapped push.
- *
- * The node sends `{"aps":{…},"kin":{"kind","id","url"}}`
- * (`internal/apns/apns.go`, `payloadWith`). `url` is a web-console link; for a
- * waiting approval or question it names both the conversation and the card
- * (`internal/notify/notify.go`, `pendingLink`). This module answers one
- * question — where does that tap land — and nothing else: no notification
- * module, no navigation, no network. `toHref` turns the answer into the
- * expo-router href the caller pushes.
- *
- * `seen` is the caller's durable delivery record (AGENTS.md rule 14): calling
- * it claims the key and reports whether an earlier tap already claimed it. The
- * policy asks exactly once, before choosing a destination, so two taps of the
- * same banner reduce to one route.
- */
 
 export type PushRoute =
   | {
@@ -57,12 +41,6 @@ function readKin(payload: unknown): Kin | null {
   return { kind, id: id ?? "", url: url ?? "" };
 }
 
-/**
- * The conversation and card a node link names, or null when the link points
- * anywhere but the paired Hub. Relative links (a node with no base URL set)
- * resolve against the Hub, which cannot change the origin. Hermes' `URL` takes
- * no base argument, so the join is explicit.
- */
 function readLink(raw: string, pairedOrigin: string): TrustedLink | null {
   if (raw === "") return null;
 
@@ -111,8 +89,6 @@ export function routeForPush(payload: unknown, ctx: PushContext): PushRoute {
   const kin = readKin(payload);
   if (kin === null) return { kind: "list" };
 
-  // An id-less payload cannot be claimed, so it is routed every time; every
-  // kind in `notify.go` carries one.
   if (kin.id !== "" && ctx.seen(`${kin.kind}:${kin.id}`)) {
     return { kind: "ignore", reason: "duplicate" };
   }
@@ -122,8 +98,6 @@ export function routeForPush(payload: unknown, ctx: PushContext): PushRoute {
   switch (kin.kind) {
     case "approval":
     case "question": {
-      // The id names the waiting card, not the conversation; only the link
-      // can name the conversation.
       if (link === null || link.taskId === null) return { kind: "list" };
       const taskId = link.taskId;
       const focusId = kin.id !== "" ? kin.id : link.focus;
@@ -135,8 +109,6 @@ export function routeForPush(payload: unknown, ctx: PushContext): PushRoute {
 
     case "task":
     case "quota": {
-      // For these kinds the id is the conversation itself; the link is only a
-      // fallback for a payload that left it out.
       const taskId = kin.id !== "" ? kin.id : link?.taskId ?? "";
       return taskId === "" ? { kind: "list" } : { kind: "thread", taskId };
     }
@@ -148,9 +120,6 @@ export function routeForPush(payload: unknown, ctx: PushContext): PushRoute {
     }
 
     case "routine": {
-      // A noteworthy routine report carries a task and links /tasks/<id>; a
-      // one-shot failure links /routines and its id is the routine, which RN
-      // has no surface for.
       const taskId = link?.taskId ?? "";
       return taskId === "" ? { kind: "list" } : { kind: "thread", taskId };
     }
@@ -161,12 +130,6 @@ export function routeForPush(payload: unknown, ctx: PushContext): PushRoute {
   }
 }
 
-/**
- * The expo-router href for a route, or null when the tap must not navigate.
- * `focus` is the same query parameter the web console reads
- * (`ui/src/App.machineTaskRedirect.test.ts:99-103`), so the thread screen can
- * reveal the waiting card without learning a second name.
- */
 export function toHref(route: PushRoute): string | null {
   switch (route.kind) {
     case "thread": {

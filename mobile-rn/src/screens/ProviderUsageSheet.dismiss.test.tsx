@@ -10,21 +10,6 @@ import { t } from "../i18n";
 import ProviderUsageSheet from "./ProviderUsageSheet";
 import { SHEET_DISMISS_DISTANCE } from "./sheetDrag";
 
-/**
- * KIN-MOBILE-001 R6 — the provider/usage sheet's pull-down dismissal.
- *
- * Every iOS sheet answers a downward drag, so the signed row
- * (`KIN-MOBILE-001.md:124`) requires 下拉关闭 alongside the existing button and
- * scrim closes. The drag lives on a 44pt grabber strip above the embedded
- * scroller, never on the card: a responder on the card would fight the
- * `ProviderUsage` ScrollView.
- *
- * The strip is driven by plain responder props (no gesture dependency). These
- * cases fire grant/move/release/terminate the way the platform does and count
- * `onClose` calls; the sheet is rendered directly, so no fetch, Keychain or
- * conversation is involved.
- */
-
 const PROVIDER: ProviderEntry = {
   id: "provider-primary",
   name: "Primary provider",
@@ -95,8 +80,6 @@ async function drag(
   from: number,
   to: number,
 ) {
-  // The strip is deliberately hidden from the reader, so RNTL's default
-  // accessibility filter skips it; the finger can still reach it.
   const handle = screen.getByTestId("usage-drag-handle", {
     includeHiddenElements: true,
   });
@@ -124,8 +107,6 @@ describe("KIN-MOBILE-001 R6 provider/usage sheet pull-down", () => {
     const handle = screen.getByTestId("usage-drag-handle", {
       includeHiddenElements: true,
     });
-    // Before the release there is no spring and no dismissal yet: the card
-    // must sit exactly where the finger has pulled it.
     await fireEvent(handle, "responderGrant", { nativeEvent: { pageY: 300 } });
     await fireEvent(handle, "responderMove", { nativeEvent: { pageY: 420 } });
     expect(cardTranslateY(screen)).toBe(120);
@@ -147,8 +128,6 @@ describe("KIN-MOBILE-001 R6 provider/usage sheet pull-down", () => {
     const handle = screen.getByTestId("usage-drag-handle", {
       includeHiddenElements: true,
     });
-    // A drag still under way when another close path (hardware back, a second
-    // finger on the scrim) hides the sheet: the card is left displaced.
     await fireEvent(handle, "responderGrant", { nativeEvent: { pageY: 300 } });
     await fireEvent(handle, "responderMove", { nativeEvent: { pageY: 420 } });
     expect(cardTranslateY(screen)).toBe(120);
@@ -177,13 +156,9 @@ describe("KIN-MOBILE-001 R6 provider/usage sheet pull-down", () => {
     await fireEvent(handle, "responderTerminate", {
       nativeEvent: { pageY: far },
     });
-    // The cancel put the card back at rest: it was displaced by `far - 300`
-    // just before, so reading 0 here pins the reset itself.
     expect(cardTranslateY(screen)).toBe(0);
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByTestId("usage-card")).toBeTruthy();
-    // The cancel reset the gesture, so a release that still reports the far
-    // position must not dismiss: the sheet is back at rest.
     await fireEvent(handle, "responderRelease", {
       nativeEvent: { pageY: far },
     });
@@ -196,8 +171,6 @@ describe("KIN-MOBILE-001 R6 provider/usage sheet pull-down", () => {
     expect(byButton.onClose).toHaveBeenCalledTimes(1);
 
     const byScrim = await renderSheet();
-    // The card is accessibilityViewIsModal, so RNTL (like iOS) hides its
-    // siblings from the reader; the scrim is still a physical tap target.
     await fireEvent.press(
       byScrim.screen.getByTestId("usage-sheet-scrim", {
         includeHiddenElements: true,
@@ -213,8 +186,6 @@ describe("KIN-MOBILE-001 R6 provider/usage sheet pull-down", () => {
     });
     const style = StyleSheet.flatten(handle.props.style);
     expect(style.height).toBeGreaterThanOrEqual(44);
-    // Without this the strip never becomes the touch responder on device, so
-    // every other case's fired handler is a Jest-only illusion.
     expect(handle.props.onStartShouldSetResponder?.()).toBe(true);
     // Decorative: the existing 关闭 button stays the only announced dismiss.
     expect(handle.props.accessibilityElementsHidden).toBe(true);

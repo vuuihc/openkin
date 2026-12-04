@@ -78,21 +78,11 @@ export class MainWindow {
     this.clearLoadRetry();
   }
 
-  /**
-   * Show and focus the main window.
-   *
-   * - No path / "/" → restore the existing window as-is (keep current session).
-   *   Callers that only re-focus after blur/tray/dock must not wipe SPA state.
-   * - Explicit path (e.g. /tasks/:id, /new, /sessions) → navigate there.
-   * - If the window was destroyed, recreate at the explicit path or last pendingPath.
-   */
   show(path?: string): void {
     const wantsRestore = path == null || path === "" || path === "/";
     if (this.win && !this.win.isDestroyed()) {
       if (!wantsRestore) {
         if (this.booting) {
-          // The console must not load before the daemon answers; remember
-          // where to land instead of navigating a dead URL.
           this.pendingPath = asConsolePath(path);
         } else {
           this.navigate(path);
@@ -107,12 +97,6 @@ export class MainWindow {
     this.create(target);
   }
 
-  /**
-   * Put the window on screen with the wordless boot page, before the daemon
-   * answers. The console path is remembered; `enterConsole()` replaces the
-   * page in place once the daemon settles. Asking again only reveals the
-   * window — the boot page is never loaded twice.
-   */
   showBoot(path?: string): void {
     if (path != null && path !== "") {
       this.pendingPath = asConsolePath(path);
@@ -126,20 +110,10 @@ export class MainWindow {
     this.create(this.pendingPath || "/");
   }
 
-  /**
-   * Put the worded failure page on screen after the recovery retry gave up.
-   *
-   * It replaces the boot surface in place, and `booting` stays true so a later
-   * `enterConsole()` is still the in-place console swap. The page is loaded
-   * once by the coordinator; recreating a closed window loads it again.
-   */
   showBootFailure(reason: FailureReason): void {
     this.booting = true;
     this.failureReason = reason;
     if (this.win && !this.win.isDestroyed()) {
-      // A window closed to the tray stays there: the page is updated, but a
-      // failure that arrives five minutes later must not steal focus from
-      // whatever the person moved on to.
       const visible = this.win.isVisible();
       this.loadFailurePage(reason);
       if (visible) this.reveal();
@@ -148,13 +122,6 @@ export class MainWindow {
     this.create(this.pendingPath || "/");
   }
 
-  /**
-   * The daemon answered: put the console on screen at `path`.
-   *
-   * When the boot surface is up this is the in-place swap and the only place
-   * `window-first-load` may come from; when no window exists (a background
-   * launch) it behaves like `show()`.
-   */
   enterConsole(path: string): void {
     if (!this.win || this.win.isDestroyed()) {
       this.booting = false;
@@ -180,11 +147,6 @@ export class MainWindow {
     this.hideDockIfNoWindows();
   }
 
-  /**
-   * Re-load the current (or given) path once the daemon/token is known ready.
-   * Used after sidecar.ensureRunning so a white failed first paint recovers
-   * without the user closing and reopening.
-   */
   reloadWhenReady(path?: string): void {
     if (!this.win || this.win.isDestroyed()) return;
     this.booting = false;
@@ -204,9 +166,6 @@ export class MainWindow {
   }
 
   private create(path: string): void {
-    // The rect and the state come from one read of the file: taking the state
-    // from the rect would type-check (the flags are optional) and always say
-    // `normal`, because `restoreWindowBounds` returns no flags.
     const { rect: bounds, state } = loadWindow();
     const iconPath = appIconPath();
     const opts: BrowserWindowConstructorOptions = {
@@ -240,18 +199,10 @@ export class MainWindow {
 
     this.win.once("ready-to-show", () => {
       this.win?.setTitle(WINDOW_TITLE);
-      // Both restores live here, after the renderer's first paint. `maximize()`
-      // shows a hidden window by itself, so doing it in `create()` would put an
-      // empty dark window on screen before the page had anything to draw.
       if (state === "maximized") this.win?.maximize();
-      // Still called in both states: `maximize()` shows but does not focus, and
-      // `show()` on the window it already displayed only raises it.
       traceStartup("window-ready-to-show");
       this.win?.show();
       traceStartup("window-shown");
-      // Full screen only once the window is on screen: macOS ignores the
-      // request for a window that is not, and a window that is would enter the
-      // Space with nothing to animate from.
       if (state === "fullscreen") this.win?.setFullScreen(true);
       this.showDock();
     });
@@ -271,25 +222,17 @@ export class MainWindow {
 
     this.win.on("resize", () => this.persistBounds());
     this.win.on("move", () => this.persistBounds());
-    // A state change is not always a size change — macOS full screen keeps the
-    // window's normal bounds and moves it to another Space — so the transitions
-    // are recorded too, or the next launch comes back normal.
     this.win.on("maximize", () => this.persistBounds());
     this.win.on("unmaximize", () => this.persistBounds());
     this.win.on("enter-full-screen", () => this.persistBounds());
     this.win.on("leave-full-screen", () => this.persistBounds());
 
-    // Daemon may still be starting when the tray opens the window — retry
-    // connection failures instead of leaving a blank Chromium error page.
     this.win.webContents.on(
       "did-fail-load",
       (_event, errorCode, errorDescription, _validatedURL, isMainFrame) => {
         if (!isMainFrame) return;
         if (errorCode === ERR_ABORTED) return;
         if (this.booting) {
-          // Retrying here would navigate the daemon URL the boot surface
-          // exists to avoid; the settle path loads the console when there is
-          // something to answer it.
           console.warn(
             "[kin-desktop] boot page failed to load",
             errorCode,
@@ -312,10 +255,6 @@ export class MainWindow {
 
     this.win.webContents.on("did-finish-load", () => {
       const url = this.win?.webContents.getURL() ?? "";
-      // The boot page is the shell's own file, not the console. The startup
-      // measurement reads this mark as "the console's first load" and requires
-      // it exactly once, so only a daemon URL may emit it — not the boot page,
-      // and not the window's initial about:blank.
       if (isConsoleURL(url)) traceStartup("window-first-load");
       this.loadAttempts = 0;
       this.clearLoadRetry();
@@ -363,11 +302,6 @@ export class MainWindow {
     void this.win.loadFile(BOOT_PAGE);
   }
 
-  /**
-   * Load the local failure page. The reason is classified before it gets here
-   * (`boot-failure.ts`), so the query carries one of four fixed sentences —
-   * never the handshake text, which can name a path or a port.
-   */
   private loadFailurePage(reason: FailureReason): void {
     if (!this.win || this.win.isDestroyed()) return;
     this.clearLoadRetry();
@@ -459,15 +393,7 @@ export class MainWindow {
 
   private persistBounds(): void {
     if (!this.win || this.win.isDestroyed()) return;
-    // Quitting from full screen makes macOS leave the Space, and the
-    // `leave-full-screen` handler would then record `fullScreen: false` for a
-    // window the person left in full screen. The file already holds the last
-    // live state by the time the app is quitting, so nothing is lost by
-    // stopping here.
     if (this.allowClose) return;
-    // The normal rect, never the current one: while maximized or full screen
-    // the current bounds are the screen's, and saving those would lose the size
-    // the window goes back to.
     saveBounds({
       ...this.win.getNormalBounds(),
       maximized: this.win.isMaximized(),
@@ -504,8 +430,6 @@ function asConsolePath(path: string): string {
 
 function loadWindow(): RestoredWindow {
   const saved = readSavedBounds();
-  // A saved position is only meaningful while the display it names is still
-  // attached; see window-bounds.ts.
   return restoreWindow(
     saved,
     screen.getAllDisplays().map((display) => display.workArea),
@@ -517,8 +441,6 @@ function readSavedBounds(): SavedBounds {
   try {
     const p = boundsPath();
     if (!existsSync(p)) return { ...DEFAULT_BOUNDS };
-    // Whatever the file holds, only two finite positive sizes are a window;
-    // anything else is the defaults, not an exception inside create().
     return savedBoundsFrom(JSON.parse(readFileSync(p, "utf8"))) ?? { ...DEFAULT_BOUNDS };
   } catch {
     return { ...DEFAULT_BOUNDS };

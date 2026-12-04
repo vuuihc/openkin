@@ -1,35 +1,3 @@
-/**
- * KIN-MOBILE-001 R6 — the provider/usage screen, phone presentation.
- *
- * Pure: it renders the `ProvidersView` the R6 model produced and calls back
- * with the chosen window, a refresh or a close. Reads, the window kept in
- * session memory, the timeout and the late-answer drop stay in
- * `providersModel.ts`; this file owns only the four headline tiles folded by
- * the shared formatter (`ui/src/lib/usage.ts`), the 7/30/90 chips, the
- * read-only provider list and the mapping from stable codes to the shared i18n
- * catalogue (the model deliberately carries no sentences).
- *
- * "Nothing" is two different facts (`providersModel.ts:252-258`): a device with
- * no providers and no rows says "no usage on this device" with its hint, while
- * a configured provider with a quiet window keeps its row and its four tiles
- * read "—", never a zero.
- *
- * Read-only by construction: no provider is activated, edited or deleted here
- * (story §7 "不把 provider 配置的编辑带进 RN"), and the screen keeps no copy of
- * the model's state (AGENTS.md §11).
- *
- * This slice draws no sheet chrome, no route and no container: the bottom
- * sheet and its mount on the conversation header land with a later slice,
- * exactly as R5b's `Approvals` landed before R5c mounted it.
- *
- * KIN-MOBILE-002 R6 adds the signed visual on top of that behaviour: the window
- * switch is one inset segmented control, and a per-agent block sits above the
- * configuration list with an identity dot, a right-aligned tabular amount, a
- * proportional spend bar and a percent + token caption, closed by the window
- * total (`KIN-MOBILE-002.figma/frames/05-phone-usage-sheet.svg`). The rows are
- * the `usageByAgent` fold of `UsageRow.agent`, never provider configuration; the
- * four KIN-MOBILE-001 tiles and every empty/stale/offline/failed state stay.
- */
 
 import { useEffect, useMemo, useRef } from "react";
 import {
@@ -73,11 +41,6 @@ export type ProviderUsageScreenProps = {
   onSelectWindow: (days: UsageWindowDays) => void;
   onRefresh?: () => void;
   onClose?: () => void;
-  /**
-   * Ask for the reader's focus on the title once, at mount. The sheet passes
-   * this while it is visible (`KIN-MOBILE-001.md:124`: the sheet is modal, so
-   * focus enters its title); the screen alone never moves the reader.
-   */
   autoFocus?: boolean;
 };
 
@@ -90,12 +53,6 @@ const WINDOW_LABEL_KEYS: Record<UsageWindowDays, string> = {
 /** No usage in the window reads as an em dash, never as a zero (usage.ts:35-37). */
 const NO_VALUE = "—";
 
-/**
- * `formatCost` from `ui/src/api/client.ts:2832-2836`, kept local because that
- * module carries the browser client and is not importable here (ADR 0036 §2).
- * This is a display rule, not the shared fold: the four numbers themselves
- * come from `summarizeUsage`.
- */
 function formatSpend(cost: number): string {
   if (cost < 0.01) return `$${cost.toFixed(4)}`;
   return `$${cost.toFixed(3)}`;
@@ -115,11 +72,6 @@ function failureKey(reason: ProvidersReason): string {
   }
 }
 
-/**
- * One agent's spend in the window: identity dot, name, amount, proportional
- * bar and the frame's percent + token caption. The bar is the row's share of
- * the window total, rounded to the same whole percent the caption prints.
- */
 function AgentRow({
   colors,
   entry,
@@ -193,9 +145,6 @@ function ProviderRow({
   styles: Styles;
   t: Translate;
 }) {
-  // The web row's fallback order (`ProviderSettingsSection.tsx:18-20`), and a
-  // caption that swaps the base URL for the provider kind: a long URL is noise
-  // on a phone and is not in the signed row.
   const name = provider.name || provider.model || provider.id;
   return (
     <View style={styles.provider} testID={`provider:${provider.id}`}>
@@ -225,38 +174,22 @@ export default function ProviderUsage({
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const titleRef = useRef<ViewInstance | null>(null);
-  // One open is one mount: the sheet's Modal unmounts this subtree while it is
-  // hidden, so the reader is moved once per open and never on an in-place
-  // update (`Approvals.tsx:70-79` is the same one-transition rule).
   useEffect(() => {
     if (autoFocus) focusNode(titleRef);
   }, [autoFocus]);
 
   const totals = summarizeUsage(state.usage);
-  // The window's spend per agent, folded from `UsageRow.agent` only (R6). The
-  // provider list below is configuration, not a source of spend.
   const agents = useMemo(() => usageByAgent(state.usage), [state.usage]);
   // The model's two kinds of "nothing" (`providersModel.ts:252-258`).
   const deviceEmpty = state.status === "empty";
-  // An expired token is a pairing state: the model already cleared the rows,
-  // and this screen must not put a zero or an empty tile in their place.
   const expired =
     state.status === "failed" && state.error?.reason === "expired";
   // The last good rows a failed or offline read kept (`providersModel.ts:222-229`).
   const hasData = state.providers.length > 0 || state.usage.length > 0;
-  // No data yet is not a quiet window: a first read in flight or a first read
-  // that failed must not put four "—" tiles where nothing was ever read.
   const showTiles =
     !deviceEmpty && !expired && (state.status === "ready" || hasData);
-  // The first read has nothing to show, so its slow state is the sheet's
-  // skeleton (`KIN-MOBILE-001.md:123`). A refresh keeps the rows and numbers
-  // already read (`providersModel.ts:202-229`) and must not cover them.
   const showSkeleton = state.status === "loading" && !hasData;
 
-  // One line for the state that is not a plain success. Offline wins when it
-  // kept rows: it names the network, which is the actionable fact; a stale
-  // failure says the last read is what is on screen; a first-read failure --
-  // offline included -- names its reason.
   const notice =
     state.status === "offline" && (hasData || state.error?.stale)
       ? t("settings.disconnected")
@@ -410,8 +343,6 @@ export default function ProviderUsage({
             />
           </View>
           {state.status === "ready" && totals.empty ? (
-            // A quiet window under a configured provider: the range line, not
-            // the device-level hint (the provider row is still drawn below).
             <Text style={styles.quiet}>{t("agents.emptyUsage")}</Text>
           ) : null}
         </>
@@ -428,9 +359,6 @@ export default function ProviderUsage({
             />
           ))}
           {state.providerListError ? (
-            // The list alone is unreadable (a paired device token may not read
-            // the operator-only endpoint). The numbers above are this read's,
-            // and the whole-sheet notice must not claim the link is invalid.
             <Text
               accessibilityRole="alert"
               style={styles.providerNotice}

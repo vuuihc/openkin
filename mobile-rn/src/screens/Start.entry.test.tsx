@@ -68,8 +68,6 @@ describe("KIN-START-002 the list's 新建 entries and the draft's one footer ent
     expect(style.minHeight).toBeGreaterThanOrEqual(ROW_MIN_HEIGHT);
     expect(style.backgroundColor).not.toBe("#2563eb");
     expect(style.borderRadius).toBe(22);
-    // The capsule sits beside the title in the first row; the full-width
-    // search field is the row below it.
     expect(screen.getByTestId("list-search-field")).toBeTruthy();
   });
 

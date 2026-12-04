@@ -7,16 +7,6 @@ import {
   resolveStartupOrigin,
 } from "./startup-trace.ts";
 
-/**
- * The desktop half of KIN_STARTUP_TRACE.
- *
- * The daemon already emits phase lines (internal/server/startup_trace.go).
- * The shell needs the same shape so one launch can be attributed from process
- * spawn to first paint, and so a launcher can hand it the true spawn instant.
- * The rules that matter: off is silent, an implausible exported origin is
- * ignored rather than trusted, and a mark never breaks the boot.
- */
-
 const T0 = 1_700_000_000_000;
 
 function collector() {

@@ -7,17 +7,6 @@ import { bootHref } from "../src/screens/pairModel";
 import { useTheme } from "../src/theme/useTheme";
 import { wash } from "../src/theme/tokens";
 
-/**
- * KIN-MOBILE-001 R2b — the boot decision.
- *
- * The first frame is decided from the Keychain alone (`bootRoute`): a stored
- * session lands on the list shell immediately, no session opens the pairing
- * entry. The node is never awaited here — the list route runs the
- * authoritative resume after the first frame, and that resume is what
- * discovers an expired token and lands on `/pair?reason=expired`. The mounted
- * flag keeps a late answer from navigating a screen that moved on
- * (AGENTS.md §11).
- */
 export default function IndexScreen() {
   const { colors, scheme } = useTheme();
   const router = useRouter();

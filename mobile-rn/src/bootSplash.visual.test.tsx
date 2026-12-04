@@ -5,12 +5,6 @@ import { pairing, type AppState } from "./auth/pairing";
 import { t } from "./i18n";
 import { palette, wash } from "./theme/tokens";
 
-/**
- * Ethan 2026-12-03's approved boot frame: the first paint is the Kin brand,
- * not a bare spinner. The boot decision itself stays R2b's: a stored session
- * still lands on the list.
- */
-
 jest.mock("react-native/Libraries/Utilities/useColorScheme", () => ({
   __esModule: true,
   default: jest.fn(),

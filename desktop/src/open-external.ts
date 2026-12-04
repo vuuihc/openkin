@@ -1,7 +1,3 @@
-/**
- * Detect installed editors / file managers and open workspace paths in them.
- * Used by the SPA "Open in…" control on the file viewer.
- */
 
 import { existsSync } from "node:fs";
 import { execFile } from "node:child_process";

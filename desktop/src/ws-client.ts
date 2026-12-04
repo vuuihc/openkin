@@ -9,16 +9,6 @@ export type WSHandlers = {
   onStatus: (status: "connected" | "disconnected" | "connecting") => void;
 };
 
-/**
- * Main-process WebSocket client for the Kin daemon.
- *
- * Auth: same as the web UI — `?token=` query param
- * (`internal/remote/auth.go` extractToken).
- *
- * Implementation note: Electron's embedded Node does not expose a global
- * `WebSocket`, and we allow no runtime npm deps beyond Electron. This is a
- * minimal RFC6455 client (text frames only) over loopback HTTP.
- */
 export class DaemonWS {
   private socket: Socket | null = null;
   private token: string | null = null;

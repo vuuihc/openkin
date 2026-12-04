@@ -28,8 +28,6 @@ describe("loading the tray popover", () => {
   });
 
   it("keeps a live page it loaded, whose URL no longer carries the token", () => {
-    // The console captures ?token= at boot and strips it from the address bar,
-    // so this is what getURL() reports for a page that is perfectly current.
     assert.equal(popoverNeedsLoad(TRAY, state({ currentURL: TRAY })), false);
     assert.equal(
       popoverNeedsLoad(TRAY, state({ currentURL: `${TRAY}/` })),
@@ -38,8 +36,6 @@ describe("loading the tray popover", () => {
   });
 
   it("reloads a page that never arrived, even though its URL looks right", () => {
-    // A failed load leaves the URL it aimed at; only the load record can say
-    // the page on screen is Chromium's error page.
     assert.equal(
       popoverNeedsLoad(
         TRAY,
@@ -80,8 +76,6 @@ describe("loading the tray popover", () => {
       true,
     );
     assert.equal(popoverNeedsLoad(TRAY, state({ currentURL: `${TRAY}s` })), true);
-    // `/tray/anything` is a different route too: it renders the full console in
-    // a 360×480 window.
     assert.equal(
       popoverNeedsLoad(TRAY, state({ currentURL: `${TRAY}/settings` })),
       true,

@@ -17,19 +17,6 @@ import type {
 } from "../list/listModel";
 import ConversationList from "./ConversationList";
 
-/**
- * KIN-MOBILE-001 R3 — the split marks the conversation the right pane shows.
- *
- * KIN-CONTINUE-007's signed 820 frame paints exactly one row `#eef3ff`; the
- * mark follows tap-open, deep link and pane switch because it reads the same
- * `selectedTaskId` the layout keys the pane by. The phone stack is unchanged:
- * below 768 the layout publishes no selection, and the keyboard/return ring
- * stays a separate signal on the row's border.
- *
- * `useColorScheme` is mocked at the platform module the hook imports, as
- * `SplitListLayout.dark.test.tsx` does, so the dark fill is the real palette.
- */
-
 jest.mock("react-native/Libraries/Utilities/useColorScheme", () => ({
   __esModule: true,
   default: jest.fn(),
@@ -158,11 +145,6 @@ function contrast(a: [number, number, number], b: [number, number, number]) {
   return (hi! + 0.05) / (lo! + 0.05);
 }
 
-/**
- * The opaque fill the row must paint: the tuned wash composited over the
- * row's own base. A translucent wash would replace that base instead of
- * layering on it, letting the page grey through.
- */
 function expectedFill(scheme: "light" | "dark"): string {
   const colors = palette[scheme];
   const alpha = scheme === "light" ? LIGHT_ALPHA : DARK_ALPHA;
@@ -183,12 +165,8 @@ describe("KIN-MOBILE-001 R3: the split's selected conversation", () => {
     const screen = await render(<Harness selected="a2" width={820} />);
 
     const selected = rowStyle(screen, "a2");
-    // The fill is the tuned wash composited over the row's own base, so it
-    // is opaque and does not let the page grey through.
     expect(selected.backgroundColor).toBe(expectedFill("light"));
     expect(selected.backgroundColor).toMatch(/^rgb\(/);
-    // And it lands on KIN-CONTINUE-007's signed `#eef3ff`: within a few RGB
-    // units, not merely "some blue".
     const painted = rgbOf(selected.backgroundColor!);
     const signed: [number, number, number] = [238, 243, 255];
     for (let i = 0; i < 3; i += 1) {
@@ -213,10 +191,6 @@ describe("KIN-MOBILE-001 R3: the split's selected conversation", () => {
   });
 
   it("KIN-MOBILE-001 R3: an encoded deep-link id still marks its row", async () => {
-    // A deep link whose task id contains a reserved character arrives as the
-    // URL segment `a%2F2`, while the row's id is the decoded `a/2`. The mark
-    // must follow the task id, not its escape, or the reader's own deep link
-    // lands on a list with no row highlighted (R-rn-split-selection rework).
     const screen = await render(
       <Harness rows={[row("a/2")]} selected="a%2F2" width={820} />,
     );
@@ -274,8 +248,6 @@ describe("KIN-MOBILE-001 R3: the split's selected conversation", () => {
   });
 
   it("KIN-MOBILE-001 R3: the phone stack does not mark a row", async () => {
-    // 767 is the largest stack width; the right pane does not exist, so the
-    // open id must not leak a mark into the phone list.
     const screen = await render(<Harness selected="a2" width={767} />);
     for (const id of ["a1", "a2", "a3", "a4"]) {
       expect(rowStyle(screen, id).backgroundColor).toBe(palette.light.bg);
@@ -291,8 +263,6 @@ describe("KIN-MOBILE-001 R3: the split's selected conversation", () => {
       <Harness focused="a1" selected="a2" width={820} />,
     );
 
-    // The focused row keeps its ring and no fill: the ring is the keyboard's
-    // signal, not a second selected mark.
     const focused = rowStyle(screen, "a1");
     expect(focused.borderColor).toBe(palette.light.focusRing);
     expect(focused.borderWidth).toBe(2);
@@ -318,8 +288,6 @@ describe("KIN-MOBILE-001 R3: the split's selected conversation", () => {
   it("KIN-MOBILE-001 R3: the selected fill moves no geometry and keeps the 44pt floor", async () => {
     const screen = await render(<Harness selected="a2" width={820} />);
 
-    // a2 and a3 are both middle rows of the same group: the only style
-    // difference the mark may make is the background colour.
     const selected = { ...rowStyle(screen, "a2") };
     const next = { ...rowStyle(screen, "a3") };
     delete selected.backgroundColor;
@@ -327,8 +295,6 @@ describe("KIN-MOBILE-001 R3: the split's selected conversation", () => {
     expect(selected).toEqual(next);
     expect(rowStyle(screen, "a2").minHeight).toBeGreaterThanOrEqual(44);
 
-    // The section's last entry is a row, and it carries the group's signed
-    // 14pt corners: the mark must not take them away.
     await screen.rerender(<Harness selected="a4" width={820} />);
     expect(rowStyle(screen, "a4").borderBottomLeftRadius).toBe(14);
     expect(rowStyle(screen, "a4").borderBottomRightRadius).toBe(14);

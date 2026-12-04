@@ -15,20 +15,6 @@ import type { Session } from "../auth/tokenStore";
 import { t } from "../i18n";
 import ConversationScreen from "./ConversationScreen";
 
-/**
- * KIN-MOBILE-001 R5 — a settled pending decision tells the split's list to
- * re-read.
- *
- * The conversation's cards settle inside `approvalsModel` (R5, proven in
- * `Conversation.approvals.test.tsx`). What this suite adds is the one outward
- * signal: only a decision the model actually settled may tell the sibling list
- * its badges are stale. A failed decision changed nothing on the server, and a
- * decision the model dropped as stale belongs to a conversation that is gone
- * (AGENTS.md §11), so neither may bump the list.
- *
- * The Keychain and the network are injected, so nothing here touches either.
- */
-
 const TASK_ID = "task-1";
 const ORIGIN = "https://kin.example.com";
 const TOKEN = "token-for-tests";
@@ -283,8 +269,6 @@ describe("KIN-MOBILE-001 R5 pending decisions settle the list", () => {
       ).toHaveLength(1),
     );
 
-    // Leaving disposes the model: the answer now belongs to a list that is
-    // gone, and the model answers `stale` whatever the server says.
     await screen.unmount();
     await act(async () => {
       resolveDecision({ body: { ...only, decision: "approved" } });

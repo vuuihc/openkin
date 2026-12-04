@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// A health check has to see the daemon, not the binary. `kin version` answers
-// even when nothing is listening, which is exactly the state an installer must
-// not mistake for ready.
 func TestRunHealthChecksTheDaemonsAnswer(t *testing.T) {
 	serving := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -28,8 +25,6 @@ func TestRunHealthChecksTheDaemonsAnswer(t *testing.T) {
 }
 
 func TestRunHealthChecksTheAddressItWasGiven(t *testing.T) {
-	// The container runs the Hub on loopback, so a check that ignored --addr
-	// would probe this test process instead of the server under test.
 	serving := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/health" {
 			t.Errorf("probed %q, want /api/health", r.URL.Path)

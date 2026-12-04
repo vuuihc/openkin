@@ -9,18 +9,6 @@ import type { ThreadState } from "../thread/threadModel";
 import ConversationList from "./ConversationList";
 import ConversationView from "./ConversationView";
 
-/**
- * KIN-MOBILE-001 §2「搜索、点一条对话」— the first tap after typing.
- *
- * React Native's ScrollView defaults `keyboardShouldPersistTaps` to `'never'`:
- * while the keyboard is up, the first tap outside the focused input only
- * dismisses the keyboard and the row never receives it (RN ScrollView docs).
- * Jest has no native keyboard to dismiss, so the tap-capture contract itself
- * is what these tests can pin: `'handled'` lets a child handle the tap and
- * still dismisses on empty space. `keyboardTap.mutants.json` proves that
- * removing the prop turns the two contract tests red.
- */
-
 const t = (key: string): string => key;
 
 function row(id: string, title: string, at: number) {
@@ -114,8 +102,6 @@ describe("KIN-MOBILE-001 keyboard tap policy", () => {
     const onQueryChange = jest.fn();
     const view = await render(list("", onOpen, onQueryChange));
 
-    // The field is controlled: typing reports upward, and the container
-    // applies the query to the page it already filtered.
     await fireEvent.changeText(view.getByTestId("list-search"), "alpha");
     expect(onQueryChange).toHaveBeenCalledWith("alpha");
     await view.rerender(list("alpha", onOpen, onQueryChange));

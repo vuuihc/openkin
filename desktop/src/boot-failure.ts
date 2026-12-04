@@ -1,12 +1,3 @@
-/**
- * What the shell says when the daemon never arrives.
- *
- * The handshake already knows why a launch failed, but its reason is
- * diagnostic text — it can carry a binary path or a port — and the launch
- * surface renders in a page. This module turns that text into one of four
- * classes and then into one sentence per language, so nothing free-form ever
- * reaches the window. Pure by construction: no electron, no clock, no I/O.
- */
 
 export type FailureReason = "rival" | "missing" | "crash" | "unknown";
 
@@ -17,14 +8,6 @@ export type FailureCopy = {
   action: string;
 };
 
-/**
- * Classify the handshake's reason without passing it on.
- *
- * Rivalry is checked first: the sidecar's stuck-rival message also says the
- * process is "not answering", which would otherwise read as a crash. Missing
- * comes next because a spawn failure for a missing binary often carries
- * ENOENT. Everything unrecognised is "unknown", never the raw text.
- */
 export function reasonFrom(text: string | null | undefined): FailureReason {
   const reason = (text ?? "").toLowerCase();
   if (/rival|port|address already in use|eaddrinuse|not starting a second/.test(reason)) {
@@ -67,11 +50,6 @@ const STATE_EN: Record<FailureReason, string> = {
 /** The language a copy call will write; the page sets its `lang` from this. */
 export type FailureLocale = "en" | "zh-Hans";
 
-/**
- * English only when the OS locale says so; every other locale gets the
- * product's default, zh-Hans. Shared by the copy and by the page's `lang`
- * attribute, or English lines would be announced with a Chinese voice.
- */
 export function failureLocale(locale: string | null | undefined): FailureLocale {
   return typeof locale === "string" && locale.toLowerCase().startsWith("en")
     ? "en"

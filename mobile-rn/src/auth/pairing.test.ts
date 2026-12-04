@@ -4,14 +4,6 @@ import { redactToken } from "./pairingLink";
 import { createPairing } from "./pairing";
 import { SESSION_KEY, type SecureBackend } from "./tokenStore";
 
-/**
- * KIN-MOBILE-001 R2 — pairing and the first list read.
- *
- * These are the four acceptance rows from the signed story, plus the retry
- * path for a node that cannot be reached. The auth core returns stable reason
- * codes only; R2b owns the sentences that map them.
- */
-
 const ORIGIN = "https://kin.example.com";
 const TOKEN = "fixture-token-not-real";
 const LINK = `${ORIGIN}/?token=${TOKEN}`;
@@ -64,10 +56,6 @@ function recordingFetch(
 
 type Pending = { url: string; init: RequestInit; resolve: (r: Response) => void };
 
-/**
- * The first `deferredCount` requests stay unanswered until the test resolves
- * them, so two flows can land out of order; later requests answer at once.
- */
 function controlledFetch(deferredCount: number, later: () => Response) {
   const pending: Pending[] = [];
   const impl = jest.fn((input: string, init?: RequestInit) => {
@@ -231,9 +219,6 @@ describe("KIN-MOBILE-001 R2 pairing", () => {
 
       const resumed = await pairing.resume();
 
-      // The node is silent, not the token: stay on the list and keep the entry
-      // exactly as it was stored (a legacy entry has no `kind` and reads back
-      // as a node session).
       expect(resumed.route).toBe("list");
       expect(resumed.reason).toBe("unreachable");
       expect(JSON.parse(store.entries.get(SESSION_KEY) ?? "null")).toEqual({
@@ -260,9 +245,6 @@ describe("KIN-MOBILE-001 R2 pairing", () => {
 
     const resumed = await pairing.resume();
 
-    // The token is still good: a boot read on a phone with no radio is a
-    // disconnected list, not a rejected session that sends the owner back to
-    // pairing.
     expect(resumed.route).toBe("list");
     expect(resumed.reason).toBe("offline");
     expect(JSON.parse(store.entries.get(SESSION_KEY) ?? "null")).toEqual({
@@ -361,8 +343,6 @@ describe("KIN-MOBILE-001 R2 pairing", () => {
       token: TOKEN,
     });
 
-    // The older call's answer lands last: it must not clear or overwrite the
-    // newer session, and it must not flash a retired pairing state.
     pending[0].resolve(response(401, { error: "unauthorized" }));
     const stale = await superseded;
 
@@ -401,8 +381,6 @@ describe("KIN-MOBILE-001 R2 pairing", () => {
     expect(retired.reason).toBe("expired");
     expect(store.entries.get(SESSION_KEY)).toBeUndefined();
 
-    // The pair screen's Hub sign-in then writes its own session and clears
-    // the retirement before `router.replace("/list")`.
     await store.setItemAsync(
       SESSION_KEY,
       JSON.stringify({ kind: "hub", origin: HUB }),
@@ -481,8 +459,6 @@ describe("KIN-MOBILE-001 R2 pairing", () => {
 
     const first = await pairing.pairWithLink(LINK);
 
-    // The phone, not the link, is what failed: stay on the connect screen,
-    // keep the typed link, and never write an unproven token.
     expect(first.route).toBe("pairing");
     expect(first.reason).toBe("offline");
     expect(first.origin).toBe(ORIGIN);
@@ -498,15 +474,6 @@ describe("KIN-MOBILE-001 R2 pairing", () => {
   });
 });
 
-/**
- * R-rn-pair-settle — one app-level deadline over the whole pairing attempt.
- *
- * A node that accepts the connection and then never answers (or answers with
- * headers and stalls the body) used to leave the connect screen on
- * 「正在连接这台设备」 for 30 s or forever: two 15 s exchange attempts stacked,
- * and the body read was not covered by either. Every case here settles on
- * `unreachable` and leaves the typed link for a retry.
- */
 describe("KIN-MOBILE-001 R2 pairing deadline", () => {
   it(
     "KIN-MOBILE-001 R2: a re-pair whose exchange never answers settles at the pairing deadline",
@@ -620,8 +587,6 @@ describe("KIN-MOBILE-001 R2 pairing deadline", () => {
       const stalled = await pairing.pairWithLink(QR_LINK);
       expect(stalled.reason).toBe("unreachable");
 
-      // The deadline is per attempt: it leaves no stale abort or poisoned
-      // generation behind for the owner's next tap.
       const paired = await pairing.pairWithLink(QR_LINK);
 
       expect(paired.route).toBe("list");
@@ -657,8 +622,6 @@ describe("KIN-MOBILE-001 R2 pairing deadline", () => {
       const settled = await pairing.pairWithLink(QR_LINK);
       expect(settled).toMatchObject({ route: "pairing", reason: "unreachable" });
 
-      // The node finally answers after the screen settled: the late 2xx must
-      // not write a session or repaint the settled state (AGENTS.md §11).
       expect(releases).toHaveLength(1);
       releases[0](response(200, { token: DEVICE_TOKEN }));
       await new Promise<void>((resolve) => {

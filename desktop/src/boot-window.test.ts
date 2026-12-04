@@ -2,16 +2,6 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createBootWindow } from "./boot-window.ts";
 
-/**
- * The window goes up before the daemon answers.
- *
- * `main.ts` used to await `sidecar.ensureRunning()` before showing anything, so
- * a launch showed no window for as long as the daemon took (median 1.5 s, and
- * no window at all when it never came up). The decision — boot surface first,
- * console in place when the daemon settles — lives in `boot-window.ts` so it
- * can be proven here, with a fictional host, without Electron.
- */
-
 /** A host that records what the coordinator asked for, in order. */
 function fakeHost() {
   const calls: string[] = [];

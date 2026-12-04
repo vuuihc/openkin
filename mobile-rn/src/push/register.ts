@@ -1,24 +1,3 @@
-/**
- * KIN-MOBILE-001 §8 / R7 — the phone registers itself with the node.
- *
- * The node already owns the contract: `POST /api/push/devices` answers
- * `201 {"id":…}` and `DELETE /api/push/devices/{id}` answers `204`
- * (`internal/api/push_devices.go:163`, `:232`). This module is the missing
- * phone half and changes neither the endpoint nor the payload.
- *
- * One Keychain entry (`kin.push`) is the whole durable state: the install id,
- * the node origin and row it belongs to, whether the ask was dismissed, and
- * the last delivered tap claimed. The APNs token is a capability and is never
- * written here.
- *
- * Every dependency is injected, so the rules run with no native module:
- * reading the permission never prompts; a granted phone re-registers on every
- * launch and foreground (an upsert keyed by install id); a failure is a
- * retryable state, never a throw (Expo Go has no APNs entitlement); a previous
- * node's row is deleted before the new one is written, and 404/401/403 are
- * never retried; every platform call is bounded and a superseded flow's answer
- * is dropped (AGENTS.md §11, §13).
- */
 
 import {
   apiFetch,
@@ -28,8 +7,6 @@ import {
 } from "../api/transport";
 import type { SecureBackend, Session } from "../auth/tokenStore";
 
-// Metro and jest-expo define this; declaring it keeps `tsc --noEmit` honest
-// without pulling React Native's global types into this module.
 declare const __DEV__: boolean;
 
 /** The one Keychain entry. Changing it forgets every installed phone's row. */
@@ -64,10 +41,6 @@ export type PushRecord = {
   seenTarget: string | null;
 };
 
-/**
- * What the controller exposes. The device token is not part of it: the sheet
- * and the list route only need to know whether this phone is reachable.
- */
 export type PushPublicState = {
   status: PushStatus;
   permission: PushPermission;
@@ -82,10 +55,6 @@ export type PushRegistrationInput = {
   environment: PushEnvironment;
 };
 
-/**
- * The transport's shape, reused so one reason vocabulary reaches every caller.
- * The API never throws: a dead node or a refusal is a value.
- */
 export type PushApiResult<T> =
   | { ok: true; data: T }
   | { ok: false; status: number | null; reason: TransportReason };
@@ -117,11 +86,6 @@ export type AppStateStatus =
 
 export type AppStateSubscription = { remove(): void };
 
-/**
- * The slice of React Native's `AppState` this controller reads. Mirrors
- * `lifecycle/resume.ts`'s shape rather than importing it: the two controllers
- * have different jobs and neither owns the other.
- */
 export type AppStateLike = {
   addEventListener(
     type: "change",
@@ -146,18 +110,9 @@ export type PushRegistrationOptions = {
 export type PushRegistration = {
   status(): PushStatus;
   state(): PushPublicState;
-  /**
-   * Read the permission without asking. Never prompts. The session is what a
-   * later foreground needs to register after the person grants the permission
-   * in system settings.
-   */
   probe(input?: { session: Session }): Promise<PushPublicState>;
   /** Silent re-registration; a missing permission is reported, not asked. */
   register(input: { session: Session }): Promise<PushStatus>;
-  /**
-   * The person's tap on 开启通知: ask the system, then register. Only this
-   * entry point may open the system dialog.
-   */
   requestAndRegister(input: { session: Session }): Promise<PushStatus>;
   /** Delete a previous node's row, before this phone registers here. */
   forgetOldOrigin(input: { session: Session }): Promise<void>;
@@ -213,10 +168,6 @@ async function writePushRecordNow(
   await store.setItemAsync(PUSH_KEY, JSON.stringify(record));
 }
 
-// `kin.push` is one durable record, so every write — registration, dismissal,
-// and tap claim — joins this single queue. The queue is deliberately global:
-// the production Keychain is shared even when two callers resolved it through
-// different backends in tests.
 let pushWriteChain: Promise<void> = Promise.resolve();
 
 function enqueuePushWrite<T>(operation: () => Promise<T>): Promise<T> {
@@ -235,11 +186,6 @@ export async function writePushRecord(
   await enqueuePushWrite(() => writePushRecordNow(store, record));
 }
 
-/**
- * Serialized read-modify-write for `kin.push`. Returning null leaves the
- * record untouched; otherwise the write is part of the same critical section
- * as the read. The updater must be synchronous and must not write itself.
- */
 export async function updatePushRecord(
   store: SecureBackend,
   updater: (current: PushRecord | null) => PushRecord | null,
@@ -291,11 +237,6 @@ export async function dismissPushAsk(
   return record;
 }
 
-/**
- * The ask is due only while the permission is missing and the person has not
- * dismissed it. A granted phone is never asked; a denied one is offered the
- * system settings instead of a dialog iOS will not show again.
- */
 export function isAskVisible(input: {
   permission: PushPermission;
   askDismissed: boolean;
@@ -333,11 +274,6 @@ function permissionOf(
   return "undetermined";
 }
 
-/**
- * The APNs token, narrowed to what the node accepts (hex, 32–256). A token
- * this build cannot obtain (Expo Go has no entitlement) reads as null, which
- * the controller reports as a retryable failure rather than a crash.
- */
 export function deviceTokenOf(
   value: { type?: string; data?: unknown } | null | undefined,
 ): string | null {
@@ -423,12 +359,6 @@ export function createPushRegistration(
     return deviceTokenOf(raw);
   }
 
-  /**
-   * Drop the row a previous node issued. A 404 is the outcome being asked for;
-   * 401/403 can never succeed on a retry; an unreachable node may recover, but
-   * blocking the current pairing on it would leave this phone silent forever.
-   * In every case the old row stops being tracked, so it is never retried.
-   */
   async function forgetRow(
     record: PushRecord,
     session: Session,
@@ -537,8 +467,6 @@ export function createPushRegistration(
     session: Session;
   }): Promise<PushStatus> {
     if (disposed) return current.status;
-    // The system dialog is one-shot per tap; a second tap while it is open
-    // joins the first instead of racing it.
     if (enabling) return current.status;
     enabling = true;
     try {
@@ -594,13 +522,6 @@ export function createPushRegistration(
       if (disposed || status !== "active") return;
       if (lastSession === null) return;
       const session = lastSession;
-      // Every foreground re-registers (an upsert) or retries the last failure.
-      // A denied phone re-checks too: the person may have granted the
-      // permission in system settings between two foregrounds, and `register`
-      // reads the permission without asking again.
-      // `register` starts a new flow, so two `active` events in flight leave
-      // exactly one effective attempt: the older answer is dropped
-      // (AGENTS.md §11).
       if (
         current.status !== "registered" &&
         current.status !== "failed" &&
@@ -629,10 +550,6 @@ export function createPushRegistration(
   };
 }
 
-/**
- * The production node API. A removal goes to the origin that issued the row
- * and never carries a different node's bearer there.
- */
 export const nodePushApi: PushApi = {
   async register(input) {
     const { session, ...body } = input;

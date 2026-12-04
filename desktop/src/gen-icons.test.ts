@@ -14,20 +14,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { deflateSync, inflateSync } from "node:zlib";
 
-/**
- * `make desktop-icons`, `make desktop-dev`, `make desktop-dist` and every
- * `scripts/desktop-rebuild.sh` run this generator. zlib's deflate output
- * differs between Node builds, so committing one Node's bytes made the next
- * rebuild under another Node rewrite the same PNGs and dirty the checkout —
- * which `release.sh` refuses to ship. The writer therefore compares pixels,
- * not files; these cases run the real script in a throwaway tree and pin that
- * for both encoders (greyscale+alpha and RGB).
- */
-
-/**
- * The generator, found by walking up from the cwd: the desktop suite runs it
- * from `desktop/`, while the claim command runs it from the repo root.
- */
 function findGenerator() {
   for (let dir = process.cwd(); ; dir = dirname(dir)) {
     const nested = join(dir, "desktop", "scripts", "gen-icons.mjs");

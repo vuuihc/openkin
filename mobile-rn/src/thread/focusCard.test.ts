@@ -6,16 +6,6 @@ import type {
 } from "../approvals/approvalsModel";
 import { createFocusClaims, leadWith, revealFor } from "./focusCard";
 
-/**
- * KIN-MOBILE-001 §6 离开再回来 / §8 — `?focus=<id>` picks the waiting card.
- *
- * A push names the record's bare id; the dock addresses entries by
- * `approval:<id>` / `question:<id>`. These cases pin the translation, the
- * order the named card takes, what an unknown or already-decided id does, and
- * the once-per-(task, id) claim the screen spends. The reader move itself is
- * pinned in `src/screens/Conversation.focusCard.test.tsx`.
- */
-
 const TASK = "task-1";
 
 function approvalEntry(
@@ -86,8 +76,6 @@ describe("KIN-MOBILE-001 §6 focus card", () => {
     const waiting = approvalEntry("a2");
     const items = [decided, waiting];
 
-    // The handled entry still draws its own result line, but naming it is not
-    // a reason to move anybody: nothing is waiting there.
     expect(revealFor(items, "a1")).toBeNull();
     expect(revealFor(items, "unknown")).toBeNull();
 
@@ -131,8 +119,6 @@ describe("KIN-MOBILE-001 §6 focus card", () => {
     const claims = createFocusClaims();
 
     expect(claims.claim("task-1", "a1")).toBe(true);
-    // A repaint, a streamed event or a later pending read asks again with the
-    // same pair: the reader must not move a second time.
     expect(claims.claim("task-1", "a1")).toBe(false);
 
     // A different conversation or a different card is a new claim.

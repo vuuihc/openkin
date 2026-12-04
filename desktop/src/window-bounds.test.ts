@@ -18,9 +18,6 @@ describe("restoring the main window's bounds", () => {
   });
 
   it("keeps a window on a second display", () => {
-    // Negative and beyond-the-primary coordinates are ordinary on a multi-
-    // display desk; the test is whether a display covers them, not whether
-    // they are positive.
     const saved = { x: 1600, y: 80, width: 900, height: 700 };
 
     assert.deepEqual(
@@ -63,8 +60,6 @@ describe("restoring the main window's bounds", () => {
   });
 
   it("leaves a title bar that only dips under the menu bar alone", () => {
-    // 25 of the 40 points are clear of the menu bar: still draggable, and
-    // nudging it would undo a deliberate placement.
     const saved = { x: 100, y: 10, width: 1200, height: 800 };
 
     assert.deepEqual(restoreWindowBounds(saved, [LAPTOP], LAPTOP), saved);
@@ -100,8 +95,6 @@ describe("restoring the main window's bounds", () => {
   });
 
   it("clamps a size that JSON can make infinite", () => {
-    // `{"width": 1e999}` is valid JSON and parses to Infinity, which
-    // Math.round keeps; a finite check is what repairs it.
     assert.deepEqual(
       restoreWindowBounds(
         { width: Number.POSITIVE_INFINITY, height: 760 },
@@ -133,9 +126,6 @@ describe("reading a bounds file", () => {
   });
 
   it("keeps a state only when the file says so plainly", () => {
-    // The shell wrote these flags itself, so a value that is not a boolean is
-    // a hand edit or a half-written file. Guessing at it would move the window
-    // into a Space the person did not leave it in.
     assert.deepEqual(
       savedBoundsFrom({ width: 1100, height: 760, maximized: true, fullScreen: false }),
       { x: undefined, y: undefined, width: 1100, height: 760, maximized: true, fullScreen: false },
@@ -183,14 +173,10 @@ describe("restoring the state the window was left in", () => {
   });
 
   it("prefers full screen when a file claims both", () => {
-    // A full-screen window reports maximized on some platforms; restoring it
-    // merely maximized would drop it out of the Space it was left in.
     assert.equal(restoreWindowState({ ...NORMAL, maximized: true, fullScreen: true }), "fullscreen");
   });
 
   it("does not let the state move the rect", () => {
-    // The rect beside the flags is the normal one, and it is restored the same
-    // way whatever the state says — the clamp still decides where it lands.
     const saved = { x: 120, y: 140, width: 1100, height: 760, maximized: true };
     assert.deepEqual(restoreWindowBounds(saved, [LAPTOP], LAPTOP), {
       x: 120,
@@ -211,9 +197,6 @@ describe("restoring a saved file", () => {
   });
 
   it("keeps the state when the rect has to be rebuilt", () => {
-    // The case that was silently broken: the display the window was saved on
-    // is gone, so the rect is clamped to the primary one. The state has to
-    // survive that, and it is the rect — not the file — that gets rebuilt.
     const saved = { x: 9000, y: 9000, width: 1100, height: 760, fullScreen: true };
     assert.deepEqual(restoreWindow(saved, [LAPTOP], LAPTOP), {
       rect: { x: 170, y: 83, width: 1100, height: 760 },

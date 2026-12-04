@@ -3,25 +3,6 @@ import * as path from "node:path";
 import { describe, expect, it } from "@jest/globals";
 import { en, zh } from "./i18n";
 
-/**
- * KIN-MOBILE-002 R6 — the guard that keeps every phone `t("…")` key in the catalog.
- *
- * `mobile-rn/src/i18n.ts` returns the path itself on a miss
- * (`lookup(catalog, path) ?? lookup(catalogs.zh, path) ?? path`), so a key the
- * catalogs do not carry does not crash: it prints `progress.input` in the
- * middle of a sentence. The usage sheet did exactly that
- * (`ProviderUsage.tsx:159,161` asked for `progress.input` / `progress.output`
- * while the shared catalog keeps them under `chat.progress.*`), and no test
- * could see it because a fixture `t` echoes whatever it is handed.
- *
- * This suite scans the source instead: every literal key under `src/` and
- * `app/` must resolve in **both** catalogs (TASTE 10 — zh and en are one
- * contract). Non-literal calls (`t(WINDOW_LABEL_KEYS[days])`) and a local
- * helper whose name merely ends in `t` (`realT("…")`) are not literals the
- * adapter would look up, so the scanner ignores them; the positive control
- * below proves the scanner is not vacuously empty.
- */
-
 const MOBILE_ROOT = path.resolve(__dirname, "..");
 
 /** A literal `t("…")` key and the 1-based line it is asked on. */
@@ -29,13 +10,6 @@ export type Asked = { line: number; key: string };
 
 export type Missing = Asked & { file: string };
 
-/**
- * Every literal `t("…")` call in one file's text.
- *
- * The lookbehind keeps `realT(` and `x.t(` out: only a bare `t(` is the
- * adapter call. `\s` spans newlines, so a call broken across lines is still
- * one key.
- */
 const LITERAL_T = /(?<![\w.])t\(\s*"([^"]+)"/g;
 
 export function keysIn(text: string): Asked[] {
@@ -49,10 +23,6 @@ export function keysIn(text: string): Asked[] {
   return asks;
 }
 
-/**
- * The adapter's own dot-path rule (`mobile-rn/src/i18n.ts:58-66`): walk the
- * object one segment at a time and accept only a string leaf.
- */
 export function resolves(tree: unknown, key: string): string | undefined {
   let current: unknown = tree;
   for (const part of key.split(".")) {
@@ -126,8 +96,6 @@ describe("KIN-MOBILE-002 R6 phone i18n key contract", () => {
     expect(resolves(zh, "chat.progress.input")).toBe("输入");
     expect(resolves(en, "chat.progress.input")).toBe("Input");
 
-    // The bare path `ProviderUsage.tsx` used to ask for is in neither catalog:
-    // it is the miss the sheet printed, not a key some other block carries.
     expect(resolves(zh, "progress.input")).toBeUndefined();
     expect(resolves(en, "progress.input")).toBeUndefined();
   });

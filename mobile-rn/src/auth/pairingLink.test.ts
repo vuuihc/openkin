@@ -1,15 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
 import { parsePairingLink, redactToken } from "./pairingLink";
 
-/**
- * KIN-MOBILE-001 R2 — the pairing link's focused proofs.
- *
- * These were folded into `pairing.test.ts` to fit R2a's merge cap and are
- * restored here without changing the parser. Each case pins one shape the
- * owner can paste: a web link, an app link that names its node, and the four
- * ways a link is refused before anything is stored or sent.
- */
-
 const ORIGIN = "https://kin.example.com";
 const TOKEN = "fixture-token-not-real";
 

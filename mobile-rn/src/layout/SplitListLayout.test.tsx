@@ -4,16 +4,6 @@ import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import SplitListLayout from "./SplitListLayout";
 
-/**
- * KIN-MOBILE-001 R3 — the list's split presentation.
- *
- * The boundary itself is proven in `split.test.ts`; this suite is about what
- * the reader sees: 767 is still the phone stack, 768 is a 304pt list beside
- * the conversation, a tap in the list opens that conversation while the list
- * stays, and a selection change never lets the previous conversation's late
- * answer paint under the new one (AGENTS.md §11).
- */
-
 const EMPTY_LABEL = "Pick a chat to read it here";
 
 function ListProbe({ onOpen }: { onOpen: (taskId: string) => void }) {
@@ -29,11 +19,6 @@ function ListProbe({ onOpen }: { onOpen: (taskId: string) => void }) {
   );
 }
 
-/**
- * A conversation whose read starts once, at mount, and answers with the id it
- * mounted with — the shape of a request that outlives a selection change. Only
- * remounting on the new id keeps that answer off the new title.
- */
 function LateAnswer({ taskId }: { taskId: string }) {
   const [answer, setAnswer] = useState("pending");
   useEffect(() => {
@@ -83,8 +68,6 @@ describe("KIN-MOBILE-001: the list's split presentation", () => {
     const column = screen.getByTestId("list-split-column");
     const style = StyleSheet.flatten(column.props.style);
     expect(style.width).toBe(304);
-    // `flex: 1` sets flexBasis 0 on a row's main axis and would override that
-    // width; the signed column must opt out of both grow and shrink.
     expect(style.flexGrow).toBe(0);
     expect(style.flexShrink).toBe(0);
   });

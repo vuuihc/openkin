@@ -16,9 +16,6 @@ import {
   type ReleaseInfo,
 } from "./updater.ts";
 
-// KIN-SETTINGS-002: the desktop shell's one-click update — check GitHub
-// Releases, compare against the running build, download the Mac dmg.
-
 describe("version comparison", () => {
   it("strips the leading v from tags", () => {
     assert.equal(normalizeVersion("v0.4.0"), "0.4.0");
@@ -132,8 +129,6 @@ describe("the GitHub query", () => {
   });
 
   it("cuts a hung check at the timeout (contract step 2, review M2)", async () => {
-    // A fetch that never responds must be cut by the AbortSignal, not pin
-    // 正在检查 for undici's ~5-minute default.
     const fake = (async (_url: string, init?: RequestInit) => {
       const signal = init?.signal;
       await new Promise<never>((_, reject) => {
@@ -207,8 +202,6 @@ describe("downloading the dmg", () => {
       downloadDmg(fake as typeof fetch, "https://x/a.dmg", dest),
       /connection reset/,
     );
-    // The rename never happened: no dmg Finder would happily mount. A .part
-    // may remain by design; clearDownload removes both halves.
     const m = await import("node:fs");
     assert.equal(m.existsSync(dest), false, "no final dmg may appear");
     await writeFile(`${dest}.part`, "x");
@@ -218,10 +211,6 @@ describe("downloading the dmg", () => {
   });
 
   it("reports a sink failure instead of hanging on drain (review M1)", async () => {
-    // Sink errors mid-stream (disk full topology): the write stream's open
-    // fails asynchronously while the reader is parked waiting for drain.
-    // Before the race this became an unhandled rejection and the download
-    // hung forever with the updater permanently busy.
     const fake = (async () =>
       ({
         ok: true,
@@ -236,10 +225,6 @@ describe("downloading the dmg", () => {
       }) as unknown as Response) as typeof fetch;
 
     const dir = await mkdtemp(join(tmpdir(), "kin-updater-"));
-    // The .part itself is a directory: the sink's open fails with EISDIR
-    // while the reader is parked on drain — the real mid-stream topology
-    // (a dest-as-directory would leave .part a perfectly writable file and
-    // the sink would never error).
     const blocked = join(dir, "Kin-0.4.0-arm64.dmg");
     await mkdir(`${blocked}.part`);
     const res = downloadDmg(fake as typeof fetch, "https://x/a.dmg", blocked).then(
@@ -262,8 +247,6 @@ describe("downloading the dmg", () => {
       const signal = init?.signal;
       const body = (async function* () {
         yield Buffer.alloc(1024, 1);
-        // Never yields again; only the AbortSignal ends the wait — a fake
-        // fetch must honor it the way undici does.
         await new Promise<never>((_, reject) => {
           signal?.addEventListener("abort", () =>
             reject(new Error("aborted: timed out")),
@@ -279,8 +262,6 @@ describe("downloading the dmg", () => {
     }) as typeof fetch;
     const dir = await mkdtemp(join(tmpdir(), "kin-updater-"));
     const dest = join(dir, "Kin-0.4.0-arm64.dmg");
-    // AbortSignal.timeout's timer is unref'd, so it does not keep the event
-    // loop alive by itself; hold the loop open until the cut lands.
     const keepAlive = setInterval(() => {}, 50);
     try {
       await assert.rejects(

@@ -3,17 +3,6 @@ import { render } from "@testing-library/react-native";
 import { StyleSheet } from "react-native";
 import { MessageBody } from "./MarkdownBody";
 
-/**
- * KIN-MOBILE-001 R4 — how one table is drawn on the phone.
- *
- * The web keeps a table at its natural width and lets the wrapper scroll
- * (`ui/src/components/Markdown.tsx:81-86`); the phone's equivalent is a
- * horizontal ScrollView whose cells are never told to shrink, so a table
- * wider than 390 scrolls instead of squeezing its first column. The header
- * row is exposed as headers so a screen reader announces the column, and no
- * raw pipe or divider rule is ever drawn.
- */
-
 const MESSAGE = [
   "依次执行：",
   "| 步骤 | 状态 |",
@@ -41,8 +30,6 @@ describe("KIN-MOBILE-001 R4 drawing a table", () => {
     const scroller = view.getByTestId("conversation:table:0");
     expect(scroller.props.horizontal).toBe(true);
 
-    // Natural width: a cell keeps its own size instead of being squeezed to
-    // the 390pt measure, which is what made a column unreadable.
     const cell = StyleSheet.flatten(view.getByText("打开").props.style);
     expect(cell.flex).toBeUndefined();
     expect(cell.width).not.toBe("100%");
@@ -57,8 +44,6 @@ describe("KIN-MOBILE-001 R4 drawing a table", () => {
     expect(headers[0].props.children).toBe("步骤");
     expect(headers[1].props.children).toBe("状态");
 
-    // Each body cell is its own Text, so VoiceOver reads the value with the
-    // column it belongs to rather than one flattened line.
     expect(view.getByText("打开")).toBeTruthy();
     expect(view.getByText("完成")).toBeTruthy();
   });

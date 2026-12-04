@@ -26,20 +26,6 @@ import {
 } from "../list/listModel";
 import type { Task } from "../../../ui/src/api/contract";
 
-/**
- * KIN-MOBILE-002 R3 — the list reads as an iOS grouped list.
- *
- * The acceptance file for the story's R3 row: every conversation row carries
- * the design's shape + colour status mark, the hairlines are inset, the search
- * field moved into the navigation bar, and the four states paint from the
- * scheme. Behaviour (ordering, folding, search folding, focus, scroll memory)
- * stays KIN-MOBILE-001's and is proven in the suites beside this one; the last
- * case here re-renders through the new layout to prove it did not move.
- *
- * `useColorScheme` is mocked at the platform module the hook imports, exactly
- * as `theme.test.ts` does, so the dark and light reads are the real palettes.
- */
-
 jest.mock("react-native/Libraries/Utilities/useColorScheme", () => ({
   __esModule: true,
   default: jest.fn(),
@@ -137,8 +123,6 @@ function listProps(
 type Screen = Awaited<ReturnType<typeof render>>;
 
 function markShape(screen: Screen, rowId: string): ReturnType<typeof within> {
-  // The mark hides itself from the screen reader, so the query opts in to
-  // hidden elements: decorative is not absent.
   return within(
     within(screen.getByTestId(`row:${rowId}`)).getByTestId("row-mark", {
       includeHiddenElements: true,
@@ -176,8 +160,6 @@ function task(): Task {
 
 describe("KIN-MOBILE-002 R3 grouped list", () => {
   it("KIN-MOBILE-002 R3: the model carries the raw status the mark decides from", () => {
-    // The row's mark reads the task's own status; the catalogue key alone
-    // cannot tell `running` from `waiting_input` once it is a sentence.
     const groups = buildListGroups([task()], { selfDeviceId: "dev-a", t });
     const built = groups[0]!.projects[0]!.rows[0]!;
     expect(built.status).toBe("running");
@@ -260,8 +242,6 @@ describe("KIN-MOBILE-002 R3 grouped list", () => {
 
     await fireEvent.press(screen.getByTestId("row:a1"));
     expect(onOpen).toHaveBeenCalledWith("a1");
-    // The design row is taller than the signed floor but still the 56pt the
-    // 820 screenful rule counts.
     expect(ROW_HEIGHT).toBeGreaterThanOrEqual(ROW_MIN_HEIGHT);
   });
 
@@ -276,8 +256,6 @@ describe("KIN-MOBILE-002 R3 grouped list", () => {
     expect(hairline.height).toBe(StyleSheet.hairlineWidth);
     expect(hairline.backgroundColor).toBe(palette.light.hairlineStrong);
 
-    // a4 is the last conversation row of the device section (the folded Beta
-    // heading follows it), and a section's last row paints no separator.
     expect(screen.queryByTestId("hairline:a4")).toBeNull();
     expect(screen.getByTestId("hairline:a2")).toBeTruthy();
   });
@@ -291,8 +269,6 @@ describe("KIN-MOBILE-002 R3 grouped list", () => {
     );
 
     const nav = screen.getByTestId("list-nav");
-    // The list's title and its one search box share the navigation row; the
-    // field is no longer a bar inside the scrolling content.
     expect(within(nav).getByText("nav.sessions")).toBeTruthy();
     const field = within(nav).getByTestId("list-search");
     expect(field.props.value).toBe("alpha");
@@ -358,9 +334,6 @@ describe("KIN-MOBILE-002 R3 grouped list", () => {
   });
 
   it("KIN-MOBILE-002 R3: a focused row keeps the group's 14pt corners and clips its ring to them", async () => {
-    // The last row of an open last project is the entry that carries the
-    // group's bottom radius; a section's first entry is always its project
-    // heading, which carries the top radius.
     const open = state();
     open.groups[0]!.projects[1]!.open = true;
     const screen = await render(
@@ -375,8 +348,6 @@ describe("KIN-MOBILE-002 R3 grouped list", () => {
     expect(focused.borderWidth).toBe(2);
     expect(focused.borderBottomLeftRadius).toBe(14);
     expect(focused.borderBottomRightRadius).toBe(14);
-    // The ring paints on the row's own box, so the corner is only square-free
-    // while the box clips what it draws.
     expect(focused.overflow).toBe("hidden");
 
     const first = StyleSheet.flatten(
@@ -395,8 +366,6 @@ describe("KIN-MOBILE-002 R3 grouped list", () => {
 
     const band = screen.getByTestId("list-resume-band");
     const scroller = screen.getByTestId("list-scroller");
-    // The band is in the column above the scroll view, not painted over it:
-    // it is neither inside the scroller nor absolutely positioned.
     expect(within(scroller).queryByTestId("list-resume-band")).toBeNull();
     expect(StyleSheet.flatten(band.props.style).position).toBeUndefined();
     const root = screen.getByTestId("list-root");
@@ -426,8 +395,6 @@ describe("KIN-MOBILE-002 R3 grouped list", () => {
       y: 240,
     });
 
-    // Folding Alpha hides its rows while the query, the offset and the heading
-    // stay exactly where they were: the new row layout changed no behaviour.
     const folded = state();
     folded.groups[0]!.projects[0]!.open = false;
     await screen.rerender(
@@ -449,8 +416,6 @@ describe("KIN-MOBILE-002 R3 grouped list", () => {
       y: 240,
     });
 
-    // A query disables folding (the heading's fold is invisible during a
-    // search), so clearing it must hand the fold back unchanged.
     await screen.rerender(
       <ConversationList
         {...listProps({
@@ -499,12 +464,6 @@ describe("KIN-MOBILE-002 R2 plaintext Hub marker", () => {
   });
 });
 
-/**
- * Ethan 2026-12-03's phone-list frame supersedes the earlier compact header:
- * the title and the primary 新建 capsule own the first row, and the search
- * field takes the full width below them. The grouped rows are inset cards on
- * the page colour.
- */
 describe("KIN-MOBILE-002 R3 approved visual header", () => {
   it("KIN-MOBILE-002 R3: the search field takes the header's full width below the title row", async () => {
     const screen = await render(

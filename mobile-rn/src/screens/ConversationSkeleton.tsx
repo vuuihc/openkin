@@ -1,14 +1,3 @@
-/**
- * KIN-MOBILE-001 R4 §3 — the conversation's first load, before its read answers.
- *
- * The signed slow-state cell asks for a message-area skeleton while the header
- * and composer are already usable: five body bars and one tool-row bar, the
- * shape of an answer rather than a lone caption over blank space. The bars are
- * decorative and are neither messages nor accessible stops; the one spoken
- * word is the container's label, `common.loading` — the sentence the catalogue
- * already has, so this adds no string. A static shape, exactly as the list
- * ships: no shimmer, no dependency (TASTE 15).
- */
 
 import { useMemo } from "react";
 import { StyleSheet, View } from "react-native";

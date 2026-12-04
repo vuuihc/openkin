@@ -3,15 +3,6 @@ import type { Task } from "@ui/api/contract";
 import { createPairing } from "./pairing";
 import { SESSION_KEY, type SecureBackend } from "./tokenStore";
 
-/**
- * KIN-MOBILE-001 R2 — the boot decision reads the Keychain, never the node.
- *
- * The splash used to wait for a full resume: Keychain, then `GET /api/tasks`,
- * then the list route repeated the same read. These cases pin the split: the
- * boot answer is what the Keychain holds, and only the later `resume` is the
- * authority on whether the token is still accepted.
- */
-
 const ORIGIN = "https://kin.example.com";
 const OLD_ORIGIN = "https://old.example.com";
 const TOKEN = "boot-test-token";
@@ -160,13 +151,9 @@ describe("KIN-MOBILE-001 R2 boot decision", () => {
 
     const booted = await pairing.bootRoute();
 
-    // The fast boot never claims the token is valid: it is showing the list
-    // shell, not an accepted session.
     expect(booted).toMatchObject({ route: "list", origin: ORIGIN });
     expect(spy).not.toHaveBeenCalled();
 
-    // Expiry keeps its single authority: the resume discovers it, retires the
-    // token, and clears the Keychain entry.
     const resumed = await pairing.resume();
 
     expect(resumed).toMatchObject({ route: "pairing", reason: "expired" });
@@ -190,9 +177,6 @@ describe("KIN-MOBILE-001 R2 boot decision", () => {
     const retired = await pairing.resume();
     expect(retired).toMatchObject({ route: "pairing", reason: "expired" });
 
-    // The Keychain delete failed, so the dead entry is still there: the boot
-    // decision must answer the retirement, not replay a session already known
-    // dead, and it still never asks the node.
     await store.setItemAsync(SESSION_KEY, session);
     const booted = await pairing.bootRoute();
 
@@ -219,8 +203,6 @@ describe("KIN-MOBILE-001 R2 boot decision", () => {
     expect(paired).toMatchObject({ route: "list", origin: ORIGIN });
     expect(paired.tasks).toEqual(TASKS);
 
-    // The boot's answer lands last: it must not overwrite the newer session
-    // or repaint the list with the old origin and an empty page.
     held.release();
     const stale = await booting;
 
@@ -242,8 +224,6 @@ describe("KIN-MOBILE-001 R2 boot decision", () => {
       const booted = await pairing.bootRoute();
       const elapsed = Date.now() - started;
 
-      // The bound is the transport's own 15 s in production; the test shrinks
-      // it. The splash cannot outlive it on a wedged platform call.
       expect(elapsed).toBeLessThan(2_000);
       expect(booted).toMatchObject({ route: "pairing", reason: "none" });
     },

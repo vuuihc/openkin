@@ -6,18 +6,6 @@ import {
 } from "./threadModel";
 import type { StreamConnection, StreamSource } from "./stream";
 
-/**
- * KIN-MOBILE-001 §6 离开再回来 — a decided approval is a fact of the transcript,
- * not of this screen's memory.
- *
- * The signed cell says the handled state is re-read from the server, never
- * remembered locally. The pending list only carries what still waits, so after
- * a decision it says nothing about the ask; the events do. This suite pins the
- * model half: the decided set is joined from the timeline the model holds, it
- * lands from the live stream without a reload, and a replaced timeline drops
- * the old answers with the old events.
- */
-
 const TASK_ID = "task-1";
 const ORIGIN = "https://kin.example.com";
 const TOKEN = "{{SECRET_yg7ehw2p}}";
@@ -238,8 +226,6 @@ describe("KIN-MOBILE-001 §6 decided approvals in the thread model", () => {
     await model.start();
     expect(model.getState().decidedApprovals).toHaveLength(1);
 
-    // A retry rewrote the tail at a new epoch: the old events, and the
-    // decisions they carried, no longer belong to this timeline.
     fake.connections[0]!.push(
       frame({ ...event(1, "task_started"), event_epoch: 1 }),
     );

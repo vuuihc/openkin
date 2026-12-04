@@ -29,8 +29,6 @@ describe("recognising a kin daemon process", () => {
       "  202 /Users/owner/project/kin task list",
       "  203 /Applications/Kin.app/Contents/MacOS/Kin",
       "  204 rg kin serve",
-      // The daemon started from a shell wrapper is not recognised on purpose;
-      // see the comment on the matcher.
       "  205 /bin/zsh -c cd /ws && kin serve",
       `  ${SELF} /Users/owner/project/kin supervise`,
       "  206 node /Users/owner/project/kin/server.js",

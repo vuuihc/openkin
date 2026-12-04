@@ -49,9 +49,6 @@ function assertState(
 
 describe("the startup handshake's order", () => {
   it("probes health before it runs the version binary", async () => {
-    // The old order awaited `kin version` before the first probe, so the
-    // version process is recorded before any health probe here. The version
-    // itself answers at once: this test is about order, not about waiting.
     const order: string[] = [];
     let probes = 0;
     const outcome = await bringUpDaemon(
@@ -122,8 +119,6 @@ describe("the startup handshake's order", () => {
 describe("waiting for a spawned daemon", () => {
   it("polls at the fast cadence, not the old quarter-second one", async () => {
     let probes = 0;
-    // No `pollMs` override: this holds the module's own default, so a
-    // regression to the old 250 ms cadence is red here.
     const outcome = await bringUpDaemon(
       options({
         probeHealth: async () => {
@@ -135,8 +130,6 @@ describe("waiting for a spawned daemon", () => {
     );
 
     assertState(outcome, "unhealthy");
-    // 300 ms at 50 ms is six polls inside the wait; the old 250 ms cadence
-    // would issue two.
     assert.ok(
       probes >= 6,
       `${probes} health probes in 300 ms is slower than the ${HEALTH_POLL_MS} ms cadence`,

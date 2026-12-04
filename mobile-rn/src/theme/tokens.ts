@@ -1,26 +1,6 @@
-/**
- * KIN-MOBILE-002 R1 — the RN colour, type, spacing and radius layer.
- *
- * Every colour here is ported value-for-value from the desktop console's
- * `ui/src/design/theme.css`, which stays the source of truth: `tokens.parity.test.ts`
- * reads that file from disk and fails when the two drift, so a web colour change
- * cannot leave the phone behind. A web token written as a channel triplet
- * (`44 44 46`, which exists so Tailwind can put an opacity modifier on it)
- * becomes `rgb(44, 44, 46)` here; every other value keeps theme.css's spelling.
- *
- * Deliberately DOM-free (ADR 0036 §2): no `react` and no `react-native` import,
- * so the palette and its parity check run without a renderer. `useTheme.ts` is
- * the one file that knows about the platform.
- */
 
 export type Scheme = "light" | "dark";
 
-/**
- * One property per colour token in theme.css, camelCased. The CSS `-rgb` suffix
- * is a web implementation detail and is dropped: `--kin-elevated-rgb` is
- * `elevated`, `--kin-muted-rgb` is `muted`, `--kin-blue-ink-rgb` is `blueInk`.
- * Each value is an RN colour string: hex, `rgb(...)` or `rgba(...)`.
- */
 export type Palette = {
   // Surfaces, from the window backdrop inward.
   page: string;
@@ -47,8 +27,6 @@ export type Palette = {
   fillStrong: string;
   /** WCAG 1.4.11 non-text indicator; opaque by contract. */
   focusRing: string;
-  // Status: the `-rgb` fill is the pigment and does not switch with the scheme;
-  // the matching ink does, so it stays readable as text.
   blue: string;
   blueInk: string;
   orange: string;
@@ -149,12 +127,6 @@ export const palette: Record<Scheme, Palette> = {
   },
 };
 
-/**
- * A palette colour as a tint: `wash(colors.orange, 0.15)` is theme.css's 15%
- * status fill. Only the two spellings `tokens.ts` itself writes are accepted —
- * a caller that hands over anything else (a name, a shorthand hex, an existing
- * `rgba`) gets an error instead of a silently wrong paint.
- */
 export function wash(color: string, alpha: number): string {
   const hex = /^#([0-9a-f]{6})$/i.exec(color);
   let channels: [number, number, number];
@@ -171,19 +143,8 @@ export function wash(color: string, alpha: number): string {
   return `rgba(${channels[0]}, ${channels[1]}, ${channels[2]}, ${alpha})`;
 }
 
-/**
- * The sheet's scrim. Deliberately the same value in both schemes: it darkens
- * whatever surface is behind the sheet, so a light-scheme scrim would stop
- * separating the card from the transcript.
- */
 export const scrim = "rgba(0, 0, 0, 0.35)";
 
-/**
- * Type roles from `mobile-rn/DESIGN.md`'s table, as RN text styles.
- *
- * `as const` keeps `fontWeight` a literal union (`"700"`, not `string`), which
- * is what RN's `TextStyle` accepts. `body`'s line height is 1.45 × 17.
- */
 export const type = {
   largeTitle: { fontSize: 28, fontWeight: "700" },
   navTitle: { fontSize: 17, fontWeight: "600" },
@@ -193,13 +154,6 @@ export const type = {
   mono: { fontSize: 12, fontWeight: "400", fontFamily: "Menlo" },
 } as const;
 
-/**
- * DESIGN.md's 数字 row — token counts, amounts — as tabular figures, so a
- * column of numbers keeps its digits aligned. Spread beside a type role.
- *
- * The array is annotated rather than `as const`: RN's `fontVariant` takes a
- * mutable `FontVariant[]`, and a readonly tuple would not assign to it.
- */
 export const tabular = { fontVariant: ["tabular-nums"] as "tabular-nums"[] };
 
 /** The 4pt baseline: 4 / 8 / 12 / 16 / 20 / 24 / 32. */

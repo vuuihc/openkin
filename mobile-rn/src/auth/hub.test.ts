@@ -6,15 +6,6 @@ import {
 } from "./hub";
 import { SESSION_KEY, type SecureBackend } from "./tokenStore";
 
-/**
- * R-rn-hub-signin — signing in to a Hub.
- *
- * The reason codes, the write-after-proof rule, and the plaintext refusal that
- * happens before any request. Success is only ever `{kind: "hub"}` in the
- * Keychain: the cookie is the credential and never passes through this module.
- * Provider sign-in (the system-browser flow) is the next slice.
- */
-
 const HUB = "https://h.example";
 const EMAIL = "owner@example.com";
 
@@ -206,8 +197,6 @@ describe("R-rn-hub-signin password sign-in", () => {
       "fixture-password",
     );
 
-    // The pair screen's offline row is reachable: the Hub did not refuse,
-    // the phone has no radio, and nothing was written to the Keychain.
     expect(result).toEqual({ ok: false, reason: "offline", origin: HUB });
     expect(store.entries.has(SESSION_KEY)).toBe(false);
   });
@@ -237,8 +226,6 @@ describe("R-rn-hub-signin password sign-in", () => {
     expect(allowed).toMatchObject({ ok: true, origin: plain });
     expect(fetch.calls.map((call) => call.path)).toEqual(["/api/auth/status"]);
 
-    // The next call that omits the opt-in is refused again, before any
-    // request: the allowance belongs to one call, not to the module.
     await expect(signIn.probe(plain)).resolves.toEqual({
       ok: false,
       reason: "insecure",
@@ -274,8 +261,6 @@ describe("R-rn-hub-signin sign out", () => {
 
     await signIn.signOut(plain);
 
-    // Sign-out is the safe direction, so the confirmed origin keeps its
-    // best-effort logout instead of being refused as insecure.
     expect(fetch.calls.map((call) => call.path)).toEqual(["/api/auth/logout"]);
     expect(store.entries.has(SESSION_KEY)).toBe(false);
   });

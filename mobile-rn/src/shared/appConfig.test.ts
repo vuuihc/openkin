@@ -2,17 +2,6 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, expect, it } from "@jest/globals";
 
-/**
- * R-rn-testflight — the iOS release config the archive is built from.
- *
- * `scripts/release-ios.sh` runs `expo prebuild` over `app.json` and archives the
- * result; no Xcode project is committed, so app.json is the only place the
- * TestFlight app record, the URL scheme the Hub sign-in returns on, and the
- * export-compliance answer are written down. These assertions are that
- * contract: a value drifting here produces a build nobody can install or
- * upload, and the failure should happen in `jest`, not in App Store Connect.
- */
-
 const PACKAGE_ROOT = path.resolve(__dirname, "../..");
 const APP_JSON = path.join(PACKAGE_ROOT, "app.json");
 const PNG_SIGNATURE = "89504e470d0a1a0a";

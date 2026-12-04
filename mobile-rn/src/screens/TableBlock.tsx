@@ -1,17 +1,3 @@
-/**
- * KIN-MOBILE-001 R4 — a markdown table in an agent message, drawn as a table.
- *
- * The web's table sits at its natural width inside a scrolling wrapper
- * (`ui/src/components/Markdown.tsx:81-86`) because squeezing it to the prose
- * measure wrapped the first column one character per line. RN has the same
- * shape: a horizontal `ScrollView` whose cells are never told to shrink.
- *
- * React Native has no table layout, so a row's cells would each size to their
- * own text and the columns would not line up. `columnWidths` gives every cell
- * in a column one width, taken from that column's longest value, capped so a
- * runaway cell wraps instead of pushing the table metres wide. That is what
- * makes a column a column without measuring the laid-out text.
- */
 
 import { useMemo } from "react";
 import {

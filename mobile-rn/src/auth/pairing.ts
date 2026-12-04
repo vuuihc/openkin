@@ -17,16 +17,6 @@ import {
   type Session,
 } from "./tokenStore";
 
-/**
- * KIN-MOBILE-001 R2 — pairing and the first list read.
- *
- * The headless half of the signed R2 row. It returns stable reason codes
- * (`none` / `expired` / `rejected` / `unreachable`) and never a sentence: R2b
- * maps them to the shared i18n catalogue. The token is written to the Keychain
- * only after the node has accepted it, and a 401 retires it for good until the
- * owner pairs again.
- */
-
 export type PairingReason =
   | "none"
   | "expired"
@@ -34,22 +24,8 @@ export type PairingReason =
   | "offline"
   | "unreachable";
 
-/**
- * One bound on the whole pairing attempt (AGENTS.md §13). The transport bounds
- * each request at 15 s, but the exchange stacks two of them and a body that
- * stalls after its headers is not covered at all; without this deadline a
- * re-pair can leave the connect screen spinning for 30 s or forever.
- */
 export const PAIRING_DEADLINE_MS = 20_000;
 
-/**
- * The ceiling on the boot decision's Keychain read (AGENTS.md §13). The
- * Keychain is a local call and normally answers in milliseconds; the only
- * other wait the boot path may ever stack is one node request, which the
- * transport already bounds at 15 s. A boot decision that outlived one full
- * request bound is indistinguishable from a hung splash, so the same 15 s is
- * the ceiling, not a second, longer one on top (AGENTS.md §30).
- */
 export const BOOT_DECISION_DEADLINE_MS = DEFAULT_TIMEOUT_MS;
 
 export type AppRoute = "pairing" | "list";
@@ -81,37 +57,17 @@ export type PairingOptions = {
 export type Pairing = {
   pairWithLink(raw: string): Promise<AppState>;
   resume(): Promise<AppState>;
-  /**
-   * The boot decision: where the next frame starts, from the Keychain alone.
-   *
-   * It exists beside `resume` because the two waits are different facts. The
-   * Keychain answers in milliseconds; the node may not answer for seconds,
-   * and a cold start must not hold the first frame on it. Expiry is a later
-   * fact too: this never calls the node, so a token the node would reject
-   * still boots to the list shell, and the authoritative `resume` retires it
-   * and clears the Keychain afterwards.
-   */
   bootRoute(): Promise<AppState>;
   /** The authoritative resume: re-reads the node and moves the route when it must. */
   startRoute(): Promise<AppState>;
-  /**
-   * A successful Hub sign-in is a fresh credential; a node token retired
-   * before it must not bounce the next boot back to `/pair?reason=expired`.
-   */
   clearRetired(): void;
 };
 
 export function createPairing(options: PairingOptions = {}): Pairing {
-  // A rejected token is dead until the owner pairs again: resume never retries
-  // it on its own, even if a stale entry survives a crash.
   let retired = false;
   let lastDisplay: string | null = null;
   let lastOrigin: string | null = null;
   let tasks: Task[] = [];
-  // Every call takes a generation before its first await. A call that lands
-  // after a newer one started must not touch shared state or the Keychain:
-  // a late 401 from an older pairing may not retire a newer valid session
-  // (AGENTS.md §11).
   let flowId = 0;
   let current: AppState = {
     route: "pairing",
@@ -168,12 +124,6 @@ export function createPairing(options: PairingOptions = {}): Pairing {
     return { token, reason: "rejected" };
   }
 
-  /**
-   * A daemon QR link's token is a one-time secret, not a device token. Exchange
-   * it once; retry once with the recovery header, because the node may have
-   * committed the device and lost its response (the same fallback the web
-   * client uses in `ui/src/api/client.ts`).
-   */
   async function exchangeSecret(
     origin: string,
     secret: string,
@@ -212,9 +162,6 @@ export function createPairing(options: PairingOptions = {}): Pairing {
       return state("pairing", "expired", session.origin, []);
     }
     if (isDisconnected(result.reason)) {
-      // The token is still good; the network is not answering. Keep the cached
-      // rows so the list surface can stay readable while disconnected, and
-      // report the cause the transport settled on (offline or unreachable).
       return state("list", result.reason, session.origin, tasks);
     }
     return state("list", "rejected", session.origin, tasks);
@@ -235,9 +182,6 @@ export function createPairing(options: PairingOptions = {}): Pairing {
     lastOrigin = origin;
     retired = false;
 
-    // One abort for the whole attempt: both exchange calls and the list read
-    // share it, so the recovery retry cannot stack a second request bound on
-    // top of the first (the 30 s spinner this row removes).
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<"deadline">((resolve) => {
@@ -248,8 +192,6 @@ export function createPairing(options: PairingOptions = {}): Pairing {
     });
 
     const attempt = (async (): Promise<AppState> => {
-      // A QR link carries a one-time secret; only the exchange yields the device
-      // token the API accepts. A plain `?token=` link already carries one.
       let token = parsed.link.token;
       if (oneTime) {
         const exchanged = await exchangeSecret(origin, token, controller.signal);
@@ -286,8 +228,6 @@ export function createPairing(options: PairingOptions = {}): Pairing {
         if (myFlow !== flowId) return current;
         return state("pairing", "expired", origin, []);
       }
-      // An unproven token is never persisted: the owner keeps the typed link and
-      // can retry, and the app stays on the pairing entry.
       tasks = [];
       return state("pairing", result.reason, origin, []);
     })();
@@ -299,27 +239,12 @@ export function createPairing(options: PairingOptions = {}): Pairing {
       clearTimeout(timer);
     }
 
-    // A newer flow already owns the state: leave it untouched. Otherwise
-    // retire this generation, so a late answer after the deadline cannot
-    // write the Keychain or repaint the settled screen (AGENTS.md §11).
     if (myFlow !== flowId) return current;
     flowId += 1;
     tasks = [];
     return state("pairing", "unreachable", origin, []);
   }
 
-  /**
-   * The boot decision from the Keychain alone: the list shell when an entry
-   * exists, the pairing entry when none does. It never calls `apiFetch` and
-   * therefore never waits on the node (the seconds the splash used to spend);
-   * whether the token is still accepted is `resume`'s answer, taken after the
-   * first frame.
-   *
-   * The read is bounded (BOOT_DECISION_DEADLINE_MS): a wedged platform call
-   * must not pin the splash forever, and a deadline retires this generation so
-   * the late answer cannot repaint the pairing entry it settled on (AGENTS.md
-   * §11 / §13).
-   */
   async function bootRoute(): Promise<AppState> {
     const myFlow = ++flowId;
     const store = await backend();
@@ -334,9 +259,6 @@ export function createPairing(options: PairingOptions = {}): Pairing {
     });
 
     const answer = (async (): Promise<AppState> => {
-      // A token retired earlier in this run is already known dead; do not let
-      // a stale entry boot the list back to `/pair?reason=expired` (the same
-      // answer `resume` gives, without the Keychain clear it owns).
       if (retired) {
         return state("pairing", "expired", lastOrigin, []);
       }
@@ -356,8 +278,6 @@ export function createPairing(options: PairingOptions = {}): Pairing {
       clearTimeout(timer);
     }
 
-    // The Keychain never answered. Retire this generation, so the late read
-    // cannot repaint the pairing entry this deadline just settled on.
     if (myFlow !== flowId) return current;
     flowId += 1;
     return state("pairing", "none", lastOrigin, []);
@@ -380,10 +300,6 @@ export function createPairing(options: PairingOptions = {}): Pairing {
     return readList(session, myFlow);
   }
 
-  /**
-   * Forget a retired node token. A Hub sign-in writes a different session, and
-   * the next `startRoute` must read it instead of replaying the old expiry.
-   */
   function clearRetired(): void {
     retired = false;
   }

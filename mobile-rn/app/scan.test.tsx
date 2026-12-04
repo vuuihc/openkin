@@ -6,16 +6,6 @@ import { pairing, type AppState } from "../src/auth/pairing";
 import { t } from "../src/i18n";
 import type { ScanSheetProps } from "../src/screens/ScanSheet";
 
-/**
- * KIN-MOBILE-001 R2 — the scan route's wiring.
- *
- * The camera surface is a probe here (its own states are pinned in
- * `src/screens/ScanSheet.test.tsx`), so these cases are about the one thing
- * the route decides: a scanned string goes through the paste box's submit,
- * a pair lands on the list, a refusal keeps the screen with the signed
- * sentence, and the pair screen offers the way in.
- */
-
 const ORIGIN = "http://192.0.2.10:7777";
 const TOKEN = "c3".repeat(32);
 const QR = `${ORIGIN}/?pairing=1&token=${TOKEN}&desktop_id=desktop-1&desktop_name=Mac`;
@@ -68,11 +58,6 @@ jest.mock("../src/auth/pairing", () => ({
   },
 }));
 
-/**
- * The camera surface, replaced by the two props the route drives. `failure`
- * renders the key the route handed over, so a reason mapping is asserted as
- * the route's own decision rather than through a second translation.
- */
 function mockScanSheetProbe(props: ScanSheetProps) {
   return (
     <>
@@ -144,8 +129,6 @@ describe("KIN-MOBILE-001 R2 scan route", () => {
   it("KIN-MOBILE-001 R2: a scan failure keeps the camera screen open and reads the reason", async () => {
     const screen = await render(<ScanRoute />);
 
-    // One screen, three refusals: after each one the camera is still the
-    // surface in front and the next scan can start.
     for (const reason of ["expired", "unreachable", "rejected"] as const) {
       mockPairResult = {
         route: "pairing",
@@ -157,10 +140,6 @@ describe("KIN-MOBILE-001 R2 scan route", () => {
 
       await fireEvent.press(screen.getByTestId("emit-scan"));
 
-      // The signed `pairing.*` sentence, and no navigation: the camera screen
-      // is still the one in front.
-      // The pair view-model maps each reason to its own phone-only key; the
-      // scan screen draws that key unchanged (R-rn-offline-cause).
       const key =
         reason === "unreachable"
           ? "pairing.nodeUnreachable"
@@ -183,8 +162,6 @@ describe("KIN-MOBILE-001 R2 scan route", () => {
 
     await fireEvent.press(screen.getByTestId("emit-scan"));
 
-    // The scan screen's own sentence, and no exchange: a foreign code never
-    // reaches the node.
     await waitFor(() =>
       expect(screen.getByTestId("failure").props.children).toBe(
         "scan.notPairing",

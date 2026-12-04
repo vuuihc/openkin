@@ -9,32 +9,6 @@ import {
   type UsageRow,
 } from "./providersModel";
 
-/**
- * `summarizeUsage` is imported statically, in place (ADR 0036 §2).
- *
- * `ui/src/lib/usage.ts` names no module — its fold input type is declared
- * beside it — so this import adds nothing to the RN typecheck's closure: the
- * light gate (`npx tsc --noEmit` with mobile-rn's deps only) follows it without
- * reaching the web client. That is also how the R6 screen will call it, so this
- * file is the compile-time proof that the shared module is importable. The
- * import-contract test pins both halves: no module specifiers, no browser
- * globals.
- */
-
-/**
- * KIN-MOBILE-001 R6 — the headless provider/usage sheet core.
- *
- * The signed row (story §7) asks for a read-only sheet: the provider list, one
- * 7/30/90-day usage window, model and cost. These tests cover the four view
- * states, a refresh that fails after a good read, the expired token, the two
- * AGENTS.md bounds (a late answer from an older flow is dropped; every wait has
- * a timeout), and that the core never issues a write.
- *
- * `summarizeUsage` folds the rows here, not in the model: R6 forwards the
- * window's rows and this test proves they fold to the shared formatter's
- * numbers.
- */
-
 const ORIGIN = "https://kin.example.com";
 const TOKEN = "fixture-token-not-real";
 
@@ -117,10 +91,6 @@ function response(status: number, body?: unknown): Response {
   } as unknown as Response;
 }
 
-/**
- * A node that answers both reads from the given bodies. Per-path statuses are
- * optional; without them both reads share `status` (the existing cases).
- */
 function nodeFetch(options: {
   providers?: unknown;
   usage?: unknown;
@@ -179,8 +149,6 @@ describe("KIN-MOBILE-001 R6 provider/usage core", () => {
     const view = await model.load();
     const shared = summarizeUsage(view.usage);
 
-    // The model forwards the window's rows; the shared fold over them is the
-    // number the sheet will draw, pinned literally so a fixture drift is red.
     expect(shared).toEqual(summarizeUsage(USAGE_ROWS));
     expect(shared.cost).toBeCloseTo(0.06, 10);
     expect(shared.tokens).toBe(3000);
@@ -276,8 +244,6 @@ describe("KIN-MOBILE-001 R6 provider/usage core", () => {
 
     expect(failed.status).toBe("failed");
     expect(failed.error).toEqual({ reason: "rejected", stale: true });
-    // The rows on screen are the 30-day read's: the selection must not stay on
-    // the 90-day window that never answered.
     expect(failed.days).toBe(30);
     expect(failed.usage).toEqual(USAGE_ROWS);
 
@@ -335,8 +301,6 @@ describe("KIN-MOBILE-001 R6 provider/usage core", () => {
     status = 401;
     const expired = await model.load();
 
-    // The signed state table's `未配对 / 过期` row: the surface shows no old
-    // usage once the token is gone, so neither the view nor the model keeps any.
     expect(expired.status).toBe("failed");
     expect(expired.error).toEqual({ reason: "expired", stale: false });
     expect(expired.providers).toEqual([]);
@@ -486,9 +450,6 @@ describe("KIN-MOBILE-001 R6 provider/usage core", () => {
     expect(model.getState().days).toBe(90);
 
     model.cancel();
-    // The sheet is gone, but reopening before the next read shows the rows it
-    // last settled on — and the window those rows belong to — not a skeleton
-    // that never resolves beside a selection it never read.
     expect(model.getState().status).toBe("ready");
     expect(model.getState().days).toBe(30);
     expect(model.getState().usage).toEqual(USAGE_ROWS);
@@ -499,11 +460,6 @@ describe("KIN-MOBILE-001 R6 provider/usage core", () => {
     expect(dropped.usage).toEqual(USAGE_ROWS);
   });
 
-  /**
-   * A paired device token may read `/api/usage/summary` and not
-   * `/api/providers` (operator-only, `internal/api/api.go:528`). The numbers are
-   * the sheet's subject, so that 403 degrades one block, not the sheet.
-   */
   it("KIN-MOBILE-001 R6: a rejected provider list keeps the usage numbers (device token)", async () => {
     const model = modelWith(
       nodeFetch({
@@ -536,8 +492,6 @@ describe("KIN-MOBILE-001 R6 provider/usage core", () => {
 
     const view = await model.load();
 
-    // With the list unreadable, "this device has no providers" is unknowable:
-    // a quiet window is `ready`, never the device-level `empty`.
     expect(view.status).toBe("ready");
     expect(view.usage).toEqual([]);
     expect(view.providerListError).toEqual({ reason: "rejected", stale: false });
@@ -571,8 +525,6 @@ describe("KIN-MOBILE-001 R6 provider/usage core", () => {
 
     const view = await model.load();
 
-    // A token state is a pairing state: the whole sheet says so and keeps
-    // nothing, even though the usage read answered.
     expect(view.status).toBe("failed");
     expect(view.error).toEqual({ reason: "expired", stale: false });
     expect(view.providers).toEqual([]);

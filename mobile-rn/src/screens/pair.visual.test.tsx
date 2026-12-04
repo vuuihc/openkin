@@ -26,25 +26,6 @@ import {
 import { t } from "../i18n";
 import { palette } from "../theme/tokens";
 
-/**
- * KIN-MOBILE-002 R2 (D3) — a LAN http Hub asks once, explicitly.
- *
- * The signed acceptance file for the story's R2 row: a plaintext Hub address
- * off loopback shows one inline card naming the `kin_session` credential, and
- * only its 仍然继续 lets the first request leave. Rejecting sends nothing and
- * asks again; the confirmation belongs to the exact origin; https never asks.
- * The stored record keeps the confirmation so a relaunch stays signed in, and
- * a record without it is still refused.
- *
- * The screen talks to the real Hub core over a recording fetch, so "no request"
- * is counted at the network rather than argued from a mock's arguments.
- */
-
-/**
- * `useTheme()` reads the platform module below, exactly as the R5/R6 visual
- * suites mock it: both schemes are real renders of the screen, not a second
- * palette guess.
- */
 jest.mock("react-native/Libraries/Utilities/useColorScheme", () => ({
   __esModule: true,
   default: jest.fn(),
@@ -176,8 +157,6 @@ describe("KIN-MOBILE-002 R2 plaintext Hub confirmation", () => {
     await fireEvent.changeText(addressField(screen), PLAIN);
     await pressContinue(screen);
 
-    // The card is the first thing the address produces — no status probe, no
-    // cookie leaving the phone.
     expect(screen.getByText(t("pairing.hubPlaintextTitle"))).toBeTruthy();
     expect(screen.getByText(t("pairing.hubPlaintextBody"))).toBeTruthy();
     expect(harness.__calls).toHaveLength(0);
@@ -204,8 +183,6 @@ describe("KIN-MOBILE-002 R2 plaintext Hub confirmation", () => {
       screen.getByText(t("pairing.hubPlaintextConfirm") as string),
     );
 
-    // The core refuses an http origin that did not opt in, so this request
-    // existing at all is the opt-in reaching the normalizer.
     await waitFor(() => expect(harness.__calls).toHaveLength(1));
     expect(harness.__calls[0]!.url).toBe(`${PLAIN}/api/auth/status`);
     await waitFor(() =>
@@ -225,8 +202,6 @@ describe("KIN-MOBILE-002 R2 plaintext Hub confirmation", () => {
     await fireEvent.changeText(addressField(screen), EDITED);
     await pressContinue(screen);
 
-    // The edited address has no confirmation of its own: the card returns and
-    // nothing was requested for it.
     expect(screen.getByText(t("pairing.hubPlaintextTitle"))).toBeTruthy();
     expect(harness.__calls).toHaveLength(1);
     expect(harness.__calls.some((call) => call.url.includes(":7778"))).toBe(
@@ -249,8 +224,6 @@ describe("KIN-MOBILE-002 R2 plaintext Hub confirmation", () => {
     await fireEvent.press(screen.getByText(t("pairing.hubBack") as string));
     await pressContinue(screen);
 
-    // The exact-origin confirmation is still the consent for this retry: no
-    // second card, and the status probe leaves immediately with the opt-in.
     expect(screen.queryByText(t("pairing.hubPlaintextTitle"))).toBeNull();
     await waitFor(() => expect(harness.__calls).toHaveLength(2));
     expect(harness.__calls[1]!.url).toBe(`${PLAIN}/api/auth/status`);
@@ -405,11 +378,6 @@ function textStyle(screen: Screen, id: string): TextStyle {
   return StyleSheet.flatten(screen.getByTestId(id).props.style) as TextStyle;
 }
 
-/**
- * Every control inside `pair-root`, found by role rather than by the known
- * testIDs: a new control that gained the brand fill would fail the one-primary
- * check too.
- */
 function buttonsIn(
   screen: Screen,
   rootID: string,
@@ -462,8 +430,6 @@ describe("KIN-MOBILE-002 R2 pair screen visual", () => {
     systemScheme.mockReturnValue("dark");
     const screen = await render(<PairScreen />);
 
-    // The signed frame's 28pt title and its subtitle, not the old Hub-first
-    // sentence.
     expect(screen.getByText(t("pairing.pairTitle"))).toBeTruthy();
     expect(screen.getByText(t("pairing.pairSubtitle"))).toBeTruthy();
     expect(style(screen, "pair-root")).toBeDefined();
@@ -480,8 +446,6 @@ describe("KIN-MOBILE-002 R2 pair screen visual", () => {
       screen.getByTestId("pair-segment-node").props.accessibilityState,
     ).toEqual({ selected: false });
 
-    // Hub is the default segment: its address field is the one on screen, and
-    // the node section is not mounted at all.
     expect(screen.getByTestId("pair-address")).toBeTruthy();
     expect(screen.queryByTestId("pair-node-link")).toBeNull();
   });
@@ -490,8 +454,6 @@ describe("KIN-MOBILE-002 R2 pair screen visual", () => {
     systemScheme.mockReturnValue("dark");
     const screen = await render(<PairScreen />);
 
-    // Hub 地址 is labelled on the first frame, at the frame's 13pt secondary
-    // ink and above its box inside the same field.
     const addressBox = screen.getByTestId("pair-field-address");
     expect(within(addressBox).getByTestId("pair-label-address")).toBeTruthy();
     expect(within(addressBox).getByTestId("pair-address")).toBeTruthy();
@@ -524,8 +486,6 @@ describe("KIN-MOBILE-002 R2 pair screen visual", () => {
       expect(style(screen, inputID).minHeight).toBeGreaterThanOrEqual(44);
     }
 
-    // The segment capsule stays 32pt inside a touch area that does not shrink
-    // below the signed floor.
     for (const id of ["pair-segment-hub", "pair-segment-node"]) {
       expect(style(screen, id).minHeight).toBeGreaterThanOrEqual(44);
     }
@@ -576,8 +536,6 @@ describe("KIN-MOBILE-002 R2 pair screen visual", () => {
       expect(button.style.backgroundColor).not.toBe(blue);
     }
 
-    // The switch is state, not a route: the node form replaces the Hub one and
-    // still has exactly one filled primary.
     await fireEvent.press(screen.getByTestId("pair-segment-node"));
     const nodeButtons = buttonsIn(screen, "pair-root");
     const nodeFilled = nodeButtons.filter(
@@ -623,8 +581,6 @@ describe("KIN-MOBILE-002 R2 pair screen visual", () => {
       systemScheme.mockReturnValue(scheme);
       const screen = await render(<PairScreen />);
 
-      // Track, selected capsule, field border and the one filled primary all
-      // come from the scheme's palette, not from a literal.
       expect(style(screen, "pair-segment").backgroundColor).toBe(
         palette[scheme].fill,
       );

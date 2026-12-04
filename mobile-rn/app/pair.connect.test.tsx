@@ -3,16 +3,6 @@ import { fireEvent, render } from "@testing-library/react-native";
 import { pairing } from "../src/auth/pairing";
 import { t } from "../src/i18n";
 
-/**
- * R-rn-hub-signin — a `kin://connect?hub=…` link lands on the pair screen with
- * the Hub address already in the field. It is the console's G8 link; the
- * person still taps Continue, exactly as for a typed address.
- *
- * The same screen carries the Hub sign-in, so the cases below also pin what a
- * refusal says, what a boot expiry shows, and that a signed-in Hub clears an
- * earlier node retirement before the list route reads it.
- */
-
 const HUB = "https://h.example";
 
 let mockParams: { hub?: string; reason?: string } = { hub: HUB };

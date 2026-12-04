@@ -9,14 +9,6 @@ import type { ThreadState } from "../thread/threadModel";
 import { t } from "../i18n";
 import ConversationView from "./ConversationView";
 
-/**
- * KIN-MOBILE-001 R4 — a table inside the real conversation.
- *
- * Only message items route through the table renderer
- * (`ConversationView.tsx` `TurnBlock`); a meta line, an error or a tool row is
- * exactly the `<Text>` it was, so the rest of the transcript does not move.
- */
-
 const TASK_ID = "task-table";
 
 function state(turns: Turn[]): ThreadState {

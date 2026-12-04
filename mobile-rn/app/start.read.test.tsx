@@ -4,13 +4,6 @@ import { t } from "../src/i18n";
 import { rememberStartHandoff } from "../src/start/startModel";
 import { sheetDevices } from "../src/start/testSupport";
 
-/**
- * KIN-START-003 §4 — the draft's read states are the list's. The route used to
- * mount `StartScreen` without the read seams, so the loading, failed and
- * offline branches existed only under test injection; these cases pin that the
- * real route maps the handoff and wires both 重试 to the list's own refresh.
- */
-
 const mockRouter = {
   back: jest.fn(),
   canGoBack: jest.fn(() => true),
@@ -44,8 +37,6 @@ describe("KIN-START-003 the start route's read state", () => {
     await fireEvent.press(screen.getByTestId("start-target"));
     expect(screen.getByTestId("start-device-skeleton")).toBeTruthy();
 
-    // The list's read answers while the sheet is up: the draft must take the
-    // fresh state. The list's own write is pinned in list.startHandoff.
     await act(async () => {
       rememberStartHandoff(sheetDevices(), "ready", jest.fn());
     });

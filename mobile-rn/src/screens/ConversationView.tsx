@@ -1,18 +1,3 @@
-/**
- * KIN-MOBILE-001 R4b/R4c — the phone's conversation, phone presentation.
- *
- * Pure: it draws the view state `threadModel` produced and nothing else. No
- * fetch, no router, no storage. The composer below the transcript is the one
- * exception to "draws only the model's state": the draft is the person's own
- * text, so it lives here until Send hands it to the model — and the model, not
- * this view, owns `running`, `sendQueue` and `banner`. The pending approvals
- * and questions of *this* task may dock above the composer through
- * `approvals`, already scoped by the container.
- *
- * The turn shapes are the shared projection's (`ChatItem`, `Turn` from
- * `ui/src/components/chat/transcriptProjection.ts`), so the phone cannot
- * disagree with the web console about what belongs to a turn.
- */
 
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -96,18 +81,8 @@ import { MessageBody } from "./MarkdownBody";
 /** The signed touch floor; every control on this screen meets it. */
 export const BACK_SIZE = 44;
 
-/**
- * DESIGN.md's mono row — a tool line, its command and its arguments. The same
- * platform select as `MarkdownBody`'s fenced code, so the two cannot disagree.
- */
 const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 
-/**
- * The metrics of a device that reports no safe area. The view also is rendered
- * on its own, without a provider, by the reading suites; reading the context
- * directly (rather than `useSafeAreaInsets`, which throws) treats that as a
- * device with no inset and keeps the compact header/composer.
- */
 const NO_INSETS: EdgeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 
 /** The settled word the header may wear; `null` leaves the slot empty. */
@@ -116,17 +91,6 @@ export type HeaderStatusKey =
   | "sessions.statusFailed"
   | null;
 
-/**
- * KIN-MOBILE-001 §4 立刻看到 — how the newest round ended, as a catalogue key.
- *
- * The header keeps saying 「运行中」 while `state.running`; once the round's
- * `result` arrives the model publishes `running: false` and this decides the
- * one word that replaces it. A waiting approval owns its own dock above the
- * composer (TASTE 15), the skeleton and error page own their transcript, and a
- * stopped round already explains itself in the transcript, so none of those
- * wear a settled label. This reads only state the view already has: no extra
- * field, no model change.
- */
 export function headerStatusKey(
   state: ThreadState,
   stoppedNote: string,
@@ -157,52 +121,15 @@ export type ConversationViewProps = {
   onBack: () => void;
   /** The failed read's retry; absent when there is nothing to retry. */
   onRetry?: () => void;
-  /**
-   * Reopen the live stream after it gave up (KIN-MOBILE-001 R7). Offered as
-   * one press beside the offline banner; absent when there is no thread.
-   */
   onReconnect?: () => void;
-  /**
-   * This task's pending approvals and questions, already scoped by the
-   * container; absent when there is no session to read them with. It carries
-   * the `?focus=` reveal when a push or deep link named a card: the dock
-   * leads with that card and the container moves the reader to it.
-   */
   approvals?: ApprovalsSectionProps;
-  /**
-   * Hand the composer's text to the model and answer with what the node said
-   * (`SendOutcome`). The composer keeps a refused send's words and names the
-   * reason; an accepted send clears the box, exactly as before. A handler that
-   * reports nothing is not a refusal, so the box stays cleared as it shipped.
-   * Absent when there is no thread to post through, and the composer is not
-   * drawn at all.
-   */
   onSend?: (text: string) => unknown;
   /** End the running round; the stopped note comes back from the model. */
   onStop?: () => void;
   /** Drop a queued send the round has not taken yet. */
   onWithdraw?: (id: string) => void;
-  /**
-   * The words each conversation's composer keeps while its route is gone
-   * (KIN-MOBILE-001 §5 离开再回来). Injected like the list's memory; the app
-   * hands in its one shared store, so Back and a re-open land on the same
-   * words. A harness rendering the view alone gets the shared store.
-   */
   draftMemory?: DraftMemory;
-  /**
-   * Where each conversation was left, so a re-opened route lands where the
-   * reader was (KIN-MOBILE-001 §3/§4 离开再回来). Injected like the composer's
-   * memory; the app hands in its one shared store, so Back and a re-open land
-   * on the same place. A harness rendering the view alone gets the shared
-   * store.
-   */
   readingMemory?: ReadingMemory;
-  /**
-   * This conversation's provider/usage sheet, already wired by the container;
-   * absent when there is no session to read with, and then the header draws no
-   * entry at all. The open/close state is this view's own transient UI, while
-   * the data (including the chosen 7/30/90 window) belongs to the model.
-   */
   usage?: {
     state: ProvidersView;
     onSelectWindow: (days: UsageWindowDays) => void;
@@ -214,18 +141,8 @@ export type ConversationViewProps = {
   };
 };
 
-/**
- * Why a send the node refused, as the model reports it; the transport half of
- * the union is what a failed read carries too.
- */
 type SendFailure = Extract<SendOutcome, { ok: false }>["reason"];
 
-/**
- * The model's answer to a send, when the handler gave one. The handler is an
- * injected boundary — the container answers `SendOutcome`, while a suite may
- * hand in a bare mock — so the shape is checked here once and narrowed, rather
- * than trusted at the call site.
- */
 function sendAnswer(value: unknown): SendOutcome | void {
   if (typeof value !== "object" || value === null || !("ok" in value)) {
     return undefined;
@@ -233,13 +150,6 @@ function sendAnswer(value: unknown): SendOutcome | void {
   return value as SendOutcome;
 }
 
-/**
- * The catalogue sentence for a failure, by the reason the model reported —
- * the same mapping the conversation list uses, so one failure never reads two
- * ways. A refused send and a failed read speak one sentence for one reason;
- * a reason with no transport sentence of its own (`stale`, `empty`) falls
- * back to the read hint.
- */
 function reasonKey(reason: SendFailure | null): string {
   switch (reason) {
     case "expired":
@@ -255,27 +165,12 @@ function reasonKey(reason: SendFailure | null): string {
   }
 }
 
-/**
- * The projection's turns as the flat item list the shared predicates read: a
- * person's or standalone turn is its one item, an agent turn its column.
- */
 function transcriptItems(turns: Turn[]): ChatItem[] {
   return turns.flatMap((turn) =>
     turn.kind === "agent" ? turn.items : [turn.item],
   );
 }
 
-/**
- * KIN-MOBILE-001 §3 空 — a settled conversation whose last turn is still the
- * person's never got an answer: the run died, was interrupted, or ended with
- * no reply. The transcript then reads as if the app lost the answer, so one
- * line says so in the spot the live round's thinking row owns.
- *
- * The four gates are the whole contract: a read that has not settled owns no
- * claim about an answer, the first load's skeleton owns the unread transcript,
- * an open round belongs to the thinking row (#779, TASTE 15), and a
- * conversation that already ends with the agent needs no note.
- */
 export function shouldShowNoAnswer(state: ThreadState): boolean {
   return (
     state.status === "ready" &&
@@ -285,17 +180,6 @@ export function shouldShowNoAnswer(state: ThreadState): boolean {
   );
 }
 
-/**
- * KIN-MOBILE-002 §3 慢 — the running round's activity line: the cumulative
- * token count of the task row the daemon republishes after each usage event.
- * The thinking row owns the silence before the first token, and this is the
- * next cue, so the two never stack (TASTE 15); the header's 「运行中」 is the
- * cue while no count has arrived, and the line never invents one.
- *
- * Module scope for the same reason `shouldShowNoAnswer` lives here: the footer
- * checks the thinking row first, which would hide this exclusion from the
- * rendered tree, so its guard is pinned directly.
- */
 export function shouldShowActivity(
   state: ThreadState,
   showThinking: boolean,
@@ -324,13 +208,6 @@ function itemBody(item: ChatItem): string {
   }
 }
 
-/**
- * The words for the approval line whose decision the transcript already holds:
- * the card's own settled title, joined from the events, so a decided ask still
- * reads as decided after a reload instead of keeping 「需要你的审批 ↓」 forever
- * (KIN-MOBILE-001 §6 离开再回来). A still-waiting ask and every other meta line
- * keep `itemBody`'s own text.
- */
 function decidedApprovalLabel(
   item: ChatItem,
   decided: ReadonlyMap<string, Approval>,
@@ -376,11 +253,6 @@ function hasDetail(step: ToolStep): boolean {
   return step.input !== undefined || !!step.output || !!step.summary;
 }
 
-/**
- * A tool call while collapsed: its name and status. Expanded, the call's own
- * recorded input and output — the shared projection already carries them, so
- * nothing is fetched here.
- */
 function ToolRow({
   step,
   expanded,
@@ -436,12 +308,6 @@ function ToolRow({
   );
 }
 
-/**
- * A tool row's identity while the thread streams: the step's own key. A live
- * note splitting into its own item shifts every later item's position, so a
- * position-keyed row would collapse under the reader; the positional
- * arguments exist to name what a positional key would have used.
- */
 function toolRowKey(
   _turnIndex: number,
   _itemIndex: number,
@@ -500,8 +366,6 @@ function ProgressRows({
           );
         }
         if (row.length === 1) return tool(row[0]!);
-        // The first call anchors the disclosure even when a note splits the
-        // item or a new call extends this run. Keep it separate from detail keys.
         const key = `tools:${toolRowKey(turnIndex, itemIndex, row[0]!.key)}`;
         const expanded =
           expandedSteps[key] ??
@@ -547,11 +411,6 @@ function ProgressRows({
   );
 }
 
-/**
- * The border a tone paints. The tone map uses the pigments that do not switch
- * with the scheme (DESIGN.md 活动脊: blue runs, green done, red failed or
- * stopped, orange waiting on an approval).
- */
 function spineStyle(tone: SpineTone, styles: ReturnType<typeof makeStyles>) {
   return {
     approval: styles.spineApproval,
@@ -582,8 +441,6 @@ function TurnBlock({
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  // The colours the markdown renderer needs but does not own (KIN-MOBILE-002
-  // R4a/R4b); drawn from the palette, never spelled here (R1b).
   const markdownStyles = useMemo(
     () => ({
       blueInk: colors.blueInk,
@@ -644,9 +501,6 @@ function TurnBlock({
             turnIndex={index}
           />
         ) : item.kind === "message" ? (
-          // A message may hold block markdown and a table (KIN-MOBILE-002
-          // R4a, KIN-MOBILE-001 R4); with no block syntax its body is still
-          // the one <Text> it was.
           <MessageBody
             key={`${index}:${item.key}`}
             styles={markdownStyles}
@@ -674,31 +528,9 @@ type ComposerProps = {
   onWithdraw?: (id: string) => void;
   /** The words that outlive this component, keyed by conversation. */
   draftMemory: DraftMemory;
-  /**
-   * A pending 批准 already owns the screen's one filled primary
-   * (DESIGN.md:47), so Send keeps its outline even with a draft.
-   */
   primaryTaken: boolean;
 };
 
-/**
- * The draft is the person's own text. Its live copy is component state tagged
- * with the task it was typed for, and its copy for the next mount is the
- * injected `DraftMemory` (KIN-MOBILE-001 §5 离开再回来): Back pops the route,
- * and reopening reads the words back. The task tag stays, so a screen that
- * swapped conversations draws an empty box rather than another conversation's
- * words (AGENTS.md §11). A failed read, a stream event or a queued send
- * repaints the view without touching the draft — that is what "offline keeps
- * the draft" means.
- *
- * A press clears the box as it always has, and the model's answer decides
- * whether the words come back: a send the node refused restores them in the
- * box and in the memory, and names the reason in one line (KIN-MOBILE-001 §5
- * 失败), while an accepted send leaves both empty for the next thought.
- * A message typed while the first post is still in flight is what could post
- * twice — the empty box no longer guards it, so the in-flight guard has to be
- * explicit.
- */
 function Composer({
   state,
   t,
@@ -710,25 +542,13 @@ function Composer({
 }: ComposerProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  // The box opens on the words this conversation left behind: the route may
-  // have popped since they were typed.
   const [draft, setDraft] = useState(() => ({
     taskId: state.taskId,
     text: draftMemory.read(state.taskId),
   }));
   const text = draft.taskId === state.taskId ? draft.text : "";
-  // Anything but a healthy banner means the node is not connected: offline
-  // *and* the pending reconnect. One predicate drives the send guard, the
-  // Send/Stop disabled styles and the box's own gate below, so the composer
-  // cannot be open in one of the two states and closed in the other
-  // (KIN-MOBILE-001 §8 慢).
   const disconnected = state.banner !== null;
-  // The post this composer is waiting on. A ref, not only the disabled state
-  // below: two taps in one frame both read the last rendered `sending` before
-  // React repaints, and the guard must hold for the second one too.
   const inFlight = useRef(false);
-  // A post answers on the node's time, so it can land after the screen left;
-  // the words then belong to nobody and are dropped (AGENTS.md §11).
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
@@ -737,29 +557,13 @@ function Composer({
     };
   }, []);
   const [sending, setSending] = useState(false);
-  // The last refused send's reason, tagged with the task it was typed for so a
-  // swapped conversation never shows another conversation's failure.
   const [failure, setFailure] = useState<{
     taskId: string;
     reason: SendFailure;
   } | null>(null);
-  // A disconnected node takes nothing, so Send is closed; the transcript
-  // above states why. An empty box has nothing to send, and a post already in
-  // flight must not be posted a second time.
   const canSend = text.trim().length > 0 && !disconnected && !sending;
-  // The screen's one filled primary (DESIGN.md:47): a draft makes Send it,
-  // unless a waiting 批准 already holds that role — then Send stays the
-  // outlined circle beside it.
   const filled = canSend && !primaryTaken;
 
-  /**
-   * The post came back. A refusal puts the words back into a box the person
-   * has not already filled with a newer thought, and names the reason; words
-   * typed during the flight win, because they are the draft now. The memory
-   * gets the same restored words, so a leave after the refusal still finds
-   * them. An answer that reports nothing is not a refusal, so it changes
-   * nothing.
-   */
   const settle = (
     forTask: string,
     sent: string,
@@ -770,8 +574,6 @@ function Composer({
     setSending(false);
     const outcome = sendAnswer(answer);
     if (outcome === undefined || outcome.ok) return;
-    // A newer thought in the memory is the draft now, so the refusal must not
-    // replace it with the words the node turned down.
     if (draftMemory.read(forTask) === "") {
       draftMemory.write(forTask, sent);
     }
@@ -790,10 +592,6 @@ function Composer({
     inFlight.current = true;
     setSending(true);
     setFailure(null);
-    // The words go to the model, not into the box: clear first, so the next
-    // thought is never appended to the one already sent. The memory clears
-    // with it, so a re-opened conversation shows an empty box. The guard above
-    // is what keeps them when the node cannot take them at all.
     draftMemory.write(forTask, "");
     setDraft({ taskId: forTask, text: "" });
     void Promise.resolve(onSend(trimmed)).then((outcome) =>
@@ -839,10 +637,6 @@ function Composer({
         </View>
       ) : null}
       {failure !== null && failure.taskId === state.taskId ? (
-        // One line beside the draft, the same size and colour as the offline
-        // notice above (TASTE: not a card, not a new visual object). The
-        // sentence is the catalogue's for the reason the model reported, so a
-        // refusal and a failed read never describe one cause two ways.
         <Text
           accessibilityRole="alert"
           style={styles.notice}
@@ -856,12 +650,8 @@ function Composer({
           accessibilityLabel={t("composer.placeholder")}
           multiline
           onChangeText={(next) => {
-            // The memory is the copy the next mount reads, so a change writes
-            // both; an emptied box forgets its entry.
             draftMemory.write(state.taskId, next);
             setDraft({ taskId: state.taskId, text: next });
-            // Typing is a new attempt: the last refusal described words that
-            // are no longer the draft.
             setFailure(null);
           }}
           placeholder={t("composer.placeholder")}
@@ -875,9 +665,6 @@ function Composer({
             sending ? t("composer.sending") : t("composer.send")
           }
           accessibilityRole="button"
-          // `busy` is the slow node speaking: the control is closed while a
-          // post is in flight, and a person who tapped once must be able to
-          // tell a slow send from a dead one (KIN-MOBILE-001 §5 慢).
           accessibilityState={{ disabled: !canSend, busy: sending }}
           disabled={!canSend}
           onPress={send}
@@ -889,9 +676,6 @@ function Composer({
           testID="conversation:send"
         >
           {sending ? (
-            // The platform indicator, over the glyph's own box: a local cue,
-            // not a new surface, and the box above stays editable meanwhile.
-            // The glyph keeps the control's width while the cue replaces it.
             <View style={styles.sendingCue}>
               <Text
                 aria-hidden
@@ -906,9 +690,6 @@ function Composer({
               />
             </View>
           ) : (
-            // The circle speaks through fill and ink — brand fill with ink on
-            // brand while a draft exists, the outlined circle otherwise — and
-            // the closed state through opacity, never through colour alone.
             <Text
               style={[styles.circleLabel, filled && styles.circleLabelFilled]}
             >
@@ -956,9 +737,6 @@ export default function ConversationView({
   // The device's own insets; a missing provider is a device that reports none.
   const insets = useContext(SafeAreaInsetsContext) ?? NO_INSETS;
 
-  // The bar's surface, from the same preference the usage sheet reads:
-  // reduced transparency and Android keep today's opaque bar, every other
-  // phone blurs the transcript that scrolls beneath it (`native/glass.ts`).
   const { colors, scheme } = useTheme();
   const glass = glassFor({
     reduceTransparency: useReduceTransparency(),
@@ -972,51 +750,21 @@ export default function ConversationView({
     [colors, glassColor],
   );
 
-  // Whether the sheet is up is the person's own transient UI, so it lives in
-  // this view; the window choice and the rows are the model's (AGENTS.md §11).
   const [usageOpen, setUsageOpen] = useState(false);
-  // The 用量 entry that opened the sheet: closing it puts the reader back on
-  // this control, not wherever the vanished modal left them
-  // (`KIN-MOBILE-001.md:124`). It is the header's own node, so the return move
-  // lives in this view rather than in the sheet (`ProviderUsageSheet.tsx`).
   const usageRef = useRef<ViewInstance | null>(null);
-  // Whether the sheet was up on the previous render, so the return move fires
-  // on the close transition only: a mount with the sheet closed and a repaint
-  // while it stays closed move nothing (`Approvals.tsx:70-79`, AGENTS.md §11).
   const usageWasOpen = useRef(false);
-  // The reading surface's transient disclosures: tool details use their step
-  // key, groups prefix their first step's key. Streaming cannot collapse an
-  // open disclosure; a different conversation starts closed.
   const [expandedSteps, setExpandedSteps] = useState<Record<string, boolean>>(
     {},
   );
-  // Following the live edge is a scroll decision, not React state: it changes
-  // on every scroll frame and must never repaint the transcript (AGENTS.md §11).
   const follow = useRef<FollowState>(initialFollow());
-  // The place the reader was last seen at, beside the follow flag and for the
-  // same reason: a scroll frame must never repaint the transcript (AGENTS.md
-  // §11). The leave cleanup below writes it to the injected memory.
   const place = useRef<ReadingPlace | null>(null);
-  // The offset a restore is still travelling to, or null when no restore is in
-  // flight. A virtualized list lays out only its first window without
-  // `getItemLayout`, so a deep place's first `scrollToOffset` clamps short of
-  // it: while set, a scroll frame is that clamp rather than the reader, and
-  // growth re-issues the move instead of following the end
-  // (`ui/src/components/mobile/MobileList.tsx:70-82`, `:154-160`).
   const restoring = useRef<number | null>(null);
   const listRef = useRef<FlatList<Turn>>(null);
   // The conversation's name: the node the reader is placed on at entry.
   const titleRef = useRef<ViewInstance | null>(null);
-  // The conversation whose entry move already happened: one entry is one
-  // reader move, so a title that settles late cannot move it a second time.
   const movedFor = useRef<string | null>(null);
-  // The thread whose first layout was already scrolled to the end, and the last
-  // content height seen, so "grew" is a comparison rather than a guess.
   const openedFor = useRef<string | null>(null);
   const lastContentHeight = useRef(0);
-  // The next scroll frame answers a `scrollToEnd` this view issued: a frame
-  // the platform clamps short of the end is not the reader moving. Cleared as
-  // soon as that frame (or a drag) is seen.
   const programmaticScroll = useRef(false);
 
   useEffect(() => {
@@ -1027,11 +775,6 @@ export default function ConversationView({
     setExpandedSteps({});
   }, [state.taskId]);
 
-  // The place this mount last observed belongs to the task it was observed in
-  // (AGENTS.md §11): the task id is captured here, so a route swap stores the
-  // old conversation's place under the old id rather than the new one's. A
-  // mount the reader never scrolled stores nothing, so a conversation opened
-  // and left at its newest segment reopens there.
   useEffect(() => {
     const forTask = state.taskId;
     return () => {
@@ -1041,14 +784,6 @@ export default function ConversationView({
     };
   }, [state.taskId, readingMemory]);
 
-  // One entry is one reader move (KIN-MOBILE-001.md:80): the reader starts at
-  // the conversation's name, not in the writing box, and a streamed append or
-  // any other repaint must not move it again (AGENTS.md §11). A split route
-  // swapping the conversation in place is a new entry. The view mounts before
-  // the read names the conversation (`threadModel.ts:134` carries `title: ""`,
-  // so the header speaks the untitled placeholder), so the move waits for the
-  // first non-empty title; a read that settles without one (`ready` or
-  // `error`) has nothing more to wait for and settles on the placeholder.
   useEffect(() => {
     if (movedFor.current === state.taskId) return;
     const settled = state.status === "ready" || state.status === "error";
@@ -1057,12 +792,6 @@ export default function ConversationView({
     focusNode(titleRef);
   }, [state.taskId, state.title, state.status]);
 
-  // Closing the usage sheet is the person's own way back: the reader returns
-  // to the 用量 entry that opened it, once per close (`KIN-MOBILE-001.md:124`).
-  // The sheet's `Modal` has already unmounted when this effect runs, so the
-  // entry is the only surface left to land on; opening the sheet, mounting
-  // with it closed and repainting while it stays closed move nothing
-  // (AGENTS.md §11).
   useEffect(() => {
     if (usageWasOpen.current && !usageOpen) focusNode(usageRef);
     usageWasOpen.current = usageOpen;
@@ -1079,21 +808,12 @@ export default function ConversationView({
     event: NativeSyntheticEvent<NativeScrollEvent>,
   ): void => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-    // One frame spends one issued scroll, and only a move toward the end can
-    // be its answer: a clamped `scrollToEnd` can emit no frame at all, so the
-    // frame that arrives next — the keyboard, an accessibility action,
-    // momentum — is the reader's own place unless it got closer to the end.
     const programmatic =
       programmaticScroll.current &&
       contentOffset.y > (place.current?.offset ?? 0);
     programmaticScroll.current = false;
     const target = restoring.current;
     if (target !== null) {
-      // A restore the content has not caught up with yet: this frame is the
-      // clamp, not the reader arriving, so it must neither re-pin the follow
-      // flag (growth would then jump to the newest segment) nor replace the
-      // place with the clamped offset. The restore is settled only when the
-      // offset actually reaches it.
       follow.current = { pinned: false, opening: false };
       if (contentOffset.y >= target) restoring.current = null;
       place.current = { offset: target, pinned: false };
@@ -1108,26 +828,15 @@ export default function ConversationView({
       },
       { programmatic },
     );
-    // The place the reader was last seen at: observed on the frame, stored
-    // when the route leaves.
     place.current = { offset: contentOffset.y, pinned: follow.current.pinned };
   };
 
   const handleContentSize = (_width: number, height: number): void => {
     const previous = lastContentHeight.current;
     lastContentHeight.current = height;
-    // The first laid-out content is where a conversation opens at its newest
-    // segment; the list arrives here without turns while the read is pending.
     if (openedFor.current !== state.taskId) {
       if (state.turns.length === 0 || height <= 0) return;
       openedFor.current = state.taskId;
-      // Where this conversation was left (KIN-MOBILE-001 §3/§4 离开再回来).
-      // A place away from the live edge is the reader's, and restoring it must
-      // also leave the follow flag unpinned *before* any growth can be folded
-      // in, or the next streamed append would pull them back to the end. A
-      // place at the edge, or none at all, opens on the newest segment: the
-      // content may have grown while they were away, so a stale offset must
-      // never beat it for a reader who was following.
       const saved = readingMemory.read(state.taskId);
       if (saved !== null && !saved.pinned) {
         follow.current = { pinned: false, opening: false };
@@ -1147,9 +856,6 @@ export default function ConversationView({
     if (height <= previous) return;
     const target = restoring.current;
     if (target !== null) {
-      // The first layout held only the list's initial window, so the restore
-      // clamped short of a deep place. The content that makes it reachable is
-      // here now, so move again rather than follow the newest segment.
       listRef.current?.scrollToOffset({ offset: target, animated: false });
       return;
     }
@@ -1159,22 +865,12 @@ export default function ConversationView({
     }
   };
 
-  // A conversation draws no approval chrome when there is nothing to say: no
-  // card and no empty state, exactly as an unblocked turn reads today. The
-  // network fact alone is not approval chrome: with no card there is nothing
-  // to disable, and the conversation's own offline sentence already speaks it
-  // (KIN-MOBILE-001 §6 断线). Offline with a card stays, because that card is
-  // what the sentence beside it is about.
   const showApprovals =
     approvals !== undefined &&
     (approvals.state.items.length > 0 ||
       approvals.state.status === "loading" ||
       approvals.state.status === "error");
 
-  // The approvals the server already decided, by id. They come from the
-  // transcript's own events, not from this screen's memory: the pending list
-  // drops a row once it is decided, and the line that asked must still read
-  // its answer (KIN-MOBILE-001 §6 离开再回来).
   const decidedApprovals = useMemo(
     () =>
       new Map(
@@ -1185,9 +881,6 @@ export default function ConversationView({
     [state.decidedApprovals],
   );
 
-  // The spine's thread-level facts (KIN-MOBILE-002 R4b): the live agent turn
-  // owns the live tone, an unclean round is red, and a waiting approval
-  // outranks the running flag so the blocked turn reads orange.
   const spine: SpineContext = {
     lastAgentIndex: lastAgentTurnIndex(state.turns),
     running: state.running,
@@ -1198,19 +891,11 @@ export default function ConversationView({
     stoppedNote: t("chat.stoppedNote"),
   };
 
-  // An open round that has not spoken yet ends the transcript with one working
-  // line (signed §4 慢: keep what arrived and show the activity row). The shared
-  // predicate is the web console's own, so the two surfaces agree on when a
-  // round is silent; the gate keeps the first load's skeleton the only cue
-  // (TASTE 15) and a settled conversation free of the line.
   const showThinking =
     state.status === "ready" &&
     state.turns.length > 0 &&
     shouldShowGenericThinking(transcriptItems(state.turns), state.running);
 
-  // KIN-MOBILE-002 §3 慢 — the running round's activity line. One cue per
-  // moment (TASTE 15): the thinking row owns the silence before the first
-  // token, `showNoAnswer` is settled-only, and this line waits for content.
   const showActivity = shouldShowActivity(state, showThinking);
   const activityLabel = showActivity
     ? t("chat.activityRunningTokens", {
@@ -1218,15 +903,8 @@ export default function ConversationView({
       })
     : null;
 
-  // A settled conversation that the agent never answered takes the same spot
-  // as the thinking row, never both: one cue per moment (TASTE 15). The
-  // predicate is module scope so its running guard can be pinned directly —
-  // the footer checks the thinking row first, which would hide that guard
-  // from the rendered tree.
   const showNoAnswer = shouldShowNoAnswer(state);
 
-  // The list header keeps the read's notices above the turns and outside the
-  // virtualized cells, so a repaint of the transcript cannot unmount them.
   const listHeader = (
     <>
       {/* The bar is lifted out of the flow, so the transcript's first content
@@ -1243,8 +921,6 @@ export default function ConversationView({
         <ConversationSkeleton t={t} />
       ) : null}
       {state.status === "loading" && state.turns.length > 0 ? (
-        // A refresh with turns already read keeps them and adds the hint only
-        // (TASTE 15).
         <Text style={styles.notice}>{t("common.loading")}</Text>
       ) : null}
       {state.status === "error" ? (
@@ -1264,12 +940,6 @@ export default function ConversationView({
           ) : null}
         </View>
       ) : state.banner === "offline" || state.banner === "unreachable" ? (
-        // A refresh that failed with the turns already read keeps them and
-        // says why above them; the error block above owns the empty case.
-        // R7: the dead stream offers exactly one manual retry beside the
-        // sentence, so the reader never has to leave the conversation to get
-        // live updates back. R-rn-offline-cause: each cause has its own
-        // sentence — fix the phone's network, or wake the node.
         <View style={styles.failed}>
           <Text accessibilityRole="alert" style={styles.notice}>
             {t(
@@ -1292,11 +962,7 @@ export default function ConversationView({
       ) : null}
     </>
   );
-  // A waiting approval owns the round's one cue; the settled word below must
-  // not claim the same moment (TASTE 15).
   const awaitingApproval = (approvals?.state.pendingCount ?? 0) > 0;
-  // DESIGN.md:47 — a pending 批准 already owns the screen's one filled
-  // primary, so Send must not paint a second one. The prop is optional.
   const primaryTaken = awaitingApproval;
   // The round's settled word, replacing 「运行中」 the moment it stops running.
   const statusKey = headerStatusKey(
@@ -1304,9 +970,6 @@ export default function ConversationView({
     t("chat.stoppedNote"),
     awaitingApproval,
   );
-  // The signed header reads as one title block: the conversation's name, then
-  // the round's state and the agent already present in the transcript. Both
-  // facts are display-only uses of state this view already owns.
   const headerAgentIndex = lastAgentTurnIndex(state.turns);
   const headerAgent = headerAgentIndex >= 0 ? state.turns[headerAgentIndex] : undefined;
   const headerSpeaker =
@@ -1335,9 +998,6 @@ export default function ConversationView({
       ? `${t("usage.title")} ${formatTokenCount(state.tokensUsed)}`
       : t("usage.title");
   return (
-    // The keyboard-avoiding box wraps the transcript and the composer: on iOS
-    // its padding moves the composer above the keyboard and shrinks the
-    // transcript; on Android the box shrinks by the keyboard's height.
     <KeyboardAvoidingView
       behavior={Platform.OS === "ios" ? "padding" : "height"}
       keyboardVerticalOffset={0}
@@ -1411,9 +1071,6 @@ export default function ConversationView({
           )}
         </View>
         {usage !== undefined ? (
-          // The sheet's entry: no overflow menu exists yet, so the signed
-          // "用量" word and its count stand on their own at the header's
-          // trailing edge.
           <Pressable
             accessibilityLabel={t("usage.openPhone")}
             accessibilityRole="button"
@@ -1430,14 +1087,6 @@ export default function ConversationView({
         ) : null}
       </View>
       {state.status !== "error" && state.banner === "resuming" ? (
-        // KIN-MOBILE-001 §8 慢: the retry was taken and the stream/catch-up is
-        // still running. One polite sentence and no control — a second retry
-        // would only start a second catch-up. It floats over the transcript
-        // under the glass header, out of the scroller's flow: the list keeps
-        // its full viewport and its own place, transcript growth and scrolling
-        // can never carry the band out of view, and a reader at the live edge
-        // stays inside the band without moving. The offline branch in the list
-        // header owns the failure, with its one alert and its one button.
         <View
           pointerEvents="none"
           style={[
@@ -1462,10 +1111,6 @@ export default function ConversationView({
         initialNumToRender={10}
         keyExtractor={(_turn, index) => `${state.taskId}:${index}`}
         ListHeaderComponent={listHeader}
-        // At the end of the content, so it scrolls with the transcript and can
-        // never cover the composer below. One polite line, never a control;
-        // one branch, so the thinking row and the no-answer line cannot both
-        // claim this moment.
         ListFooterComponent={
           showThinking ? (
             <Text
@@ -1486,9 +1131,6 @@ export default function ConversationView({
               {t("chat.noAnswer")}
             </Text>
           ) : activityLabel !== null ? (
-            // The running round's one cue once content exists: an accent dot
-            // and the cumulative count. Not a control, and the dot is
-            // decoration beside the spoken sentence.
             <View
               accessibilityLabel={activityLabel}
               accessibilityLiveRegion="polite"
@@ -1507,15 +1149,9 @@ export default function ConversationView({
         }
         onContentSizeChange={handleContentSize}
         onScroll={handleScroll}
-        // A reader who starts scrolling while the content is still arriving
-        // has chosen a new place: stop restoring rather than fight them
-        // (`ui/src/components/mobile/MobileList.tsx:105-107`).
         onScrollBeginDrag={() => {
           restoring.current = null;
           programmaticScroll.current = false;
-          // A drag is the reader taking the page: whatever the opening move
-          // was still chasing is over, and growth must not follow them again
-          // until their own scrolling re-pins them (AGENTS.md §11).
           follow.current = followOnDragStart(follow.current);
         }}
         ref={listRef}
@@ -1531,22 +1167,12 @@ export default function ConversationView({
           />
         )}
         scrollEventThrottle={16}
-        // A tool card a tap handles expands with the keyboard still up; empty
-        // space still dismisses it.
         keyboardShouldPersistTaps="handled"
         style={styles.scroller}
         testID="conversation:turns"
       />
       {showApprovals && approvals ? (
-        // What the next turn waits on stays in reach at every scroll position,
-        // docked above the composer the way the composer is docked above the
-        // home indicator (TASTE §18, DESIGN.md:39). Outside the `onSend`
-        // guard: a thread that failed to load has no composer, and the card
-        // that blocks the turn must still be here.
         <View
-          // With no composer below it, the dock is the last child and owns
-          // the home-indicator clearance itself; with one, the composer dock
-          // already carries it and the band keeps only its 8pt of air.
           style={[
             styles.approvalDock,
             onSend
@@ -1563,9 +1189,6 @@ export default function ConversationView({
         </View>
       ) : null}
       {onSend ? (
-        // A sibling of the scroller, not a row inside it: the composer is
-        // reachable at every scroll position. The dock owns the home-indicator
-        // clearance, so the capsule itself floats 8pt above it (DESIGN.md:39).
         <View
           style={{ paddingBottom: composerBottomInset(insets.bottom) }}
           testID="conversation:composerDock"
@@ -1582,8 +1205,6 @@ export default function ConversationView({
         </View>
       ) : null}
       {usage !== undefined ? (
-        // A sibling of the scroller too: closing the sheet leaves the
-        // transcript mounted exactly where it was, never re-read.
         <ProviderUsageSheet
           onClose={() => {
             setUsageOpen(false);
@@ -1604,11 +1225,6 @@ const makeStyles = (
   colors: Palette,
   glassColor: string = "transparent",
 ) => StyleSheet.create({
-  /**
-   * The running round's activity line (KIN-MOBILE-002 §3 慢): the accent dot
-   * beside the cumulative token count, at the end of the transcript where the
-   * thinking row stood.
-   */
   activity: {
     alignItems: "center",
     flexDirection: "row",
@@ -1624,11 +1240,6 @@ const makeStyles = (
     color: colors.blueInk,
     fontSize: 13,
   },
-  /**
-   * The docked approval band: the capsule's inset, no colours of its own. The
-   * cards already carry their own surface, and three pending cards may take
-   * more of the screen — the turn is blocked, so the room is theirs.
-   */
   approvalDock: {
     gap: 12,
     marginHorizontal: 16,
@@ -1655,11 +1266,6 @@ const makeStyles = (
     padding: 16,
     paddingBottom: 48,
   },
-  /**
-   * The person's own message (KIN-MOBILE-002 R4b): a right-aligned bubble in
-   * the scheme's bubble blue, on-brand ink. `maxWidth` leaves the other side
-   * readable and still wraps a long word rather than clipping it at 390.
-   */
   bubble: {
     alignSelf: "flex-end",
     backgroundColor: colors.bubbleUser,
@@ -1675,19 +1281,12 @@ const makeStyles = (
     fontSize: 17,
     lineHeight: 24,
   },
-  /**
-   * The composer's one round control (DESIGN.md:39): a 44pt target whose
-   * square box plus half-side radius is the circle. Send and Stop share it;
-   * fill, border and ink are the small differences that name each one.
-   */
   circle: {
     alignItems: "center",
     backgroundColor: "transparent",
     borderRadius: radius.composer,
     height: BACK_SIZE,
     justifyContent: "center",
-    // The fixed box is the circle; the floors keep a font scale or a
-    // platform that ignores the size from shrinking the target below 44pt.
     minHeight: BACK_SIZE,
     minWidth: BACK_SIZE,
     width: BACK_SIZE,
@@ -1709,8 +1308,6 @@ const makeStyles = (
   circleLabelFilled: {
     color: colors.onBrand,
   },
-  // The sending control's glyph keeps the box it always had, so the cue
-  // replacing it cannot move the circle; the platform indicator covers it.
   circleLabelHidden: {
     opacity: 0,
   },
@@ -1767,12 +1364,6 @@ const makeStyles = (
     color: colors.redInk,
     fontSize: 15,
   },
-  /**
-   * Chrome, not a panel in the flow: the bar floats over the transcript so the
-   * content scrolls beneath it, and the hairline is the same line the composer
-   * draws at the bottom. Its colour belongs to the glass branch below, so the
-   * blur is never covered by a bar paint.
-   */
   header: {
     alignItems: "center",
     borderBottomColor: colors.hairlineStrong,
@@ -1804,13 +1395,6 @@ const makeStyles = (
     paddingHorizontal: 2,
     paddingVertical: 10,
   },
-  /**
-   * The agent identity row (KIN-MOBILE-002 R4d): the 3pt dot and the product
-   * name above the spine. The 6pt dot and the 10pt gap are frame-derived
-   * (`03-phone-conversation.svg`: dot cx=16 r=3, name x=26); the turn's own
-   * 8pt gap puts the row 8pt above the spine. The name truncates rather than
-   * pushing a long, unknown agent id off the row.
-   */
   identityRow: {
     alignItems: "center",
     flexDirection: "row",
@@ -1868,13 +1452,6 @@ const makeStyles = (
     flex: 1,
     gap: 2,
   },
-  /**
-   * The reconnect band (KIN-MOBILE-001 §8 慢): one polite sentence floating
-   * under the glass header, out of the scroller's flow, so the list keeps its
-   * full viewport and no amount of growth or scrolling can carry it out of
-   * view. `pointerEvents="none"` on the band keeps a scroll gesture that
-   * starts on it reaching the transcript.
-   */
   reconnectBand: {
     backgroundColor: colors.bg,
     paddingHorizontal: 16,
@@ -1999,8 +1576,6 @@ const makeStyles = (
     gap: 5,
     marginTop: 1,
   },
-  // The header's one flexible cell: it takes the space between the back
-  // control and the trailing usage entry, and truncates on one line.
   titleBlock: {
     flex: 1,
     justifyContent: "center",
@@ -2020,8 +1595,6 @@ const makeStyles = (
     backgroundColor: colors.fill,
     borderRadius: 18,
     justifyContent: "center",
-    // Trailing edge: the back control stays left and this is the only
-    // right-hand control in the header.
     marginLeft: "auto",
     minHeight: BACK_SIZE,
     minWidth: BACK_SIZE,

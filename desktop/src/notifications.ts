@@ -7,22 +7,6 @@ import {
   type NotifyEvent,
 } from "./native-notifications.ts";
 
-/**
- * Native notification display (macOS).
- *
- * The node owns the decision to notify and fans one event out to this shell and
- * to every registered iPhone; the shell only displays what arrives. That is why
- * there is one `onNotify` here rather than a handler per event type — approvals,
- * questions, terminal tasks, quota waits, routine reports and offline workers
- * all travel the same path, with the same title and body the phone sees.
- *
- * Electron's Notification API supports `actions` on macOS, but action buttons
- * are unreliable: they require alert-style banners, may not appear when the
- * app is focused, and behavior varies by macOS version / focus state. Approve /
- * Deny are still attached for approvals when the platform reports support; the
- * reliable path is always: click the notification → open the item in the main
- * window.
- */
 export type NotificationCallbacks = {
   /** Open a console path in the main window. */
   openPath: (path: string) => void;
@@ -67,8 +51,6 @@ export type NotifierDeps = {
   decideApproval?: DecideApproval;
 };
 
-/** The real Electron notification, loaded lazily: under plain Node (the
- * tests) `import "electron"` resolves to the binary path, not the API. */
 function electronNotification(options: NotificationOptions): NotificationHandle {
   const { Notification } = require("electron") as typeof import("electron");
   return new Notification(options);
@@ -79,8 +61,6 @@ function electronSupported(): boolean {
   return Notification.isSupported();
 }
 
-/** Loaded lazily for the same reason, and because daemon-api pulls in the
- * Electron `app` module that the policy tests must not need. */
 function daemonDecideApproval(
   token: string,
   id: string,
@@ -96,9 +76,6 @@ export class Notifier {
   private createNotification: (options: NotificationOptions) => NotificationHandle;
   private isSupported: () => boolean;
   private decideApproval: DecideApproval;
-  // One slot per kind and target, mirroring apns-collapse-id on the phone.
-  // Without it a quota wait and its resume stack in Notification Center even
-  // though the phone shows one banner.
   private showing = new Map<string, NotificationHandle>();
   static readonly MAX_SHOWN = 512;
 
@@ -114,15 +91,10 @@ export class Notifier {
       focused: this.cb.isFocused?.() ?? false,
       viewingTaskId: this.cb.viewingTaskId?.() ?? null,
     });
-    // Record suppressed events too: the reader already saw that task end on
-    // screen, and a later rebroadcast must not turn it into a banner.
     if (!this.dedupe.remember(ev)) return;
     const key = notificationKey(ev);
     const previous = this.showing.get(key);
     if (!announce) {
-      // The new state still replaces the banner it supersedes. A quota wait
-      // that resumed while the reader is looking at the task must not leave
-      // the "waiting" banner behind offering a stale tap.
       if (previous) this.closeBanner(key, previous);
       console.log(`[kin-desktop] notification: ${ev.kind} ${ev.id} on screen — not announced`);
       return;
@@ -132,10 +104,6 @@ export class Notifier {
       return;
     }
 
-    // One resolution feeds both the tap and the log line, so the log cannot
-    // disagree with where the banner opened. Resolved when the banner appears:
-    // the event is fixed, and the console origin only drops a host the shell
-    // never opens anyway.
     const path = this.pathFor(ev);
     const actions = notifyHasDecisionActions(ev.kind) ? notificationActions() : [];
     const n = this.createNotification({
@@ -154,8 +122,6 @@ export class Notifier {
     if (this.showing.size >= Notifier.MAX_SHOWN) {
       const oldest = this.showing.keys().next().value;
       if (oldest !== undefined) {
-        // Evicting the entry without closing its banner would leave one on
-        // screen that dismiss and decision can no longer reach.
         this.showing.get(oldest)?.close?.();
         this.showing.delete(oldest);
       }

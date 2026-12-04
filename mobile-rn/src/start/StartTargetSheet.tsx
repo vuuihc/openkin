@@ -1,12 +1,3 @@
-/**
- * KIN-START-003 §2/§3 — the 目标 sheet's content: online devices first, an
- * offline device disabled with its reason, the applied device/project marked
- * 当前, and one filled 「用这个目标」 that is the only thing that applies.
- *
- * Content only. `StartScreen` owns the one `StartSheet` shell (Modal, scrim,
- * grabber, drag) and mounts this body while the target sheet is open, so
- * closing by ×, scrim or drag discards the local selection with the mount.
- */
 
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";

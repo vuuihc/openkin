@@ -8,16 +8,6 @@ import {
   type DeviceGroup,
 } from "./listModel";
 
-/**
- * KIN-MOBILE-001 R3 — the list's search fold.
- *
- * The filter is pure and sits on top of the grouped page the model already
- * produces: it narrows rows by title and agent, keeps the headings that still
- * hold a match, and forces a matching project open for the duration of the
- * query. It never writes the fold store — the reader's folds must be exactly
- * what they were when the query is cleared.
- */
-
 function row(id: string, title: string, agentId = "kin"): ConversationRow {
   return {
     id,

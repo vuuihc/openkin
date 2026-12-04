@@ -2,25 +2,11 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 
-/**
- * The shell's boot surface is the first thing a launch paints (#418 shows the
- * window before the daemon answers) and it stays up until the console swaps in
- * at ~1.3 s median — the longest-lived wait in the product.
- *
- * The owner overruled the K brand tile here on 2026-11-19 (D13) and asked for
- * the iOS activity indicator the console already draws in
- * `ui/src/components/IosSpinner.tsx`. This page is static (no stylesheet, no
- * script), so the wheel's geometry, its ink and its twelve-step tick are
- * copied literally; the console splash copies the same block, so the handover
- * from shell to `ui/index.html` shows one cue, not two.
- */
 const PAGE = readFileSync(
   existsSync("boot.html") ? "boot.html" : "desktop/boot.html",
   "utf8",
 );
 
-/** The `{ ... }` block that starts at `opening`, braces counted so a nested
- * rule cannot end the slice early. */
 function block(text: string, opening: string): string {
   const start = text.indexOf(opening);
   assert.ok(start >= 0, `missing block: ${opening}`);

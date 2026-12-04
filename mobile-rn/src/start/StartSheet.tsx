@@ -1,7 +1,3 @@
-/**
- * KIN-START-002 — the draft's bottom-sheet shell, same form as the usage
- * sheet. It owns only the shell; every row belongs to the caller.
- */
 
 import { useEffect, useMemo, useRef } from "react";
 import {
@@ -29,11 +25,6 @@ export type StartSheetProps = {
   visible: boolean;
   t: Translate;
   onClose: () => void;
-  /**
-   * Consulted before every dismissal (×, scrim, drag, Android back). Returning
-   * true means the sheet's content consumed it — a second layer closed — and
-   * the sheet itself stays open.
-   */
   dismiss?: () => boolean;
   children: React.ReactNode;
 };
@@ -65,9 +56,6 @@ export default function StartSheet({
   }, [visible, translateY]);
 
   function requestClose(): boolean {
-    // The content's open layer is dismissed first; only a second close (or a
-    // close with no layer open) reaches the sheet itself. True means the
-    // sheet is still on screen because a layer was closed instead.
     if (dismiss?.() === true) return true;
     onClose();
     return false;
@@ -93,9 +81,6 @@ export default function StartSheet({
     const offset =
       start === null ? 0 : dragOffset(start, event.nativeEvent.pageY);
     if (shouldDismiss(offset)) {
-      // A layer closed instead of the sheet: the card is still on screen, so
-      // it springs back exactly as it does for a drag under the threshold
-      // rather than staying where the finger let go.
       if (requestClose()) springBack();
       return;
     }

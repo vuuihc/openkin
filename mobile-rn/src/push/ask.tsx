@@ -1,16 +1,3 @@
-/**
- * KIN-MOBILE-001 §8 / R7 — the one-time notification ask.
- *
- * Presentational only: it draws the sheet, the signed `settings.push.*` copy,
- * the one primary action and the dismiss. It never reads the Keychain, never
- * touches a notification module, and never asks the system for anything — the
- * container (`askGate.tsx`) owns those, and the system dialog may only follow
- * the person's tap on the primary control (TASTE: never prompt on load).
- *
- * Three honest states: `undetermined` offers 开启通知; `denied` opens system
- * settings because iOS will not show its dialog again; `failed` retries. The
- * card is modal to assistive tech and every action meets 44pt.
- */
 
 import { useMemo } from "react";
 import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
@@ -48,8 +35,6 @@ export default function PushAskSheet({
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
 
-  // One primary action at a time: a denied permission cannot be asked again,
-  // so it is offered settings; everything else is the ask (or its retry).
   const primary =
     status === "denied"
       ? { label: t("settings.push.openSettings"), action: onOpenSettings }

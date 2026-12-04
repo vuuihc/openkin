@@ -11,24 +11,6 @@ import type { StreamSource } from "../thread/stream";
 import { t } from "../i18n";
 import ConversationScreen from "./ConversationScreen";
 
-/**
- * KIN-MOBILE-001 §5 慢 — the composer's Send control shows it is sending.
- *
- * The story's slow cell promises 「慢：发送按钮转圈但草稿仍可编辑」
- * (docs/product/stories/KIN-MOBILE-001.md:101). The composer already held the
- * state (`sending`, ConversationView.tsx:499) and closed the control while a
- * post was in flight, but the send control kept the word 发送 and drew no
- * waiting cue at all: the platform `ActivityIndicator` is the project's only
- * one (ConversationScreen.tsx:368), and before this suite it appeared nowhere
- * in ConversationView.tsx. The catalogue sentence already exists —
- * `composer.sending` = 「正在发送…」 (ui/src/i18n/locales/zh.ts:314,
- * ui/src/i18n/locales/en.ts:332) — so this suite adds no string.
- *
- * The post is held on a promise that does not settle until the case releases
- * it, which is the slow node the cell is about. The Keychain and the network
- * are injected, so nothing here touches either.
- */
-
 const TASK_ID = "task-1";
 const ORIGIN = "https://kin.example.com";
 const TOKEN = "test-token";
@@ -122,11 +104,6 @@ function storedSession(): Promise<Session | null> {
   return Promise.resolve({ kind: "node", origin: ORIGIN, token: TOKEN });
 }
 
-/**
- * A stream that opens and says nothing: these cases are about the composer,
- * and a real stream would make their routing fixtures answer an endpoint they
- * never meant to.
- */
 function silentSource(): StreamSource {
   return {
     async open() {
@@ -152,10 +129,6 @@ async function renderConversation(fetchImpl: typeof fetch) {
   );
 }
 
-/**
- * A `/prompt` route that answers only when the case says so: the promise the
- * server never answers is the slow node the §5 慢 cell describes.
- */
 function heldPrompt(): {
   fetchImpl: typeof fetch;
   calls: RecordedCall[];
@@ -196,12 +169,8 @@ describe("KIN-MOBILE-001 §5 slow sends", () => {
     await fireEvent.press(screen.getByTestId("conversation:send"));
     await waitFor(() => expect(promptCalls(calls)).toHaveLength(1));
 
-    // The node has not answered, and the control says so: the platform
-    // indicator stands where 发送 stood, speaking the catalogue's sentence.
     const cue = screen.getByTestId("conversation:sending");
     expect(cue.props.accessibilityLabel).toBe(t("composer.sending"));
-    // The arrow keeps the control's width but leaves the reader: while the
-    // cue is up the control itself speaks 正在发送…, not 发送.
     expect(screen.getByTestId("conversation:send").props.accessibilityLabel).toBe(
       t("composer.sending"),
     );
@@ -226,8 +195,6 @@ describe("KIN-MOBILE-001 §5 slow sends", () => {
     await waitFor(() => expect(promptCalls(calls)).toHaveLength(1));
     expect(screen.getByTestId("conversation:sending")).toBeTruthy();
 
-    // The box takes the next thought while the first post is still open: the
-    // cue must not cost the person their draft.
     await fireEvent.changeText(
       screen.getByTestId("conversation:composer"),
       "next thought",
@@ -235,15 +202,11 @@ describe("KIN-MOBILE-001 §5 slow sends", () => {
     expect(screen.getByTestId("conversation:composer").props.value).toBe(
       "next thought",
     );
-    // The next thought is in the box, but the post in flight still owns the
-    // control.
     expect(
       screen.getByTestId("conversation:send").props.accessibilityState
         ?.disabled,
     ).toBe(true);
 
-    // The node refuses the first post: the cue clears, the reason is drawn,
-    // and the newer thought is still the draft — not the refused words.
     await settleHeld(release, { status: 500, body: {} });
     await waitFor(() =>
       expect(screen.queryByTestId("conversation:sending")).toBeNull(),
@@ -270,9 +233,6 @@ describe("KIN-MOBILE-001 §5 slow sends", () => {
     expect(screen.getByTestId("conversation:sending")).toBeTruthy();
 
     await settleHeld(release, { body: task() });
-    // Accepted: no cue is left behind, and the control is the one it always
-    // was — the arrow glyph with the catalogue's spoken 发送 label, not a
-    // permanent spinner.
     await waitFor(() =>
       expect(screen.queryByTestId("conversation:sending")).toBeNull(),
     );

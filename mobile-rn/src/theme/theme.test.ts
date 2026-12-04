@@ -14,26 +14,11 @@ import ListScreen from "../screens/ListScreen";
 import ConversationView from "../screens/ConversationView";
 import PairScreen from "../../app/pair";
 
-/**
- * KIN-MOBILE-002 R1b — the two schemes, painted by real screens.
- *
- * The palette itself is pinned by `tokens.parity.test.ts` against the desktop
- * theme; this suite is about the screens actually using it. A renderer answer
- * of "dark" must put the dark palette on the list's title, separator and row,
- * and on the conversation's answer and composer line — the bug R1b fixes was
- * every screen painting the light literals while iOS was in dark mode.
- *
- * `useColorScheme` is mocked at the platform module the hook imports, exactly
- * as `useTheme.test.ts` does, so the renderer and the hook cannot disagree.
- */
-
 jest.mock("react-native/Libraries/Utilities/useColorScheme", () => ({
   __esModule: true,
   default: jest.fn(),
 }));
 
-// The pair route reads its own navigation and auth seams; the render below is
-// about the ink and placeholder colours it paints, not either seam.
 jest.mock("expo-router", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   useLocalSearchParams: () => ({ hub: "https://kin.example.com" }),

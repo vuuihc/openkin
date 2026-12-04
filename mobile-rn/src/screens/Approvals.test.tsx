@@ -10,21 +10,9 @@ import type {
 import { focusNode } from "../a11y/focus";
 import Approvals, { type ApprovalsScreenProps } from "./Approvals";
 
-// The seam, not React Native: the screen only has to say where the reader
-// goes, and `focusNode` is the one function that talks to the platform.
 jest.mock("../a11y/focus", () => ({ focusNode: jest.fn(() => true) }));
 
 const focusMock = jest.mocked(focusNode);
-
-/**
- * KIN-MOBILE-001 R5b — the approvals and questions screen.
- *
- * The view state is hand-built from the R5 model's own types so the test is
- * about presentation: which card shows under which heading, the waiting and
- * handled phases, the 44pt floor and reader labels, and the four non-ready
- * states. Reads, transitions and stale-answer rules are proven in
- * `approvalsModel.test.ts`.
- */
 
 const t = (key: string): string => key;
 

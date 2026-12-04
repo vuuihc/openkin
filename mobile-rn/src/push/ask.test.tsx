@@ -6,16 +6,6 @@ import { t } from "../i18n";
 import PushAskGate from "./askGate";
 import { PUSH_KEY, type PushApi, type PushRecord } from "./register";
 
-/**
- * KIN-MOBILE-001 §8 / R7 — the one-time ask, and the honest alternatives.
- * KIN-NOTIFY-001 — this sheet is the iPhone surface's only notification UI.
- *
- * Never prompt on load: the system dialog may only follow the tap on 开启通知.
- * A dismissed ask stays dismissed; a denied permission offers 打开系统设置
- * instead; the sheet is modal and every action meets the 44pt floor. The gate
- * is rendered with injected dependencies, and copy is read through `t`.
- */
-
 const ORIGIN = "https://kin.example.com";
 const TOKEN = "ab".repeat(32);
 
@@ -57,8 +47,6 @@ function notifications(
   status: string,
   grantedOnRequest: { granted: boolean; status: string } = { granted, status },
 ) {
-  // The system dialog is the only path that can turn `undetermined` into
-  // `granted`; every later read sees the answer the person gave.
   let permission = { granted, status };
   return {
     getPermissionsAsync: jest.fn(async () => permission),
@@ -90,10 +78,6 @@ function stored(store: MemoryStore): PushRecord | null {
   return raw === undefined ? null : (JSON.parse(raw) as PushRecord);
 }
 
-/**
- * A store whose record read stays pending until `release()`, so the mount
- * order (dismissal before permission) is observable.
- */
 function deferredRecordStore(record: Partial<PushRecord>): {
   store: MemoryStore;
   release: () => void;
@@ -255,9 +239,6 @@ describe("KIN-MOBILE-001 R7 push ask sheet", () => {
       />,
     );
 
-    // The dismissal has not been read yet: the permission is not read and the
-    // sheet is not drawn. A dismissed phone sees nothing on launch, never a
-    // sheet that opens and closes again.
     await flush();
     expect(platform.getPermissionsAsync).not.toHaveBeenCalled();
     expect(screen.queryByText(t("settings.push.heading"))).toBeNull();

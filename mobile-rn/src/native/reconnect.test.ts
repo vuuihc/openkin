@@ -23,17 +23,6 @@ import {
   type AppStateStatus,
 } from "./reconnect";
 
-/**
- * KIN-MOBILE-001 R7 — coming back to a live conversation.
- *
- * The story's 「离开再回来」beat: a foreground return continues the open
- * conversation from the last applied seq without replaying it, a failed
- * resume keeps what the reader already read and gives exactly one manual
- * retry, and a late answer never paints a conversation that closed
- * (AGENTS.md §11). The stream and the REST catch-up both go through the same
- * seams the R4 model tests use, so this suite drives the real model.
- */
-
 const TASK_ID = "task-1";
 const ORIGIN = "https://kin.example.com";
 const TOKEN = "fixture-token-not-real";
@@ -262,8 +251,6 @@ describe("KIN-MOBILE-001 R7 reconnect", () => {
     const fake = fakeStream();
     const fetchImpl = routedFetch((url) => {
       if (url.includes("/events")) {
-        // The resume's bounded catch-up: nothing was missed, so the live
-        // stream is the only append.
         if (url.includes("since_seq=")) return { body: [] };
         return { body: [userMessage(1, "first question")] };
       }
@@ -291,8 +278,6 @@ describe("KIN-MOBILE-001 R7 reconnect", () => {
     await model.resume();
     await settle();
 
-    // One replacement connection, resuming after the last applied seq — not
-    // from zero (which would replay what the reader already read).
     expect(fake.opened).toHaveLength(2);
     expect(fake.opened[1].afterSeq).toBe(2);
 
@@ -367,8 +352,6 @@ describe("KIN-MOBILE-001 R7 reconnect", () => {
     await settle();
     expect(fake.opened).toHaveLength(1);
 
-    // The transition the screen listens for is a resume trigger, but the
-    // model already has a live stream: it must not open a second one.
     expect(shouldResume("background", "active")).toBe(true);
     const before = model.getState();
     const after = await model.resume();
@@ -383,12 +366,8 @@ describe("KIN-MOBILE-001 R7 reconnect", () => {
 
   it("KIN-MOBILE-001 R7: the offline banner offers one retry that reopens the stream", async () => {
     expect(canRetry({ banner: "offline", status: "ready" })).toBe(true);
-    // R-rn-offline-cause: a node that stopped answering offers the same one
-    // retry as a phone with no network.
     expect(canRetry({ banner: "unreachable", status: "ready" })).toBe(true);
     expect(canRetry({ banner: null, status: "ready" })).toBe(false);
-    // KIN-MOBILE-001 §8 慢: a resume already in flight offers no control, so a
-    // second press cannot open a second catch-up.
     expect(canRetry({ banner: "resuming", status: "ready" })).toBe(false);
     // The blank/expired screen keeps its own full-screen retry.
     expect(canRetry({ banner: "offline", status: "error" })).toBe(false);
@@ -472,8 +451,6 @@ describe("KIN-MOBILE-001 R7 reconnect", () => {
     const fetchImpl = routedFetch((url) => {
       if (url.endsWith("/api/approvals?status=pending")) return { body: [] };
       if (url.endsWith("/api/user-questions?status=pending")) return { body: [] };
-      // A failed send is the fastest way to the offline banner without
-      // waiting out the stream's five-attempt backoff.
       if (url.includes("/prompt")) return { status: 500, body: {} };
       if (url.includes("/events")) {
         if (url.includes("since_seq=")) return { body: [] };
@@ -508,8 +485,6 @@ describe("KIN-MOBILE-001 R7 reconnect", () => {
       expect(screen.getByTestId("conversation:reconnect")).toBeTruthy(),
     );
 
-    // Leaving and coming back is the R7 transition: the screen reopens the
-    // stream from the last applied seq instead of replaying the conversation.
     await act(async () => {
       appState.emit("background");
       appState.emit("active");

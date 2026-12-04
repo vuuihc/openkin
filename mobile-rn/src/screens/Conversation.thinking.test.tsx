@@ -9,17 +9,6 @@ import type { ThreadState } from "../thread/threadModel";
 import { t } from "../i18n";
 import ConversationView from "./ConversationView";
 
-/**
- * KIN-MOBILE-001 R4 — the working row while a round has not spoken yet.
- *
- * The signed §4 慢 cell asks the phone to keep what has arrived and draw the
- * activity row; the empty state is 「正在准备」 before the stream starts. This
- * suite pins the one row the phone now draws between a send and the first
- * token, and every moment it must already be gone: the shared
- * `shouldShowGenericThinking` decides, so the phone cannot disagree with the
- * web console about when a round is still silent.
- */
-
 const TASK_ID = "task-thinking";
 
 type ViewProps = Partial<Parameters<typeof ConversationView>[0]>;
@@ -41,12 +30,6 @@ function state(
   };
 }
 
-/**
- * The shared projection stamps a person's message `speaker: "user"` — the
- * round boundary `shouldShowGenericThinking` scans back to. A fixture that said
- * "you" would hide the boundary and make the previous round's answer look like
- * this round's content.
- */
 function userTurn(text: string): Turn {
   return {
     kind: "user",
@@ -154,8 +137,6 @@ describe("KIN-MOBILE-001 R4 the thinking row", () => {
   });
 
   it("KIN-MOBILE-001 R4: the first load's skeleton is the only cue", async () => {
-    // A task the list already knows is running, whose transcript has not
-    // arrived: the skeleton owns this moment, so the row waits with it.
     const view = await renderView([], {
       state: state([], { status: "loading", running: true }),
     });

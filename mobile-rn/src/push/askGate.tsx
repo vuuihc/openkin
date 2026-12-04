@@ -1,11 +1,3 @@
-/**
- * KIN-MOBILE-001 §8 / R7 — the ask's container.
- *
- * Mounted by the list route once a session is live. It reads the stored
- * permission and device state passively and decides whether the one-time sheet
- * is due; a granted phone is silently re-registered instead. Dependencies are
- * injectable so the behaviour is testable without a Keychain, APNs or HTTP.
- */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
@@ -57,8 +49,6 @@ export default function PushAskGate({ origin, deps }: PushAskGateProps) {
   const [view, setView] = useState<View>(HIDDEN);
   const depsRef = useRef(deps);
   depsRef.current = deps;
-  // The record's dismissal is a one-way switch; keeping it in a ref lets the
-  // controller's onChange decide visibility without re-reading the Keychain.
   const dismissed = useRef(false);
   const controllers = useRef<{
     store: SecureBackend;
@@ -99,9 +89,6 @@ export default function PushAskGate({ origin, deps }: PushAskGateProps) {
         store,
         notifications,
         api,
-        // Every foreground re-registers (an upsert) or retries the last
-        // failure; that listener lives on the controller, beside the state it
-        // reads.
         appState: injected?.appState ?? AppState,
         onChange: (state) => {
           if (live) apply(state);
@@ -109,14 +96,9 @@ export default function PushAskGate({ origin, deps }: PushAskGateProps) {
       });
       controllers.current = { store, registration };
 
-      // The gate exists only after pairing; a session that vanished races the
-      // route's own redirect and simply means there is nothing to ask for.
       const session = await readSession(store);
       if (!live || session === null) return;
 
-      // The dismissal is read before probing: `probe` reports through
-      // `onChange`, so a later read would draw the sheet open for a dismissed
-      // phone until the Keychain answered.
       const record = await readPushRecord(store);
       if (!live) return;
       dismissed.current = record?.askDismissed ?? false;
@@ -125,15 +107,10 @@ export default function PushAskGate({ origin, deps }: PushAskGateProps) {
       if (!live) return;
       apply(state);
 
-      // A phone that already granted is re-registered on every launch without
-      // showing anything; this is an upsert, not a second row.
       if (state.permission === "granted") {
         void registration.register({ session });
       }
     })().catch(() => {
-      // A Keychain or notification module this build cannot read is not a
-      // reason to break the list: the ask simply never appears. Nothing here
-      // is a precondition for reading conversations.
       if (live) setView(HIDDEN);
     });
 
@@ -172,8 +149,6 @@ export default function PushAskGate({ origin, deps }: PushAskGateProps) {
       injected();
       return;
     }
-    // expo-linking is already pinned; the import stays lazy so a test that
-    // injects `openSettings` never loads the native module.
     void import("expo-linking")
       .then((Linking) => Linking.openSettings())
       .catch(() => undefined);

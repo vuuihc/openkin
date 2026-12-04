@@ -1,12 +1,3 @@
-/**
- * The one URL rule the window applies to a load.
- *
- * `window.ts` uses it twice — navigation lockdown and "did this load finish on
- * the console?" — and the console-interactive mark needs the same answer from
- * the IPC side. It lives here so the two call sites cannot drift: a URL that
- * may be loaded is not necessarily the console (the boot page is `file://`),
- * and the console is always a daemon URL.
- */
 
 import { DAEMON_HOST, DAEMON_PORT } from "./config";
 

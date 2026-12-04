@@ -3,20 +3,6 @@ import type { SecureBackend, Session } from "../auth/tokenStore";
 import { PUSH_KEY, createPushRegistration, type PushRecord } from "./register";
 import { wirePush } from "./wire";
 
-/**
- * KIN-MOBILE-001 §8 / R7 — a tap lands on the exact card, exactly once.
- *
- * The routing policy itself is `route.ts`'s and is already proven; these cases
- * prove the production wiring: the notification response is read (live and
- * cold), the paired origin is resolved before routing, the `"<kind>:<id>"`
- * claim is written durably before the navigation, and an unpaired phone or a
- * second tap of the same target navigates nothing.
- *
- * AGENTS.md rule 14: the claim and the record are one write; a delivered tap is
- * claimed once. Rule 11: a response that lands after the layout unmounted is
- * dropped.
- */
-
 const ORIGIN = "https://kin.example.com";
 const SESSION: Session = {
   kind: "node",
@@ -60,10 +46,6 @@ function response(kind: string, id: string, url: string): unknown {
   };
 }
 
-/**
- * The expo-notifications emitter, reduced to the two calls `wirePush` uses.
- * `live` pushes through the subscribed listener exactly as the platform does.
- */
 function taps(cold: unknown = null) {
   let listener: ((event: unknown) => void) | null = null;
   const remove = jest.fn(() => {
@@ -125,8 +107,6 @@ describe("KIN-MOBILE-001 R7 push tap wiring", () => {
     const claimAtNavigation: Array<string | null> = [];
     const cleanup = wirePush({
       notifications: source.notifications,
-      // The paired session resolves a tick late, so a cold and a live copy of
-      // the same banner really are in flight together.
       session: async () => {
         await new Promise((resolve) => setTimeout(resolve, 1));
         return SESSION;
@@ -205,8 +185,6 @@ describe("KIN-MOBILE-001 R7 push tap wiring", () => {
     let calls = 0;
     const cleanup = wirePush({
       notifications: source.notifications,
-      // The first tap's session read is slow; a tap that overtook it would
-      // navigate out of order and both would read the same stale claim.
       session: async () => {
         calls += 1;
         if (calls === 1) await new Promise((resolve) => setTimeout(resolve, 20));
@@ -348,8 +326,6 @@ describe("KIN-MOBILE-001 R7 push tap wiring", () => {
       navigate: (href) => navigations.push(href),
     });
 
-    // The routing policy refuses a link outside the paired origin and falls
-    // back to the list (`route.ts` `readLink`); the tap is still claimed once.
     source.live(
       response("approval", "appr-1", "https://elsewhere.example.com/tasks/task-1"),
     );
@@ -374,8 +350,6 @@ describe("KIN-MOBILE-001 R7 push tap wiring", () => {
     source.live(response("task", "task-7", `${ORIGIN}/tasks/task-7`));
     await flush();
 
-    // The node's link is a web-console URL; the phone lands on its own
-    // conversation route, and the delivery is claimed in the same write.
     expect(navigations).toEqual(["/thread/task-7"]);
     expect(stored(store)?.seenTarget).toBe("task:task-7");
     cleanup();

@@ -2,15 +2,6 @@ import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { fireEvent, render } from "@testing-library/react-native";
 import { BackHandler, Text, View } from "react-native";
 
-/**
- * KIN-MOBILE-001 R3 — the conversation route across the 768pt boundary.
- *
- * On a phone the route is the pushed conversation, exactly as before. At
- * 768pt and wider it draws the same 304pt list beside the conversation, so
- * rotating a conversation onto an iPad keeps both panes and the same task id.
- * Android's system back must close the conversation, not the app.
- */
-
 let mockWidth = 390;
 let mockId = "task-7";
 const mockRouter = {
@@ -97,8 +88,6 @@ describe("KIN-MOBILE-001: the conversation route across the split boundary", () 
   });
 
   it("KIN-MOBILE-001 §2: a run change in the thread route's split re-reads the list", async () => {
-    // A send accepted in the right pane starts a run; the row beside it must
-    // stop saying 已完成 without the reader switching rows or leaving.
     mockWidth = 820;
     const screen = await render(<ThreadRoute />);
 
@@ -111,8 +100,6 @@ describe("KIN-MOBILE-001: the conversation route across the split boundary", () 
   });
 
   it("KIN-MOBILE-001 §2: the thread route's phone branch hands the conversation no run callback", async () => {
-    // No list is mounted on a phone: a callback here would bump an epoch for
-    // a screen that does not exist. Going back remounts the list, which reads.
     mockWidth = 390;
     const screen = await render(<ThreadRoute />);
 

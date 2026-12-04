@@ -1,24 +1,3 @@
-/**
- * KIN-MOBILE-002 R4b — the activity spine's decision table.
- *
- * Every agent turn carries a 3pt left edge whose colour says what the round
- * is doing (DESIGN.md "活动脊"), so a long transcript can be scanned by the
- * spine alone. The first matching row wins:
- *
- * | # | Turn                        | Context            | Tone     |
- * |---|-----------------------------|--------------------|----------|
- * | 1 | the person's or standalone  | —                  | none     |
- * | 2 | agent holding an error item or stop note | —       | failed   |
- * | 3 | the live agent turn         | `awaitingApproval` | approval |
- * | 4 | the live agent turn         | `running`          | running  |
- * | 5 | the live agent turn         | `failed`           | failed   |
- * | 6 | every other agent turn      | —                  | done     |
- *
- * A standalone turn never carries a spine: an error or stop note is a line
- * about the transcript, not a piece of work. `failed` is the newest round's
- * outcome, computed by `roundEndedUncleanly`. Approval outranks running: a
- * round blocked on the person is orange, not blue.
- */
 
 import type { Turn } from "../../../ui/src/components/chat/transcriptProjection";
 
@@ -61,27 +40,11 @@ export function spineFor(
   return "done";
 }
 
-/**
- * Index of the agent turn the live flags may paint, or -1 when the transcript
- * has moved past it. A trailing person/standalone turn is a newer round that
- * has no agent work yet; repainting the previous answer as running would say
- * the old round came back to life.
- */
 export function lastAgentTurnIndex(turns: Turn[]): number {
   const last = turns.length - 1;
   return turns[last]?.kind === "agent" ? last : -1;
 }
 
-/**
- * Whether the transcript's newest round ended in a failure or a stop.
- *
- * Only a round whose agent turn is the transcript's last turn qualifies: a
- * standalone stop note belongs to a newer ask with no agent work of its own,
- * so it must not repaint the older answer red. The stop note is matched by
- * the catalogue sentence the projection wrote onto the meta item
- * (`chat.stoppedNote`), because that label is the only durable signal a stop
- * leaves in a loaded transcript.
- */
 export function roundEndedUncleanly(
   turns: Turn[],
   stoppedNote: string,

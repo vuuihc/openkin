@@ -7,13 +7,6 @@ import type {
 } from "../list/listModel";
 import ConversationList from "./ConversationList";
 
-/**
- * R-rn-offline-nits — a failed search names the cause the transport reported
- * (KIN-MOBILE-001 §2 搜索). The view already carries `error`; the one sentence
- * must read it instead of folding both network causes into the generic
- * unreachable line. One sentence and one retry in either shape (TASTE 15).
- */
-
 const t = (key: string): string => key;
 
 function row(id: string, title: string, at: number) {

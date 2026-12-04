@@ -1,21 +1,3 @@
-/**
- * Wait for a daemon that is already on this machine before starting one.
- *
- * The shell spawns `kin supervise` whenever nothing answers on :7777. On a
- * machine set up as a node (`scripts/install-node-service.sh`), that port
- * belongs to `~/.kin/node/kin supervise --hub`, kept alive by launchd. A
- * rebuild kills the listening child on purpose and launchd brings it back a
- * few seconds later — longer than one health probe waits. Spawning inside that
- * window starts a *second* daemon against the same `~/.kin` database, and macOS
- * lets both listen (the installed node on the IPv6 wildcard, ours on
- * 127.0.0.1), so nothing errors: the desktop console quietly watches a daemon
- * with its own in-memory bus and flags, while the phone keeps talking to the
- * installed node.
- *
- * The signal that a daemon is coming back is its supervisor process, which
- * outlives the child it restarts. So: if a kin daemon process exists, wait for
- * it to answer. A cold machine has none and spawns immediately.
- */
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -69,31 +51,10 @@ async function rivals(list: () => Promise<number[]>): Promise<number[]> {
   try {
     return await list();
   } catch {
-    // A machine that cannot list processes (or a ps that changed its flags)
-    // must not wedge startup: treat it as "nothing to wait for".
     return [];
   }
 }
 
-/**
- * `ps -ww -axo pid=,command=` output → PIDs of `kin supervise` / `kin serve`
- * processes that would use `port`.
- *
- * Matched on the shape of a real invocation — the word `kin` at the start of
- * the command or as the basename of a path, followed by the subcommand — so a
- * search like `rg kin serve` (which this repository invites) is not mistaken
- * for a daemon. The price is that a daemon started through a wrapper
- * (`sh -c "cd x && kin serve"`, `nohup kin serve`) is not recognised; those are
- * rarer here than a grep, and a missed rival costs the old behaviour rather
- * than a new failure.
- *
- * The port is part of the question. Scratch daemons on other ports are part of
- * this repository's own workflow (`kin serve --port 7790`), and one of those is
- * not holding :7777 — treating it as a rival would refuse to start the desktop
- * daemon for as long as the scratch one lives. Since a state directory now
- * admits one daemon (internal/daemonlock), a scratch daemon needs its own
- * KIN_STATE_DIR as well.
- */
 export function kinDaemonPidsFromPS(
   stdout: string,
   selfPid: number = process.pid,
@@ -117,15 +78,6 @@ export function kinDaemonPidsFromPS(
 /** The daemon's own default port, used when a command line names none. */
 export const DEFAULT_DAEMON_PORT = 7777;
 
-/**
- * Whether one command line's daemon would listen on `port`.
- *
- * No `--port` is the daemon's own default — `kin serve` and
- * `kin supervise --hub …` both mean :7777 — so a flagless process is a rival
- * only when the question is about 7777. A value that cannot be read stays a
- * rival when the question is about the default, on the reasoning that refusing
- * to spawn is the safer mistake.
- */
 export function kinDaemonUsesPort(command: string, port: number): boolean {
   // Go's flag package accepts one dash or two, a space or `=`.
   const match = /(?:^|\s)--?port(?:=|\s+)(\d+)(?=\s|$)/.exec(command);
@@ -138,8 +90,6 @@ export async function listKinDaemonPids(
 ): Promise<number[]> {
   // `ps` is not a Windows tool, and the Windows shell is best-effort anyway.
   if (process.platform === "win32") return [];
-  // -ww: long binary paths are otherwise truncated, and a truncated path no
-  // longer ends in `kin supervise`.
   const { stdout } = await execFileAsync("ps", ["-ww", "-axo", "pid=,command="], {
     timeout: 2000,
   });

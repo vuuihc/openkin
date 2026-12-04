@@ -4,13 +4,6 @@ import { t } from "../i18n";
 import { createThread, type ThreadBanner, type ThreadState } from "../thread/threadModel";
 import ConversationView from "./ConversationView";
 
-/**
- * R-rn-offline-cause — the conversation banner names the same three causes the
- * connect screen does, and either network cause offers exactly the one retry
- * (KIN-MOBILE-001 §3 断线, TASTE 15). A late answer from an older visit never
- * repaints the newer cause (AGENTS.md §11).
- */
-
 const TASK_ID = "task-1";
 const ORIGIN = "https://kin.example.com";
 const TOKEN = "fixture-token-not-real";
@@ -77,8 +70,6 @@ describe("R-rn-offline-cause conversation banner", () => {
       );
 
       expect(screen.getAllByTestId("conversation:reconnect")).toHaveLength(1);
-      // The banner owns the retry; the blank/error screen's own retry is not
-      // drawn beside a readable transcript (TASTE 15).
       expect(screen.queryByTestId("conversation:retry")).toBeNull();
       await fireEvent.press(screen.getByTestId("conversation:reconnect"));
       expect(onReconnect).toHaveBeenCalledTimes(1);
@@ -137,16 +128,12 @@ describe("R-rn-offline-cause conversation banner", () => {
 
     await model.start();
 
-    // The dead connection has no reason of its own; the phone's probe is what
-    // turns it into 设备离线 instead of blaming the node.
     await waitFor(() => expect(model.getState().banner).toBe("offline"));
     model.close();
   });
 
   it("R-rn-offline-cause: a probe answer that lands after the stream reconnected does not repaint the banner", async () => {
     let opens = 0;
-    // The reconnected stream stays open: the test ends with it live, exactly
-    // like a screen still reading a healthy conversation.
     const chunks = (async function* openForever() {
       await new Promise<never>(() => {});
     })();
@@ -194,10 +181,6 @@ describe("R-rn-offline-cause conversation banner", () => {
     await waitFor(() => expect(probe).toHaveBeenCalledTimes(1));
     expect(model.getState().banner).toBeNull();
 
-    // The reader's retry opens a new stream, which connects and reports its own
-    // status. `close()` runs only after the assertions below, so a repaint here
-    // can only come from the epoch guard failing to drop the dead phone's older
-    // answer (AGENTS.md §11); deleting that guard repaints `offline` below.
     await model.start();
     await waitFor(() => expect(opens).toBe(2));
 
@@ -239,8 +222,6 @@ describe("R-rn-offline-cause conversation banner", () => {
     expect(pending).toHaveLength(2);
     expect(model.getState().banner).toBe("unreachable");
 
-    // The older visit was offline when it finally answers; it belongs to a
-    // flow the reader has left and must not repaint the newer cause.
     pending[0].reject(new TypeError("Network request failed"));
     pending[1].reject(new TypeError("Network request failed"));
     await older;
@@ -259,9 +240,6 @@ describe("R-rn-offline-cause conversation banner", () => {
       />,
     );
 
-    // One sentence and no control, over the transcript that stays exactly
-    // where it was (TASTE 15): the band's own surface, reached by the
-    // starved-stream trigger the model now publishes.
     const band = screen.getByTestId("conversation:reconnect-band");
     expect(band).toBeTruthy();
     expect(screen.getByText(t("app.reconnecting"))).toBeTruthy();

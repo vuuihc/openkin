@@ -13,22 +13,6 @@ import ConversationScreen from "./ConversationScreen";
 
 type Screen = Awaited<ReturnType<typeof render>>;
 
-/**
- * KIN-MOBILE-001 §6 离开再回来 / §8 — a push names the waiting card, and the
- * conversation lands on it.
- *
- * The pure arrangement and the once-per-(task, id) claim are pinned in
- * `src/thread/focusCard.test.ts`; this suite is about the mount: the dock
- * leads with the named card, the reader moves to that card exactly once, a
- * repaint or a later pending read moves nothing, an id nothing is waiting on
- * changes nothing, and the focus id is spent so the route can drop it.
- *
- * `focusNode` is injected, the way the container injects the Keychain and the
- * network, so every assertion is about which card the screen asked for. The
- * view's own entry move (the conversation title) still uses the real seam and
- * is not what these counts are about.
- */
-
 jest.mock("../a11y/focus", () => ({ focusNode: jest.fn(() => true) }));
 
 const realFocus = jest.mocked(focusNode);
@@ -160,11 +144,6 @@ function storedSession(): Promise<Session | null> {
   return Promise.resolve({ kind: "node", origin: ORIGIN, token: TOKEN });
 }
 
-/**
- * The slice of `AppState` the conversation subscribes to. A background →
- * active edge re-reads the pending lists, which is how a later arrangement
- * reaches the screen without a remount.
- */
 function fakeAppState(): {
   port: AppStateLike;
   emit: (status: AppStateStatus) => void;
@@ -239,17 +218,12 @@ describe("KIN-MOBILE-001 §6 conversation focus card", () => {
 
     await waitFor(() => expect(screen.getByTestId("card:question:q1")).toBeTruthy());
 
-    // The named card is the dock's first card even though it is a question and
-    // the list would group the approvals first; the others keep their own
-    // order behind it.
     expect(dockOrder(screen)).toEqual([
       "card:question:q1",
       "card:approval:a1",
       "card:approval:a2",
     ]);
 
-    // The reader lands on that card's own node, once, not on the first card
-    // and not on the composer the conversation opened above.
     expect(focusMock).toHaveBeenCalledTimes(1);
     expect(focusedTestID(focusMock.mock.calls[0]![0])).toBe(
       "card:question:q1",
@@ -269,8 +243,6 @@ describe("KIN-MOBILE-001 §6 conversation focus card", () => {
     const { fetchImpl } = routedFetch((url) => {
       if (url === `${ORIGIN}/api/approvals?status=pending`) {
         pendingReads += 1;
-        // After the reveal, the node answers with one more waiting card: that
-        // is a new arrangement arriving under the reader, not a new entry.
         return {
           body:
             pendingReads === 1
@@ -318,8 +290,6 @@ describe("KIN-MOBILE-001 §6 conversation focus card", () => {
     );
     expect(focusMock).toHaveBeenCalledTimes(1);
 
-    // A return to the foreground re-reads the pending lists; the fresh list
-    // carries a card that was not there at reveal time.
     await act(async () => {
       app.emit("background");
     });
@@ -365,16 +335,12 @@ describe("KIN-MOBILE-001 §6 conversation focus card", () => {
 
     await waitFor(() => expect(screen.getByTestId("card:approval:a1")).toBeTruthy());
 
-    // The dock keeps the order the model read (newest approval first) and no
-    // reader move happens: there is no card the link could have meant.
     expect(dockOrder(screen)).toEqual([
       "card:approval:a1",
       "card:approval:a2",
     ]);
     expect(focusMock).not.toHaveBeenCalled();
 
-    // The id is spent silently all the same, so the route drops the parameter
-    // and a later visit cannot jump.
     await waitFor(() => expect(consumed).toHaveBeenCalledTimes(1));
   });
 
@@ -406,9 +372,6 @@ describe("KIN-MOBILE-001 §6 conversation focus card", () => {
       />,
     );
 
-    // The pending read settles while the transcript is still loading: the
-    // named card is already drawn, but the reader has not moved. The view's
-    // own entry move (the conversation title) is still the first move.
     await waitFor(() => expect(screen.getByTestId("card:approval:a1")).toBeTruthy());
     expect(focusMock).not.toHaveBeenCalled();
     expect(realFocus).not.toHaveBeenCalled();
@@ -419,8 +382,6 @@ describe("KIN-MOBILE-001 §6 conversation focus card", () => {
     });
     await waitFor(() => expect(focusMock).toHaveBeenCalledTimes(1));
 
-    // The title move ran first in the same commit, then the named card: the
-    // deferred title focus cannot steal the reader back after the reveal.
     expect(focusedTestID(realFocus.mock.calls[0]![0])).toBe(
       "conversation:title",
     );
@@ -443,8 +404,6 @@ describe("KIN-MOBILE-001 §6 conversation focus card", () => {
     const { fetchImpl } = routedFetch((url) => {
       if (url === `${ORIGIN}/api/approvals?status=pending`) {
         pendingReads += 1;
-        // The first mount reads only this task's card; the swapped mount's
-        // read is held, so the swap is exercised while it is in flight.
         return pendingReads === 1
           ? { body: [a1] }
           : pendingGate.then(() => ({ body: [a1, b1] }));
@@ -473,9 +432,6 @@ describe("KIN-MOBILE-001 §6 conversation focus card", () => {
     );
     await waitFor(() => expect(screen.getByTestId("card:approval:a1")).toBeTruthy());
 
-    // The split route swaps the conversation in place and names a card this
-    // task's pending read has not answered yet. The previous task's ready
-    // snapshot must not spend the new id: it cannot say what task B waits on.
     await screen.rerender(
       <ConversationScreen
         fetchImpl={fetchImpl}

@@ -17,22 +17,6 @@ import { palette, radius } from "../theme/tokens";
 import ProviderUsage from "./ProviderUsage";
 import ProviderUsageSheet from "./ProviderUsageSheet";
 
-/**
- * KIN-MOBILE-002 R6 — the usage sheet's signed visual.
- *
- * The frame (`KIN-MOBILE-002.figma/frames/05-phone-usage-sheet.svg`) is a bottom
- * sheet with a 20pt top radius and grabber, one segmented 本周/30天/90天 control,
- * one row per spending agent (identity dot, right-aligned tabular amount, a
- * proportional bar, a percent + token caption) and a window total. This suite
- * proves that visual at element/style level in both schemes; KIN-MOBILE-001's
- * behaviour (reads, window memory, stale rows, retry, the four headline tiles)
- * is proven in `ProviderUsage.test.tsx` and is only spot-checked here.
- *
- * `useColorScheme` is mocked at the platform module `useTheme()` imports, the
- * same seam `theme.test.ts` uses, so the two schemes are real renders rather
- * than a second palette guess.
- */
-
 jest.mock("react-native/Libraries/Utilities/useColorScheme", () => ({
   __esModule: true,
   default: jest.fn(),
@@ -64,11 +48,6 @@ function row(overrides: Partial<UsageRow> = {}): UsageRow {
   };
 }
 
-/**
- * Three agents of unequal spend plus one row the node could not price: the
- * frame's resting state. claude-code $30, codex $10, planner null —
- * shares 75% / 25% / 0% of a $40 window.
- */
 const ROWS: UsageRow[] = [
   row({ agent: "claude-code", cost_usd: 30, tokens_in: 1000, tokens_out: 500 }),
   row({ agent: "codex", cost_usd: 10, tokens_in: 2000, tokens_out: 1000 }),
@@ -131,8 +110,6 @@ describe("KIN-MOBILE-002 R6 usage sheet visual", () => {
   it("KIN-MOBILE-002 R6: the usage rows show identity dots, right-aligned tabular amounts and proportional bars", async () => {
     const screen = await renderScreen();
 
-    // One row per spending agent, in spend order; the configured provider list
-    // is a different section and does not become a usage row.
     const rows = screen.getAllByTestId(/^usage-agent:/);
     expect(rows.map((node) => node.props.testID)).toEqual([
       "usage-agent:claude-code",
@@ -195,9 +172,6 @@ describe("KIN-MOBILE-002 R6 usage sheet visual", () => {
   });
 
   it("KIN-MOBILE-002 R6: the usage caption reads the catalog's labels, never a raw key", async () => {
-    // The identity `t` above pins which key the component asks for; this render
-    // uses the real adapter, so it pins what a reader sees. A miss returns the
-    // path itself (`i18n.ts:50`), which is the defect this case exists for.
     const screen = await renderScreen({}, { t: realT });
 
     const claude = screen.getByTestId("usage-agent:claude-code");

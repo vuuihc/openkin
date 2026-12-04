@@ -11,30 +11,6 @@ import {
   type TransportReason,
 } from "../api/transport";
 
-/**
- * KIN-MOBILE-001 R5 — approvals and questions, headless.
- *
- * R5b draws the cards; this module owns the reads and the one-way transitions
- * the signed story asks for: `idle -> submitting -> resolved` per item, with a
- * failure restoring the item to `idle` and recording why. It adds no endpoint
- * and no payload shape: the paths and bodies below are the web console's
- * (`ui/src/api/client.ts`, `listApprovals` / `listUserQuestions` /
- * `decideApproval` / `answerUserQuestion`), and the record types are the shared
- * generated ones.
- *
- * Two rules shape the async edges:
- *
- * - every request carries a bound (AGENTS.md §13), so a dead node fails as
- *   `unreachable` instead of leaving a card in `submitting` forever;
- * - a decision or answer carries the revision of the list that showed the
- *   card. If a reload replaced that list while the request was in flight, the
- *   response is dropped: the replacement list, not the answer to the old one,
- *   is what the screen asked for (AGENTS.md §11).
- *
- * No user-visible sentence lives here. Results and failures are stable codes
- * and server records; R5b maps them to the shared i18n catalogue.
- */
-
 export const pendingApprovalsPath = "/api/approvals?status=pending";
 export const pendingQuestionsPath = "/api/user-questions?status=pending";
 
@@ -179,16 +155,6 @@ function countPending(items: PendingEntry[]): number {
   return count;
 }
 
-/**
- * The cards one conversation owns, as a view of the model's state.
- *
- * The lists are node-wide (`/api/approvals?status=pending`), so a conversation
- * must show only the records whose `task_id` is its own — the same rule the web
- * console applies (`ui/src/pages/TaskDetailPage.tsx`: `item.task_id === id`).
- * The returned state is a new object with a new item array; the model keeps the
- * node-wide list untouched, because `approve` / `deny` / `answer` address items
- * by id and a decision on a scoped-out card must still resolve.
- */
 export function entriesForTask(
   state: ApprovalsState,
   taskId: string,
@@ -205,8 +171,6 @@ export function createApprovals(options: ApprovalsOptions): ApprovalsModel {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const listeners = new Set<(state: ApprovalsState) => void>();
   const controllers = new Set<AbortController>();
-  // Keyed by card so a replaced list can abort only its own kind's requests,
-  // and a settlement removes only the request it still owns.
   const inFlight = new Map<string, AbortController>();
   let state: ApprovalsState = {
     status: "idle",
@@ -216,14 +180,8 @@ export function createApprovals(options: ApprovalsOptions): ApprovalsModel {
     revision: 0,
   };
   let loadCalls = 0;
-  // Per-kind list generations. An answer is dropped only when the list that
-  // showed its card was replaced; a failed read of the other kind must not
-  // strand a card in `submitting` (AGENTS.md §11 and the "never stuck" rule).
   let approvalRevision = 0;
   let questionRevision = 0;
-  // Monotonic revision bumped when a decision or answer resolves a card. A
-  // list read that began before that moment carries an older snapshot and must
-  // not re-pend the card (AGENTS.md §11).
   let mutationRevision = 0;
   const resolutionRevisions = new Map<string, number>();
   let disposed = false;
@@ -255,8 +213,6 @@ export function createApprovals(options: ApprovalsOptions): ApprovalsModel {
   }
 
   function withPatch(item: PendingEntry, patch: EntryPatch): PendingEntry {
-    // `"failure" in patch` rather than `??`: an explicit `undefined` is how a
-    // retry clears the previous reason, and `??` would keep the old one.
     if (item.kind === "approval") {
       return {
         ...item,
@@ -288,9 +244,6 @@ export function createApprovals(options: ApprovalsOptions): ApprovalsModel {
     publish({ ...state, items, pendingCount: countPending(items) });
   }
 
-  // A replaced list owns its cards: a decision or answer still pending against
-  // the old list is aborted, so the fresh card is actionable at once instead
-  // of being blocked as `busy` by a superseded request (AGENTS.md §11).
   function abortReplaced(prefix: "approval:" | "question:"): void {
     for (const [key, controller] of [...inFlight]) {
       if (!key.startsWith(prefix)) continue;
@@ -299,9 +252,6 @@ export function createApprovals(options: ApprovalsOptions): ApprovalsModel {
     }
   }
 
-  // The cards a replacement list must carry: entries resolved after the read
-  // began, whose server snapshot predates the decision. Records older than the
-  // read are dropped; no later read can consult them.
   function carriedAfter<T extends PendingEntry>(
     kept: T[],
     prefix: "approval:" | "question:",
@@ -326,8 +276,6 @@ export function createApprovals(options: ApprovalsOptions): ApprovalsModel {
     controllers.add(controller);
     publish({ ...state, status: "loading", error: undefined });
 
-    // Both reads are bounded by `timeoutMs`; `apiFetch` never rejects, so the
-    // pair always settles and one dead list cannot hide the other.
     const [approvals, questions] = await Promise.all([
       request<Approval[]>(pendingApprovalsPath, { signal: controller.signal }),
       request<UserQuestion[]>(pendingQuestionsPath, { signal: controller.signal }),
@@ -344,10 +292,6 @@ export function createApprovals(options: ApprovalsOptions): ApprovalsModel {
       (item): item is QuestionEntry => item.kind === "question",
     );
 
-    // A failed read keeps that kind's already-read items (the signed row says
-    // a disconnect must not erase what the person has seen). A successful one
-    // replaces them, except for cards resolved while this read was on the
-    // wire: that snapshot predates the decision (AGENTS.md §11).
     let approvalItems: ApprovalEntry[] = keptApprovals;
     if (approvals.ok && Array.isArray(approvals.data)) {
       abortReplaced("approval:");
@@ -374,13 +318,9 @@ export function createApprovals(options: ApprovalsOptions): ApprovalsModel {
       : !questions.ok
         ? failureOf(questions)
         : undefined;
-    // Existing rows make a failed refresh a stale-but-usable list, not an
-    // empty error page.
     const status: ApprovalsStatus =
       approvals.ok || questions.ok || items.length > 0 ? "ready" : "error";
 
-    // Only a list that was actually re-read replaces the flow that showed its
-    // cards; a retained list keeps both its items and their in-flight answers.
     if (approvals.ok) approvalRevision += 1;
     if (questions.ok) questionRevision += 1;
 
@@ -438,8 +378,6 @@ export function createApprovals(options: ApprovalsOptions): ApprovalsModel {
       signal: controller.signal,
     });
     controllers.delete(controller);
-    // A replaced list may have already aborted and cleared this card; only the
-    // owner of the current mapping may remove it.
     if (inFlight.get(key) === controller) inFlight.delete(key);
 
     // The list that showed this card is gone: its answer must not resurrect it.
@@ -480,8 +418,6 @@ export function createApprovals(options: ApprovalsOptions): ApprovalsModel {
     inFlight.set(key, controller);
     patchEntry(key, { phase: "submitting", failure: undefined, resolution: undefined });
 
-    // The web console's answer body: an option list plus free text. R5's core
-    // takes the free-text answer; option selection is R5b's shape to pass.
     const payload: UserQuestionResponse = { selected: [], other_text: text };
     const outcome = await request<UserQuestion>(answerQuestionPath(id), {
       method: "POST",

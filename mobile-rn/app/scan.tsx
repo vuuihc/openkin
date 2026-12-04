@@ -7,20 +7,6 @@ import { t } from "../src/i18n";
 import { pairView } from "../src/screens/pairModel";
 import ScanSheet from "../src/screens/ScanSheet";
 
-/**
- * KIN-MOBILE-001 R2 — pair the phone by scanning the node's printed QR.
- *
- * One capability, two existing seams: the camera's string is read by the paste
- * box's own parser (`createScanFlow` → `parsePairingLink`) and submitted by the
- * paste box's own call (`pairing.pairWithLink`). This route adds only the
- * navigation: a paired scan lands on the list, a refused one keeps the camera
- * open with the signed sentence, and a late answer from a screen that is gone
- * is dropped by the flow's generation (AGENTS.md §11).
- *
- * The scanned text is never held here: the flow hands it to the submit and
- * reports a token-free outcome, so nothing the screen keeps is a credential.
- */
-
 type Failure =
   /** The scanned string is not a pairing link at all. */
   | { kind: "invalid" }
@@ -66,8 +52,6 @@ export default function ScanRoute() {
       if (!live.current) return;
       const start = flow.attempt(raw);
       if (start.kind === "refused") {
-        // A second scan while one is in flight is dropped silently; a string
-        // that is not a pairing link gets the one sentence saying so.
         if (start.reason !== "busy") setFailure({ kind: "invalid" });
         return;
       }
@@ -89,8 +73,6 @@ export default function ScanRoute() {
   );
 
   const close = useCallback(() => {
-    // The person chose the paste fallback: abandon the answer in flight before
-    // the pair screen comes back, so a late pair cannot navigate over it.
     live.current = false;
     flow.cancel();
     if (router.canGoBack()) router.back();

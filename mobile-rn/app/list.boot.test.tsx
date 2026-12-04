@@ -3,15 +3,6 @@ import { fireEvent, render, waitFor } from "@testing-library/react-native";
 import { Text, View } from "react-native";
 import { pairing, type AppState } from "../src/auth/pairing";
 
-/**
- * KIN-MOBILE-001 R2 — the list route paints before the node answers.
- *
- * The route used to hold a centred spinner until `startRoute` (a full resume)
- * answered, and only then mounted the screen that does its own read. These
- * cases pin the opposite order: the list shell is the first frame, the resume
- * runs beside it, and the expired landing keeps its `?reason=expired` sentence.
- */
-
 const mockRouter = {
   push: jest.fn(),
   replace: jest.fn(),
@@ -93,8 +84,6 @@ describe("KIN-MOBILE-001 R2 list route first frame", () => {
 
     const screen = await render(<ListRoute />);
 
-    // The screen mounts and paints from the first frame; the old tree held a
-    // centred spinner here until the resume answered.
     expect(screen.getByTestId("list-screen")).toBeTruthy();
   });
 
@@ -104,8 +93,6 @@ describe("KIN-MOBILE-001 R2 list route first frame", () => {
     const screen = await render(<ListRoute />);
     expect(screen.getByTestId("list-screen")).toBeTruthy();
 
-    // The screen's own 401 while the resume is still out is not the last word:
-    // the node may just be unreachable. Only the resume decides expiry.
     await fireEvent.press(screen.getByTestId("needs-pairing"));
     expect(mockRouter.replace).not.toHaveBeenCalled();
 
@@ -127,8 +114,6 @@ describe("KIN-MOBILE-001 R2 list route first frame", () => {
     startRoute.mockReturnValue(resume.promise);
     const screen = await render(<ListRoute />);
 
-    // The list is readable immediately; the ask is not mounted with a null
-    // origin, so its passive permission read cannot run before pairing is known.
     expect(screen.getByTestId("list-screen")).toBeTruthy();
     expect(screen.queryByTestId("ask-origin")).toBeNull();
 

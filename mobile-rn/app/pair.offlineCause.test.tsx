@@ -3,13 +3,6 @@ import { fireEvent, render, waitFor, within } from "@testing-library/react-nativ
 import { t } from "../src/i18n";
 import type { PairingReason } from "../src/auth/pairing";
 
-/**
- * R-rn-offline-cause — the connect screen names the cause the person can act
- * on. 设备离线 means fix the phone's network; 网络不可达 means wake the node;
- * 链接过期 means pair again. One primary action serves all three: the same
- * Connect button retries with the link that is still in the box (TASTE 15).
- */
-
 const ORIGIN = "https://kin.example.com";
 const LINK = `${ORIGIN}?token=one-time`;
 

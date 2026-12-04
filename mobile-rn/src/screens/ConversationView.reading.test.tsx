@@ -15,20 +15,6 @@ import {
 import { t } from "../i18n";
 import ConversationView from "./ConversationView";
 
-/**
- * KIN-MOBILE-001 R4c — reading a long conversation on the phone.
- *
- * The shared projection is proven elsewhere; this suite is about the reading
- * surface the signed story asks for: the thread opens at its last segment, the
- * stream may move the page only while the reader is at the end, a tool row is
- * a real 44pt control that says its status and can show what it recorded, and
- * a long thread is virtualized instead of mounting every turn.
- *
- * Layout is absent under the test renderer, so the cases fire the scroll and
- * content-size events the platform would: `scrollToEnd` is the assertion, and
- * the follow policy is exercised through the same handler the device uses.
- */
-
 const TASK_ID = "task-reading";
 const VIEWPORT_HEIGHT = 800;
 
@@ -99,12 +85,6 @@ function agentTurn(items: ChatItem[]): Turn {
 
 const onBack = jest.fn();
 
-/**
- * Each case reads a conversation nobody has left before. These cases render
- * the view directly, and a case that scrolls leaves a reading place behind on
- * unmount (KIN-MOBILE-001 §3 离开再回来); a shared store would hand that place
- * to the next case's mount. The list suite keeps the same rule.
- */
 let readingMemory: ReadingMemory;
 
 beforeEach(() => {
@@ -160,8 +140,6 @@ describe("KIN-MOBILE-001 R4 reading a long conversation", () => {
 
       await contentHeight(view, 1600);
 
-      // One scroll, to the end, without animation: the newest segment is what
-      // the person opened the conversation to read.
       expect(scrollToEnd).toHaveBeenCalledTimes(1);
       expect(scrollToEnd).toHaveBeenCalledWith({ animated: false });
     } finally {
@@ -174,21 +152,14 @@ describe("KIN-MOBILE-001 R4 reading a long conversation", () => {
     try {
       const view = await renderView([userTurn("one"), userTurn("two")]);
 
-      // The opening move is issued; the platform answers short of the end
-      // (the list has rendered only its first window) but it does move toward
-      // the end. That frame is the view's own, so the opening stays in flight.
       await contentHeight(view, 2400);
       expect(scrollToEnd).toHaveBeenCalledTimes(1);
       await scrollTo(view, 400, 2400);
 
-      // The next growth re-issues the move, and its own clamped answer also
-      // moves toward the end, so the opening stays in flight...
       await contentHeight(view, 2500);
       expect(scrollToEnd).toHaveBeenCalledTimes(2);
       await scrollTo(view, 500, 2500);
 
-      // ...so the following growth re-issues again rather than leaving the
-      // reader at the top.
       await contentHeight(view, 2600);
       expect(scrollToEnd).toHaveBeenCalledTimes(3);
     } finally {
@@ -201,20 +172,11 @@ describe("KIN-MOBILE-001 R4 reading a long conversation", () => {
     try {
       const view = await renderView([userTurn("one"), userTurn("two")]);
 
-      // The opening move is issued while the list is still short: the end is
-      // the current offset, so the platform emits no scroll frame at all and
-      // the pending answer is never spent.
       await contentHeight(view, 300);
       expect(scrollToEnd).toHaveBeenCalledTimes(1);
 
-      // The long answer's height lands and the reader's own frame arrives at
-      // the top, with no drag event — the keyboard, an accessibility action
-      // and momentum all arrive this way. It did not move toward the end, so
-      // it is not the opening's answer: the opening settles.
       await scrollTo(view, 0, 2400);
 
-      // Growth must leave the reader where they are instead of re-issuing the
-      // opening scroll.
       await contentHeight(view, 2500);
       expect(scrollToEnd).toHaveBeenCalledTimes(1);
     } finally {
@@ -227,9 +189,6 @@ describe("KIN-MOBILE-001 R4 reading a long conversation", () => {
     try {
       const view = await renderView([userTurn("one"), userTurn("two")]);
 
-      // The opening move is issued; the platform answers short of the end but
-      // toward it, so that frame is the view's own and the opening stays in
-      // flight.
       await contentHeight(view, 1600);
       expect(scrollToEnd).toHaveBeenCalledTimes(1);
       await scrollTo(view, 400, 1600);
@@ -238,9 +197,6 @@ describe("KIN-MOBILE-001 R4 reading a long conversation", () => {
       await contentHeight(view, 1800);
       expect(scrollToEnd).toHaveBeenCalledTimes(2);
 
-      // The re-issue is clamped with no frame at all, and the reader's own
-      // frame arrives at the very offset they already had: no movement toward
-      // the end means this is not the answer to the re-issue.
       await scrollTo(view, 400, 1800);
 
       // Growth must leave the reader alone instead of scrolling a third time.
@@ -260,9 +216,6 @@ describe("KIN-MOBILE-001 R4 reading a long conversation", () => {
       await contentHeight(view, 300);
       expect(scrollToEnd).toHaveBeenCalledTimes(1);
 
-      // The reader takes the page and drags forward, short of the end. Their
-      // frame moved toward the end, but it is theirs: the drag ended the
-      // opening before it arrived.
       await fireEvent(list(view), "scrollBeginDrag");
       await scrollTo(view, 400, 2400);
 
@@ -284,10 +237,6 @@ describe("KIN-MOBILE-001 R4 reading a long conversation", () => {
       // The platform answers the opening scroll: the list lands at the end.
       await scrollTo(view, 1600, 1600);
 
-      // The reader moves to the top of the thread in a frame with no drag
-      // event — the keyboard, an accessibility action and momentum all arrive
-      // this way — far outside the 48pt band. A bare scroll the view did not
-      // ask for is the reader taking the page, not the opening clamp.
       await scrollTo(view, 0, 1600);
 
       await view.rerender(element([userTurn("one"), userTurn("two"), userTurn("three")]));
@@ -328,8 +277,6 @@ describe("KIN-MOBILE-001 R4 reading a long conversation", () => {
       await contentHeight(view, 1600);
       expect(scrollToEnd).toHaveBeenCalledTimes(1);
 
-      // The container repainted with the very same turns: no new content, so
-      // nothing may move the page.
       await view.rerender(element(turns));
       await contentHeight(view, 1600);
       expect(scrollToEnd).toHaveBeenCalledTimes(1);
@@ -347,8 +294,6 @@ describe("KIN-MOBILE-001 R4 reading a long conversation", () => {
     const style = StyleSheet.flatten(row.props.style);
     expect(style.minHeight).toBeGreaterThanOrEqual(44);
 
-    // Collapsed says the name and the status, and keeps the recorded detail
-    // out of the reading flow.
     expect(view.getByText("bash")).toBeTruthy();
     expect(view.getByText(t("chat.progress.done"))).toBeTruthy();
     expect(view.queryByText("all green")).toBeNull();
@@ -374,9 +319,6 @@ describe("KIN-MOBILE-001 R4 reading a long conversation", () => {
     await fireEvent.press(view.getByTestId("conversation:tool:call-1"));
     expect(view.getByText("all green")).toBeTruthy();
 
-    // ...then a note streams in ahead of it, so the same step now sits at a
-    // different item position. Its expansion belongs to the step key, not the
-    // position, and must still be open.
     const after = [
       userTurn("run the tests"),
       agentTurn([

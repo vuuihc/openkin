@@ -1,12 +1,3 @@
-/**
- * KIN-START-003 §4/§5/§6 — the run-settings sheet's content: Agent, model and
- * permission on three 44pt rows. Tapping a row lays that row's options over
- * the same sheet as a second layer; the sheet's body keeps one fixed height,
- * so the card never grows and the three rows stay mounted underneath.
- *
- * Content only; `StartScreen` owns the one `StartSheet` shell and mounts this
- * body while the sheet is open.
- */
 
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
@@ -41,10 +32,6 @@ export type StartRunSheetProps = {
   onRetry: () => void;
   onDone: () => void;
   onClose: () => void;
-  /**
-   * Hands the sheet shell this body's layer-first dismiss. The shell calls it
-   * before closing, so ×, drag and Android back close the open layer only.
-   */
   registerDismiss?: (dismiss: (() => boolean) | null) => void;
 };
 
@@ -82,11 +69,6 @@ export default function StartRunSheet({
     if (layer !== null) focusNode(firstOptionRef);
   }, [layer]);
 
-  /**
-   * KIN-START-003 §4/§5: while a layer is open the sheet's dismissals close
-   * that layer and return focus to the row that opened it; the sheet stays.
-   * Returns false when there was no layer, so the shell closes normally.
-   */
   function dismissLayer(): boolean {
     if (layer === null) return false;
     setLayer(null);

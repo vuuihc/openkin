@@ -1,19 +1,3 @@
-/**
- * KIN-MOBILE-001 R6 — the usage sheet's first-open placeholder.
- *
- * The signed slow row is "sheet 骨架，关闭始终可用" (`KIN-MOBILE-001.md:123`).
- * This file draws only the shape: four tile boxes in the settled screen's 2×2
- * rhythm and three provider-row bars, using the same paddings and gaps so the
- * sheet does not jump when the read lands. The 7/30/90 chips, 关闭 and the
- * scrim stay the real controls in `ProviderUsage`/`ProviderUsageSheet`; none of
- * them is repeated here.
- *
- * One node for the reader: the container is `accessible` and speaks the
- * existing loading word (`usage.loading`) once. The bars carry no role, no
- * label and no handler, and their block is hidden from the accessibility tree,
- * so a swipe never stops on a placeholder and this slice adds no sentence and
- * no interaction (AGENTS.md §17).
- */
 
 import { useMemo } from "react";
 import { StyleSheet, View } from "react-native";

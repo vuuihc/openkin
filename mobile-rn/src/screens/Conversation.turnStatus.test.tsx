@@ -10,18 +10,6 @@ import { projectThread, type ThreadState } from "../thread/threadModel";
 import type { ApprovalsScreenProps } from "./Approvals";
 import ConversationView from "./ConversationView";
 
-/**
- * KIN-MOBILE-001 §4 立刻看到 — a finished round says how it ended.
- *
- * The signed cell reads 「流结束时状态从「运行中」变为「已完成」」. Before this
- * suite the header dropped its one word when `running` turned false, so a
- * settled round looked like a conversation that never ran and a failed round
- * hid its failure. The turns are built by the real `projectThread` from the
- * events the model feeds it, and the settled states are the exact state
- * `threadModel` publishes when a `result`/`error` frame arrives
- * (`threadModel.ts:522-545`: turns reprojected, `running: false`).
- */
-
 const TASK_ID = "task-turn-status";
 
 type TaskStatus = Task["status"];
@@ -80,12 +68,6 @@ function errorFrame(message: string): TaskEvent {
   return event(4, "error", { message });
 }
 
-/**
- * The transcript a bare Stop leaves: a started round with a cut half-answer,
- * a process step, the adapter's cancel error and the failed result. The
- * projection is what writes `chat.stoppedNote` into the agent turn
- * (`ui/src/components/chat/transcriptProjection.ts:1334-1341`).
- */
 function stoppedEvents(): TaskEvent[] {
   return [
     ask(),

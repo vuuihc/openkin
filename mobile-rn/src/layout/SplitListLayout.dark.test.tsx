@@ -4,21 +4,6 @@ import { StyleSheet, Text, useColorScheme, View } from "react-native";
 import { palette } from "../theme/tokens";
 import SplitListLayout from "./SplitListLayout";
 
-/**
- * KIN-MOBILE-001 R3 — the split paints the page, not the navigator's white.
- *
- * EVIDENCE.md §已知 D4 recorded the defect: at 820 in dark mode the left list
- * was dark while the right empty pane stayed white with dark text. The split
- * root painted nothing, so the pane showed whatever the navigator's screen
- * background was. A selected conversation looked right only because
- * `ConversationView` paints its own container; the empty pane had no such
- * owner, and the phone stack's screens already paint their own `colors.bg`.
- *
- * `useColorScheme` is mocked at the platform module the hook imports, as
- * `Conversation.visual.test.tsx:36-42` does, and the expected colours come
- * from `theme/tokens` — a hard-coded dark value cannot pass both schemes.
- */
-
 jest.mock("react-native/Libraries/Utilities/useColorScheme", () => ({
   __esModule: true,
   default: jest.fn(),
@@ -72,10 +57,6 @@ describe("KIN-MOBILE-001 R3: the split paints the page background", () => {
     expect(screen.getByText(EMPTY_LABEL)).toBeTruthy();
     expect(screen.getByTestId("list-split-conversation")).toBeTruthy();
 
-    // The root is the view that paints the pane: it sits above both the empty
-    // state and the conversation, and neither of those owns a background. Pin
-    // that ownership too: a later opaque fill on the pane or the empty state
-    // would hide the root's page again while the assertion above stayed green.
     expect(rootBackground(screen)).toBe(palette.dark.bg);
     const pane = StyleSheet.flatten(
       screen.getByTestId("list-split-conversation").props.style,
@@ -98,8 +79,6 @@ describe("KIN-MOBILE-001 R3: the split paints the page background", () => {
     const selected = await renderSplit(820, "task-a");
     expect(rootBackground(selected)).toBe(palette.dark.bg);
 
-    // The phone stack renders no right pane; the root still paints, and the
-    // stack column keeps the geometry it had before the fix.
     const stack = await renderSplit(767, "task-a");
     expect(stack.queryByTestId("list-split-conversation")).toBeNull();
     expect(rootBackground(stack)).toBe(palette.dark.bg);

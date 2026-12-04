@@ -6,18 +6,6 @@ import type { ThreadState } from "../thread/threadModel";
 import { t } from "../i18n";
 import ConversationView from "./ConversationView";
 
-/**
- * KIN-MOBILE-001 R4/R7 — the phone's keyboard and safe areas.
- *
- * The conversation is drawn under a provider carrying a notched iPhone's
- * metrics, so the header and composer are asserted against the device the
- * story names. The zero-inset case is the control: a device without a notch
- * must keep the compact shape the reading suites already render.
- *
- * The provider is per-test, not a global mock: the rest of the phone's suite
- * renders views without insets and must stay unaffected.
- */
-
 const TASK_ID = "task-safe-area";
 
 function state(): ThreadState {
@@ -55,12 +43,6 @@ function withInsets(top: number, bottom: number) {
   );
 }
 
-/**
- * The React fiber behind a host node, narrowed to the two fields this suite
- * reads. Testing Library 14 resolves props on host elements, so a composite
- * component such as `KeyboardAvoidingView` is not a query result; the
- * composer's ancestry is where its behavior is observable.
- */
 type FiberNode = {
   elementType?: unknown;
   memoizedProps?: Record<string, unknown>;
@@ -98,16 +80,11 @@ describe("KIN-MOBILE-001 R4 keyboard and safe areas", () => {
   it("KIN-MOBILE-001 R4: the composer sits above the keyboard", async () => {
     const screen = await render(withInsets(59, 34));
 
-    // The composer rides inside the keyboard-avoiding box, so opening the
-    // keyboard moves the composer and shrinks the transcript on iOS.
     const composer = screen.getByTestId("conversation:composerBar");
     const box = keyboardBoxOf(composer);
     expect(box.memoizedProps?.behavior).toBe("padding");
     expect(box.memoizedProps?.keyboardVerticalOffset).toBe(0);
 
-    // The clearance belongs to the dock that holds the capsule: the capsule
-    // itself floats 8pt above it (KIN-MOBILE-002 R5), while the dock keeps the
-    // insets arithmetic this suite pins.
     const dock = screen.getByTestId("conversation:composerDock");
     const style = StyleSheet.flatten(dock.props.style);
     expect(style.paddingBottom).toBe(42);

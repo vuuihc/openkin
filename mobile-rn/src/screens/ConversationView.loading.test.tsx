@@ -6,15 +6,6 @@ import type { ThreadState } from "../thread/threadModel";
 import { t } from "../i18n";
 import ConversationView from "./ConversationView";
 
-/**
- * KIN-MOBILE-001 R4 — the conversation's first load on a slow link.
- *
- * The signed §3 cell asks for a message-area skeleton while the header and
- * composer are already usable. The bars are decorative: the container speaks
- * the one loading word the catalogue already has, and no bar is a reader stop.
- * A refresh that already has turns keeps them and draws no skeleton (TASTE 15).
- */
-
 const TASK_ID = "task-loading";
 
 type ViewProps = Partial<Parameters<typeof ConversationView>[0]>;

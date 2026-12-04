@@ -5,15 +5,6 @@ import {
   shouldDismiss,
 } from "./sheetDrag";
 
-/**
- * KIN-MOBILE-001 R6 — the pull-down math for the provider/usage sheet.
- *
- * Pure numbers only: a downward drag follows the finger, an upward drag
- * clamps to zero (it must never lift the sheet), and a release past the
- * threshold dismisses. `ProviderUsageSheet.dismiss.test.tsx` proves the sheet
- * wires these to the responder props.
- */
-
 describe("KIN-MOBILE-001 R6 sheet drag math", () => {
   it("KIN-MOBILE-001 R6: an upward or motionless drag never moves the sheet", () => {
     expect(dragOffset(300, 300)).toBe(0);

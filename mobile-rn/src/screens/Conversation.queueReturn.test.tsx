@@ -11,20 +11,6 @@ import { createQueueMemory, type QueueMemory } from "../thread/queueMemory";
 import type { StreamSource } from "../thread/stream";
 import ConversationScreen from "./ConversationScreen";
 
-/**
- * KIN-MOBILE-001 §5 离开再回来 — a queued send outlives the conversation route.
- *
- * The signed story promises 「草稿、队列与滚动位置保留；不重复发送」
- * (docs/product/stories/KIN-MOBILE-001.md:103). The queue lives in the thread
- * model, and Back unmounts that model. This suite mounts the real container,
- * queues while a round runs, unmounts it and mounts it again with the same
- * injected `QueueMemory`: the reopening is the phone's pop-and-reopen, without
- * a router. A model-only case would stay green while the screen forgot to hand
- * the shared store to its thread, so this is the container's own proof.
- *
- * The Keychain and the network are injected, so nothing here touches either.
- */
-
 const TASK_A = "task-a";
 const ORIGIN = "https://kin.example.com";
 const TOKEN = "test-token";
@@ -151,10 +137,6 @@ function storedSession(): Promise<Session | null> {
   return Promise.resolve({ kind: "node", origin: ORIGIN, token: TOKEN });
 }
 
-/**
- * A stream that opens and says nothing: these cases are about the queue, and
- * the running round is already in the history the read answers with.
- */
 function silentSource(): StreamSource {
   return {
     async open() {
@@ -211,9 +193,6 @@ describe("KIN-MOBILE-001 §5 leaving and coming back", () => {
     // Back to the list: the whole conversation route goes away.
     await first.unmount();
 
-    // The same conversation opened again still owes the same words, drawn as
-    // a queue row rather than a transcript bubble, and still withdrawable by
-    // the id it had before the leave.
     const reopened = await renderConversation(fetchImpl, TASK_A, memory);
     await waitFor(() => expect(reopened.getByText("working on it")).toBeTruthy());
     expect(reopened.getByText("then run the lint")).toBeTruthy();

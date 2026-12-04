@@ -27,10 +27,6 @@ import (
 // Overridable at link time: -ldflags "-X main.version=…"
 var version = "0.0.0-dev"
 
-// stateDirBusyExit is EX_TEMPFAIL. `kin serve` exits with it when another
-// daemon already owns the state directory, so a parent — `kin supervise`,
-// launchd, the desktop shell — can tell "someone else is serving this machine"
-// from a crash and stop restarting into the same refusal.
 const stateDirBusyExit = 75
 
 // errStateDirBusy carries that meaning through the supervisor: its child
@@ -111,10 +107,6 @@ func main() {
 	}
 }
 
-// runHealth asks a running daemon whether it is serving. Container health
-// checks use it because `kin version` only proves the binary runs: a Hub whose
-// HTTP server is wedged would still be reported healthy, and an installer would
-// hand out a sign-in link to a page nobody can open.
 func runHealth(args []string) error {
 	fs := flag.NewFlagSet("health", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
@@ -277,12 +269,6 @@ func runToken(args []string) error {
 	}
 }
 
-// runNotify handles `kin notify test` and `kin notify apns`.
-//
-// The APNs credentials are written here rather than through the settings API:
-// the private key must never be readable through a browser session, an export,
-// or a backup of the settings response. `test` opens the same database the
-// daemon uses, so it exercises the real registry and the real provider token.
 func runNotify(args []string) error {
 	if len(args) >= 1 && args[0] == "apns" {
 		return runNotifyAPNs(args[1:])

@@ -2,20 +2,6 @@ import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { fireEvent, render, waitFor } from "@testing-library/react-native";
 import { BackHandler, Pressable, StyleSheet, Text, View } from "react-native";
 
-/**
- * KIN-MOBILE-001 R3 — the list route across the 768pt boundary.
- *
- * The presentation is proven in `src/layout/SplitListLayout.test.tsx`; this
- * suite is about the route's navigations: a row tap at 820 rewrites the
- * `thread` URL param (the right pane follows it) and re-reads the list's
- * badges, a row tap at 390 still pushes `/thread/<id>`, shrinking a split to
- * phone width hands the same task id to the stack route without losing the
- * list beneath it, and Android's system back closes the split's conversation.
- *
- * `useListWidth` and the two screens are mocked so the route is exercised
- * without a window or a network; `expo-router` records the calls.
- */
-
 let mockWidth = 820;
 let mockParams: { thread?: string } = {};
 const mockRouter = {
@@ -124,8 +110,6 @@ describe("KIN-MOBILE-001: the list route across the split boundary", () => {
   it("KIN-MOBILE-001: at 820 a row tap shows that conversation beside the list and the URL carries the task id", async () => {
     const screen = await renderLoaded();
 
-    // 304pt column that cannot grow or shrink away from the signed width,
-    // empty right pane until something is chosen.
     const column = StyleSheet.flatten(
       screen.getByTestId("list-split-column").props.style,
     );
@@ -137,8 +121,6 @@ describe("KIN-MOBILE-001: the list route across the split boundary", () => {
 
     expect(mockRouter.setParams).toHaveBeenCalledWith({ thread: "task-a" });
     expect(mockRouter.push).not.toHaveBeenCalled();
-    // The list is still there, and it re-read the server's badges because the
-    // split has no focus change to signal a return (KIN-MOBILE-001 R5).
     expect(screen.getByTestId("list-probe")).toBeTruthy();
     expect(screen.getByTestId("epoch").props.children).toBe("1");
   });
@@ -153,10 +135,6 @@ describe("KIN-MOBILE-001: the list route across the split boundary", () => {
   });
 
   it("KIN-MOBILE-001 §8: a settled pending decision in the list route's split re-reads the list's badges", async () => {
-    // The list beside the conversation counts 待批 from its own read; a
-    // decision made in the right pane must drop that count without leaving
-    // the route (story §8: 待批计数以服务端为准). The conversation route
-    // already wires this; the list route did not.
     mockParams = { thread: "task-a" };
     const screen = await renderLoaded();
 
@@ -171,9 +149,6 @@ describe("KIN-MOBILE-001: the list route across the split boundary", () => {
   });
 
   it("KIN-MOBILE-001 §2: a send that starts a run in the list route's split re-reads the list's row statuses", async () => {
-    // The detail pane says 运行中 from the moment the prompt is accepted; the
-    // row beside it still says 已完成 until something bumps the data epoch.
-    // The conversation's own running transition is that signal.
     mockParams = { thread: "task-a" };
     const screen = await renderLoaded();
 
@@ -188,10 +163,6 @@ describe("KIN-MOBILE-001: the list route across the split boundary", () => {
   });
 
   it("KIN-MOBILE-001 §2: at 390 the list route hands the conversation off and draws no conversation pane", async () => {
-    // A phone has no list pane beside the conversation: the route pushes the
-    // stack route and the split layout draws only the list, so the
-    // conversation (and any callback it was given) is never mounted and
-    // cannot re-read a screen that is not there.
     mockWidth = 390;
     mockParams = { thread: "task-a" };
     const screen = await renderLoaded();
@@ -247,8 +218,6 @@ describe("KIN-MOBILE-001: the list route across the split boundary", () => {
     await waitFor(() =>
       expect(mockRouter.push).toHaveBeenCalledWith("/thread/task-7"),
     );
-    // The list's own param is cleared before the push, so Back lands on the
-    // list instead of bouncing into the conversation again.
     expect(mockRouter.setParams).toHaveBeenCalledWith({ thread: undefined });
     expect(mockRouter.replace).not.toHaveBeenCalled();
   });

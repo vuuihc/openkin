@@ -12,24 +12,6 @@ import {
   type SecureBackend,
 } from "./tokenStore";
 
-/**
- * R-rn-hub-signin — signing in to a Hub instead of pairing with one node.
- *
- * The Hub is the same `kin` binary in Hub mode: `/api/auth/*` is its account
- * surface, and a successful sign-in leaves a `kin_session` cookie in the
- * native cookie jar. Nothing about the cookie is stored here — the Keychain
- * only records which Hub this phone is signed in to, so every later read knows
- * its origin.
- *
- * This slice is password sign-in: one POST and one proof, and the session is
- * written only after `/api/auth/me` answers 200. Provider sign-in (the
- * system-browser `kin://auth-callback` flow) follows in its own slice; the
- * status read already lists those providers so the screen can say so.
- *
- * Pure about the platform: the network and the Keychain are injected. Reason
- * codes only; the pair screen maps them to the shared catalogue.
- */
-
 export type HubProvider = {
   id: string;
   label: string;
@@ -70,18 +52,9 @@ export type HubSignInOptions = {
   fetchImpl?: typeof fetch;
   /** Bound for every request; the transport default applies when omitted. */
   timeoutMs?: number;
-  /**
-   * Tests inject the phone's connectivity; production omits it and the
-   * transport reads `expo-network`. Without this seam the offline refusal
-   * below is not reachable from a test.
-   */
   networkProbe?: NetworkProbe;
 };
 
-/**
- * The explicit, per-origin opt-in for a plaintext Hub on a local network
- * (ADR 0037 §1). Default off: a caller that omits it keeps the refusal.
- */
 export type HubAllowance = { allowInsecure?: boolean };
 
 export type HubSignIn = {
@@ -96,15 +69,6 @@ export type HubSignIn = {
   signOut(origin: string): Promise<void>;
 };
 
-/**
- * A typed Hub address normalized to its origin, or null when it is not one.
- *
- * https is required off loopback: the session cookie is the credential, and a
- * plaintext origin would hand it to the network. A bare host gets https. The
- * one exception is `allowance.allowInsecure`, supplied only after the pair
- * screen showed, and the person confirmed, the plaintext warning for this
- * exact origin (ADR 0037 §1). Nothing here remembers it between calls.
- */
 export function normalizeHubOrigin(
   raw: string,
   allowance?: HubAllowance,
@@ -132,13 +96,6 @@ export function normalizeHubOrigin(
   return parsed.origin;
 }
 
-/**
- * The Hub a `kin://connect?hub=…` link names, or null.
- *
- * `url=` is also accepted: the Capacitor shell's G8 link used that name, and
- * the two clients should open the same links. The link carries an address, not
- * a credential, so it only pre-fills the screen.
- */
 export function parseHubConnectLink(raw: string): string | null {
   if (!raw) return null;
   let parsed: URL;
@@ -247,8 +204,6 @@ export function createHubSignIn(options: HubSignInOptions = {}): HubSignIn {
       timeoutMs: options.timeoutMs,
     });
     if (!login.ok) {
-      // `/api/auth/login` names its refusal (`invalid_credentials`, …) in the
-      // body; the screen translates that code instead of guessing from 401.
       const errorCode = refusalCode(login.data);
       return {
         ok: false,
@@ -258,8 +213,6 @@ export function createHubSignIn(options: HubSignInOptions = {}): HubSignIn {
       };
     }
 
-    // The cookie is present after login, but "present" is not "accepted": only
-    // `/api/auth/me` proves the session before anything reaches the Keychain.
     const me = await apiFetch<unknown>(origin, "/api/auth/me", {
       credentials: "include",
       fetchImpl: options.fetchImpl,
@@ -271,9 +224,6 @@ export function createHubSignIn(options: HubSignInOptions = {}): HubSignIn {
     }
 
     const store = await backend();
-    // The flag is computed here, from the origin the opt-in admitted — never
-    // taken from the URL, a server answer or the store (ADR 0037 §2). A
-    // plaintext origin is exactly one `isHubOrigin` refuses.
     await writeSession(
       isHubOrigin(origin)
         ? { kind: "hub", origin }
@@ -284,12 +234,8 @@ export function createHubSignIn(options: HubSignInOptions = {}): HubSignIn {
   }
 
   async function signOut(origin: string): Promise<void> {
-    // Sign-out is the safe direction: a confirmed plaintext origin keeps its
-    // best-effort logout instead of being refused as insecure here.
     const target = normalizeHubOrigin(origin, { allowInsecure: true });
     if (target !== null) {
-      // Best effort: the Keychain entry goes even when the Hub cannot be
-      // reached, which is exactly when someone signs out.
       await apiFetch<unknown>(target, "/api/auth/logout", {
         method: "POST",
         credentials: "include",

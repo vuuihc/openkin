@@ -27,20 +27,6 @@ import type { ProvidersView } from "../providers/providersModel";
 import type { ThreadState } from "../thread/threadModel";
 import ConversationView from "./ConversationView";
 
-/**
- * KIN-MOBILE-001 R7 — the conversation's top bar as real chrome.
- *
- * The signed row (`KIN-MOBILE-001.md:143`) sends the 玻璃头部/导航条 through a
- * native surface and the 证据 row asks every R7 PR to carry this suite's
- * output. The bar is a frosted layer the transcript scrolls under, the first
- * turn still opens below it, and a reader who asked iOS for reduced
- * transparency (or any Android device) keeps today's opaque bar.
- *
- * The platform read is mocked the way `ProviderUsageSheet.glass.test.tsx`
- * mocks it: the view is rendered directly, so the assertions are about the
- * drawn surface and the list's content, not about iOS.
- */
-
 const TASK_ID = "task-glass";
 
 const EMPTY_USAGE: ProvidersView = {
@@ -77,11 +63,6 @@ function userTurn(text: string): Turn {
   };
 }
 
-/**
- * The platform's reduced-transparency preference. `AccessibilityInfo` is a
- * real module object, so its members are spied on rather than replacing the
- * whole of `react-native`: this suite renders the conversation.
- */
 const isReduceTransparencyEnabled = jest.spyOn(
   AccessibilityInfo,
   "isReduceTransparencyEnabled",
@@ -89,8 +70,6 @@ const isReduceTransparencyEnabled = jest.spyOn(
 const addEventListener = jest.spyOn(AccessibilityInfo, "addEventListener");
 
 beforeEach(() => {
-  // The platform default is an unobstructed surface; the reduced-transparency
-  // case overrides it.
   isReduceTransparencyEnabled.mockResolvedValue(false);
   addEventListener.mockImplementation(() => ({ remove: jest.fn() }) as never);
 });
@@ -140,11 +119,6 @@ type FiberNode = {
   return?: FiberNode | null;
 };
 
-/**
- * The FlatList's `ListHeaderComponent`, read from the fiber above the rendered
- * spacer: this renderer exposes no `findByType`, and the declared element is
- * what says which content comes first, before any notice or turn.
- */
 function listHeaderOf(view: View): ListHeaderElement {
   const spacer = view.getByTestId("conversation:header-spacer", {
     includeHiddenElements: true,
@@ -163,13 +137,9 @@ describe("KIN-MOBILE-001 R7 the conversation's glass header", () => {
     const view = await renderView([userTurn("hello")]);
     const header = view.getByTestId("conversation:header");
 
-    // The blur is the bar's background: it fills the header, so the transcript
-    // passing beneath is what tints the chrome.
     expect(within(header).getByTestId("glass-blur")).toBeTruthy();
     expect(within(header).queryByTestId("glass-opaque")).toBeNull();
 
-    // A header that paints its own background sits on top of the blur and
-    // hides it, which is the flat strip this row replaces.
     const headerStyle = StyleSheet.flatten(header.props.style) as {
       backgroundColor?: string;
     };
@@ -187,8 +157,6 @@ describe("KIN-MOBILE-001 R7 the conversation's glass header", () => {
     );
     expect(within(header).queryByTestId("glass-blur")).toBeNull();
 
-    // The bar reaches today's surface through the opaque branch, so a reader
-    // who asked for reduced transparency keeps the contrast they have now.
     const headerStyle = StyleSheet.flatten(header.props.style) as {
       backgroundColor?: string;
     };
@@ -198,8 +166,6 @@ describe("KIN-MOBILE-001 R7 the conversation's glass header", () => {
   it("KIN-MOBILE-001 R7: the transcript's first line rests below the header, never under it", async () => {
     const view = await renderWithInsets(59, [userTurn("hello")]);
 
-    // The spacer is the list header's first content: whatever the read's
-    // notices do, the transcript starts with the bar's full height reserved.
     const first = Children.toArray(listHeaderOf(view).props.children)[0] as
       | ReactElement<{ testID?: string }>
       | undefined;
@@ -214,8 +180,6 @@ describe("KIN-MOBILE-001 R7 the conversation's glass header", () => {
     expect(spacerStyle.height).toBe(headerTotalHeight(59));
     expect(headerTotalHeight(59)).toBe(HEADER_ROW_HEIGHT + headerTopInset(59));
 
-    // Decoration, not a reader stop: the back control stays the first thing
-    // VoiceOver says on this screen.
     expect(spacer.props.accessibilityElementsHidden).toBe(true);
     expect(spacer.props.importantForAccessibility).toBe(
       "no-hide-descendants",
@@ -233,8 +197,6 @@ describe("KIN-MOBILE-001 R7 the conversation's glass header", () => {
       },
     });
 
-    // The bar is lifted out of the flow so the transcript scrolls under it,
-    // and it draws the same hairline the composer uses.
     const headerStyle = StyleSheet.flatten(
       view.getByTestId("conversation:header").props.style,
     ) as {
@@ -254,9 +216,6 @@ describe("KIN-MOBILE-001 R7 the conversation's glass header", () => {
     expect(view.getByTestId("conversation:composerBar")).toBeTruthy();
     expect(view.getByTestId("conversation:composer")).toBeTruthy();
 
-    // The usage sheet is a native `Modal`, above the whole screen: the
-    // header's stacking index cannot cover it, so its close control still
-    // takes the press.
     await fireEvent.press(view.getByTestId("conversation:usage"));
     expect(view.getByTestId("usage-sheet", { includeHiddenElements: true })).toBeTruthy();
     const close = view.getByTestId("usage-close", { includeHiddenElements: true });
@@ -270,8 +229,6 @@ describe("KIN-MOBILE-001 R7 the conversation's glass header", () => {
     });
     const header = view.getByTestId("conversation:header");
 
-    // Same three cells, same order, same words: the glass layer precedes the
-    // row but is decoration, so the back control remains the first stop.
     const cells = within(header)
       .getAllByTestId(/^conversation:(?:back|title|usage)$/)
       .map((cell) => cell.props.testID);

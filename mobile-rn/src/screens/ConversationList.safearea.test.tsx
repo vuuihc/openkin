@@ -8,22 +8,6 @@ import { headerTopInset } from "../native/insets";
 import type { ListViewState } from "../list/listModel";
 import ConversationList from "./ConversationList";
 
-/**
- * KIN-MOBILE-001 R3 — the list's header sits below the status bar.
- *
- * On a notched iPhone the status bar's clock and battery painted over the
- * list's large title, because the list header never read the device's top
- * inset (EVIDENCE.md §已知 D5). The conversation header already threads the
- * same inset (`ConversationView.tsx:1077`); this suite pins the list to the
- * same arithmetic, at 390 in the phone stack and at 820 in the split's left
- * column.
- *
- * The provider is per-test, as in `Conversation.safearea.test.tsx`: the rest
- * of the phone suite renders without insets and must stay unaffected. The
- * zero-inset and no-provider cases are the controls — a blanket padding would
- * add air to a device that reports none, and the fallback must not throw.
- */
-
 const t = (key: string): string => key;
 
 function state(overrides: Partial<ListViewState> = {}): ListViewState {
@@ -110,16 +94,12 @@ describe("KIN-MOBILE-001 R3: the list clears the status bar", () => {
   it("KIN-MOBILE-001 R3: a device without an inset keeps the compact header", async () => {
     const screen = await render(withTopInset(0, list()));
 
-    // The control: a blanket padding would add notch-sized air to a phone
-    // that reports none.
     expect(navPaddingTop(screen)).toBe(12);
   });
 
   it("KIN-MOBILE-001 R3: a missing provider is a device that reports no inset", async () => {
     const screen = await render(list());
 
-    // The rest of the phone suite renders the list without a provider; the
-    // fallback must read zero rather than throw.
     expect(navPaddingTop(screen)).toBe(12);
   });
 
@@ -127,8 +107,6 @@ describe("KIN-MOBILE-001 R3: the list clears the status bar", () => {
     const screen = await render(withTopInset(59, list()));
     const root = screen.getByTestId("list-root");
 
-    // Paint order, not colour: the bar is the first thing in the column and
-    // the scroller follows it, so no row can be laid out under the clock.
     const direct = root.children;
     const testIdOf = (child: (typeof direct)[number]) =>
       typeof child === "string" ? undefined : child.props.testID;
@@ -146,10 +124,6 @@ describe("KIN-MOBILE-001 R3: the list clears the status bar", () => {
     expect(scroller.position).not.toBe("absolute");
     expect(scroller.marginTop ?? 0).toBe(0);
 
-    // The bar's own top starts at the inset, and the bar stays in normal
-    // flow: an absolutely positioned bar keeps the child order and its own
-    // box, yet reserves no space, so the first row would sit under the clock
-    // again.
     const nav = StyleSheet.flatten(screen.getByTestId("list-nav").props.style);
     expect(nav.paddingTop).toBe(headerTopInset(59));
     expect(nav.position).not.toBe("absolute");
@@ -160,8 +134,6 @@ describe("KIN-MOBILE-001 R3: the list clears the status bar", () => {
       withTopInset(59, list({ status: "loading", groups: [] })),
     );
 
-    // The first frame is the same nav bar as the loaded page, so the header
-    // does not move when the rows arrive.
     expect(navPaddingTop(screen)).toBe(67);
   });
 

@@ -1,23 +1,8 @@
-/**
- * KIN-MOBILE-001 R2 — the `?token=` pairing link.
- *
- * The node prints a link the owner pastes (or scans) into a fresh install. The
- * link is parsed here, before anything is stored: the token is the secret, the
- * origin is where to send it, and the display form keeps the token out of the
- * screen and out of any URL the app later builds.
- *
- * Pure on purpose. It never reaches the Keychain or the network, so a malformed
- * or foreign link cannot leave half a session behind.
- */
 
 export type PairingLink = {
   /** The node to talk to, or null when the link names none (a bare app link). */
   origin: string | null;
   token: string;
-  /**
-   * True for a daemon QR link (`?pairing=1`): the token is a one-time secret
-   * that must be exchanged for a device token before any API call.
-   */
   pairing: boolean;
   /** Origin-only text safe to show and to keep for a retry. */
   display: string;
@@ -85,10 +70,6 @@ export function parsePairingLink(raw: string): PairingLinkResult {
   };
 }
 
-/**
- * The origin-only form of a link. Never contains the token or the query
- * string; an unparseable string redacts to the empty string.
- */
 export function redactToken(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed === "") return "";

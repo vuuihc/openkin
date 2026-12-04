@@ -5,16 +5,6 @@ import type { ThreadState } from "../thread/threadModel";
 import { t } from "../i18n";
 import ConversationView, { shouldShowActivity } from "./ConversationView";
 
-/**
- * KIN-MOBILE-002 §3 慢 — the running round's activity line.
- *
- * The signed slow cell reads 流式时脊为蓝、活动行「运行中 · 已用 N Token」. The
- * thinking row owns the silence before the first token; once content exists
- * the activity line is the next cue, so the two never share a moment
- * (TASTE 15). The count is the task row's cumulative total from the daemon;
- * without one the line stays away and the header's 「运行中」 is the cue.
- */
-
 const TASK_ID = "task-activity";
 
 type ViewProps = Partial<Parameters<typeof ConversationView>[0]>;
@@ -65,8 +55,6 @@ describe("KIN-MOBILE-002 §3 慢 the activity token line", () => {
       state: state(turns, { running: true, tokensUsed: 1234 }),
     });
 
-    // The shared formatter (ui/src/lib/usage.ts) owns the number's spelling:
-    // 1234 tokens is "1.2k", and the row carries the signed sentence.
     expect(
       view.getByText(t("chat.activityRunningTokens", { tokens: "1.2k" })),
     ).toBeTruthy();
@@ -88,8 +76,6 @@ describe("KIN-MOBILE-002 §3 慢 the activity token line", () => {
     expect(second.getByTestId("conversation:activity")).toBeTruthy();
     expect(second.queryByTestId("conversation:thinking")).toBeNull();
 
-    // The footer checks the thinking row first, so the exclusion inside the
-    // predicate is invisible to the rendered tree; pin it directly.
     expect(
       shouldShowActivity(state(silent, { running: true, tokensUsed: 1545 }), true),
     ).toBe(false);
@@ -127,8 +113,6 @@ describe("KIN-MOBILE-002 §3 慢 the activity token line", () => {
     expect(row.props.accessibilityLiveRegion).toBe("polite");
     expect(row.props.accessibilityRole).toBeUndefined();
     expect(row.props.onPress).toBeUndefined();
-    // The dot is decoration beside the spoken sentence, never read alone.
-    // It is hidden from accessibility trees, so the query must ask for it.
     expect(
       view.getByTestId("conversation:activity-dot", {
         includeHiddenElements: true,

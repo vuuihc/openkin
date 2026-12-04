@@ -16,32 +16,11 @@ import { palette, radius } from "../theme/tokens";
 import type { ThreadState } from "../thread/threadModel";
 import ConversationView from "./ConversationView";
 
-/**
- * KIN-MOBILE-002 R5 — the composer's signed visual.
- *
- * The frame (`KIN-MOBILE-002.figma/frames/04-phone-composer-approval.svg`) and
- * the story's R5 row (`KIN-MOBILE-002.md:29`) ask for one glass capsule above
- * the home indicator, a circular Send that is filled only while a draft exists,
- * a circular Stop while a round runs, and queued rows that keep their words and
- * their 44pt 撤回 inside the capsule. DESIGN.md:47 adds the screen-level rule:
- * a pending 批准 outranks Send, so Send is not the filled primary then.
- *
- * Element-level styles in both schemes, the same seam
- * `Approvals.visual.test.tsx` and `ProviderUsage.visual.test.tsx` use; the
- * behaviour behind these controls (queueing, withdrawing, stopping) stays
- * pinned by `Conversation.test.tsx`.
- */
-
 jest.mock("react-native/Libraries/Utilities/useColorScheme", () => ({
   __esModule: true,
   default: jest.fn(),
 }));
 
-/**
- * The liquid-glass view is only drawn on iOS 26 and only by the composer; the
- * mock keeps that branch renderable without the native module, and every other
- * suite that renders `GlassSurface` never reaches the lazy import.
- */
 jest.mock("expo-glass-effect", () => ({
   __esModule: true,
   GlassView: "GlassView",
@@ -152,8 +131,6 @@ describe("KIN-MOBILE-002 R5 composer capsule visual", () => {
       const bar = view.getByTestId("conversation:composerBar");
       const barStyle = style(view, "conversation:composerBar");
 
-      // One capsule at the signed 22pt radius (DESIGN.md:39), a single
-      // hairline all round and no top border — the flat strip this replaces.
       expect(barStyle.borderRadius).toBe(radius.composer);
       expect(barStyle.borderWidth).toBe(StyleSheet.hairlineWidth);
       expect(barStyle.borderColor).toBe(palette[scheme].hairlineStrong);
@@ -161,13 +138,9 @@ describe("KIN-MOBILE-002 R5 composer capsule visual", () => {
       expect(barStyle.overflow).toBe("hidden");
       expect(barStyle.marginHorizontal).toBe(16);
 
-      // The surface is glass, not paint: the bar stays transparent and the
-      // glass layer behind it is what the reader sees (the header's switch).
       expect(barStyle.backgroundColor).toBe("transparent");
       expect(within(bar).getByTestId(/^glass-/)).toBeTruthy();
 
-      // It floats: the safe-area clearance stays outside the capsule, plus the
-      // 8pt of air that keeps it off the home indicator.
       const dock = style(view, "conversation:composerDock");
       expect(dock.paddingBottom).toBe(composerBottomInset(34));
       expect(barStyle.marginBottom).toBe(8);
@@ -226,8 +199,6 @@ describe("KIN-MOBILE-002 R5 composer capsule visual", () => {
       "still send this",
     );
 
-    // One filled primary per screen (DESIGN.md:47): 批准 owns it, so Send
-    // keeps its outline — but it is not hidden and still works.
     const send = style(view, "conversation:send");
     expect(send.backgroundColor).toBe("transparent");
     expect(

@@ -1,6 +1,3 @@
-/**
- * Main-process IPC handlers for the desktop shell.
- */
 
 import { BrowserWindow, dialog, ipcMain } from "electron";
 import {
@@ -23,9 +20,6 @@ export function registerIpcHandlers(): void {
   if (registered) return;
   registered = true;
 
-  // The console reports its first committed screen here. The recorder is
-  // built once per launch, so a reload cannot stamp the mark twice, and a
-  // boot page or about:blank frame is refused by the URL rule.
   const recordConsoleInteractive = createConsoleInteractiveRecorder({
     trace: traceStartup,
     isConsoleURL,
@@ -36,8 +30,6 @@ export function registerIpcHandlers(): void {
         event.senderFrame?.url ?? event.sender.getURL(),
       );
     } catch {
-      // A report from a frame that is already gone is not a startup mark,
-      // and never a reason to take the shell down.
     }
   });
 

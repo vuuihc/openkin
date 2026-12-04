@@ -123,10 +123,6 @@ describe("KIN-START-003 the run-settings sheet", () => {
     await fireEvent(handle, "responderRelease", { nativeEvent: { pageY: 300 } });
     expect(screen.queryByTestId("start-run-layer")).toBeNull();
     expect(screen.getByTestId("start-row-agent")).toBeTruthy();
-    // The layer closed instead of the sheet, so the card is still on screen:
-    // it must have sprung back from where the finger let go, not stay there.
-    // A spring rests inside its own displacement threshold, so the position
-    // is zero to a hundredth of a point rather than exactly zero.
     await waitFor(() => expect(cardTranslateY(screen)).toBeCloseTo(0, 2));
     // The Modal's back handler reaches the same layer-first gate.
     await fireEvent.press(screen.getByTestId("start-row-agent"));

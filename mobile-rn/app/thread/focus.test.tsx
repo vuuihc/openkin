@@ -9,18 +9,6 @@ import type {
 import type { Session } from "../../src/auth/tokenStore";
 import { focusNode } from "../../src/a11y/focus";
 
-/**
- * KIN-MOBILE-001 §6 离开再回来 / §8 — a deep link's `?focus=` reaches the tree.
- *
- * `src/push/route.ts:170` builds `/thread/<id>?focus=<record-id>`; the route is
- * the one place that reads it, hands it to the conversation and drops it once
- * the conversation has spent it. The reveal itself (dock order, the one reader
- * move) is pinned in `src/screens/Conversation.focusCard.test.tsx`; this suite
- * pins the route contract end to end with the real screen, a fake session and
- * a fake network: nothing is applied before the first pending read answers,
- * and a read that lands after the screen closed moves nothing (AGENTS.md §11).
- */
-
 let mockParams: Record<string, string> = {};
 const mockRouter = {
   back: jest.fn(),
@@ -124,10 +112,6 @@ function jsonResponse(body: unknown, status = 200): Response {
   } as unknown as Response;
 }
 
-/**
- * The two pending lists the conversation reads. They stay unanswered until the
- * test resolves them, so a cold start can be observed before its first read.
- */
 function holdPending(): {
   readonly approvals: Promise<Approval[]>;
   readonly questions: Promise<UserQuestion[]>;
@@ -165,8 +149,6 @@ function installFetch(held: ReturnType<typeof holdPending>): void {
     if (url === `${ORIGIN}/api/user-questions?status=pending`) {
       return jsonResponse(await held.questions);
     }
-    // The live stream has no body in this fake: the thread reads its history
-    // over REST and the stream simply reports itself offline.
     return jsonResponse([]);
   }) as unknown as typeof fetch;
 }
@@ -185,11 +167,6 @@ function focusCallFor(testID: string): unknown[] | undefined {
   );
 }
 
-/**
- * The route dropped the focus parameter. `toHaveBeenCalledWith({focus:
- * undefined})` cannot pin this: Jest's equality ignores an undefined-valued
- * property, so it also matches `{}` — the key itself must be asserted.
- */
 function droppedFocusParam(): boolean {
   const [params] = mockRouter.setParams.mock.calls[0] ?? [];
   if (params === undefined) return false;
@@ -220,8 +197,6 @@ describe("KIN-MOBILE-001 §6 thread route focus", () => {
 
     await render(<ThreadRoute />);
 
-    // The cold start has no list yet: nothing has been revealed and the
-    // parameter is still there for the read that is about to answer.
     await act(async () => {
       await Promise.resolve();
     });
@@ -254,14 +229,10 @@ describe("KIN-MOBILE-001 §6 thread route focus", () => {
 
     const screen = await render(<ThreadRoute />);
 
-    // The thread may have painted, but the pending lists have not answered:
-    // the named card is not yet a fact, so nothing moves and nothing drops.
     await act(async () => {
       await Promise.resolve();
     });
     expect(screen.queryByTestId("card:approval:a2")).toBeNull();
-    // The view's own entry move (the conversation title) may already have
-    // happened; no call has landed on the card, and no param was dropped.
     expect(focusCallFor("card:approval:a2")).toBeUndefined();
     expect(mockRouter.setParams).not.toHaveBeenCalled();
 
@@ -289,8 +260,6 @@ describe("KIN-MOBILE-001 §6 thread route focus", () => {
     });
     screen.unmount();
 
-    // The answer arrives after the screen is gone: it belongs to a flow that
-    // no longer exists and must paint nothing, move nothing, drop nothing.
     await act(async () => {
       held.answer([approval("a1", 2), approval("a2", 1)]);
       await Promise.resolve();

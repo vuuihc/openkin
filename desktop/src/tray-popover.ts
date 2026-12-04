@@ -1,7 +1,3 @@
-/**
- * Frameless 360×480 tray popover (design 2a).
- * Loads the SPA at /tray with the daemon token.
- */
 import {
   BrowserWindow,
   screen,
@@ -60,10 +56,6 @@ export class TrayPopover {
     if (!this.win) return;
     this.ignoreBlur = true;
     this.position(trayBounds);
-    // The page is live — it holds a WebSocket to the daemon — so reopening the
-    // popover shows it rather than reloading it; see popover-load.ts. What the
-    // page was loaded with is remembered here, because the console strips the
-    // token out of its own URL and a failed load keeps the URL it aimed at.
     if (
       popoverNeedsLoad(`${DAEMON_BASE}/tray`, {
         currentURL: this.win.webContents.getURL(),
@@ -141,8 +133,6 @@ export class TrayPopover {
 
     this.win = new BrowserWindow(opts);
 
-    // A fresh window has no page: whatever the last one loaded says nothing
-    // about this one.
     this.loaded = false;
     this.loadedToken = null;
     this.loadFailed = false;
@@ -158,8 +148,6 @@ export class TrayPopover {
       this.win = null;
     });
 
-    // Escape dismisses a popover; click-away already does, but the key is what
-    // a keyboard user reaches for.
     this.win.webContents.on("before-input-event", (event, input) => {
       if (input.type === "keyDown" && input.key === "Escape") {
         event.preventDefault();
@@ -179,8 +167,6 @@ export class TrayPopover {
           "attempt=",
           this.loadAttempts + 1,
         );
-        // The URL still names what was asked for, so only this flag can say the
-        // page on screen is Chromium's error page.
         this.loadFailed = true;
         this.loaded = false;
         this.scheduleLoadRetry();
@@ -244,8 +230,6 @@ export class TrayPopover {
     const url = token
       ? `${base}/tray?token=${encodeURIComponent(token)}`
       : `${base}/tray`;
-    // Remember what this load is being made with: the page will strip the
-    // token from its URL, and nothing else will know it was there.
     this.loadedToken = token;
     this.loadFailed = false;
     this.loaded = false;

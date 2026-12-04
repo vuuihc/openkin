@@ -2,17 +2,6 @@ import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { fireEvent, render, waitFor } from "@testing-library/react-native";
 import { Text, View } from "react-native";
 
-/**
- * KIN-MOBILE-001 R5 — the split route turns a settled pending decision into a
- * list re-read, and the phone route stays out of it.
- *
- * `ListScreen` already re-reads when its `focusEpoch` changes (pinned in
- * `src/screens/ListScreen.test.tsx` and `app/list.focus.test.tsx`); the split
- * route is the only place that can raise it for a decision made beside the
- * list. On a phone the list is not mounted, so the conversation must not be
- * handed a callback that would re-read a screen that does not exist.
- */
-
 let mockWidth = 390;
 let mockId = "task-7";
 const mockRouter = {
