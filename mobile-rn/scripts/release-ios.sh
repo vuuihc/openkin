@@ -6,16 +6,11 @@
 #   [KIN_ASC_KEY_PATH=… KIN_ASC_KEY_ID=… KIN_ASC_ISSUER_ID=…] \
 #     scripts/release-ios.sh [--archive-only]
 #
-# This is the TestFlight build now (R-rn-testflight): same bundle id, team and
-# version defaults as the Capacitor shell in ../mobile, which still exists but
-# no longer ships. The generated ios/ project is gitignored and recreated by
-# `expo prebuild` on every run, so nothing here needs to be committed.
+# The TestFlight build now (R-rn-testflight). The generated ios/ project is
+# gitignored and recreated by `expo prebuild` on every run.
 #
-# Signing is automatic against the team in the Capacitor pbxproj — the one
-# place the team id is written down. Archiving needs this Mac signed in to that
-# Apple ID in Xcode (Settings → Accounts), and so does uploading — unless you
-# hand the upload an App Store Connect API key, which needs no signed-in
-# account. All three or none:
+# Archiving needs this Mac signed in to the Apple ID in Xcode, and so does
+# uploading unless you provide an App Store Connect API key:
 #
 #   KIN_ASC_KEY_PATH=/path/to/AuthKey_ABC123DEFG.p8
 #   KIN_ASC_KEY_ID=ABC123DEFG
@@ -31,12 +26,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR/.."
 
-# One implementation of the export auth and argv, shared with the Capacitor
-# script. The cutover story deletes the Capacitor mobile/ tree and has to move
-# this library then; the release suite resolves this path, so that deletion
-# fails loudly instead of shipping an upload that silently falls back to the
-# Xcode account.
-source "$SCRIPT_DIR/../../mobile/scripts/lib/export-args.sh"
+source "$SCRIPT_DIR/lib/export-args.sh"
 
 ARCHIVE_ONLY=0
 [[ "${1:-}" == "--archive-only" ]] && ARCHIVE_ONLY=1
@@ -69,10 +59,9 @@ if ! git check-ignore -q ios/; then
   exit 1
 fi
 
-CAPACITOR_PBXPROJ="../mobile/ios/App/App.xcodeproj/project.pbxproj"
-TEAM_ID="${KIN_TEAM_ID:-$(sed -n 's/.*DEVELOPMENT_TEAM = \([A-Z0-9]*\);.*/\1/p' "$CAPACITOR_PBXPROJ" | head -1)}"
+TEAM_ID="${KIN_TEAM_ID:-3JNM44H94T}"
 [[ -n "$TEAM_ID" ]] || {
-  echo "error: no DEVELOPMENT_TEAM in $CAPACITOR_PBXPROJ (pass KIN_TEAM_ID)" >&2
+  echo "error: no TEAM_ID configured (pass KIN_TEAM_ID)" >&2
   exit 1
 }
 

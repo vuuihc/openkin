@@ -3,10 +3,8 @@
  *   - macOS tray template icons (black glyphs, transparent background)
  *   - the app icon: dark square with a white "K"
  *       desktop/assets/icon.png + icon.icns  (Electron dock/Finder)
- *       mobile/.../AppIcon-1024.png           (iOS; opaque, edge to edge)
  *
- * One painter, three files: the phone app and the menu-bar app are the same
- * product and must not drift into two different icons.
+ * One painter across desktop and web icons.
  */
 import { deflateSync, inflateSync } from "node:zlib";
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
@@ -271,28 +269,12 @@ const iconPng = join(assets, "icon.png");
 writeGrayAlphaPng(iconPng, 512, paintAppIcon);
 writeIcns(iconPng, join(assets, "icon.icns"));
 
-const iosIcon = join(
-  repoRoot,
-  "mobile",
-  "ios",
-  "App",
-  "App",
-  "Assets.xcassets",
-  "AppIcon.appiconset",
-  "AppIcon-1024.png",
-);
-mkdirSync(dirname(iosIcon), { recursive: true });
-writeRgbPng(iosIcon, 1024, paintIosAppIcon);
-
 const webIcons = join(repoRoot, "ui", "public", "icons");
 mkdirSync(webIcons, { recursive: true });
 writeRgbPng(join(webIcons, "icon-192.png"), 192, paintIosAppIcon);
 writeRgbPng(join(webIcons, "icon-512.png"), 512, paintIosAppIcon);
 
 console.log("desktop: icons written to assets/ (rounded-square app icon)");
-console.log(
-  "mobile: iOS app icon written to Assets.xcassets/AppIcon.appiconset",
-);
 console.log(
   "ui: web icons written to ui/public/icons/ (icon-192.png, icon-512.png)",
 );

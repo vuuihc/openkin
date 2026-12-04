@@ -23,8 +23,7 @@ import { afterEach, describe, expect, it } from "@jest/globals";
  */
 
 const REPO = path.resolve(__dirname, "../../..");
-const LIB = path.join(REPO, "mobile/scripts/lib/export-args.sh");
-const RELEASE_SCRIPT = path.join(REPO, "mobile/scripts/release-ios.sh");
+const LIB = path.join(REPO, "mobile-rn/scripts/lib/export-args.sh");
 /** The TestFlight build now: the Expo/RN release script under `mobile-rn/`. */
 const RN_RELEASE_SCRIPT = path.join(REPO, "mobile-rn/scripts/release-ios.sh");
 
@@ -282,19 +281,6 @@ describe("KIN-MOBILE-001 release: TestFlight export auth", () => {
         namesVariable: true,
       });
     }
-  });
-
-  it("KIN-MOBILE-001 release: release-ios.sh uploads through the shared export runner", () => {
-    const source = fs.readFileSync(RELEASE_SCRIPT, "utf8");
-    // Comments may name the flags; only executable lines can carry a second argv.
-    const executable = executableLines(source).join("\n");
-
-    // The script must load the library and call its runner ...
-    expect(source).toMatch(/source\s+"[^"]*lib\/export-args\.sh"/);
-    expect(source).toMatch(/^run_ios_export\s+\\$/m);
-    // ... so the library cannot be green while the script keeps a second argv.
-    expect(executable).not.toMatch(/xcodebuild\s+-exportArchive/);
-    expect(executable).not.toMatch(/-authenticationKey(Path|ID|IssuerID)/);
   });
 
   it("KIN-MOBILE-001 release: the RN release script uploads through the shared export runner", () => {
