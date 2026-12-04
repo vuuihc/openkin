@@ -1,0 +1,28 @@
+{
+  "mode": "off",
+  "max_concurrent": 1,
+  "max_consecutive_failures": 2,
+  "repo_root": "/Users/vuuihc/Workspace/study/kin-multidevice",
+  "worktree_root": "/Users/vuuihc/.kin/worktrees/v2",
+  "agent_cmd": [
+    "/Users/vuuihc/Library/pnpm/claude",
+    "-p",
+    "--dangerously-skip-permissions"
+  ],
+  "sprint": {
+    "timeout_sec": 1800,
+    "check_cmd": "./scripts/check.sh",
+    "require_review": false,
+    "auto_merge_main": true,
+    "prompt_file": "ops/rsi/prompts/sprint.md",
+    "queue_file": "ops/rsi/BACKLOG.md"
+  },
+  "polish": {
+    "timeout_sec": 2400,
+    "check_cmd": "./scripts/check.sh --full",
+    "require_review": true,
+    "auto_merge_main": false,
+    "prompt_file": "ops/rsi/prompts/polish.md",
+    "queue_file": "ops/rsi/FEEDBACK.md"
+  }
+}

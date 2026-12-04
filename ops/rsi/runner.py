@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""Lean mode-driven OpenKin RSI v2 runner (Python stdlib only)."""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import fcntl
+import json
+import os
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+from typing import Any
+
+DEFAULT_LOCK = Path(os.environ.get("OPENKIN_RSI_LOCK", "/tmp/openkin-rsi-v2.lock"))
+QUEUE_RE = re.compile(r"^(\s*-\s+\[\s\]\s+)(.+?)\s*$")
+DONE_RE = re.compile(r"^\s*-\s+\[[xX]\]\s+")
+
+
+def repo_root_from_cli(root_arg: str | None) -> Path:
+    return Path(root_arg).resolve() if root_arg else Path(__file__).resolve().parents[2]
+
+
+def load_json(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def save_json(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def parse_queue(path: Path) -> tuple[list[tuple[int, str]], int]:
+    if not path.is_file():
+        return [], 0
+    pending, done = [], 0
+    for idx, line in enumerate(path.read_text(encoding="utf-8").splitlines()):
+        if DONE_RE.match(line):
+            done += 1
+        elif m := QUEUE_RE.match(line):
+            pending.append((idx, m.group(2)))
+    return pending, done
+
+
+def mark_done(path: Path, line_idx: int) -> None:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if 0 <= line_idx < len(lines):
+        lines[line_idx] = re.sub(r"^(\s*-\s+)\[\s\]", r"\1[x]", lines[line_idx], count=1)
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def slugify(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:36].strip("-") or "task"
+
+
+def now_utc() -> str:
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def run_pg_cmd(argv: list[str], cwd: Path, log_fh: Any, timeout_sec: int, on_start: Any = None) -> tuple[int, bool]:
+    proc = subprocess.Popen(argv, cwd=str(cwd), stdout=log_fh, stderr=subprocess.STDOUT, start_new_session=True, text=True)
+    if on_start:
+        on_start(proc.pid)
+    try:
+        return proc.wait(timeout=timeout_sec), False
+    except subprocess.TimeoutExpired:
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(proc.pid, sig)
+            except ProcessLookupError:
+                break
+            try:
+                proc.wait(timeout=3)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        return 124, True
+
+
+def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", "-C", str(cwd), *args], text=True, capture_output=True, check=check)
+
+
+def cmd_status(root: Path) -> int:
+    cfg, st = load_json(root / "ops/rsi/config.json"), load_json(root / "ops/rsi/state.json")
+    mode = cfg.get("mode", "off")
+    q_path = root / cfg["polish" if mode == "polish" else "sprint"]["queue_file"]
+    pending, done = parse_queue(q_path)
+    print(json.dumps({
+        "mode": mode, "paused": st.get("paused", False), "pause_reason": st.get("pause_reason", ""),
+        "consecutive_failures": st.get("consecutive_failures", 0),
+        "max_consecutive_failures": cfg.get("max_consecutive_failures", 2),
+        "queue_file": str(q_path.relative_to(root)), "pending": len(pending), "done": done,
+        "next_item": pending[0][1] if pending else None,
+        "active_pid": st.get("active_pid"), "last_run": st.get("last_run"),
+    }, indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_mode(root: Path, mode: str) -> int:
+    p = root / "ops/rsi/config.json"
+    cfg = load_json(p)
+    cfg["mode"] = mode
+    save_json(p, cfg)
+    print(f"mode={mode}")
+    return 0
+
+
+def cmd_pause(root: Path, reason: str) -> int:
+    p = root / "ops/rsi/state.json"
+    st = load_json(p)
+    st["paused"], st["pause_reason"] = True, reason or "manual pause"
+    save_json(p, st)
+    print(f"paused: {st['pause_reason']}")
+    return 0
+
+
+def cmd_resume(root: Path) -> int:
+    p = root / "ops/rsi/state.json"
+    st = load_json(p)
+    st["paused"], st["pause_reason"], st["consecutive_failures"] = False, "", 0
+    save_json(p, st)
+    print("resumed")
+    return 0
+
+
+def record_failure(st: dict[str, Any], st_path: Path, cfg: dict[str, Any], info: dict[str, Any]) -> int:
+    st["active_pid"] = None
+    st["active_item"] = None
+    st["consecutive_failures"] = int(st.get("consecutive_failures", 0)) + 1
+    st["last_run"] = info
+    st["history"] = ([info] + list(st.get("history", [])))[:20]
+    cap = int(cfg.get("max_consecutive_failures", 2))
+    if st["consecutive_failures"] >= cap:
+        st["paused"] = True
+        st["pause_reason"] = f"auto-paused after {st['consecutive_failures']} consecutive failures: {info['status']}"
+    save_json(st_path, st)
+    return 1
+
+
+def cmd_tick(root: Path, dry_run: bool, is_tick: bool) -> int:
+    cfg_path = root / "ops/rsi/config.json"
+    st_path = root / "ops/rsi/state.json"
+    cfg = load_json(cfg_path)
+    st = load_json(st_path)
+    mode = cfg.get("mode", "off")
+    if mode == "off":
+        print("idle: mode=off")
+        return 0
+    if mode not in ("sprint", "polish"):
+        print(f"error: unknown mode {mode!r}", file=sys.stderr)
+        return 1
+    if st.get("paused"):
+        print(f"paused: {st.get('pause_reason') or 'manual'}")
+        return 0
+    cap = int(cfg.get("max_consecutive_failures", 2))
+    if int(st.get("consecutive_failures", 0)) >= cap:
+        print(f"paused: consecutive_failures={st.get('consecutive_failures')} >= {cap}")
+        return 0
+
+    mode_cfg = cfg[mode]
+    q_path = root / mode_cfg["queue_file"]
+    pending, _ = parse_queue(q_path)
+    if not pending:
+        print(f"idle: no pending items in {mode_cfg['queue_file']}")
+        return 0
+    line_idx, item = pending[0]
+
+    lock_path = Path(os.environ.get("OPENKIN_RSI_LOCK", str(DEFAULT_LOCK)))
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_fh = lock_path.open("w", encoding="utf-8")
+    try:
+        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("busy: another runner holds lock")
+        lock_fh.close()
+        return 0 if is_tick else 1
+
+    try:
+        run_id = f"{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}"
+        slug = slugify(item)
+        wt_root = Path(cfg.get("worktree_root", "/tmp/openkin-worktrees"))
+        wt_dir = wt_root / f"{run_id}-{slug}"
+        branch = f"rsi-v2/{run_id}-{slug}"
+        if dry_run:
+            print(json.dumps({
+                "dry_run": True,
+                "mode": mode,
+                "item": item,
+                "branch": branch,
+                "worktree": str(wt_dir),
+                "check_cmd": mode_cfg["check_cmd"],
+            }, ensure_ascii=False))
+            return 0
+
+        dirty = git(
+            root, "status", "--porcelain", "--", ".", ":!ops/rsi/state.json", ":!ops/rsi/config.json",
+            check=False,
+        ).stdout.strip()
+        if dirty:
+            return record_failure(st, st_path, cfg, {
+                "ts": now_utc(), "mode": mode, "item": item, "status": "dirty_root",
+            })
+
+        wt_root.mkdir(parents=True, exist_ok=True)
+        git(root, "worktree", "add", "-b", branch, str(wt_dir), "main")
+        runs_dir = root / "ops/rsi/runs"
+        runs_dir.mkdir(parents=True, exist_ok=True)
+        log_path = runs_dir / f"{run_id}-{slug}.log"
+
+        prompt_txt = (root / mode_cfg["prompt_file"]).read_text(encoding="utf-8")
+        full_prompt = f"{prompt_txt.rstrip()}\n\n## Assigned Task\n- {item}\n"
+        agent_argv = list(cfg["agent_cmd"]) + [full_prompt]
+        timeout_sec = int(mode_cfg.get("timeout_sec", 1800))
+
+        def set_pid(pid: int) -> None:
+            st["active_pid"] = pid
+            st["active_item"] = item
+            save_json(st_path, st)
+
+        with log_path.open("w", encoding="utf-8") as log_fh:
+            log_fh.write(f"=== {now_utc()} mode={mode} item={item} ===\n")
+            log_fh.flush()
+            rc, timed_out = run_pg_cmd(agent_argv, wt_dir, log_fh, timeout_sec, on_start=set_pid)
+            if timed_out or rc != 0:
+                git(root, "worktree", "remove", "--force", str(wt_dir), check=False)
+                return record_failure(st, st_path, cfg, {
+                    "ts": now_utc(), "mode": mode, "item": item,
+                    "status": "agent_timeout" if timed_out else f"agent_exit_{rc}",
+                    "branch": branch, "log": str(log_path),
+                })
+
+            if git(wt_dir, "status", "--porcelain", check=False).stdout.strip():
+                git(wt_dir, "add", "-A")
+                git(wt_dir, "commit", "-m", f"feat(rsi): {slug}")
+
+            ahead = int(git(wt_dir, "rev-list", "--count", "main..HEAD").stdout.strip() or "0")
+            if ahead == 0:
+                git(root, "worktree", "remove", "--force", str(wt_dir), check=False)
+                return record_failure(st, st_path, cfg, {
+                    "ts": now_utc(), "mode": mode, "item": item, "status": "no_changes",
+                    "log": str(log_path),
+                })
+
+            heavy = str(root / "ops/rsi/heavy.sh")
+            check_argv = ["bash", heavy, *shlex.split(mode_cfg["check_cmd"])]
+            log_fh.write(f"\n=== check: {mode_cfg['check_cmd']} ===\n")
+            log_fh.flush()
+            chk_rc, chk_to = run_pg_cmd(check_argv, wt_dir, log_fh, timeout_sec)
+            if chk_to or chk_rc != 0:
+                git(root, "worktree", "remove", "--force", str(wt_dir), check=False)
+                return record_failure(st, st_path, cfg, {
+                    "ts": now_utc(), "mode": mode, "item": item,
+                    "status": "check_timeout" if chk_to else f"check_exit_{chk_rc}",
+                    "branch": branch, "log": str(log_path),
+                })
+
+        merged = False
+        if mode_cfg.get("auto_merge_main", True):
+            rb = git(wt_dir, "rebase", "main", check=False)
+            if rb.returncode != 0:
+                git(wt_dir, "rebase", "--abort", check=False)
+                git(root, "worktree", "remove", "--force", str(wt_dir), check=False)
+                return record_failure(st, st_path, cfg, {
+                    "ts": now_utc(), "mode": mode, "item": item, "status": "rebase_conflict",
+                    "branch": branch, "log": str(log_path),
+                })
+            git(root, "merge", "--ff-only", branch)
+            git(root, "worktree", "remove", "--force", str(wt_dir), check=False)
+            git(root, "branch", "-d", branch, check=False)
+            merged = True
+        else:
+            git(root, "worktree", "remove", "--force", str(wt_dir), check=False)
+
+        mark_done(q_path, line_idx)
+        info = {
+            "ts": now_utc(), "mode": mode, "item": item,
+            "status": "merged" if merged else "branch_ready",
+            "branch": branch, "log": str(log_path),
+        }
+        st["active_pid"] = None
+        st["active_item"] = None
+        st["consecutive_failures"] = 0
+        st["last_run"] = info
+        st["history"] = ([info] + list(st.get("history", [])))[:20]
+        save_json(st_path, st)
+        if merged:
+            git(root, "add", str(q_path.relative_to(root)), "ops/rsi/state.json")
+            git(root, "commit", "-m", f"chore(ops): mark {slug} done")
+        print(json.dumps(info, ensure_ascii=False))
+        return 0
+    finally:
+        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+        lock_fh.close()
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description="OpenKin RSI v2 runner")
+    p.add_argument("--root", help="Repository root override")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("status")
+    mp = sub.add_parser("mode")
+    mp.add_argument("value", choices=["sprint", "polish", "off"])
+    pp = sub.add_parser("pause")
+    pp.add_argument("reason", nargs="?", default="manual pause")
+    sub.add_parser("resume")
+    for name in ("tick", "run-once"):
+        tp = sub.add_parser(name)
+        tp.add_argument("--dry-run", action="store_true")
+
+    args = p.parse_args(argv)
+    root = repo_root_from_cli(args.root)
+    if args.cmd == "status":
+        return cmd_status(root)
+    if args.cmd == "mode":
+        return cmd_mode(root, args.value)
+    if args.cmd == "pause":
+        return cmd_pause(root, args.reason)
+    if args.cmd == "resume":
+        return cmd_resume(root)
+    return cmd_tick(root, args.dry_run, args.cmd == "tick")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

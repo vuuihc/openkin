@@ -1,0 +1,9 @@
+{
+  "paused": false,
+  "pause_reason": "",
+  "consecutive_failures": 0,
+  "active_pid": null,
+  "active_item": null,
+  "last_run": null,
+  "history": []
+}
