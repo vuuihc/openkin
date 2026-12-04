@@ -4,6 +4,22 @@
   "consecutive_failures": 0,
   "active_pid": null,
   "active_item": null,
-  "last_run": null,
-  "history": []
+  "last_run": {
+    "ts": "2026-12-04T23:52:03Z",
+    "mode": "sprint",
+    "item": "F2 mid-run control parity: unified agent/model/permission/cwd pickers plus honest interrupt + follow-up steer controls",
+    "status": "merged",
+    "branch": "rsi-v2/20261204-233602-c88a-f2-mid-run-control-parity-unified-ag",
+    "log": "/Users/vuuihc/Workspace/study/kin-multidevice/ops/rsi/runs/20261204-233602-c88a-f2-mid-run-control-parity-unified-ag.log"
+  },
+  "history": [
+    {
+      "ts": "2026-12-04T23:52:03Z",
+      "mode": "sprint",
+      "item": "F2 mid-run control parity: unified agent/model/permission/cwd pickers plus honest interrupt + follow-up steer controls",
+      "status": "merged",
+      "branch": "rsi-v2/20261204-233602-c88a-f2-mid-run-control-parity-unified-ag",
+      "log": "/Users/vuuihc/Workspace/study/kin-multidevice/ops/rsi/runs/20261204-233602-c88a-f2-mid-run-control-parity-unified-ag.log"
+    }
+  ]
 }
