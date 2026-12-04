@@ -37,7 +37,10 @@ RC=0; OUT=""
 # check.sh (the gate runs check.sh, and check.sh runs this suite).
 source "$RUNTIME/gate-env.sh"
 
-fail() { echo "FAIL $*" >&2; exit 1; }
+# run() sets CASE, so a failing line names the case: the lane's red-first checker requires the
+# named test to appear on the line that marks the failure, not only in the command that ran it.
+CASE=""
+fail() { echo "FAIL ${CASE:+$CASE: }$*" >&2; exit 1; }
 run_cmd() { # <cmd...> -> RC, OUT
   "$@" > "$T/out" 2>&1; RC=$?; OUT="$(cat "$T/out")"
 }
@@ -370,8 +373,242 @@ test_check_sh_names_the_job_a_signal_interrupts() {
   return 0
 }
 
+# 12. A gate killed before it printed any verdict is the machine, not the branch. 2026-12-04:
+# the gate's process tree got `Killed: 9` under host swap pressure, its log was empty, and the
+# verifier recorded `gate FAIL: ` with an empty reason — a sendback a worker had nothing to fix,
+# one of its three rework rounds gone. AGENTS.md §13: no verdict, never a fabricated one.
+test_merge_empty_gate_log_after_a_sigkill_is_no_verdict() {
+  local st="$T/ctrl/rsi/state" log="$T/nv-sigkill.log"
+  rm -rf "$st"; mkdir -p "$st/merge" "$st/sendback"
+  echo 1 > "$st/merge/t.attempts"
+  : > "$log"
+  run_cmd env RSI_CTRL="$T/ctrl" RSI_TEST_SHA=sigkill0000 bash "$MERGE" --no-verdict-check 42 t "$log" 137
+  [ "$RC" -eq 0 ] || fail "merge-sigkill: exit $RC, want 0 ($OUT)"
+  case "$OUT" in
+    *"no attempt burned"*) ;;
+    *) fail "merge-sigkill: '$OUT' does not say the cycle is a retry, not a sendback" ;;
+  esac
+  case "$OUT" in
+    *"signal 9"*) ;;
+    *) fail "merge-sigkill: the reason does not name the signal ($OUT)" ;;
+  esac
+  [ -z "$(ls -A "$st/sendback")" ] \
+    || fail "merge-sigkill: wrote a sendback: $(ls -A "$st/sendback")"
+  [ "$(cat "$st/merge/t.attempts")" = 1 ] \
+    || fail "merge-sigkill: attempts moved to $(cat "$st/merge/t.attempts")"
+  return 0
+}
+
+# 13. A dead gate does not always die at a signal boundary the exit status can name: the log can
+# hold step output and still never carry a GATE_RESULT line. It judged nothing either way.
+test_merge_log_without_a_verdict_line_is_no_verdict() {
+  local st="$T/ctrl/rsi/state" log="$T/nv-noline.log"
+  rm -rf "$st"; mkdir -p "$st/merge" "$st/sendback"
+  echo 1 > "$st/merge/t.attempts"
+  printf '%s\n' 'ok   gofmt' > "$log"
+  run_cmd env RSI_CTRL="$T/ctrl" RSI_TEST_SHA=noline0000 bash "$MERGE" --no-verdict-check 42 t "$log" 1
+  [ "$RC" -eq 0 ] || fail "merge-noline: exit $RC, want 0 ($OUT)"
+  case "$OUT" in
+    *"no attempt burned"*) ;;
+    *) fail "merge-noline: '$OUT' does not say the cycle is a retry, not a sendback" ;;
+  esac
+  case "$OUT" in
+    *"logged no verdict line"*) ;;
+    *) fail "merge-noline: the reason does not say the log had no verdict line ($OUT)" ;;
+  esac
+  [ -z "$(ls -A "$st/sendback")" ] \
+    || fail "merge-noline: wrote a sendback: $(ls -A "$st/sendback")"
+  [ "$(cat "$st/merge/t.attempts")" = 1 ] \
+    || fail "merge-noline: attempts moved to $(cat "$st/merge/t.attempts")"
+  return 0
+}
+
+# 13b. The log can exist but be unreadable (mode 000 after a crash). It still judged nothing, so
+# the classifier keys on existence, not readability: the cycle retries with no attempt burned
+# instead of reaching the judge as `gate FAIL: ` with an empty reason.
+test_merge_unreadable_gate_log_is_no_verdict() {
+  local st="$T/ctrl/rsi/state" log="$T/nv-unreadable.log"
+  rm -rf "$st"; mkdir -p "$st/merge" "$st/sendback"
+  echo 1 > "$st/merge/t5.attempts"
+  : > "$log"; chmod 000 "$log"
+  run_cmd env RSI_CTRL="$T/ctrl" RSI_TEST_SHA=unread0000 bash "$MERGE" --no-verdict-check 45 t5 "$log" 137
+  [ "$RC" -eq 0 ] || fail "merge-unreadable: exit $RC, want 0 ($OUT)"
+  case "$OUT" in
+    *"no attempt burned"*) ;;
+    *) fail "merge-unreadable: '$OUT' does not say the cycle is a retry, not a sendback" ;;
+  esac
+  case "$OUT" in
+    *"signal 9"*) ;;
+    *) fail "merge-unreadable: the reason does not name the signal ($OUT)" ;;
+  esac
+  [ -z "$(ls -A "$st/sendback")" ] \
+    || fail "merge-unreadable: wrote a sendback: $(ls -A "$st/sendback")"
+  [ "$(cat "$st/merge/t5.attempts")" = 1 ] \
+    || fail "merge-unreadable: attempts moved to $(cat "$st/merge/t5.attempts")"
+  [ -f "$st/merge/t5.gate-unjudged.unread0000" ] \
+    || fail "merge-unreadable: no per-head retry marker at merge/t5.gate-unjudged.unread0000"
+  return 0
+}
+
+# 14. A permanently broken gate must not retry silently forever: the second unjudged cycle on
+# the same head leaves exactly ONE needs-ceo line naming PR, slug, SHA and reason; later cycles
+# still skip with no sendback and no attempt burned. Reverse: delete the marker.
+test_merge_unjudged_retry_is_bounded_and_escalates() {
+  local st="$T/ctrl/rsi/state" log="$T/nv-bound.log"
+  rm -rf "$st"; mkdir -p "$st/merge" "$st/sendback"
+  echo 1 > "$st/merge/t3.attempts"
+  : > "$log"
+  run_cmd env RSI_CTRL="$T/ctrl" RSI_TEST_SHA=deadbeefcafe bash "$MERGE" --no-verdict-check 43 t3 "$log" 137
+  [ "$RC" -eq 0 ] || fail "merge-bound: first skip exited $RC, want 0 ($OUT)"
+  [ ! -s "$st/needs-ceo.md" ] \
+    || fail "merge-bound: the first unjudged cycle already escalated: $(cat "$st/needs-ceo.md")"
+  run_cmd env RSI_CTRL="$T/ctrl" RSI_TEST_SHA=deadbeefcafe bash "$MERGE" --no-verdict-check 43 t3 "$log" 137
+  [ "$RC" -eq 0 ] || fail "merge-bound: second skip exited $RC, want 0 ($OUT)"
+  [ -f "$st/needs-ceo.md" ] || fail "merge-bound: the second unjudged cycle did not escalate"
+  [ "$(wc -l < "$st/needs-ceo.md" | tr -d ' ')" -eq 1 ] \
+    || fail "merge-bound: want exactly one needs-ceo line, got $(wc -l < "$st/needs-ceo.md")"
+  grep -q 'PR #43' "$st/needs-ceo.md" || fail "merge-bound: the line does not name the PR"
+  grep -q 't3' "$st/needs-ceo.md" || fail "merge-bound: the line does not name the slug"
+  grep -q 'deadbeef' "$st/needs-ceo.md" || fail "merge-bound: the line does not name the SHA"
+  # A third cycle keeps skipping and must not append a second line.
+  run_cmd env RSI_CTRL="$T/ctrl" RSI_TEST_SHA=deadbeefcafe bash "$MERGE" --no-verdict-check 43 t3 "$log" 137
+  [ "$RC" -eq 0 ] || fail "merge-bound: third skip exited $RC, want 0 ($OUT)"
+  [ "$(wc -l < "$st/needs-ceo.md" | tr -d ' ')" -eq 1 ] \
+    || fail "merge-bound: a later cycle wrote another needs-ceo line"
+  [ -z "$(ls -A "$st/sendback")" ] \
+    || fail "merge-bound: wrote a sendback: $(ls -A "$st/sendback")"
+  [ "$(cat "$st/merge/t3.attempts")" = 1 ] \
+    || fail "merge-bound: attempts moved to $(cat "$st/merge/t3.attempts")"
+  return 0
+}
+
+# 15. The other half of the contract: the new arms must never swallow a real red. A log whose
+# first GATE_RESULT is FAIL: check stays a verdict and reaches the judge/sendback path.
+test_merge_red_verdict_still_reaches_the_judge() {
+  local st="$T/ctrl/rsi/state" log="$T/nv-red.log"
+  rm -rf "$st"; mkdir -p "$st/merge" "$st/sendback"
+  printf '%s\n' 'GATE_RESULT=FAIL: check' > "$log"
+  run_cmd env RSI_CTRL="$T/ctrl" RSI_TEST_SHA=red00000000 bash "$MERGE" --no-verdict-check 44 t4 "$log" 1
+  [ "$RC" -eq 1 ] || fail "merge-red: a FAIL log exited $RC, want 1 (it must reach the judge path)"
+  case "$OUT" in
+    *JUDGE*) ;;
+    *) fail "merge-red: '$OUT' never reached the judge path" ;;
+  esac
+  [ -z "$(ls -A "$st/sendback")" ] \
+    || fail "merge-red: the no-verdict seam wrote a sendback for a red log"
+  return 0
+}
+
+# 16. The batch's one classifier: a union gate log with no verdict line is its own NO_VERDICT
+# arm, never OTHER (no per-PR judge has anything to read) and never FAIL (a batch would bisect
+# and bill a member for the machine).
+test_batch_unjudged_gate_log_is_no_verdict() {
+  local log="$T/nv-batch-empty.log"
+  : > "$log"
+  run_cmd env RSI_CTRL="$T/ctrl" bash "$MERGE" --batch-verdict-check "$log" 137
+  [ "$RC" -eq 0 ] || fail "batch-unjudged: seam exited $RC ($OUT)"
+  case "$OUT" in
+    NO_VERDICT:*) ;;
+    *) fail "batch-unjudged: classified '$OUT', want the NO_VERDICT arm" ;;
+  esac
+  case "$OUT" in
+    *"signal 9"*) ;;
+    *) fail "batch-unjudged: the reason does not name the signal ($OUT)" ;;
+  esac
+  # A real red log keeps today's classification byte for byte.
+  printf '%s\n' 'GATE_RESULT=FAIL: check' > "$log"
+  run_cmd env RSI_CTRL="$T/ctrl" bash "$MERGE" --batch-verdict-check "$log" 1
+  [ "$RC" -eq 0 ] || fail "batch-unjudged: red seam exited $RC ($OUT)"
+  [ "$OUT" = "FAIL:check" ] || fail "batch-unjudged: red log classified '$OUT', want FAIL:check"
+  return 0
+}
+
+# 17. The verifier arm itself, not the seam. 2026-12-04: the gate's process tree was SIGKILLed
+# (exit 137, empty log) on a PR whose failing tests were outside its footprint, so the
+# outside-footprint rule paid for a second full gate on a log that had judged nothing. The real
+# `--one` verifier must take the unjudged skip on the FIRST unjudged log: one gate run, no
+# sendback, no attempt burned, the signal named, and the per-head retry marker written so a
+# permanently broken gate still escalates.
+test_merge_one_verifier_skips_an_unjudged_gate() {
+  local base="$T/one" home="$T/one/home" wtroot="$T/one/home/.kin/worktrees" ctrl="$T/one/ctrl"
+  local wt rt st gh runs sha dh n out rc
+  rm -rf "$base"; mkdir -p "$wtroot"
+  $GIT init -q --bare "$base/origin.git" || fail "one-unjudged: bare init"
+  $GIT -C "$base/origin.git" symbolic-ref HEAD refs/heads/main || fail "one-unjudged: bare HEAD"
+  $GIT init -q -b main "$base/seed" || fail "one-unjudged: seed init"
+  ( cd "$base/seed" && $GIT config user.email t@t && $GIT config user.name t \
+    && $GIT config commit.gpgsign false \
+    && echo base > f && $GIT add f && $GIT commit -qm init \
+    && $GIT checkout -qb rsi/unjudged \
+    && echo lane > g && $GIT add g && $GIT commit -qm lane \
+    && $GIT push -q "$base/origin.git" main rsi/unjudged ) || fail "one-unjudged: seed push"
+  $GIT clone -q "$base/origin.git" "$ctrl" || fail "one-unjudged: clone"
+  ( cd "$ctrl" && $GIT config user.email t@t && $GIT config user.name t \
+    && $GIT config commit.gpgsign false \
+    && $GIT branch rsi/unjudged origin/rsi/unjudged \
+    && $GIT worktree add "$wtroot/rsi-unjudged" rsi/unjudged >/dev/null ) \
+    || fail "one-unjudged: worktree add"
+  wt="$wtroot/rsi-unjudged"; rt="$ctrl/rsi/runtime"; st="$ctrl/rsi/state"
+  mkdir -p "$rt/runs" "$st/merge" "$st/sendback" "$st/merge/unjudged.lock"
+  # Paid dependencies stubbed: only the gate and the outside-footprint rule are under test.
+  noop='#!/bin/sh
+exit 0'
+  for f in prep-worktree.sh screenshots-obligation.sh run.sh; do
+    printf '%s\n' "$noop" > "$rt/$f"; chmod +x "$rt/$f"
+  done
+  # A log with no verdict line would qualify as "outside footprint" under the old rule; the guard
+  # must keep the verifier from buying a second gate with a log that judged nothing.
+  # outside_tests_only() runs this file with python3, so it must be Python, not /bin/sh: a shell
+  # stub exits 1 and the outside-footprint rule would never fire, leaving the guard at 3178
+  # unexercised.
+  printf 'import sys\nsys.exit(0)\n' > "$rt/outside-tests.py"
+  printf '#!/bin/sh\necho 1\n' > "$rt/diff-size.sh"; chmod +x "$rt/diff-size.sh"
+  : > "$rt/review-tier.py"; : > "$rt/slices.py"; : > "$rt/item_marker.py"; : > "$rt/lanes.py"
+  runs="$T/one/gate-runs"
+  cat > "$rt/gate.sh" <<SH
+#!/bin/bash
+printf 'ran\n' >> "$runs"
+exit 137
+SH
+  chmod +x "$rt/gate.sh"
+  gh="$T/one/gh"
+  cat > "$gh" <<'SH'
+#!/bin/bash
+case "$*" in
+  *"--json body"*) echo "one unjudged case body" ;;
+  *"pr checks"*) echo "no checks reported" ;;
+esac
+exit 0
+SH
+  chmod +x "$gh"
+  sha="$($GIT -C "$wt" rev-parse HEAD)" || fail "one-unjudged: HEAD"
+  dh="$($GIT -C "$wt" diff origin/main...HEAD -- . ':!web/dist/index.html' ':!*package-lock.json' | shasum | cut -c1-16)"
+  echo 1 > "$st/merge/unjudged.attempts"
+  printf '%s PASS %s reviewer-alt\n' "$dh" "$sha" > "$st/merge/unjudged.reviewed"
+  : > "$st/merge/unjudged.force-alt"   # pin the cached review's role against the tier script
+  out="$(HOME="$home" RSI_CTRL="$ctrl" RSI_GH="$gh" RSI_HEAD_POLL_SECS=1 \
+    bash "$MERGE" --one 51 unjudged "unjudged case" 2>"$T/one/err")"
+  rc=$?
+  [ "$rc" -eq 0 ] || fail "one-unjudged: verifier exited $rc ($out; $(cat "$T/one/err"))"
+  n=0; [ -f "$runs" ] && n="$(wc -l < "$runs" | tr -d ' ')"
+  [ "$n" -eq 1 ] \
+    || fail "one-unjudged: gate ran $n times, want 1 (an unjudged log bought an outside-footprint re-gate)"
+  case "$out" in
+    *"gate could not judge ("*"signal 9"*) ;;
+    *) fail "one-unjudged: no unjudged skip naming signal 9 in: $out" ;;
+  esac
+  [ -z "$(ls -A "$st/sendback")" ] \
+    || fail "one-unjudged: wrote a sendback: $(ls -A "$st/sendback")"
+  [ "$(cat "$st/merge/unjudged.attempts")" = 1 ] \
+    || fail "one-unjudged: attempts moved to $(cat "$st/merge/unjudged.attempts")"
+  [ -f "$st/merge/unjudged.gate-unjudged.$sha" ] \
+    || fail "one-unjudged: no per-head retry marker at merge/unjudged.gate-unjudged.$sha"
+  return 0
+}
+
 run() {
   if [ -n "$ONLY" ] && [ "$1" != "$ONLY" ]; then return 0; fi
+  CASE="$1"
   "$1" || exit 1
   echo "PASS $1"
 }
@@ -387,4 +624,11 @@ run test_gate_step_red_test_still_fails
 run test_gate_step_sigterm_is_no_verdict
 run test_check_sh_names_the_job_a_signal_interrupts
 run test_bisect_no_verdict_is_not_a_culprit
+run test_merge_empty_gate_log_after_a_sigkill_is_no_verdict
+run test_merge_log_without_a_verdict_line_is_no_verdict
+run test_merge_unreadable_gate_log_is_no_verdict
+run test_merge_unjudged_retry_is_bounded_and_escalates
+run test_merge_red_verdict_still_reaches_the_judge
+run test_batch_unjudged_gate_log_is_no_verdict
+run test_merge_one_verifier_skips_an_unjudged_gate
 echo ALL-PASS

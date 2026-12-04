@@ -1395,13 +1395,11 @@ batch_members_read() { # <members-file> -> fills BM_*; non-zero when malformed
 }
 batch_gate_verdict() { # <log> <rc> -> PASS | NO_VERDICT:<reason> | FAIL:<steps> | PARTIAL | OTHER
   if [ "$2" -eq 0 ] && grep -qx 'GATE_RESULT=PASS' "$1" 2>/dev/null; then echo PASS; return 0; fi
-  # The gate refused to judge (exit 3, ENOSPC or another environment failure). That is not a
-  # union failure to bisect and send back: its own arm, so a --union batch falls back to the
-  # per-PR path instead of billing a member for the machine.
-  if grep -q '^GATE_RESULT=NO_VERDICT' "$1" 2>/dev/null; then
-    echo "NO_VERDICT:$(grep '^GATE_RESULT=NO_VERDICT' "$1" | head -1 | sed 's/^GATE_RESULT=NO_VERDICT:[[:space:]]*//')"
-    return 0
-  fi
+  # The gate refused to judge (exit 3, ENOSPC or another environment failure), or it died
+  # before printing any verdict line at all. One classifier arm for both, ahead of FAIL so a
+  # log whose first verdict line says it did not judge is never read as a verdict: a --union
+  # batch falls back to the per-PR skip instead of billing a member for the machine.
+  if NVR="$(gate_no_verdict_reason "$1" "$2")"; then echo "NO_VERDICT:$NVR"; return 0; fi
   if grep -q '^GATE_RESULT=FAIL:' "$1" 2>/dev/null; then
     echo "FAIL:$(grep '^GATE_RESULT=FAIL:' "$1" | head -1 | sed 's/^GATE_RESULT=FAIL:[[:space:]]*//')"
     return 0
@@ -1410,21 +1408,65 @@ batch_gate_verdict() { # <log> <rc> -> PASS | NO_VERDICT:<reason> | FAIL:<steps>
   echo OTHER
 }
 # A gate log whose first GATE_RESULT is NO_VERDICT is the machine refusing to judge (gate.sh
-# exit 3: a failed probe write, or ENOSPC in a step's own log). The verifier skips the cycle —
-# no sendback, no rework attempt — the way gate_lock_decision() skips contention. Prints the
-# one-line reason; 0 only for a no-verdict log, so a red test still takes the FAIL path.
-gate_no_verdict_reason() { # <log>
-  local first
-  [ -r "$1" ] || return 1
+# exit 3: a failed probe write, or ENOSPC in a step's own log). A log with NO GATE_RESULT line
+# at all never judged either: the process died before printing one (2026-12-04, twice: the gate
+# tree got `Killed: 9` under host swap pressure, the log was empty, and the verifier recorded
+# `gate FAIL: ` with an empty reason, billing the machine's kill to the branch). The verifier
+# skips both cycles — no sendback, no rework attempt — the way gate_lock_decision() skips
+# contention. Prints the one-line reason; 0 only for a no-verdict log, so a red test still takes
+# the FAIL path. The optional rc is gate.sh's exit status, so the reason can name the signal.
+gate_no_verdict_reason() { # <log> [rc]
+  local first rc
+  rc="${2:-}"
+  [ -e "$1" ] || return 1
   first="$(grep '^GATE_RESULT' "$1" 2>/dev/null | head -1)"
+  if [ -z "$first" ]; then
+    case "$rc" in
+      ''|*[!0-9]*) printf 'the gate logged no verdict line\n' ;;
+      *)
+        if [ "$rc" -ge 128 ]; then
+          printf 'gate died on signal %s before any verdict\n' "$((rc - 128))"
+        else
+          printf 'the gate logged no verdict line\n'
+        fi ;;
+    esac
+    return 0
+  fi
   case "$first" in
     'GATE_RESULT=NO_VERDICT'*) printf '%s\n' "${first#GATE_RESULT=NO_VERDICT}" | sed 's/^:[[:space:]]*//'; return 0 ;;
   esac
   return 1
 }
+# True when the log carries no verdict line at all: the gate died before printing one.
+gate_log_unjudged() { # <log>
+  [ -e "$1" ] || return 1
+  ! grep -q '^GATE_RESULT' "$1" 2>/dev/null
+}
+# An unjudged gate is retried, never sent back — but not silently forever: the second unjudged
+# cycle on the same head leaves ONE needs-ceo line (PR, slug, SHA, reason); later cycles keep
+# skipping quietly so a broken machine cannot bury the file. The marker is per head, so a new
+# push starts a fresh budget. Reverse: delete the marker to retry again.
+gate_unjudged_bound() { # <pr> <slug> <sha> <reason>
+  local marker n
+  marker="$STATE/merge/$2.gate-unjudged.$3"
+  n="$(cat "$marker" 2>/dev/null)"
+  case "$n" in ''|*[!0-9]*) n=0 ;; esac
+  n=$((n + 1))
+  mkdir -p "$STATE/merge" 2>/dev/null
+  printf '%s\n' "$n" > "$marker" 2>/dev/null
+  [ "$n" -eq 2 ] || return 0
+  printf -- '- %s PR #%s rsi/%s: the gate produced no verdict twice on %s (%s); cycles keep retrying with no sendback and no attempt burned. reverse: delete %s.\n' \
+    "$(date '+%F %H:%M')" "$1" "$2" "${3:0:8}" "$4" "$marker" >> "$STATE/needs-ceo.md"
+  return 0
+}
 # Leave the cycle the way gate_lock_decision() does: say why, write nothing, spend nothing.
 gate_no_verdict_skip() { # <pr> <slug> <reason>
   say "#$1 $2: gate could not judge ($3) — retry next cycle, no attempt burned"
+  # [log] [sha]: only a log with no verdict line at all is the bounded, escalating case; a
+  # NO_VERDICT line keeps the unbounded retry it has always had.
+  if [ -n "${4:-}" ] && gate_log_unjudged "$4"; then
+    gate_unjudged_bound "$1" "$2" "${5:-${SHA:-}}" "$3"
+  fi
   exit 0
 }
 batch_tree_equal() { # <repo> <tree-a> <tree-b> — the prefix proof's equality (dist is regenerated)
@@ -1469,7 +1511,7 @@ batch_run_gate() { # <id> <worktree> <log> -> prints the verdict; one flake re-r
   case "$v" in NO_VERDICT*) echo "$v"; return 0 ;; esac
   # The verifier's existing flake rule, once per batch: only failing tests outside the union's own
   # footprint (or known-flaky). A second failure is a real failure.
-  if [ ! -e "$STATE/merge/$id.outside-retry" ] && outside_tests_only "$wt" "$gl" "" "$STATE/merge/$id.outside-reason.txt"; then
+  if ! gate_no_verdict_reason "$gl" "$rc" >/dev/null 2>&1 && [ ! -e "$STATE/merge/$id.outside-retry" ] && outside_tests_only "$wt" "$gl" "" "$STATE/merge/$id.outside-reason.txt"; then
     touch "$STATE/merge/$id.outside-retry"
     say "batch $id: gate failed only on tests outside the union footprint (or known-flaky); rerunning once" >&2
     if mklock "$STATE/.gate.lock" 1800; then
@@ -2466,12 +2508,15 @@ if [ "${1:-}" != "--one" ]; then
     echo "UNEXPECTED $gh_rc"; exit 1
   fi
   # Hermetic seam for rsi/runtime/tests/test-gate-no-verdict.sh: the same skip decision the
-  # verifier applies to a gate log the gate refused to judge. No lock, fetch, gate, gh or review.
+  # verifier applies to a gate log the gate refused to judge. The gate's exit status is optional
+  # (4 args keep working) so the reason can name a kill signal; RSI_TEST_SHA stands in for the
+  # verifier's head so the per-head retry marker is observable. No lock, fetch, gate, gh, review.
   if [ "${1:-}" = "--no-verdict-check" ]; then
-    [ $# -ge 4 ] || { echo "usage: merge.sh --no-verdict-check <pr> <slug> <gate-log>" >&2; exit 2; }
-    if NVR="$(gate_no_verdict_reason "$4")"; then
+    [ $# -ge 4 ] || { echo "usage: merge.sh --no-verdict-check <pr> <slug> <gate-log> [gate-rc]" >&2; exit 2; }
+    SHA="${RSI_TEST_SHA:-seam}"
+    if NVR="$(gate_no_verdict_reason "$4" "${5:-}")"; then
       echo "SKIP $NVR"
-      gate_no_verdict_skip "$2" "$3" "$NVR"
+      gate_no_verdict_skip "$2" "$3" "$NVR" "$4" "$SHA"
     fi
     echo "JUDGE"; exit 1
   fi
@@ -3130,7 +3175,7 @@ if [ $NEED_GATE -eq 1 ]; then
     fi
     GATE_OUTSIDE=0
     if [ $GRC -ne 0 ] || ! grep -q '^GATE_RESULT=PASS' "$GL"; then
-      if outside_tests_only "$WT" "$GL" && [ ! -e "$STATE/merge/$SLUG.gate-outside-retry.$SHA" ]; then
+      if ! gate_no_verdict_reason "$GL" "$GRC" >/dev/null 2>&1 && outside_tests_only "$WT" "$GL" && [ ! -e "$STATE/merge/$SLUG.gate-outside-retry.$SHA" ]; then
         say "#$N $SLUG: gate failed only on tests outside the PR footprint (or known-flaky): $(tr -d '\n' < "$STATE/merge/$SLUG.outside-reason.txt"); rerunning gate once"
         GL="$RUNS/gate-merge-$SLUG-$(date +%H%M%S).log"
         if mklock "$STATE/.gate.lock" 1800; then
@@ -3152,10 +3197,11 @@ if [ $NEED_GATE -eq 1 ]; then
       fi
     fi
     if [ $GRC -ne 0 ] || ! grep -q '^GATE_RESULT=PASS' "$GL"; then
-      # The machine could not run the gate (exit 3: failed probe write / ENOSPC in a step log).
-      # Not a verdict on the branch: retry next cycle, no sendback, no rework attempt burned.
-      if NVR="$(gate_no_verdict_reason "$GL")"; then
-        gate_no_verdict_skip "$N" "$SLUG" "$NVR"
+      # The machine could not run the gate (exit 3: failed probe write / ENOSPC in a step log),
+      # or it died before printing any verdict (SIGKILL under memory pressure: GRC names the
+      # signal). Not a verdict on the branch: retry next cycle, no sendback, no attempt burned.
+      if NVR="$(gate_no_verdict_reason "$GL" "$GRC")"; then
+        gate_no_verdict_skip "$N" "$SLUG" "$NVR" "$GL" "$SHA"
       fi
       GATE_OK=0; GATE_NOTE="$(grep '^GATE_RESULT' "$GL" | head -1)"
       outside_tests_only "$WT" "$GL" && GATE_OUTSIDE=1
