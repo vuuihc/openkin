@@ -9,10 +9,16 @@
 # head, and fail-closed on an unreadable head (a blank, a gh warning line or a failing gh keeps
 # today's behaviour).
 #
+# R-loop-gate-inflight-early-stop adds the other decided-while-running case: the reviewer is
+# launched beside the gate, so its strong FAIL for the head being gated can land during the gate.
+# The watcher then writes the audit marker, stops the gate, and the caller runs the SAME step 3c
+# sendback — while a FAIL for another head, a PASS stamp, a PASS cache, or a FAIL with no report
+# all keep gating (fail open).
+#
 # Hermetic: temp control tree (with PAUSE set, so a red run that falls through to the dispatcher
 # stops before gh), temp state dir, a stubbed PR head through RSI_PR_HEAD_CMD, a stub gate script
-# that records its pid/child and waits for a release file, RSI_HEAD_POLL_SECS=1. No network, gh,
-# npm, python, real gate or dispatch.
+# that records its pid/child and waits for a release file, RSI_HEAD_POLL_SECS=1. gh is a stub that
+# exits 1. No network, npm or real gate; fixlist.py runs locally on the fixture report.
 #
 # Exercises merge.sh --gate-head-check, which runs the same gate_watched() + gate_head_unwind()
 # the gate body calls. Prints "PASS <case>" per case and exits non-zero on the first failure.
@@ -107,9 +113,16 @@ new_case() { # <name> — fresh state dir and control tree
   STUB_HEAD_LOG="$T/$CASE.polls"
   rm -rf "$ST"; mkdir -p "$ST/merge" "$ST/sendback"
   rm -rf "$T/ctrl"; mkdir -p "$T/ctrl/rsi/state"; : > "$T/ctrl/rsi/state/PAUSE"
+  # The step resolves fixlist.py through RSI_DIR (= RSI_CTRL/rsi), so the temp control tree needs
+  # the real runtime dir: the early-stop sendback must go through the production fix-list builder.
+  ln -s "$(cd "$HERE/.." && pwd)" "$T/ctrl/rsi/runtime"
   rm -f "$T/$CASE".head "$T/$CASE".started "$T/$CASE".release "$T/$CASE".out \
         "$T/$CASE".gatepid "$T/$CASE".childpid "$T/$CASE".ran "$T/$CASE".polls
 }
+
+# A gh stub for the early-stop path: pr_finished/pr_state read as unreadable, so the sendback is
+# never suppressed and no real GitHub call leaves the test.
+printf '#!/bin/sh\nexit 1\n' > "$T/gh"; chmod +x "$T/gh"
 
 start_seam() { # <case> <stale-sha> <hold|fast> [head-mode] [gate-rc]
   local hold=0
@@ -119,7 +132,7 @@ start_seam() { # <case> <stale-sha> <hold|fast> [head-mode] [gate-rc]
   STUB_GATE_STARTED="$T/$1.started" STUB_GATE_RELEASE="$T/$1.release" \
   STUB_GATE_PID="$T/$1.gatepid" STUB_GATE_CHILD="$T/$1.childpid" \
   STUB_GATE_RAN="$T/$1.ran" \
-  RSI_HEAD_POLL_SECS=1 RSI_CTRL="$T/ctrl" \
+  RSI_HEAD_POLL_SECS=1 RSI_CTRL="$T/ctrl" RSI_GH="$T/gh" \
   RSI_PR_HEAD_CMD="bash $T/head-stub.sh \"\$1\"" \
   RSI_TEST_REV_PID="$RPID" \
     bash "$MERGE" --gate-head-check 242 "$2" "$ST" t "$ST/gate.log" bash "$T/gate-stub.sh" \
@@ -150,6 +163,49 @@ moved_cycle() { # <tag> <stale> <live> — one seam run whose head moves while t
   printf '%s\n' "$3" > "$T/$1.head"
   finish_seam 15
   case "$OUT" in *"SKIP $3"*) ;; *) fail "$1: output '$OUT', want SKIP $3" ;; esac
+}
+
+# --- in-flight strong-review FAIL -----------------------------------------------------------------
+# The report and stamp dispatch.sh's stamp_review()/escalate.py --save-strong writes for a FAIL.
+REPORT='Reviewed the delta.
+
+FIXLIST:
+- rsi/runtime/merge.sh:2189 | major | the gate keeps running after the review is decided | stop it
+
+VERDICT: FAIL'
+strong() { printf '%s\n' "$1" > "$ST/merge/t.strong"; }
+report() { printf '%s\n' "$REPORT" > "$ST/merge/t.strong.txt"; }
+start_hold_gate() { # <case> <sha> — a holding gate while the production gate block's lock is held
+  printf '%s\n' "$2" > "$T/$1.head"
+  mkdir -p "$ST/.gate.lock"
+  start_seam "$1" "$2" hold
+  wait_file 10 "$T/$1.started" || fail "$1: the stub gate never started"
+}
+# The decision runs once per completed head poll: two more polls prove it saw the stamp on disk.
+wait_more_polls() { # <secs> <n more than now>
+  local i=0 lim=$(( $1 * 10 )) want have
+  want=$(( $(grep -c . "$STUB_HEAD_LOG" 2>/dev/null || true) + $2 ))
+  while [ "$i" -lt "$lim" ]; do
+    have="$(grep -c . "$STUB_HEAD_LOG" 2>/dev/null || true)"
+    [ "${have:-0}" -ge "$want" ] && return 0
+    sleep 0.1; i=$((i+1))
+  done
+  return 1
+}
+gate_tree_dead() { # <tag> — the gate pid and its child are gone after the stop
+  local gp cp i=0
+  wait_file 5 "$T/$1.childpid" || fail "$1: the gate never started its child"
+  gp="$(cat "$T/$1.gatepid")"; cp="$(cat "$T/$1.childpid")"
+  while [ "$i" -lt 50 ] && { alive "$gp" || alive "$cp"; }; do sleep 0.1; i=$((i+1)); done
+  alive "$gp" && fail "$1: the gate itself (pid $gp) survived the early stop"
+  alive "$cp" && fail "$1: the gate's sleeping child (pid $cp) survived the early stop"
+  return 0
+}
+no_head_move() { # <tag> — the early stop is not a head-move skip
+  ! grep -q head_moved_skip "$ST/merge/cycles.log" 2>/dev/null \
+    || fail "$1: wrote a head_moved_skip line"
+  [ ! -e "$ST/needs-ceo.md" ] || fail "$1: wrote a head-move operator line"
+  return 0
 }
 
 # --- cases -------------------------------------------------------------------------------------
@@ -276,6 +332,103 @@ test_moved_head_marker_is_per_head() {
   return 0
 }
 
+# A strong FAIL for the head the gate is running lands mid-gate: the round is decided, so the
+# gate must die, the audit marker must exist, and no head-move skip may be recorded.
+test_inflight_same_head_fail_stops_the_gate() {
+  new_case inflight-fail
+  start_hold_gate inflight-fail "$HEAD"
+  report; strong "$HEAD FAIL agy/gemini-4-hydrogen-medium"   # report first, stamp last: never a partial report
+  finish_seam 15
+  [ "$RC" -eq 0 ] || fail "inflight-fail: seam exited $RC ($OUT)"
+  case "$OUT" in *"EARLY_STOP $HEAD"*) ;; *) fail "inflight-fail: output '$OUT', want EARLY_STOP $HEAD" ;; esac
+  [ -s "$ST/merge/t.gate-early-stop.$HEAD" ] || fail "inflight-fail: no audit marker"
+  grep -q 'model=agy/gemini-4-hydrogen-medium' "$ST/merge/t.gate-early-stop.$HEAD" \
+    || fail "inflight-fail: the marker names no model: $(cat "$ST/merge/t.gate-early-stop.$HEAD" 2>/dev/null)"
+  grep -q 'reason=independent review FAIL (cached)' "$ST/merge/t.gate-early-stop.$HEAD" \
+    || fail "inflight-fail: the marker names no reason: $(cat "$ST/merge/t.gate-early-stop.$HEAD" 2>/dev/null)"
+  grep -q 'gate_early_stop sha=01234567' "$ST/merge/cycles.log" \
+    || fail "inflight-fail: no gate_early_stop line in cycles.log"
+  [ ! -e "$ST/.gate.lock" ] || fail "inflight-fail: the gate lock survived the unwind"
+  no_head_move inflight-fail
+  gate_tree_dead inflight-fail
+  [ "$(grep -c . "$T/inflight-fail.ran" 2>/dev/null || echo 0)" = 1 ] \
+    || fail "inflight-fail: the gate did not run exactly once"
+  return 0
+}
+
+# A FAIL saved for ANOTHER head says nothing about the tree the gate is running: keep gating.
+test_inflight_stale_head_fail_keeps_gating() {
+  new_case inflight-stale
+  start_hold_gate inflight-stale "$HEAD"
+  report; strong "$HEAD2 FAIL agy/gemini-4-hydrogen-medium"
+  wait_more_polls 10 2 || fail "inflight-stale: the watcher never polled after the stamp"
+  : > "$T/$CASE.release"
+  finish_seam 15
+  [ "$RC" -eq 0 ] || fail "inflight-stale: seam exited $RC ($OUT)"
+  case "$OUT" in *"GATE 0"*) ;; *) fail "inflight-stale: output '$OUT', want GATE 0" ;; esac
+  [ ! -e "$ST/merge/t.gate-early-stop.$HEAD" ] || fail "inflight-stale: stopped on another head's FAIL"
+  ! grep -q gate_early_stop "$ST/merge/cycles.log" 2>/dev/null || fail "inflight-stale: recorded an early stop"
+  return 0
+}
+
+# A PASS stamp, or a PASS cache that already covers this tree, is not a decided FAIL: keep gating.
+test_inflight_pass_cache_keeps_gating() {
+  new_case inflight-pass-stamp
+  start_hold_gate inflight-pass-stamp "$HEAD"
+  report; strong "$HEAD PASS agy/gemini-4-hydrogen-medium"
+  wait_more_polls 10 2 || fail "inflight-pass-stamp: the watcher never polled after the stamp"
+  : > "$T/$CASE.release"
+  finish_seam 15
+  [ "$RC" -eq 0 ] || fail "inflight-pass-stamp: seam exited $RC ($OUT)"
+  case "$OUT" in *"GATE 0"*) ;; *) fail "inflight-pass-stamp: output '$OUT', want GATE 0" ;; esac
+  [ ! -e "$ST/merge/t.gate-early-stop.$HEAD" ] || fail "inflight-pass-stamp: stopped on a PASS stamp"
+  # Guard 5: the verified cache already covers the head, so the cycle's normal reuse path wins.
+  new_case inflight-pass-cache
+  start_hold_gate inflight-pass-cache "$HEAD"
+  report; strong "$HEAD FAIL agy/gemini-4-hydrogen-medium"
+  printf '%s PASS reviewer-alt\n' "$HEAD" > "$ST/merge/t.verified"
+  wait_more_polls 10 2 || fail "inflight-pass-cache: the watcher never polled after the stamp"
+  : > "$T/$CASE.release"
+  finish_seam 15
+  [ "$RC" -eq 0 ] || fail "inflight-pass-cache: seam exited $RC ($OUT)"
+  case "$OUT" in *"GATE 0"*) ;; *) fail "inflight-pass-cache: output '$OUT', want GATE 0" ;; esac
+  [ ! -e "$ST/merge/t.gate-early-stop.$HEAD" ] || fail "inflight-pass-cache: stopped under a verified PASS"
+  return 0
+}
+
+# A FAIL verdict with no report would send a rework lane an empty fix list: keep gating.
+test_inflight_fail_without_report_keeps_gating() {
+  new_case inflight-noreport
+  start_hold_gate inflight-noreport "$HEAD"
+  strong "$HEAD FAIL agy/gemini-4-hydrogen-medium"
+  wait_more_polls 10 2 || fail "inflight-noreport: the watcher never polled after the stamp"
+  : > "$T/$CASE.release"
+  finish_seam 15
+  [ "$RC" -eq 0 ] || fail "inflight-noreport: seam exited $RC ($OUT)"
+  case "$OUT" in *"GATE 0"*) ;; *) fail "inflight-noreport: output '$OUT', want GATE 0" ;; esac
+  [ ! -e "$ST/merge/t.gate-early-stop.$HEAD" ] || fail "inflight-noreport: stopped without a report"
+  return 0
+}
+
+# The early stop reuses step 3c: one combined report and one fix list, no second sendback writer.
+test_inflight_stop_uses_the_cached_review_sendback() {
+  new_case inflight-step
+  start_hold_gate inflight-step "$HEAD"
+  report; strong "$HEAD FAIL agy/gemini-4-hydrogen-medium"
+  finish_seam 15
+  [ "$RC" -eq 0 ] || fail "inflight-step: seam exited $RC ($OUT)"
+  grep -qx '=== INDEPENDENT REVIEW: independent review FAIL (cached) ===' "$ST/merge/t.combined.txt" \
+    || fail "inflight-step: the combined report is not the step-3c shape: $(head -2 "$ST/merge/t.combined.txt" 2>/dev/null | tr '\n' ' ')"
+  grep -q 'rsi/runtime/merge.sh:2189' "$ST/merge/t.fixlist.md" \
+    || fail "inflight-step: fixlist.py did not build the fix list"
+  [ -s "$ST/sendback/t.md" ] || fail "inflight-step: no sendback"
+  grep -qx 'attempt: 1' "$ST/sendback/t.md" || fail "inflight-step: the sendback carries no attempt: 1"
+  grep -qx '## Fix list (file:line, issue, required change)' "$ST/sendback/t.md" \
+    || fail "inflight-step: the sendback has no fix list section"
+  no_head_move inflight-step
+  return 0
+}
+
 run() {
   if [ -n "$ONLY" ] && [ "$1" != "$ONLY" ]; then return 0; fi
   CURRENT="$1"
@@ -290,4 +443,9 @@ run test_moved_head_kills_the_gate_tree
 run test_moved_head_discards_the_partial_review
 run test_moved_head_does_not_burn_an_attempt
 run test_moved_head_marker_is_per_head
+run test_inflight_same_head_fail_stops_the_gate
+run test_inflight_stale_head_fail_keeps_gating
+run test_inflight_pass_cache_keeps_gating
+run test_inflight_fail_without_report_keeps_gating
+run test_inflight_stop_uses_the_cached_review_sendback
 echo ALL-PASS
