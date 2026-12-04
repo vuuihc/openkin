@@ -22,7 +22,7 @@
 全部是 error，分类器无法建立答案的基线计数，返回 `ok:false`，原因只有一条：
 基线盲。横幅观测是真的；这轮仍不是完整绿色，缺的是 transcript 存活判定所需的
 baseline，不是产品行为。分类器原先把这 9 个 error 采样读成「transcript was not
-open」，本 PR 改为「the baseline was blind」，并配一个失败先行测试与两个 mutant。**
+open」，本 PR 改为「the baseline was blind」，并配一个失败先行测试与三个 mutant。**
 
 | 项 | 值 |
 |---|---|
@@ -46,7 +46,7 @@ open」，本 PR 改为「the baseline was blind」，并配一个失败先行�
 末行）。还证明采样器的 15s 探针上界只够覆盖热 driver：同样的 `maestro hierarchy`
 调用在 08:35:58 之后 7–10s 返回，在此之前 16 次都没在 15s 内返回，因此 baseline
 整段是盲的。分类器修复把这种盲基线命名为 `the baseline was blind`，不再误报
-transcript 没打开；失败先行测试与 9a/9b 两个 mutant 证明这条分支真实执行。
+transcript 没打开；失败先行测试与 9a/9b/9c 三个 mutant 证明这条分支真实执行。
 
 **不证明什么。** 不证明答案在 stall/restart 中不丢不重：没有 disruption 前的有效
 baseline 计数，分类器按规则跳过这项判定（原始采样看起来没有丢失，但不是判定）。
