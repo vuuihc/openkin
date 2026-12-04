@@ -13,7 +13,7 @@ import (
 // mention a model, a provider family, or a cost/capability preference are worth
 // a provider round-trip. Plain task prompts skip extraction entirely.
 var modelHintRE = regexp.MustCompile(`(?i)(` +
-	`模型|model|gpt|claude|opus|sonnet|haiku|grok|gemini|o3|o4|codex|` +
+	`模型|model|gpt|claude|opus|sonnet|haiku|gemini|o3|o4|codex|` +
 	`便宜|省钱|省成本|成本|贵|花钱|聪明|最强|强大|快|快速|` +
 	`cheap|cheaper|cheapest|expensive|smart|smarter|strong|capable|fast|faster|cost|tier` +
 	`)`)
@@ -56,7 +56,7 @@ Return ONLY a JSON object, no prose, with this shape:
 Rules:
 - "global": a single model the user wants for the whole task, else "".
 - "per_agent": map of agent id -> model, ONLY for agents the user explicitly ties a model to.
-  Valid agent ids: "claude-code" (aka claude/cc), "codex" (aka gpt/openai), "grok", "kin".
+  Valid agent ids: "claude-code" (aka claude/cc), "codex" (aka gpt/openai), "kin".
 - "planner_tier"/"executor_tier": one of "smart","balanced","fast","" — set ONLY when the user
   expresses a cost/capability preference by role (e.g. "smart model for planning, cheap for execution").
 - Copy model names verbatim as the user wrote them; do not invent or "correct" them.

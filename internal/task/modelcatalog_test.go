@@ -39,7 +39,7 @@ func TestCatalogPickByTier(t *testing.T) {
 		{"claude-code", TierFast, "claude-haiku-4-5"},
 		{"codex", TierSmart, "gpt-5.1-codex-max"},
 		{"codex", TierFast, "o4-mini"},
-		{"grok", TierBalanced, "grok-3"},
+		{"claude-code", TierBalanced, "claude-sonnet-4-6"},
 	}
 	for _, tc := range cases {
 		got, ok := c.PickByTier(tc.agent, tc.tier)

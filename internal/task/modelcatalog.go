@@ -55,11 +55,6 @@ func BuiltinCatalog() ModelCatalog {
 			{ID: "gpt-5-codex", Tier: TierBalanced, Aliases: []string{"gpt5", "gpt-5", "5-codex"}},
 			{ID: "o4-mini", Tier: TierFast, Aliases: []string{"mini", "o4mini", "o4 mini"}},
 		},
-		"grok": {
-			{ID: "grok-4", Tier: TierSmart, Aliases: []string{"grok4", "grok 4"}},
-			{ID: "grok-3", Tier: TierBalanced, Aliases: []string{"grok3", "grok 3"}},
-			{ID: "grok-code-fast-1", Tier: TierFast, Aliases: []string{"grok-fast", "grok code fast", "code-fast"}},
-		},
 	}
 }
 

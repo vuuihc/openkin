@@ -82,7 +82,7 @@ func TestPlanWavesSerializesWritableSteps(t *testing.T) {
 		{Agent: "claude-code", Access: "read", Instruction: "inspect auth"},
 		{Agent: "codex", Access: "read", Instruction: "inspect tests"},
 		{Agent: "kin", Access: "write", Instruction: "implement the fix"},
-		{Agent: "grok", Access: "write", Instruction: "update documentation"},
+		{Agent: "claude-acp", Access: "write", Instruction: "update documentation"},
 	}
 	waves := PlanWaves(steps)
 	if len(waves) != 3 {
@@ -225,13 +225,13 @@ func TestHasDelegateWorkers_sameAgentMultiStep(t *testing.T) {
 	if !plan.HasDelegateWorkers("kin", "") {
 		t.Fatal("two @kin steps must fan out inside the same task")
 	}
-	if !plan.HasDelegateWorkers("kin", "grok-4.5") {
+	if !plan.HasDelegateWorkers("kin", "claude-sonnet-4-6") {
 		t.Fatal("two @kin steps must fan out even when host model is set")
 	}
 	single := DelegatePlan{Steps: []DelegateStep{
 		{Agent: "kin", Instruction: "continue"},
 	}}
-	if single.HasDelegateWorkers("kin", "grok-4.5") {
+	if single.HasDelegateWorkers("kin", "claude-sonnet-4-6") {
 		t.Fatal("single bare @kin must not self-delegate")
 	}
 }

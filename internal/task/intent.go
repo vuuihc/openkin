@@ -6,7 +6,7 @@ import (
 )
 
 // Coding worker agent preference (lower index = preferred).
-var codingAgentOrder = []string{"claude-code", "codex", "grok"}
+var codingAgentOrder = []string{"claude-code", "codex"}
 
 // LooksLikeCodingTask is a heuristic: should bare (no @) prompts be auto-dispatched
 // to a coding agent that actually has a tool/agent loop, instead of one-shot chat.

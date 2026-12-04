@@ -450,8 +450,6 @@ func (e *Engine) agentDisplayName(id, model string) string {
 			name = "Claude Code"
 		case "codex":
 			name = "Codex"
-		case "grok":
-			name = "Grok"
 		case "kin":
 			name = "Kin"
 		}

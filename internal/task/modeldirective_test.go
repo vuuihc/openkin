@@ -57,10 +57,10 @@ func TestModelDirectiveApplyPrecedence(t *testing.T) {
 	plan := &DelegatePlan{Steps: []DelegateStep{
 		{Agent: "claude-code", Instruction: "做实验", Model: "explicit-model"}, // explicit @model — keep
 		{Agent: "codex", Instruction: "根据实验结果验收"},                           // fill from per-agent
-		{Agent: "grok", Instruction: "跑一下测试"},                               // fill from global
+		{Agent: "codex-acp", Instruction: "跑一下测试"},                          // fill from global
 	}}
 	d := ModelDirective{
-		Global:   "grok-4",
+		Global:   "gpt-5.1-codex",
 		PerAgent: map[string]string{"codex": "gpt 5.1 codex max"},
 	}
 	d.ApplyTo(plan, cat)
@@ -71,8 +71,8 @@ func TestModelDirectiveApplyPrecedence(t *testing.T) {
 	if plan.Steps[1].Model != "gpt-5.1-codex-max" { // per-agent, normalized
 		t.Errorf("codex step = %q, want normalized per-agent model", plan.Steps[1].Model)
 	}
-	if plan.Steps[2].Model != "grok-4" { // global fallback
-		t.Errorf("grok step = %q, want global", plan.Steps[2].Model)
+	if plan.Steps[2].Model != "gpt-5.1-codex" { // global fallback
+		t.Errorf("codex-acp step = %q, want global", plan.Steps[2].Model)
 	}
 }
 

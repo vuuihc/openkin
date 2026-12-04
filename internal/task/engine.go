@@ -398,7 +398,7 @@ func newEngine(st *store.Store, agents *agent.Registry, bus *Bus, maxConcurrent 
 func NewEngineFromAdapters(st *store.Store, adapters map[string]adapter.Adapter, bus *Bus, maxConcurrent int) *Engine {
 	entries := make([]agent.Entry, 0, len(adapters))
 	// Stable priority: kin first, then known CLIs, then others.
-	prio := map[string]int{"kin": 10, "claude-code": 20, "codex": 30, "grok": 40, "rawpty": 90}
+	prio := map[string]int{"kin": 10, "claude-code": 20, "codex": 30, "rawpty": 90}
 	for id, ad := range adapters {
 		p := 50
 		if v, ok := prio[id]; ok {
@@ -410,8 +410,6 @@ func NewEngineFromAdapters(st *store.Store, adapters map[string]adapter.Adapter,
 			name = "Claude Code"
 		case "codex":
 			name = "Codex"
-		case "grok":
-			name = "Grok"
 		case "kin":
 			name = "Kin"
 		}

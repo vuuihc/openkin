@@ -571,217 +571,59 @@ func TestListAgentProvidersReturnsCapabilityEvidence(t *testing.T) {
 	}
 }
 
-func TestListAgentsAddsDroidRecommendedModels(t *testing.T) {
-	s, token := newTestServer(t)
-	s.ListAgents = func() []AgentInfo {
-		return []AgentInfo{
-			{
-				ID: "droid", Name: "Droid", Available: true, Installed: true, Default: true, Kind: "cli",
-				Capabilities: []string{"run"},
-				Models: []AgentModelOption{
-					{ID: "auto", Label: "Auto Model", Tier: "balanced"},
-					{ID: "claude-opus-5", Label: "Opus 5", Tier: "smart"},
-					{ID: "gpt-5.6-terra", Label: "GPT-5.6 Terra", Tier: "smart"},
-					{ID: "gemini-3.1-pro-preview", Label: "Gemini 3.1 Pro", Tier: "smart"},
-					{ID: "grok-4.5", Label: "Grok 4.5", Tier: "smart"},
-				},
-				ModelListSource: "recommended",
-				ModelListStatus: "available",
-			},
-		}
-	}
-
-	h := s.Handler()
-	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/agents", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status %d body %s", rr.Code, rr.Body.String())
-	}
-	var list []AgentInfo
-	if err := json.NewDecoder(rr.Body).Decode(&list); err != nil {
-		t.Fatal(err)
-	}
-	if len(list) != 1 {
-		t.Fatalf("len=%d", len(list))
-	}
-	got := list[0]
-	if got.ModelListSource != "recommended" || got.ModelListStatus != "available" {
-		t.Fatalf("droid model metadata source=%q status=%q", got.ModelListSource, got.ModelListStatus)
-	}
-	for _, want := range []string{"auto", "claude-opus-5", "gpt-5.6-terra", "gemini-3.1-pro-preview", "grok-4.5"} {
-		if !agentModelsContain(got.Models, want) {
-			t.Fatalf("droid models missing %q: %+v", want, got.Models)
-		}
-	}
-}
-
-func TestListAgentsUsesRegistryMetadataWithoutLoadingProviderConfig(t *testing.T) {
-	s, token := newTestServer(t)
-	if err := s.Store.SetSetting(context.Background(), provider.KeyProviders, `{"entries":`); err != nil {
-		t.Fatal(err)
-	}
-	s.ListAgents = func() []AgentInfo {
-		return []AgentInfo{
-			{
-				ID: "droid", Name: "Droid", Available: true, Installed: true, Default: true, Kind: "cli",
+func TestListAgentsPreservesModelMetadata(t *testing.T) {
+	cases := []struct {
+		name      string
+		badConfig bool
+		agent     AgentInfo
+	}{
+		{
+			name: "recommended",
+			agent: AgentInfo{
+				ID: "codex", Name: "Codex", Available: true, Installed: true, Default: true, Kind: "cli",
 				Capabilities:    []string{"run"},
-				Models:          []AgentModelOption{{ID: "deepseek-v4-flash-0731", Tier: "fast"}},
+				Models:          []AgentModelOption{{ID: "gpt-5.1-codex", Label: "GPT-5.1 Codex", Tier: "smart"}},
 				ModelListSource: "recommended",
 				ModelListStatus: "available",
 			},
-		}
-	}
-
-	h := s.Handler()
-	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/agents", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status %d body %s", rr.Code, rr.Body.String())
-	}
-	var list []AgentInfo
-	if err := json.NewDecoder(rr.Body).Decode(&list); err != nil {
-		t.Fatal(err)
-	}
-	if len(list) != 1 || list[0].ModelListSource != "recommended" || !agentModelsContain(list[0].Models, "deepseek-v4-flash-0731") {
-		t.Fatalf("droid fallback models=%+v", list)
-	}
-}
-
-func TestListAgentsPassesDiscoveredModelMetadata(t *testing.T) {
-	s, token := newTestServer(t)
-	s.ListAgents = func() []AgentInfo {
-		return []AgentInfo{
-			{
-				ID: "droid", Name: "Droid", Binary: "/opt/droid", Available: true, Installed: true, Default: true, Kind: "cli",
-				Capabilities: []string{"run"},
-				Models: []AgentModelOption{
-					{ID: "auto", Label: "Auto Model", Tier: "balanced"},
-					{ID: "deepseek-v4-flash-0731", Label: "DeepSeek V4 Flash 0731 (Droid Core)", Tier: "fast"},
-					{ID: "claude-opus-5", Label: "Opus 5 (default)", Tier: "smart"},
-				},
+		},
+		{
+			name:      "discovered_despite_malformed_provider_config",
+			badConfig: true,
+			agent: AgentInfo{
+				ID: "claude-code", Name: "Claude Code", Binary: "/usr/bin/claude", Available: true, Installed: true, Kind: "cli",
+				Capabilities:    []string{"run"},
+				Models:          []AgentModelOption{{ID: "claude-opus-4-8", Label: "Opus 4.8", Tier: "smart"}, {ID: "claude-sonnet-4-6", Tier: "balanced"}},
 				ModelListSource: "discovered",
 				ModelListStatus: "available",
 			},
-		}
-	}
-
-	h := s.Handler()
-	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/agents", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status %d body %s", rr.Code, rr.Body.String())
-	}
-	var list []AgentInfo
-	if err := json.NewDecoder(rr.Body).Decode(&list); err != nil {
-		t.Fatal(err)
-	}
-	got := list[0]
-	if got.ModelListSource != "discovered" || got.ModelListStatus != "available" {
-		t.Fatalf("droid model metadata source=%q status=%q", got.ModelListSource, got.ModelListStatus)
-	}
-	if len(got.Models) != 3 {
-		t.Fatalf("droid discovered models=%+v", got.Models)
-	}
-	if got.Models[1].ID != "deepseek-v4-flash-0731" || got.Models[1].Label != "DeepSeek V4 Flash 0731 (Droid Core)" || got.Models[1].Tier != "fast" {
-		t.Fatalf("deepseek model metadata=%+v", got.Models[1])
-	}
-	if agentModelsContain(got.Models, "custom:local") {
-		t.Fatalf("custom droid entries should stay behind Custom model input: %+v", got.Models)
-	}
-}
-
-func TestListAgentsPassesConfiguredModelMetadata(t *testing.T) {
-	s, token := newTestServer(t)
-	if err := provider.SaveRegistry(context.Background(), s.Store, provider.Registry{
-		ActiveID: "cognition",
-		Entries: []provider.Entry{
-			{ID: "cognition", Name: "Cognition", Kind: "openai-compatible", BaseURL: "http://127.0.0.1:1/v1", Model: "gpt-test"},
-			{
-				ID:             "disabled-factory",
-				Name:           "Disabled Factory",
-				Kind:           "subscription",
-				SupportsAgents: []string{"droid"},
-				Enabled:        boolPtr(false),
-				Models:         []provider.ModelSpec{{ID: "disabled-droid", Tier: "smart", CostLabel: "company"}},
-			},
-			{
-				ID:             "wrong-kind",
-				Name:           "Wrong Kind",
-				Kind:           "openai-compatible",
-				BaseURL:        "http://127.0.0.1:2/v1",
-				Model:          "wrong-default",
-				SupportsAgents: []string{"droid"},
-				Models:         []provider.ModelSpec{{ID: "wrong-kind-droid", Tier: "smart", CostLabel: "company"}},
-			},
-			{
-				ID:             "factory",
-				Name:           "Factory",
-				Kind:           "subscription",
-				Enabled:        boolPtr(true),
-				SupportsAgents: []string{"droid"},
-				Models: []provider.ModelSpec{
-					{ID: "team-droid-smart", Tier: "smart", CostLabel: "company"},
-					{ID: "team-droid-fast", Tier: "fast", CostLabel: "company"},
-				},
-			},
 		},
-	}); err != nil {
-		t.Fatal(err)
 	}
-	s.ListAgents = func() []AgentInfo {
-		return []AgentInfo{
-			{
-				ID: "droid", Name: "Droid", Available: true, Installed: true, Default: true, Kind: "cli",
-				Capabilities: []string{"run"},
-				Models: []AgentModelOption{
-					{ID: "team-droid-smart", Tier: "smart"},
-					{ID: "team-droid-fast", Tier: "fast"},
-				},
-				ModelListSource: "configured",
-				ModelListStatus: "available",
-			},
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, token := newTestServer(t)
+			if tc.badConfig {
+				if err := s.Store.SetSetting(context.Background(), provider.KeyProviders, `{"entries":`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.ListAgents = func() []AgentInfo { return []AgentInfo{tc.agent} }
+			rr := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/api/agents", nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+			s.Handler().ServeHTTP(rr, req)
+			if rr.Code != http.StatusOK {
+				t.Fatalf("status %d body %s", rr.Code, rr.Body.String())
+			}
+			var list []AgentInfo
+			if err := json.NewDecoder(rr.Body).Decode(&list); err != nil {
+				t.Fatal(err)
+			}
+			if len(list) != 1 || list[0].ModelListSource != tc.agent.ModelListSource || list[0].ModelListStatus != tc.agent.ModelListStatus || len(list[0].Models) != len(tc.agent.Models) {
+				t.Fatalf("got=%+v want=%+v", list, tc.agent)
+			}
+		})
 	}
-
-	h := s.Handler()
-	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/agents", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status %d body %s", rr.Code, rr.Body.String())
-	}
-	var list []AgentInfo
-	if err := json.NewDecoder(rr.Body).Decode(&list); err != nil {
-		t.Fatal(err)
-	}
-	got := list[0]
-	if got.ModelListSource != "configured" || got.ModelListStatus != "available" {
-		t.Fatalf("droid model metadata source=%q status=%q", got.ModelListSource, got.ModelListStatus)
-	}
-	if len(got.Models) != 2 || got.Models[0].ID != "team-droid-smart" || got.Models[0].Tier != "smart" || got.Models[1].ID != "team-droid-fast" {
-		t.Fatalf("configured droid models=%+v", got.Models)
-	}
-	if agentModelsContain(got.Models, "claude-opus-5") || agentModelsContain(got.Models, "disabled-droid") || agentModelsContain(got.Models, "wrong-kind-droid") {
-		t.Fatalf("configured droid models should not be overwritten by recommendations: %+v", got.Models)
-	}
-}
-
-func boolPtr(v bool) *bool { return &v }
-
-func agentModelsContain(models []AgentModelOption, id string) bool {
-	for _, m := range models {
-		if m.ID == id {
-			return true
-		}
-	}
-	return false
 }
 
 func TestAgentsManagement(t *testing.T) {

@@ -14,8 +14,6 @@ var agentAliases = map[string]string{
 	"codex":       "codex",
 	"gpt":         "codex",
 	"openai":      "codex",
-	"grok":        "grok",
-	"xai":         "grok",
 }
 
 // A model may be selected per worker with @agent[model]. Model IDs are kept
@@ -338,8 +336,6 @@ func instructionMentionsAgent(instrLower, agentID string) bool {
 		return strings.Contains(instrLower, "claude code") || strings.Contains(instrLower, "claudecode")
 	case "codex":
 		return strings.Contains(instrLower, "codex")
-	case "grok":
-		return strings.Contains(instrLower, "grok")
 	}
 	return strings.Contains(instrLower, strings.ToLower(agentID))
 }
