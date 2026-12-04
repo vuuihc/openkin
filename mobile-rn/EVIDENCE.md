@@ -9,20 +9,23 @@
 「2026-12-02 · 配对 / 连接页（帧 01）」一节（#953，`cb53c186`），本文件不再认领它的验收。
 下方 2026-11-26 与 `14918d30` 的表仍是历史，不证明当前画面或真机表现。**
 
-## 2026-12-04 R-rn-thread-runsettings：对话内运行设置的行为证据；模拟器画面本轮未拍
+## 2026-12-04 R-rn-thread-runsettings：对话内运行设置的行为证据与模拟器画面
 
 **结论：KIN-CONTINUE-001 §5 的对话内 agent / model / permission 选择器由 Jest
-行为测试与 8 个 mutants 钉住；本轮没有模拟器画面，因为 `scripts/rn-capture.sh`
-的 journey 表（list / thread / thread-focus / keyboard / approvals / usage）
-没有一条会打开对话的 run sheet，补一条 flow 属于下一轮。**
+行为测试与 mutants 钉住；模拟器证据由新增的 `run-settings` journey
+（`scripts/rn-capture.sh --journey run-settings`，flow 为
+`scripts/rn/flows/run-settings.yaml`）在 390 明暗与 820 暗色各拍一张：flow 打开
+`[seed] reading` 对话，断言长答案与其中的 markdown 表格在屏，打开
+`conversation:run-settings` sheet，进入 model 第二层再用 × 关回首层，截图停在
+sheet 覆盖同一段长答案的阅读面。**
 
 | 项 | 值 |
 |---|---|
 | 日期 | 2026-12-04 |
 | 代码树 | lane 工作树 `rsi/rn-thread-runsettings` |
-| 命令 | `cd mobile-rn && npx tsc --noEmit`；`npx jest src/thread/runSettings.test.ts src/screens/Conversation.runSettings.test.tsx src/screens/Start.runSettings.test.tsx --runInBand`（28 passed）；`python3 scripts/mutants.py` 两个清单（8/8、10/10 red） |
-| 屏幕证据 | 无。`xcrun simctl list devices booted` 为空（主机空闲），但 harness 没有打开本功能的 journey；未新增 flow 以免超出 diff 上限 |
-| 不证明 | 390/820 明暗下的实际排版、第二层遮罩与固定高度观感；固定高度与绝对定位只有 Jest 断言，截图仍待补 |
+| 命令 | `cd mobile-rn && npx tsc --noEmit`；`npx jest src/thread/runSettings.test.ts src/screens/Conversation.runSettings.test.tsx src/screens/Start.runSettings.test.tsx src/shared/importContract.test.ts --runInBand`（39 passed）；`python3 scripts/mutants.py` 两个清单（10/10、10/10 red）；`JAVA_HOME=… bash scripts/rn-capture.sh --slug rn-thread-runsettings --journey run-settings --scheme {light,dark} --device 'iPhone 17e'` 与 `--scheme dark --device 'iPad Air 11-inch (M4)'` |
+| 屏幕证据 | `rsi/state/shots/rn-thread-runsettings/390-run-settings-light.png`、`390-run-settings-dark.png`（长答案上方的 sheet 首层）与 `820-run-settings-dark.png`（暗色，sheet 覆盖在同一段长答案上；答案开头与 tool 行在屏，表格在开 sheet 前由 flow 断言可见）；均未入库 |
+| 不证明 | 第二层选项列表的排版（flow 打开并关回了它，截图停在回到首层之后）、拖拽与返回键关闭、真机表现；固定高度与绝对定位仍由 Jest 断言 |
 ## 2026-12-04 R-rn-soak-rerun：相位表完整跑完，90s stall 内四次采样看到「正在重连…」；baseline 前 9 个采样被 15s 探针上界杀死，分类器判红（基线盲）
 
 **结论：在本 lane 工作树（`origin/main` `b40c83e1` 加本 PR 的
