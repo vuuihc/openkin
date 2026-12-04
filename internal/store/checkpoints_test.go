@@ -2,351 +2,132 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
 )
 
-func TestCheckpointCRUD(t *testing.T) {
-	s, err := Open(filepath.Join(t.TempDir(), "kin.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	ctx := context.Background()
+func TestCheckpointCRUDAndWorkspaceIsolation(t *testing.T) {
+	ctx, s := context.Background(), openTestStore(t)
+	task := seedTask(t, s, "01CHK01", func(tk *Task) { tk.Status = "queued" })
 
-	task := Task{
-		ID: "01CHKPOINT00000000000000001", Title: "t", Agent: "claude-code",
-		Cwd: "/tmp", Prompt: "p", Status: "queued", CreatedAt: NowMilli(),
+	cp1 := TaskCheckpoint{TaskID: task.ID, EventSeq: 1, HeadOID: "aaa", TreeOID: "t1", SizeBytes: 10, CreatedAt: NowMilli(), WorkspaceID: "ws:g1"}
+	cp2 := TaskCheckpoint{TaskID: task.ID, EventSeq: 5, HeadOID: "bbb", TreeOID: "t2", SizeBytes: 20, CreatedAt: NowMilli()}
+	for _, cp := range []TaskCheckpoint{cp1, cp2} {
+		if err := s.PutCheckpoint(ctx, cp); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := s.InsertTask(ctx, task); err != nil {
-		t.Fatal(err)
+	if got, err := s.GetCheckpoint(ctx, task.ID, 1); err != nil || got.TreeOID != "t1" || got.HeadOID != "aaa" || got.WorkspaceID != "ws:g1" {
+		t.Fatalf("get = %+v, err=%v", got, err)
 	}
 
-	cp1 := TaskCheckpoint{
-		TaskID: task.ID, EventSeq: 1, HeadOID: "aaa", TreeOID: "t1",
-		SizeBytes: 10, CreatedAt: NowMilli(),
-	}
-	cp2 := TaskCheckpoint{
-		TaskID: task.ID, EventSeq: 5, HeadOID: "bbb", TreeOID: "t2",
-		SizeBytes: 20, CreatedAt: NowMilli(),
-	}
+	// Upsert preserves/updates fields.
+	cp1.HeadOID, cp1.TreeOID = "aab", "t1b"
 	if err := s.PutCheckpoint(ctx, cp1); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PutCheckpoint(ctx, cp2); err != nil {
-		t.Fatal(err)
+	if got, err := s.GetCheckpoint(ctx, task.ID, 1); err != nil || got.TreeOID != "t1b" || got.HeadOID != "aab" || got.WorkspaceID != "ws:g1" {
+		t.Fatalf("upsert = %+v, err=%v", got, err)
 	}
 
-	got, err := s.GetCheckpoint(ctx, task.ID, 1)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := s.GetCheckpointForWorkspace(ctx, task.ID, 1, "ws:g1"); err != nil {
+		t.Fatalf("GetCheckpointForWorkspace match err=%v", err)
 	}
-	if got.TreeOID != "t1" || got.HeadOID != "aaa" {
-		t.Fatalf("%+v", got)
-	}
-
-	// UPSERT
-	cp1.TreeOID = "t1b"
-	if err := s.PutCheckpoint(ctx, cp1); err != nil {
-		t.Fatal(err)
-	}
-	got, err = s.GetCheckpoint(ctx, task.ID, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.TreeOID != "t1b" {
-		t.Fatalf("%+v", got)
+	if _, err := s.GetCheckpointForWorkspace(ctx, task.ID, 1, "ws:other"); err == nil {
+		t.Fatal("expected error for mismatched workspace_id")
 	}
 
-	at, err := s.GetCheckpointAtOrBefore(ctx, task.ID, 4)
-	if err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct{ seq, want int }{
+		{4, 1},
+		{5, 5},
+	} {
+		if at, err := s.GetCheckpointAtOrBefore(ctx, task.ID, tc.seq); err != nil || at.EventSeq != tc.want {
+			t.Fatalf("AtOrBefore(%d) = %+v, err=%v", tc.seq, at, err)
+		}
 	}
-	if at.EventSeq != 1 {
-		t.Fatalf("seq=%d", at.EventSeq)
+	if init, err := s.GetInitialCheckpoint(ctx, task.ID); err != nil || init.EventSeq != 1 {
+		t.Fatalf("init = %+v, err=%v", init, err)
 	}
-	at, err = s.GetCheckpointAtOrBefore(ctx, task.ID, 5)
-	if err != nil {
-		t.Fatal(err)
+	if list, err := s.ListCheckpoints(ctx, task.ID); err != nil || len(list) != 2 || list[0].EventSeq != 1 || list[1].EventSeq != 5 {
+		t.Fatalf("list = %+v, err=%v", list, err)
 	}
-	if at.EventSeq != 5 {
-		t.Fatalf("seq=%d", at.EventSeq)
-	}
-
-	init, err := s.GetInitialCheckpoint(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if init.EventSeq != 1 {
-		t.Fatalf("init=%d", init.EventSeq)
-	}
-
-	list, err := s.ListCheckpoints(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if list == nil || len(list) != 2 {
-		t.Fatalf("list=%v", list)
-	}
-	if list[0].EventSeq != 1 || list[1].EventSeq != 5 {
-		t.Fatalf("order=%v", list)
-	}
-
 	if err := s.DeleteCheckpointsFrom(ctx, task.ID, 5); err != nil {
 		t.Fatal(err)
 	}
-	list, err = s.ListCheckpoints(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
+	if list, err := s.ListCheckpoints(ctx, task.ID); err != nil || len(list) != 1 || list[0].EventSeq != 1 {
+		t.Fatalf("after delete = %+v, err=%v", list, err)
 	}
-	if len(list) != 1 || list[0].EventSeq != 1 {
-		t.Fatalf("after delete=%v", list)
-	}
-
-	_, err = s.GetCheckpoint(ctx, task.ID, 99)
-	if !errors.Is(err, ErrNotFound) {
-		t.Fatalf("err=%v", err)
+	if _, err := s.GetCheckpoint(ctx, task.ID, 99); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing err = %v, want ErrNotFound", err)
 	}
 }
 
-func TestMigrateV5ToWorkspace(t *testing.T) {
-	// Build a v5-equivalent DB (usage_records present, no workspace columns), then reopen.
-	dir := t.TempDir()
-	path := filepath.Join(dir, "kin.db")
-
-	// Open at current schema then downgrade simulation: create with raw SQL at v5.
-	// Use Open which lands at v6, then we can't easily. Instead: open empty, run only up to v5 manually.
-	s, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Insert a task at current schema, verify workspace defaults.
+func TestCheckpointV5MigrationsAndEffectiveCwd(t *testing.T) {
 	ctx := context.Background()
-	task := Task{
-		ID: "01MIGRATEWS000000000000001", Title: "m", Agent: "claude-code",
-		Cwd: "/proj", Prompt: "p", Status: "queued", CreatedAt: NowMilli(),
-	}
-	if err := s.InsertTask(ctx, task); err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.GetTask(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.WorkspaceMode != "shared" {
-		t.Fatalf("mode=%q", got.WorkspaceMode)
-	}
-	if got.WorkspaceScope != "." {
-		t.Fatalf("scope=%q", got.WorkspaceScope)
-	}
-	if got.EffectiveCwd() != "/proj" {
-		t.Fatalf("effective=%q", got.EffectiveCwd())
-	}
-	got.ExecutionCwd = "/proj/wt/sub"
-	if got.EffectiveCwd() != "/proj/wt/sub" {
-		t.Fatalf("effective with exec=%q", got.EffectiveCwd())
-	}
 
-	// task_checkpoints table exists
-	var name string
-	err = s.DB().QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='task_checkpoints'`).Scan(&name)
-	if err != nil || name != "task_checkpoints" {
-		t.Fatalf("task_checkpoints missing: %v", err)
-	}
+	t.Run("fresh workspace defaults EffectiveCwd and idempotent reopen", func(t *testing.T) {
+		s, path := openTempStore(t)
+		task := seedTask(t, s, "01MIGWS01", func(tk *Task) { tk.Cwd, tk.Status = "/proj", "queued" })
+		got, err := s.GetTask(ctx, task.ID)
+		if err != nil || got.WorkspaceMode != "shared" || got.WorkspaceScope != "." || got.EffectiveCwd() != "/proj" {
+			t.Fatalf("defaults = %+v, err=%v", got, err)
+		}
+		got.ExecutionCwd = "/proj/wt/sub"
+		if got.EffectiveCwd() != "/proj/wt/sub" {
+			t.Fatalf("EffectiveCwd with exec = %q", got.EffectiveCwd())
+		}
+		if !tableExists(t, s, "task_checkpoints") || schemaVersionOf(t, s) != schemaVersion {
+			t.Fatalf("schema check failed")
+		}
+		reopened := reopenAfterSQL(t, s, path, ``)
+		if got2, err := reopened.GetTask(ctx, task.ID); err != nil || got2.Cwd != "/proj" {
+			t.Fatalf("reopen = %+v, err=%v", got2, err)
+		}
+	})
 
-	var v int
-	if err := s.DB().QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
-		t.Fatal(err)
-	}
-	if v != schemaVersion {
-		t.Fatalf("version=%d want %d", v, schemaVersion)
-	}
-	s.Close()
-
-	// Reopen idempotent
-	s2, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s2.Close()
-	got, err = s2.GetTask(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Cwd != "/proj" {
-		t.Fatalf("%+v", got)
-	}
-}
-
-func TestMigrateFromV5Populated(t *testing.T) {
-	// Simulate a DB that stopped at user_version=5 (usage_records era) without workspace columns.
-	dir := t.TempDir()
-	path := filepath.Join(dir, "old.db")
-
-	// Create minimal v5-shaped schema without going through current migration001.
-	db, err := openSQLite(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.Exec(`
+	t.Run("populated v5 DB upgrades cleanly", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "old.db")
+		db, err := openSQLite(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`
 CREATE TABLE tasks (
-  id TEXT PRIMARY KEY,
-  title TEXT NOT NULL,
-  agent TEXT NOT NULL,
-  cwd TEXT NOT NULL,
-  prompt TEXT NOT NULL,
-  model TEXT,
-  session_ref TEXT,
-  status TEXT NOT NULL,
-  exit_code INTEGER,
-  tokens_in INTEGER NOT NULL DEFAULT 0,
-  tokens_out INTEGER NOT NULL DEFAULT 0,
-  cost_usd REAL,
-  created_at INTEGER NOT NULL,
-  started_at INTEGER,
-  finished_at INTEGER,
-  permission_mode TEXT NOT NULL DEFAULT 'default',
-  dispatch TEXT
+  id TEXT PRIMARY KEY, title TEXT NOT NULL, agent TEXT NOT NULL, cwd TEXT NOT NULL, prompt TEXT NOT NULL,
+  model TEXT, session_ref TEXT, status TEXT NOT NULL, exit_code INTEGER,
+  tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0, cost_usd REAL,
+  created_at INTEGER NOT NULL, started_at INTEGER, finished_at INTEGER,
+  permission_mode TEXT NOT NULL DEFAULT 'default', dispatch TEXT
 );
 CREATE TABLE events (
-  task_id TEXT NOT NULL REFERENCES tasks(id),
-  seq INTEGER NOT NULL,
-  ts INTEGER NOT NULL,
-  type TEXT NOT NULL,
-  payload TEXT NOT NULL,
-  PRIMARY KEY (task_id, seq)
+  task_id TEXT NOT NULL REFERENCES tasks(id), seq INTEGER NOT NULL, ts INTEGER NOT NULL,
+  type TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (task_id, seq)
 );
 CREATE TABLE usage_records (
-  task_id TEXT NOT NULL,
-  event_seq INTEGER NOT NULL,
-  occurred_at INTEGER NOT NULL,
-  agent TEXT NOT NULL,
-  provider TEXT,
-  model TEXT,
-  input_tokens INTEGER,
-  output_tokens INTEGER,
-  reasoning_output_tokens INTEGER,
-  cache_read_tokens INTEGER,
-  cache_write_tokens INTEGER,
-  cost_usd REAL,
-  cost_source TEXT NOT NULL,
-  cache_status TEXT NOT NULL,
-  input_semantics TEXT NOT NULL,
+  task_id TEXT NOT NULL, event_seq INTEGER NOT NULL, occurred_at INTEGER NOT NULL, agent TEXT NOT NULL,
+  provider TEXT, model TEXT, input_tokens INTEGER, output_tokens INTEGER, reasoning_output_tokens INTEGER,
+  cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost_usd REAL,
+  cost_source TEXT NOT NULL, cache_status TEXT NOT NULL, input_semantics TEXT NOT NULL,
   PRIMARY KEY (task_id, event_seq)
 );
-INSERT INTO tasks (id, title, agent, cwd, prompt, status, created_at)
-VALUES ('01OLDV5TASK000000000000001', 'old', 'claude-code', '/old', 'hi', 'succeeded', 1);
-INSERT INTO events (task_id, seq, ts, type, payload) VALUES ('01OLDV5TASK000000000000001', 1, 1, 'message', '{}');
-PRAGMA user_version = 5;
-`)
-	if err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	db.Close()
-
-	s, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	ctx := context.Background()
-
-	var v int
-	if err := s.DB().QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
-		t.Fatal(err)
-	}
-	if v != schemaVersion {
-		t.Fatalf("version=%d want %d", v, schemaVersion)
-	}
-	got, err := s.GetTask(ctx, "01OLDV5TASK000000000000001")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.WorkspaceMode != "shared" || got.ExecutionCwd != "" {
-		t.Fatalf("%+v", got)
-	}
-	if got.EffectiveCwd() != "/old" {
-		t.Fatalf("effective=%q", got.EffectiveCwd())
-	}
-	evs, err := s.ListEvents(ctx, got.ID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(evs) != 1 {
-		t.Fatalf("events=%d", len(evs))
-	}
-}
-
-func openSQLite(path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;`); err != nil {
+INSERT INTO tasks (id, title, agent, cwd, prompt, status, created_at) VALUES ('01OLDV5', 'old', 'claude-code', '/old', 'hi', 'succeeded', 1);
+INSERT INTO events (task_id, seq, ts, type, payload) VALUES ('01OLDV5', 1, 1, 'message', '{}');
+PRAGMA user_version = 5;`); err != nil {
+			_ = db.Close()
+			t.Fatal(err)
+		}
 		_ = db.Close()
-		return nil, err
-	}
-	return db, nil
-}
 
-func TestCheckpointCarriesWorkspaceID(t *testing.T) {
-	s, err := Open(filepath.Join(t.TempDir(), "kin.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	ctx := context.Background()
-
-	task := Task{
-		ID: "01CHKWSP00000000000000001", Title: "t", Agent: "claude-code",
-		Cwd: "/tmp", Prompt: "p", Status: "queued", CreatedAt: NowMilli(),
-	}
-	if err := s.InsertTask(ctx, task); err != nil {
-		t.Fatal(err)
-	}
-
-	cp := TaskCheckpoint{
-		TaskID: task.ID, EventSeq: 1, HeadOID: "aaa", TreeOID: "t1",
-		SizeBytes: 10, CreatedAt: NowMilli(), WorkspaceID: "ws:g1",
-	}
-	if err := s.PutCheckpoint(ctx, cp); err != nil {
-		t.Fatal(err)
-	}
-
-	got, err := s.GetCheckpoint(ctx, task.ID, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.WorkspaceID != "ws:g1" {
-		t.Fatalf("workspace_id=%q want %q", got.WorkspaceID, "ws:g1")
-	}
-
-	// UPSERT with same workspace_id
-	cp.HeadOID = "aab"
-	if err := s.PutCheckpoint(ctx, cp); err != nil {
-		t.Fatal(err)
-	}
-	got, err = s.GetCheckpoint(ctx, task.ID, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.WorkspaceID != "ws:g1" || got.HeadOID != "aab" {
-		t.Fatalf("%+v", got)
-	}
-
-	// GetCheckpointForWorkspace (from workspaces.go)
-	_, err = s.GetCheckpointForWorkspace(ctx, task.ID, 1, "ws:g1")
-	if err != nil {
-		t.Fatalf("GetCheckpointForWorkspace: %v", err)
-	}
-
-	// Wrong workspace should return ErrNotFound
-	_, err = s.GetCheckpointForWorkspace(ctx, task.ID, 1, "ws:other")
-	if err == nil {
-		t.Fatal("expected error for wrong workspace_id")
-	}
+		s := reopenTestStore(t, path)
+		if schemaVersionOf(t, s) != schemaVersion {
+			t.Fatalf("version = %d, want %d", schemaVersionOf(t, s), schemaVersion)
+		}
+		if got, err := s.GetTask(ctx, "01OLDV5"); err != nil || got.WorkspaceMode != "shared" || got.ExecutionCwd != "" || got.EffectiveCwd() != "/old" {
+			t.Fatalf("upgraded task = %+v, err=%v", got, err)
+		}
+		if evs, err := s.ListEvents(ctx, "01OLDV5", 0); err != nil || len(evs) != 1 {
+			t.Fatalf("events = %+v, err=%v", evs, err)
+		}
+	})
 }

@@ -128,8 +128,6 @@ func TestCreateRoutineToolStoresTheSameRoutineTheConsoleWould(t *testing.T) {
 		t.Fatalf("title fallback = %q", rec.Title)
 	}
 
-	// The same idempotency key replays the first answer instead of creating a
-	// second routine.
 	_, replayed := routineFrom(call(args))
 	if replayed != first {
 		t.Fatalf("replay changed the response:\nfirst: %s\nagain: %s", first, replayed)
@@ -309,10 +307,6 @@ func TestWithProtocolMetaAdds2026RequestMetadata(t *testing.T) {
 	}
 }
 
-// memberAuth is the auth context a member's MCP session gets, built the same way
-// the HTTP entry point builds it: the scope comes from the shared rule and the
-// holder flag from the same call, so this test cannot pass by having its own idea
-// of who a member is.
 func memberAuth(principal remote.Principal) authContext {
 	return authContext{
 		Principal: Principal{Kind: principal.Kind, ID: principal.Identity()},
@@ -327,12 +321,6 @@ func memberWithRole(role string) remote.Principal {
 	return remote.Principal{Kind: remote.PrincipalUser, UserID: "member-1", Role: role}
 }
 
-// TestMemberMCPCannotReachAnotherAccountsTask is the regression for the hole the
-// REST guards would otherwise leave open: every tool that names a task has to
-// answer for the same scope, and every tool that describes the machine has to
-// refuse a member outright. The scopes are deliberately maximal — a member who
-// granted themselves every MCP scope still gets nothing, because reach is not a
-// scope.
 func TestMemberMCPCannotReachAnotherAccountsTask(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "kin.db"))
 	if err != nil {
@@ -381,8 +369,6 @@ func TestMemberMCPCannotReachAnotherAccountsTask(t *testing.T) {
 		{"retry_task", `{"task_id":"theirs","idempotency_key":"k2"}`},
 		{"continue_task", `{"task_id":"theirs","idempotency_key":"k3"}`},
 		{"get_task", `{"task_id":"machines"}`},
-		// An id that does not exist must be indistinguishable from one that is
-		// not yours, or the tool becomes an existence oracle.
 		{"get_task", `{"task_id":"no-such-task"}`},
 		{"list_projects", `{}`},
 		{"list_artifacts", `{}`},
@@ -401,8 +387,6 @@ func TestMemberMCPCannotReachAnotherAccountsTask(t *testing.T) {
 		}
 	}
 
-	// And the member's own task is still reachable — the guard has to separate
-	// accounts, not lock everyone out.
 	resp := s.Handle(context.Background(), request{
 		JSONRPC: "2.0",
 		ID:      json.RawMessage(`10`),
@@ -412,9 +396,6 @@ func TestMemberMCPCannotReachAnotherAccountsTask(t *testing.T) {
 	if resp.Error != nil {
 		t.Fatalf("list_tasks: %+v", resp.Error)
 	}
-	// The result is an MCP content envelope wrapping a JSON string, so it has to
-	// be unwrapped in two steps rather than grep'd — a substring check on the
-	// outer encoding would pass on escaped text it never actually matched.
 	envelope, err := json.Marshal(resp.Result)
 	if err != nil {
 		t.Fatal(err)
@@ -452,10 +433,6 @@ func TestMemberMCPCannotReachAnotherAccountsTask(t *testing.T) {
 	}
 }
 
-// TestEveryAdvertisedToolDeclaresItsReach keeps the table honest. toolDefinitions
-// is the list of tools that exist; toolReaches is the list of tools that have
-// been judged. A tool added to one and not the other is exactly the shape of the
-// hole this table was added to close, so it fails here rather than in production.
 func TestEveryAdvertisedToolDeclaresItsReach(t *testing.T) {
 	advertised := make(map[string]bool)
 	for _, def := range toolDefinitions() {
@@ -475,9 +452,6 @@ func TestEveryAdvertisedToolDeclaresItsReach(t *testing.T) {
 	}
 }
 
-// TestExecuteToolRefusesAToolWithNoReach covers the other direction: the table is
-// consulted before the dispatch switch, so an unlisted tool is refused even if
-// something did dispatch it.
 func TestExecuteToolRefusesAToolWithNoReach(t *testing.T) {
 	s := &Server{}
 	resp := s.executeTool(context.Background(), request{ID: json.RawMessage(`11`)},
@@ -488,12 +462,6 @@ func TestExecuteToolRefusesAToolWithNoReach(t *testing.T) {
 	}
 }
 
-// TestMemberMCPCannotReachAnotherAccountsHumanGate covers the two tools whose
-// gate is not the reach table. approve_task_action and answer_task_question are
-// declared reachOpen because they are gated on the task behind the row, one
-// layer further in — so the table's own parity test cannot see a regression
-// here, and without this test a refactor that drops either ownsTask call would
-// leak approvals with a green suite.
 func TestMemberMCPCannotReachAnotherAccountsHumanGate(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(filepath.Join(t.TempDir(), "kin.db"))
@@ -554,8 +522,6 @@ func TestMemberMCPCannotReachAnotherAccountsHumanGate(t *testing.T) {
 		}
 	}
 
-	// Its own approval goes through the normal gate rather than the door being
-	// simply locked — an over-broad fix would pass every assertion above.
 	resp := s.Handle(ctx, request{
 		JSONRPC: "2.0",
 		ID:      json.RawMessage(`13`),

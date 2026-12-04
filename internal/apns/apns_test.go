@@ -140,8 +140,6 @@ func TestSendExpiredToken(t *testing.T) {
 	}
 }
 
-// KIN-NOTIFY-001: a transport failure must not copy the device token into the
-// reason, which is stored on the row and shown in Settings.
 func TestTransportFailureDoesNotLeakTheToken(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	base := srv.URL
@@ -189,9 +187,6 @@ func TestParsePrivateKeyRejectsGarbage(t *testing.T) {
 	}
 }
 
-// recordingSettings serves the non-secret metadata and records every key a
-// passive check asks for. Reading the private key here is the bug the type
-// exists to catch, so it answers with an error rather than a key.
 type recordingSettings struct {
 	values map[string]string
 	read   []string
@@ -205,10 +200,6 @@ func (r *recordingSettings) GetSetting(_ context.Context, key string) (string, e
 	return r.values[key], nil
 }
 
-// KIN-NOTIFY-001: Settings may say "configured" from metadata alone. Reading
-// the key on a passive view either fails there or puts a secret in a path that
-// was only meant to answer yes/no; every one of the three fields is required,
-// because an identity missing one cannot send.
 func TestConfiguredInSettingsRequiresMetadataAndNeverReadsTheKey(t *testing.T) {
 	full := map[string]string{KeyKeyID: "KEY123", KeyTeamID: "TEAM123", KeyTopic: "dev.openkin.ios"}
 	settings := &recordingSettings{values: full}
@@ -234,9 +225,6 @@ func TestConfiguredInSettingsRequiresMetadataAndNeverReadsTheKey(t *testing.T) {
 	}
 }
 
-// `kin notify apns --status` answers from metadata alone. A key that does not
-// parse is a send-time problem; asking whether the node is configured must not
-// turn into a secret read or a failure.
 func TestStatusReportsTopicAndEnvironmentWithoutTheKey(t *testing.T) {
 	settings := &recordingSettings{values: map[string]string{
 		KeyKeyID: "KEY123", KeyTeamID: "TEAM123", KeyTopic: "dev.openkin.ios",
@@ -283,10 +271,6 @@ func TestCollapseIDFitsTheHeaderLimit(t *testing.T) {
 	}
 }
 
-// KIN-NOTIFY-001: Apple refuses a payload over 4 KiB. The limit is enforced on
-// the actual serialized body, so JSON escaping (<>& and control characters) and
-// multibyte text cannot sneak past a byte-based string cutoff. The routing
-// fields survive; only title and body shrink.
 func TestSendClipsPayloadTo4KiBOnTheWire(t *testing.T) {
 	var bodies [][]byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -338,9 +322,6 @@ func TestSendClipsPayloadTo4KiBOnTheWire(t *testing.T) {
 	}
 }
 
-// TestSendRejectsImpossibleMetadata: when the routing fields alone exceed the
-// cap there is no alert text left to clip, so the send fails before any HTTP
-// request is made.
 func TestSendRejectsImpossibleMetadata(t *testing.T) {
 	var requests int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -130,8 +130,6 @@ func TestSearchTranscriptCapsAndSaysSo(t *testing.T) {
 	}
 }
 
-// The cap counts characters, not bytes: a query in Chinese must not be refused
-// for being three bytes a character.
 func TestSearchTranscriptCountsRunesNotBytes(t *testing.T) {
 	s, token := newTestServer(t)
 	seedTranscriptMessage(t, s, "task-search", "t", "user", "CAP_TOKEN here")
@@ -149,9 +147,6 @@ func TestSearchTranscriptCountsRunesNotBytes(t *testing.T) {
 	}
 }
 
-// The scope is read from the request, not remembered from the store: a request
-// with no principal — one that never passed the auth middleware — must match
-// nothing rather than the whole library.
 func TestSearchTranscriptReadsTheScopeFromTheRequest(t *testing.T) {
 	s, _ := newTestServer(t)
 	seedTranscriptMessage(t, s, "task-search", "t", "user", "SCOPE_TOKEN here")

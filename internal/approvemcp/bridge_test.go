@@ -21,9 +21,6 @@ import (
 	"github.com/vuuihc/openkin/internal/task"
 )
 
-// Integration test: full bridge without real claude.
-// Starts daemon HTTP, runs `kin approve-mcp` as subprocess, drives MCP JSON-RPC
-// over stdin, decides via API, asserts allow/deny JSON on stdout.
 func TestBridgeAllowDeny(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "kin")
 	build := exec.Command("go", "build", "-o", bin, "./cmd/kin")

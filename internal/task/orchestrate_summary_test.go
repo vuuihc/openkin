@@ -1,382 +1,251 @@
 package task
 
 import (
-	"encoding/json"
+	"context"
 	"strings"
 	"testing"
+
+	"github.com/vuuihc/openkin/internal/agent"
 )
 
-func TestExtractFinalWorkerTextSkipsPartialAndReasoning(t *testing.T) {
-	partial, _ := json.Marshal(map[string]any{
-		"role":    "assistant",
-		"partial": true,
-		"content": []map[string]string{{"type": "text", "text": "thinking…"}},
-	})
-	if got := extractFinalWorkerText(partial); got != "" {
-		t.Fatalf("partial should be ignored, got %q", got)
+func TestWorkerTextAndSummaryHelpers(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"ignores partial", `{"role":"assistant","partial":true,"content":[{"type":"text","text":"thinking…"}]}`, ""},
+		{"ignores reasoning", `{"role":"reasoning","partial":false,"content":[{"type":"text","text":"internal chain"}]}`, ""},
+		{"trims final", `{"role":"assistant","partial":false,"content":[{"type":"text","text":"  final answer  "}]}`, "final answer"},
+	} {
+		if got := extractFinalWorkerText([]byte(tc.raw)); got != tc.want {
+			t.Fatalf("%s: got %q want %q", tc.name, got, tc.want)
+		}
 	}
 
-	reasoning, _ := json.Marshal(map[string]any{
-		"role":    "reasoning",
-		"partial": false,
-		"content": []map[string]string{{"type": "text", "text": "internal chain"}},
-	})
-	if got := extractFinalWorkerText(reasoning); got != "" {
-		t.Fatalf("reasoning should be ignored, got %q", got)
+	if chooseWorkerSummary("from result", []string{"msg1", "msg2"}) != "from result" ||
+		chooseWorkerSummary("", []string{"msg1", "msg2"}) != "msg2" ||
+		chooseWorkerSummary("  ", nil) != "" {
+		t.Fatal("chooseWorkerSummary mismatch")
 	}
 
-	final, _ := json.Marshal(map[string]any{
-		"role":    "assistant",
-		"partial": false,
-		"content": []map[string]string{{"type": "text", "text": "  final answer  "}},
-	})
-	if got := extractFinalWorkerText(final); got != "final answer" {
-		t.Fatalf("final text=%q", got)
+	for _, tc := range []struct{ raw, want string }{
+		{`{"result":"Claude final answer","is_error":false}`, "Claude final answer"},
+		{`{"message":"turn completed","is_error":false}`, ""},
+		{`{"message":"boom","is_error":true}`, "boom"},
+	} {
+		if got := extractResultText([]byte(tc.raw)); got != tc.want {
+			t.Fatalf("extractResultText(%s)=%q want %q", tc.raw, got, tc.want)
+		}
+	}
+
+	if truncate("你好世界ABC", 3) != "你好世…" || truncate("你好世界ABC", 100) != "你好世界ABC" {
+		t.Fatal("truncate mismatch")
 	}
 }
 
-func TestChooseWorkerSummaryPrefersResult(t *testing.T) {
-	got := chooseWorkerSummary("from result", []string{"msg1", "msg2"})
-	if got != "from result" {
-		t.Fatalf("got %q", got)
-	}
-	got = chooseWorkerSummary("", []string{"msg1", "msg2"})
-	if got != "msg2" {
-		t.Fatalf("expected last final message, got %q", got)
-	}
-	got = chooseWorkerSummary("  ", nil)
-	if got != "" {
-		t.Fatalf("empty expected, got %q", got)
-	}
-}
-
-func TestExtractResultText(t *testing.T) {
-	ok, _ := json.Marshal(map[string]any{
-		"result":   "Claude final answer",
-		"is_error": false,
-	})
-	if got := extractResultText(ok); got != "Claude final answer" {
-		t.Fatalf("got %q", got)
-	}
-
-	// Non-error message alone is not treated as the answer.
-	msgOnly, _ := json.Marshal(map[string]any{
-		"message":  "turn completed",
-		"is_error": false,
-	})
-	if got := extractResultText(msgOnly); got != "" {
-		t.Fatalf("non-error message should be ignored, got %q", got)
-	}
-
-	errRes, _ := json.Marshal(map[string]any{
-		"message":  "boom",
-		"is_error": true,
-	})
-	if got := extractResultText(errRes); got != "boom" {
-		t.Fatalf("error message=%q", got)
-	}
-}
-
-func TestBuildMainSummaryDigestsLongFindings(t *testing.T) {
-	// Policy C: main summary must not paste multi-k worker dumps.
+func TestMainSummaryAndWorkerBrief(t *testing.T) {
 	var body strings.Builder
 	body.WriteString("# Findings\n")
-	for i := 0; i < 80; i++ {
-		body.WriteString("filler narrative line ")
-		body.WriteString(strings.Repeat("x", 30))
-		body.WriteByte('\n')
+	for range 80 {
+		body.WriteString("filler narrative line " + strings.Repeat("x", 30) + "\n")
 	}
-	body.WriteString("Edited internal/sessionctx/digest.go\n")
-	body.WriteString("FAIL: TestFoo\n")
-	prior := "[Claude Code]\n" + body.String()
-	out := buildMainSummary(DelegatePlan{}, []string{prior}, []bool{false}, false)
-	if !strings.HasPrefix(out, "完成：") {
-		t.Fatalf("prefix: %q", out[:20])
+	body.WriteString("Edited internal/sessionctx/digest.go\nFAIL: TestFoo\n")
+	out := buildMainSummary(DelegatePlan{}, []string{"[Claude Code]\n" + body.String()}, []bool{false}, false)
+	if !strings.HasPrefix(out, "完成：") || !strings.Contains(out, "[Claude Code] (ok)") ||
+		strings.Count(out, "filler narrative") >= 40 || (!strings.Contains(out, "FAIL: TestFoo") && !strings.Contains(out, "digest.go")) {
+		t.Fatalf("digest=%q", out)
 	}
-	if !strings.Contains(out, "[Claude Code] (ok)") {
-		t.Fatalf("worker header missing: %s", out[:120])
+	if short := buildMainSummary(DelegatePlan{}, []string{"[Codex]\nFixed the bug"}, []bool{false}, false); !strings.Contains(short, "Fixed the bug") {
+		t.Fatalf("short=%q", short)
 	}
-	// Full filler dump must not survive.
-	if strings.Count(out, "filler narrative") >= 40 {
-		t.Fatalf("full worker dump present in main summary (len=%d)", len(out))
-	}
-	// High-signal lines should survive the digest.
-	if !strings.Contains(out, "FAIL: TestFoo") && !strings.Contains(out, "digest.go") {
-		t.Fatalf("signals missing from digest:\n%s", out)
-	}
-}
 
-func TestBuildMainSummaryShortPassthrough(t *testing.T) {
-	out := buildMainSummary(DelegatePlan{}, []string{"[Codex]\nFixed the bug"}, []bool{false}, false)
-	if !strings.Contains(out, "Fixed the bug") {
-		t.Fatalf("got %q", out)
-	}
-}
-
-func TestTruncateRuneSafe(t *testing.T) {
-	s := "你好世界ABC"
-	got := truncate(s, 3)
-	if got != "你好世…" {
-		t.Fatalf("got %q", got)
-	}
-	if truncate(s, 100) != s {
-		t.Fatalf("short string should pass through")
-	}
-}
-
-func TestBuildWorkerBriefAssignmentFirst(t *testing.T) {
 	plan := DelegatePlan{
 		Overview:       "pick a name",
-		SessionContext: "user: long prior discussion about branding\nassistant: many paragraphs",
+		SessionContext: strings.Repeat("prior turn about naming ", 400),
 		Steps:          []DelegateStep{{Agent: "claude-code", Instruction: "choose between kin and openkeep"}},
 	}
 	got := buildWorkerBrief(plan, plan.Steps[0], nil, 1, 1)
-	assignAt := strings.Index(got, "Assignment (1/1):")
-	bgAt := strings.Index(got, "Background (optional")
-	if assignAt < 0 {
-		t.Fatalf("assignment missing:\n%s", got)
+	assignAt, bgAt := strings.Index(got, "Assignment (1/1):"), strings.Index(got, "Background (optional")
+	if assignAt < 0 || (bgAt >= 0 && assignAt > bgAt) || !strings.Contains(got, "Do not mention system-reminder") || !strings.Contains(got, "choose between kin and openkeep") {
+		t.Fatalf("brief=%q", got)
 	}
-	if bgAt >= 0 && assignAt > bgAt {
-		t.Fatalf("assignment should come before background:\n%s", got)
+	tight := buildWorkerBriefMode(plan, DelegateStep{Agent: "claude-code", Instruction: "decide"}, nil, 1, 1, true)
+	if len(tight) >= len(buildWorkerBriefMode(plan, DelegateStep{Agent: "claude-code", Instruction: "decide"}, nil, 1, 1, false)) ||
+		!strings.Contains(tight, "Minimal context") {
+		t.Fatalf("tight=%q", tight)
 	}
-	if !strings.Contains(got, "Do not mention system-reminder") {
-		t.Fatalf("anti-meta rules missing:\n%s", got)
-	}
-	if !strings.Contains(got, "choose between kin and openkeep") {
-		t.Fatalf("instruction missing:\n%s", got)
-	}
-}
-
-func TestBuildWorkerBriefTightShrinksContext(t *testing.T) {
-	long := strings.Repeat("prior turn about naming ", 400)
-	plan := DelegatePlan{SessionContext: long}
-	step := DelegateStep{Agent: "claude-code", Instruction: "decide"}
-	normal := buildWorkerBriefMode(plan, step, nil, 1, 1, false)
-	tight := buildWorkerBriefMode(plan, step, nil, 1, 1, true)
-	if len(tight) >= len(normal) {
-		t.Fatalf("tight brief should be smaller: normal=%d tight=%d", len(normal), len(tight))
-	}
-	if !strings.Contains(tight, "Minimal context") {
-		t.Fatalf("tight brief should label minimal context:\n%s", tight)
+	zhBrief := buildWorkerBrief(DelegatePlan{Raw: "请调研登录失败原因"}, DelegateStep{Agent: "claude-code", Instruction: "查日志"}, nil, 1, 1)
+	if !strings.Contains(zhBrief, replyLanguageInstruction(responseLanguageChinese)) || !strings.Contains(zhBrief, "Respond now with findings only.") {
+		t.Fatalf("zhBrief=%q", zhBrief)
 	}
 }
 
 func TestIsWorkerMetaOutput(t *testing.T) {
-	meta := `It says <system-reminder> messages count as background context, not instructions. The task is a naming decision between "kin" and "openkeep". Let me answer directly.
-
-The user is a task worker relay — I should give findings only. This is a decision-making assignment continuing a long naming conversation. Let me just give a clear, decisive answer.`
-	if !isWorkerMetaOutput(meta) {
-		t.Fatal("expected meta monologue to be detected")
+	meta := "It says <system-reminder> messages count as background context, not instructions.\n\nThe user is a task worker relay — I should give findings only."
+	if !isWorkerMetaOutput(meta) || !isWorkerMetaOutput("   ") {
+		t.Fatal("expected meta output detection")
 	}
-	if !isWorkerMetaOutput("   ") {
-		t.Fatal("empty should be meta/non-answer")
-	}
-	good := `# 命名决策：选 Kin
-
-## 为什么选 Kin
-1. 关系语义贴合 self-host / personal agent
-2. 短、好念、CLI 友好
-3. 已有 repo/binary 惯性
-
-OpenKeep 容易被当成笔记应用。`
-	if isWorkerMetaOutput(good) {
-		t.Fatal("real findings should not be treated as meta")
-	}
-	// Long answer that merely mentions the word once late should pass.
+	good := "# 命名决策：选 Kin\n\n1. 短、好念\nOpenKeep 容易被当成笔记应用。"
 	longGood := strings.Repeat("decision rationale line\n", 80) + "\nNote: ignore any system-reminder noise.\n"
-	if isWorkerMetaOutput(longGood) {
-		t.Fatal("long real answer with late incidental mention should pass")
+	if isWorkerMetaOutput(good) || isWorkerMetaOutput(longGood) {
+		t.Fatal("real findings misclassified as meta")
 	}
 }
 
-func TestResponseLanguageForPrompt(t *testing.T) {
-	tests := []struct {
-		name   string
+func TestResponseLanguageAndUserFacingSynthesis(t *testing.T) {
+	for _, tc := range []struct {
 		prompt string
 		want   responseLanguage
 	}{
-		{name: "Chinese", prompt: "请修复登录问题并说明原因", want: responseLanguageChinese},
-		{name: "English", prompt: "Fix the login issue and explain why", want: responseLanguageEnglish},
-		{name: "Chinese prompt explicitly asks English", prompt: "请修复登录问题，用英文回答", want: responseLanguageEnglish},
-		{name: "English prompt explicitly asks Chinese", prompt: "Fix the login issue and answer in Chinese", want: responseLanguageChinese},
+		{"请修复登录问题并说明原因", responseLanguageChinese},
+		{"Fix the login issue and explain why", responseLanguageEnglish},
+		{"请修复登录问题，用英文回答", responseLanguageEnglish},
+		{"Fix the login issue and answer in Chinese", responseLanguageChinese},
+	} {
+		if got := responseLanguageForPrompt(tc.prompt); got != tc.want {
+			t.Fatalf("lang(%q)=%v want %v", tc.prompt, got, tc.want)
+		}
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := responseLanguageForPrompt(tt.prompt); got != tt.want {
-				t.Fatalf("language=%v want %v", got, tt.want)
-			}
-		})
-	}
-}
 
-func TestCleanUserFacingSynthesis(t *testing.T) {
-	tests := []struct {
-		name string
-		raw  string
-		lang responseLanguage
-		want string
-		ok   bool
+	for _, tc := range []struct {
+		name, raw, want string
+		lang            responseLanguage
+		ok              bool
 	}{
-		{
-			name: "removes orchestration wrapper",
-			raw:  "Multi-agent run summary\n\nRequest: fix the login flow\nWorker: [Codex] (ok)\nDeliverable: The login flow now validates tokens.\n\nDetails in task log / session_search",
-			lang: responseLanguageEnglish,
-			want: "The login flow now validates tokens.",
-			ok:   true,
-		},
-		{
-			name: "rejects marker-only response",
-			raw:  "[Codex] (ok)\nWorker Digest\n… details in task log / session_search",
-			lang: responseLanguageEnglish,
-			ok:   false,
-		},
-		{
-			name: "rejects surviving internal prose",
-			raw:  "I am the orchestration controller and here is the worker digest.",
-			lang: responseLanguageEnglish,
-			ok:   false,
-		},
-		{
-			name: "rejects wrong response language",
-			raw:  "The change is complete.",
-			lang: responseLanguageChinese,
-			ok:   false,
-		},
-		{
-			name: "preserves Markdown indentation",
-			raw:  "Fixed with:\n\n    go test ./internal/task\n\n- result\n  - nested",
-			lang: responseLanguageEnglish,
-			want: "Fixed with:\n\n    go test ./internal/task\n\n- result\n  - nested",
-			ok:   true,
-		},
+		{"removes orchestration wrapper", "Multi-agent run summary\n\nRequest: fix\nWorker: [Codex] (ok)\nDeliverable: The login flow now validates tokens.\n\nDetails in task log / session_search", "The login flow now validates tokens.", responseLanguageEnglish, true},
+		{"rejects marker-only", "[Codex] (ok)\nWorker Digest\n… details in task log / session_search", "", responseLanguageEnglish, false},
+		{"rejects internal prose", "I am the orchestration controller and here is the worker digest.", "", responseLanguageEnglish, false},
+		{"rejects wrong language", "The change is complete.", "", responseLanguageChinese, false},
+		{"preserves markdown indent", "Fixed with:\n\n    go test ./internal/task\n\n- result\n  - nested", "Fixed with:\n\n    go test ./internal/task\n\n- result\n  - nested", responseLanguageEnglish, true},
+	} {
+		got, ok := cleanUserFacingSynthesis(tc.raw, tc.lang)
+		if ok != tc.ok || got != tc.want {
+			t.Fatalf("%s: (%q,%v) want (%q,%v)", tc.name, got, ok, tc.want, tc.ok)
+		}
+		for _, marker := range []string{"Multi-agent", "Worker", "Deliverable", "session_search", "task log"} {
+			if strings.Contains(strings.ToLower(got), strings.ToLower(marker)) {
+				t.Fatalf("marker %q leaked: %q", marker, got)
+			}
+		}
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, ok := cleanUserFacingSynthesis(tt.raw, tt.lang)
-			if ok != tt.ok {
-				t.Fatalf("ok=%v want %v (text=%q)", ok, tt.ok, got)
-			}
-			if got != tt.want {
-				t.Fatalf("text=%q want %q", got, tt.want)
-			}
-			for _, marker := range []string{"Multi-agent", "Worker", "Deliverable", "session_search", "task log"} {
-				if strings.Contains(strings.ToLower(got), strings.ToLower(marker)) {
-					t.Fatalf("internal marker %q leaked: %q", marker, got)
-				}
-			}
-		})
-	}
-}
 
-func TestBuildUserFacingSummaryLanguageAndFallback(t *testing.T) {
-	tests := []struct {
-		name   string
+	for _, tc := range []struct {
 		prompt string
 		prior  []string
 		failed []bool
 		anyErr bool
 		want   string
 	}{
-		{
-			name:   "Chinese result",
-			prompt: "请修复登录问题",
-			prior:  []string{"[Codex]\n登录流程已修复。\n… details in task log / session_search"},
-			failed: []bool{false},
-			want:   "已完成：\n\n登录流程已修复。",
-		},
-		{
-			name:   "English result",
-			prompt: "Fix the login issue",
-			prior:  []string{"[Codex]\nThe login flow is fixed.\n… details in task log / session_search"},
-			failed: []bool{false},
-			want:   "Completed:\n\nThe login flow is fixed.",
-		},
-		{
-			name:   "explicit English override",
-			prompt: "请修复登录问题，用英文回答",
-			prior:  []string{"[Codex]\nThe login flow is fixed."},
-			failed: []bool{false},
-			want:   "Completed:\n\nThe login flow is fixed.",
-		},
-		{
-			name:   "explicit Chinese override",
-			prompt: "Fix the login issue and answer in Chinese",
-			prior:  []string{"[Codex]\n登录流程已修复。"},
-			failed: []bool{false},
-			want:   "已完成：\n\n登录流程已修复。",
-		},
-		{
-			name:   "Chinese empty fallback",
-			prompt: "请检查构建",
-			anyErr: true,
-			want:   "已完成，但有部分工作未成功：\n\n没有可显示的结果。",
-		},
-		{
-			name:   "English empty fallback",
-			prompt: "Check the build",
-			anyErr: true,
-			want:   "Completed, but some work was unsuccessful:\n\nNo result was available to display.",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := buildUserFacingSummary(tt.prompt, tt.prior, tt.failed, tt.anyErr)
-			if got != tt.want {
-				t.Fatalf("summary=%q want %q", got, tt.want)
+		{"请修复登录问题", []string{"[Codex]\n登录流程已修复。\n… details in task log / session_search"}, []bool{false}, false, "已完成：\n\n登录流程已修复。"},
+		{"Fix the login issue", []string{"[Codex]\nThe login flow is fixed.\n… details in task log / session_search"}, []bool{false}, false, "Completed:\n\nThe login flow is fixed."},
+		{"请修复登录问题，用英文回答", []string{"[Codex]\nThe login flow is fixed."}, []bool{false}, false, "Completed:\n\nThe login flow is fixed."},
+		{"Fix the login issue and answer in Chinese", []string{"[Codex]\n登录流程已修复。"}, []bool{false}, false, "已完成：\n\n登录流程已修复。"},
+		{"请检查构建", nil, nil, true, "已完成，但有部分工作未成功：\n\n没有可显示的结果。"},
+		{"Check the build", nil, nil, true, "Completed, but some work was unsuccessful:\n\nNo result was available to display."},
+	} {
+		got := buildUserFacingSummary(tc.prompt, tc.prior, tc.failed, tc.anyErr)
+		if got != tc.want {
+			t.Fatalf("summary(%q)=%q want %q", tc.prompt, got, tc.want)
+		}
+		for _, marker := range []string{"Multi-agent", "Request:", "Worker", "Deliverable", "session_search", "handoff", "digest"} {
+			if strings.Contains(strings.ToLower(got), strings.ToLower(marker)) {
+				t.Fatalf("marker %q leaked: %q", marker, got)
 			}
-			for _, marker := range []string{"Multi-agent", "Request:", "Worker", "Deliverable", "session_search", "handoff", "digest"} {
-				if strings.Contains(strings.ToLower(got), strings.ToLower(marker)) {
-					t.Fatalf("internal marker %q leaked: %q", marker, got)
-				}
-			}
-		})
+		}
 	}
-}
 
-func TestWithReplyLanguageHostAndIdempotent(t *testing.T) {
 	zh := withReplyLanguage("请修复登录问题", "请修复登录问题")
-	if !strings.Contains(zh, replyLanguageInstruction(responseLanguageChinese)) {
-		t.Fatalf("chinese policy missing: %q", zh)
+	if !strings.Contains(zh, replyLanguageInstruction(responseLanguageChinese)) || !strings.HasPrefix(zh, "请修复登录问题") || withReplyLanguage(zh, "请修复登录问题") != zh {
+		t.Fatalf("zh=%q", zh)
 	}
-	if !strings.HasPrefix(zh, "请修复登录问题") {
-		t.Fatalf("live turn should stay first: %q", zh)
+	if en := withReplyLanguage("Fix the login bug", "Fix the login bug"); !strings.Contains(en, replyLanguageInstruction(responseLanguageEnglish)) {
+		t.Fatalf("en=%q", en)
 	}
-	// Idempotent: wrapping twice must not duplicate.
-	zh2 := withReplyLanguage(zh, "请修复登录问题")
-	if zh2 != zh {
-		t.Fatalf("second wrap changed prompt:\n1: %q\n2: %q", zh, zh2)
-	}
-
-	en := withReplyLanguage("Fix the login bug", "Fix the login bug")
-	if !strings.Contains(en, replyLanguageInstruction(responseLanguageEnglish)) {
-		t.Fatalf("english policy missing: %q", en)
-	}
-
-	// Explicit override wins over Han detection.
 	override := withReplyLanguage("请修复登录问题，用英文回答", "请修复登录问题，用英文回答")
-	if !strings.Contains(override, replyLanguageInstruction(responseLanguageEnglish)) {
-		t.Fatalf("explicit english override missing: %q", override)
+	if !strings.Contains(override, replyLanguageInstruction(responseLanguageEnglish)) || strings.Contains(override, replyLanguageInstruction(responseLanguageChinese)) {
+		t.Fatalf("override=%q", override)
 	}
-	if strings.Contains(override, replyLanguageInstruction(responseLanguageChinese)) {
-		t.Fatalf("should not also inject chinese: %q", override)
-	}
-
-	// Detection uses live turn only — English wrapper + Chinese live → Chinese.
-	handoff := "Continue this Kin task.\n\nUser request:\n请继续"
-	wrapped := withReplyLanguage(handoff, "请继续")
-	if !strings.Contains(wrapped, replyLanguageInstruction(responseLanguageChinese)) {
-		t.Fatalf("handoff should follow live Chinese turn: %q", wrapped)
+	if wrapped := withReplyLanguage("Continue this Kin task.\n\nUser request:\n请继续", "请继续"); !strings.Contains(wrapped, replyLanguageInstruction(responseLanguageChinese)) {
+		t.Fatalf("wrapped=%q", wrapped)
 	}
 }
 
-func TestBuildWorkerBriefIncludesReplyLanguage(t *testing.T) {
-	plan := DelegatePlan{Raw: "请调研登录失败原因"}
-	step := DelegateStep{Agent: "claude-code", Instruction: "查日志"}
-	got := buildWorkerBrief(plan, step, nil, 1, 1)
-	if !strings.Contains(got, replyLanguageInstruction(responseLanguageChinese)) {
-		t.Fatalf("worker brief missing chinese policy:\n%s", got)
+type stubController struct {
+	text string
+	err  error
+}
+
+func (s stubController) Complete(context.Context, agent.ControlRequest) (agent.ControlResult, error) {
+	if s.err != nil {
+		return agent.ControlResult{}, s.err
 	}
-	if !strings.Contains(got, "Respond now with findings only.") {
-		t.Fatalf("worker brief missing findings rule:\n%s", got)
+	return agent.ControlResult{Text: s.text, Usage: agent.ControlUsage{TokensIn: 1, TokensOut: 2}}, nil
+}
+
+func orchestratingEngine(ctrl stubController) *Engine {
+	reg := agent.MustRegistry(agent.Entry{
+		ID: "kin", Name: "Kin", Kind: agent.KindBuiltin, Priority: 10,
+		Caps:       []agent.Capability{agent.CapabilityRun, agent.CapabilityOrchestrate},
+		Controller: ctrl,
+		Status:     func(context.Context) agent.Status { return agent.Status{Installed: true, Available: true} },
+	})
+	return NewEngine(nil, reg, NewBus(), 1)
+}
+
+func TestOrchestrationProtocolRefinementAndSynthesis(t *testing.T) {
+	req := []RequiredStep{{Index: 0, Agent: "claude-code", Instruction: "do A"}, {Index: 1, Agent: "codex", Instruction: "do B"}}
+	if err := ValidateRefinedPlan(req, RefinedPlan{Steps: []RefinedStep{
+		{Index: 0, Brief: "expanded A", Announcement: "start A"},
+		{Index: 1, Brief: "expanded B", DependsOn: []int{0}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	singleReq := []RequiredStep{{Index: 0, Agent: "codex", Instruction: "x"}}
+	for _, bad := range []RefinedPlan{
+		{},
+		{Steps: []RefinedStep{{Index: 0, Brief: "ok", DependsOn: []int{0}}}},
+		{Steps: []RefinedStep{{Index: 0, Brief: "  "}}},
+	} {
+		if err := ValidateRefinedPlan(singleReq, bad); err == nil {
+			t.Fatalf("expected error for %+v", bad)
+		}
+	}
+	if got, err := ParseRefinedPlanJSON(singleReq, "```json\n{\"steps\":[{\"index\":0,\"brief\":\"hello\"}]}\n```"); err != nil || got.Steps[0].Brief != "hello" {
+		t.Fatalf("parse=(%+v, %v)", got, err)
+	}
+	plan := DelegatePlan{Raw: "fix the login flow", Steps: []DelegateStep{{Agent: "codex", Instruction: "do A"}, {Agent: "claude-code", Instruction: "do B"}}}
+	applied := ApplyRefinedPlan(plan, RefinedPlan{Steps: []RefinedStep{{Index: 0, Brief: "expanded A"}, {Index: 1, Brief: "expanded B"}}})
+	if applied.Steps[0].Agent != "codex" || applied.Steps[1].Agent != "claude-code" || applied.Steps[0].Instruction != "expanded A" {
+		t.Fatalf("applied=%+v", applied)
+	}
+	if p := buildPlanRefinePrompt(plan, RequiredStepsFromPlan(plan)); !strings.Contains(p, "agent=codex") || !strings.Contains(p, "Do NOT change which agent") {
+		t.Fatalf("refine prompt=%s", p)
+	}
+
+	// Host plan refine: missing host fails closed; valid JSON applies; invalid JSON fails closed.
+	orig := DelegatePlan{Steps: []DelegateStep{{Agent: "codex", Instruction: "original"}}}
+	if got, _, ok := (&Engine{}).tryHostPlanRefine(t.Context(), "missing-host", "", orig); ok || got.Steps[0].Instruction != "original" {
+		t.Fatalf("missing host: ok=%v got=%+v", ok, got)
+	}
+	if got, usage, ok := orchestratingEngine(stubController{text: `{"steps":[{"index":0,"brief":"refined brief"}]}`}).tryHostPlanRefine(t.Context(), "kin", "", orig); !ok || got.Steps[0].Agent != "codex" || got.Steps[0].Instruction != "refined brief" || usage.TokensIn != 1 || usage.TokensOut != 2 {
+		t.Fatalf("valid refine: ok=%v got=%+v usage=%+v", ok, got, usage)
+	}
+	if got, _, ok := orchestratingEngine(stubController{text: `not-json`}).tryHostPlanRefine(t.Context(), "kin", "", orig); ok || got.Steps[0].Instruction != "original" {
+		t.Fatalf("invalid json: ok=%v got=%+v", ok, got)
+	}
+
+	for _, tc := range []struct {
+		prompt, text, want string
+		ok                 bool
+	}{
+		{"Respond directly to the user in English.", "Multi-agent run summary\nDeliverable: The fix is complete.", "The fix is complete.", true},
+		{"Respond directly to the user in Chinese.", "Deliverable：修复已完成。", "修复已完成。", true},
+		{"Respond directly to the user in English.", "[Codex] (ok)\n… details in task log / session_search", "", false},
+	} {
+		got, _, ok := orchestratingEngine(stubController{text: tc.text}).tryHostSynthesis(t.Context(), "kin", "", tc.prompt, responseLanguageForPrompt(tc.prompt))
+		if ok != tc.ok || got != tc.want {
+			t.Fatalf("synthesis=(%q,%v) want (%q,%v)", got, ok, tc.want, tc.ok)
+		}
 	}
 }

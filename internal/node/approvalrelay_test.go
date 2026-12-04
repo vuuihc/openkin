@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -12,48 +11,7 @@ import (
 	"github.com/vuuihc/openkin/internal/task"
 )
 
-// hubLink is the Hub's end of a control channel in a test: it records what the
-// machine sent, and hands frames back the way the connection's read loop would.
-type hubLink struct {
-	mu     sync.Mutex
-	frames []worker.Frame
-}
-
-func (l *hubLink) send(_ context.Context, frame worker.Frame) error {
-	l.mu.Lock()
-	l.frames = append(l.frames, frame)
-	l.mu.Unlock()
-	return nil
-}
-
-// next waits for the next frame of that kind.
-func (l *hubLink) next(t *testing.T, kind string) worker.Frame {
-	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		l.mu.Lock()
-		for _, frame := range l.frames {
-			if frame.Kind == kind {
-				l.mu.Unlock()
-				return frame
-			}
-		}
-		l.mu.Unlock()
-		time.Sleep(2 * time.Millisecond)
-	}
-	t.Fatalf("the machine never sent a %s frame", kind)
-	return worker.Frame{}
-}
-
-// sent is everything the machine has put on the wire so far.
-func (l *hubLink) sent() []worker.Frame {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return append([]worker.Frame(nil), l.frames...)
-}
-
-// ask builds the request an agent's permission call turns into.
-func ask(executionID string) task.CreateApprovalRequest {
+func askApproval(executionID string) task.CreateApprovalRequest {
 	return task.CreateApprovalRequest{
 		TaskID:         "task-1",
 		Kind:           "tool_use",
@@ -63,13 +21,10 @@ func ask(executionID string) task.CreateApprovalRequest {
 	}
 }
 
-// TestAQuestionTravelsAndTheAnswerComesBack is the Node's half of the exchange:
-// the question goes up with the turn it belongs to, the Hub's id comes back
-// first, and the decision arrives later on the same channel.
-func TestAQuestionTravelsAndTheAnswerComesBack(t *testing.T) {
-	link := &hubLink{}
+func TestApprovalRelayRoundTripAndRefusal(t *testing.T) {
+	conn := newTestConn("hub")
 	relay := &ApprovalRelay{}
-	relay.SetSender(link.send)
+	relay.SetSender(conn.Send)
 
 	type result struct {
 		id  string
@@ -77,116 +32,63 @@ func TestAQuestionTravelsAndTheAnswerComesBack(t *testing.T) {
 	}
 	asked := make(chan result, 1)
 	go func() {
-		id, err := relay.Ask(context.Background(), ask("turn-1"))
-		asked <- result{id: id, err: err}
+		id, err := relay.Ask(context.Background(), askApproval("turn-1"))
+		asked <- result{id, err}
 	}()
 
-	request, err := Decode[worker.ApprovalRequest](link.next(t, "approval.request"))
-	if err != nil {
+	req := mustDecode[worker.ApprovalRequest](t, waitForKind(t, conn, "approval.request"))
+	if req.TurnID != "turn-1" || req.Agent != "claude-code" || req.RequestID == "" {
+		t.Fatalf("request = %+v", req)
+	}
+	if err := relay.Handle(context.Background(), mustFrame(t, "approval.status", worker.ApprovalStatus{
+		RequestID: req.RequestID, ApprovalID: "apr-1",
+	})); err != nil {
 		t.Fatal(err)
 	}
-	if request.TurnID != "turn-1" || request.Agent != "claude-code" || request.RequestID == "" {
-		t.Fatalf("request = %+v", request)
+	if got := <-asked; got.err != nil || got.id != "apr-1" {
+		t.Fatalf("ask = (%q, %v)", got.id, got.err)
 	}
 
-	// The hub takes it: the agent learns the row's id before anybody decides.
-	status, err := worker.NewFrame("approval.status", worker.ApprovalStatus{
-		RequestID: request.RequestID, ApprovalID: "apr-1",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := relay.Handle(context.Background(), status); err != nil {
-		t.Fatal(err)
-	}
-	got := <-asked
-	if got.err != nil || got.id != "apr-1" {
-		t.Fatalf("ask returned (%q, %v), want the hub's approval id", got.id, got.err)
-	}
-
-	// The wait comes in by the hub's id, not the one this machine made up.
 	waited := make(chan result, 1)
 	go func() {
-		decision, err := relay.Decision(context.Background(), "apr-1")
-		waited <- result{id: decision, err: err}
+		dec, err := relay.Decision(context.Background(), "apr-1")
+		waited <- result{dec, err}
 	}()
-	decisionFrame, err := worker.NewFrame("approval.decision", worker.ApprovalDecision{
-		RequestID: request.RequestID, Decision: worker.ApprovalDenied,
-	})
-	if err != nil {
+	if err := relay.Handle(context.Background(), mustFrame(t, "approval.decision", worker.ApprovalDecision{
+		RequestID: req.RequestID, Decision: worker.ApprovalDenied,
+	})); err != nil {
 		t.Fatal(err)
 	}
-	if err := relay.Handle(context.Background(), decisionFrame); err != nil {
-		t.Fatal(err)
+	if got := <-waited; got.err != nil || got.id != worker.ApprovalDenied || relay.Pending() != 0 {
+		t.Fatalf("decision=(%q,%v) pending=%d", got.id, got.err, relay.Pending())
 	}
-	if got := <-waited; got.err != nil || got.id != worker.ApprovalDenied {
-		t.Fatalf("decision = (%q, %v)", got.id, got.err)
-	}
-	if relay.Pending() != 0 {
-		t.Fatalf("%d questions are still open after one was answered", relay.Pending())
-	}
-}
 
-// TestARefusedQuestionFailsTheAgentCall makes a Hub that will not ask anybody
-// look like a failure to the agent, not like a wait. The agent's tool call is
-// what has to end.
-func TestARefusedQuestionFailsTheAgentCall(t *testing.T) {
-	link := &hubLink{}
-	relay := &ApprovalRelay{}
-	relay.SetSender(link.send)
-
-	asked := make(chan error, 1)
+	// Refused status fails Ask with hub's reason.
+	askedErr := make(chan error, 1)
 	go func() {
-		_, err := relay.Ask(context.Background(), ask("turn-1"))
-		asked <- err
+		_, err := relay.Ask(context.Background(), askApproval("turn-1"))
+		askedErr <- err
 	}()
-	request, err := Decode[worker.ApprovalRequest](link.next(t, "approval.request"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	status, err := worker.NewFrame("approval.status", worker.ApprovalStatus{
-		RequestID: request.RequestID, Error: "this hub is not running that turn",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := relay.Handle(context.Background(), status); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err := <-asked:
-		if err == nil || !strings.Contains(err.Error(), "not running that turn") {
-			t.Fatalf("err = %v, want the hub's reason", err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("a refused question left the agent waiting")
-	}
-	if relay.Pending() != 0 {
-		t.Fatal("a refused question was left open")
+	waitFor(t, "second request", func() bool { return len(framesOfKind(conn.sent(), "approval.request")) == 2 })
+	req2 := mustDecode[worker.ApprovalRequest](t, framesOfKind(conn.sent(), "approval.request")[1])
+	_ = relay.Handle(context.Background(), mustFrame(t, "approval.status", worker.ApprovalStatus{
+		RequestID: req2.RequestID, Error: "this hub is not running that turn",
+	}))
+	if err := <-askedErr; err == nil || !strings.Contains(err.Error(), "not running that turn") || relay.Pending() != 0 {
+		t.Fatalf("refused err=%v pending=%d", err, relay.Pending())
 	}
 }
 
-// TestAQuestionDiesWithTheConnection is the convergence rule for approvals on
-// this side: the answer can no longer arrive, so the agent has to hear that
-// rather than wait for a decision that has nowhere to land.
-func TestAQuestionDiesWithTheConnection(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		// at is where the connection ends: before the hub took the question, or
-		// after it did and while the agent was waiting for the answer.
-		at string
-	}{
-		{name: "before the hub answered", at: "asking"},
-		{name: "while waiting for the decision", at: "waiting"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			link := &hubLink{}
+func TestApprovalRelayConnectionDrop(t *testing.T) {
+	for _, at := range []string{"asking", "waiting"} {
+		t.Run(at, func(t *testing.T) {
+			conn := newTestConn("hub")
 			relay := &ApprovalRelay{}
-			relay.SetSender(link.send)
+			relay.SetSender(conn.Send)
 
 			failed := make(chan error, 1)
 			go func() {
-				id, err := relay.Ask(context.Background(), ask("turn-1"))
+				id, err := relay.Ask(context.Background(), askApproval("turn-1"))
 				if err != nil {
 					failed <- err
 					return
@@ -194,132 +96,67 @@ func TestAQuestionDiesWithTheConnection(t *testing.T) {
 				_, err = relay.Decision(context.Background(), id)
 				failed <- err
 			}()
-			request, err := Decode[worker.ApprovalRequest](link.next(t, "approval.request"))
-			if err != nil {
-				t.Fatal(err)
+			req := mustDecode[worker.ApprovalRequest](t, waitForKind(t, conn, "approval.request"))
+			if at == "waiting" {
+				_ = relay.Handle(context.Background(), mustFrame(t, "approval.status", worker.ApprovalStatus{
+					RequestID: req.RequestID, ApprovalID: "apr-1",
+				}))
+				waitFor(t, "pending question", func() bool { return relay.Pending() == 1 })
 			}
-			if tc.at == "waiting" {
-				status, err := worker.NewFrame("approval.status", worker.ApprovalStatus{
-					RequestID: request.RequestID, ApprovalID: "apr-1",
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := relay.Handle(context.Background(), status); err != nil {
-					t.Fatal(err)
-				}
-				// Give the first half of the goroutine time to reach the wait, so
-				// this case tests the wait and not the ask.
-				deadline := time.Now().Add(time.Second)
-				for relay.Pending() != 1 && time.Now().Before(deadline) {
-					time.Sleep(time.Millisecond)
-				}
-			}
-
 			relay.SetSender(nil)
 
 			select {
 			case err := <-failed:
-				if err == nil {
-					t.Fatal("the question survived the connection")
+				if err == nil || relay.Pending() != 0 {
+					t.Fatalf("err=%v pending=%d", err, relay.Pending())
 				}
 			case <-time.After(2 * time.Second):
-				t.Fatal("the agent was left waiting on a connection that is gone")
-			}
-			if relay.Pending() != 0 {
-				t.Fatalf("%d questions outlived the connection", relay.Pending())
+				t.Fatal("question hung after connection drop")
 			}
 		})
 	}
 }
 
-// TestOwnsSeparatesDispatchedWorkFromThisMachinesOwn — only a turn this machine
-// took from its Hub has an inbox somewhere else.
-func TestOwnsSeparatesDispatchedWorkFromThisMachinesOwn(t *testing.T) {
+func TestApprovalRelayBoundsAndOwnership(t *testing.T) {
 	executor := &Executor{}
 	relay := &ApprovalRelay{Executor: executor}
-	if relay.Owns("turn-local") {
-		t.Fatal("a turn this machine is not running was claimed as the hub's")
+	if relay.Owns("turn-local") || relay.Owns("") {
+		t.Fatal("untracked execution claimed")
 	}
 	if err := executor.track(&execution{turnID: "turn-dispatched"}); err != nil {
 		t.Fatal(err)
 	}
 	if !relay.Owns("turn-dispatched") {
-		t.Fatal("a dispatched turn was not recognized")
+		t.Fatal("dispatched turn not recognized")
 	}
-	if relay.Owns("") {
-		t.Fatal("an empty execution was claimed")
-	}
-	// A daemon that is nobody's Node has no relay at all, and that is the
-	// executor being absent rather than a special case here.
-	(&ApprovalRelay{}).SetSender(nil)
-}
 
-// TestAFrameAboutAQuestionNobodyAskedIsRefused keeps a hub that has lost track
-// from looking like it answered something.
-func TestAFrameAboutAQuestionNobodyAskedIsRefused(t *testing.T) {
-	relay := &ApprovalRelay{}
-	status, err := worker.NewFrame("approval.status", worker.ApprovalStatus{
-		RequestID: "req-ghost", ApprovalID: "apr-ghost",
-	})
-	if err != nil {
-		t.Fatal(err)
+	// Unknown request frames rejected.
+	if err := relay.Handle(context.Background(), mustFrame(t, "approval.status", worker.ApprovalStatus{RequestID: "ghost", ApprovalID: "apr"})); err == nil {
+		t.Fatal("unknown status accepted")
 	}
-	if err := relay.Handle(context.Background(), status); err == nil {
-		t.Fatal("a status for an unknown request was accepted")
+	if err := relay.Handle(context.Background(), mustFrame(t, "approval.decision", worker.ApprovalDecision{RequestID: "ghost", Decision: worker.ApprovalExpired})); err == nil {
+		t.Fatal("unknown decision accepted")
 	}
-	decision, err := worker.NewFrame("approval.decision", worker.ApprovalDecision{
-		RequestID: "req-ghost", Decision: worker.ApprovalExpired,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := relay.Handle(context.Background(), decision); err == nil {
-		t.Fatal("a decision for an unknown request was accepted")
-	}
-}
 
-// TestAQuestionTooBigForTheWireIsRefusedBeforeItLeaves keeps the machine's
-// bounds on the machine's side. A payload the Hub would reject as a frame the
-// sender should never have produced has to be refused here, where the agent is
-// waiting and can be told why, rather than sent up to be dropped.
-func TestAQuestionTooBigForTheWireIsRefusedBeforeItLeaves(t *testing.T) {
-	link := &hubLink{}
-	relay := &ApprovalRelay{}
-	relay.SetSender(link.send)
-
-	request := ask("turn-1")
-	request.Payload = json.RawMessage(`{"content":"` + strings.Repeat("x", worker.MaxApprovalPayload) + `"}`)
-	if _, err := relay.Ask(context.Background(), request); err == nil {
-		t.Fatal("a question too big for the wire was sent anyway")
+	// Oversized payload and open-question cap refused before sending.
+	conn := newTestConn("hub")
+	relay.SetSender(conn.Send)
+	big := askApproval("turn-1")
+	big.Payload = json.RawMessage(`{"content":"` + strings.Repeat("x", worker.MaxApprovalPayload) + `"}`)
+	if _, err := relay.Ask(context.Background(), big); err == nil {
+		t.Fatal("oversized payload sent")
 	}
-	if frames := link.sent(); len(frames) != 0 {
-		t.Fatalf("the machine put %d frames on the wire for a question it cannot ask", len(frames))
-	}
-	if relay.Pending() != 0 {
-		t.Fatal("a question that never left is still being waited on")
-	}
-}
-
-// TestAMachineWithTooManyQuestionsOpenStopsAsking bounds what one runaway agent
-// can accumulate: every forwarded question is an agent blocked on a person, and
-// past the cap the machine says so instead of growing the map.
-func TestAMachineWithTooManyQuestionsOpenStopsAsking(t *testing.T) {
-	link := &hubLink{}
-	relay := &ApprovalRelay{}
-	relay.SetSender(link.send)
 
 	relay.mu.Lock()
 	relay.waiters = make(map[string]*approvalWaiter, maxOpenQuestions)
 	for i := 0; i < maxOpenQuestions; i++ {
-		relay.waiters["req-"+itoa(i)] = &approvalWaiter{}
+		relay.waiters[strings.Repeat("a", 4)+string(rune('0'+i%10))+string(rune('a'+i/10))] = &approvalWaiter{}
 	}
 	relay.mu.Unlock()
-
-	if _, err := relay.Ask(context.Background(), ask("turn-1")); err == nil {
-		t.Fatal("the machine kept asking past its own limit")
+	if _, err := relay.Ask(context.Background(), askApproval("turn-1")); err == nil {
+		t.Fatal("cap exceeded")
 	}
-	if frames := link.sent(); len(frames) != 0 {
-		t.Fatalf("the machine sent %d frames past its limit", len(frames))
+	if len(conn.sent()) != 0 {
+		t.Fatalf("unexpected frames sent: %+v", conn.sent())
 	}
 }

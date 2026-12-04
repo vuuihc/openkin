@@ -14,28 +14,9 @@ import (
 	"github.com/vuuihc/openkin/internal/task"
 )
 
-// TestAMembersMCPCreateTaskIsBoundWhereItRuns covers the second way into the
-// engine, and the one a member can actually walk through.
-//
-// MCP is not a holder-only surface: the session cookie a browser carries is
-// accepted on /mcp like on every other authenticated route, a user principal is
-// given read and write scopes, and create_task needs write. Its arguments take
-// an executing_device_id. So the only thing between a member and an unbounded
-// working directory through this door is the engine guard -- which is the whole
-// reason that guard lives in the engine rather than in the REST handler.
-//
-// The server is wired the way internal/server wires it, device check included,
-// so a refusal here is the engine's and not a validator's that a later change
-// could move.
-//
-// Both refusals are the same shape and the same status; only the sentence says
-// which rule applied, so each case asserts on the sentence.
 func TestAMembersMCPCreateTaskIsBoundWhereItRuns(t *testing.T) {
 	const hubDevice = "desktop-hub-1"
 	s, _, code := newAuthTestServer(t)
-	// The two ids that decide "is this another machine": the desktop id the
-	// device check compares against, and the engine's own. internal/server sets
-	// both from identity.ID.
 	s.DesktopID = hubDevice
 	s.Engine.SetRemoteRunner(hubDevice, nil)
 	s.MCP = &mcp.Server{
@@ -57,8 +38,6 @@ func TestAMembersMCPCreateTaskIsBoundWhereItRuns(t *testing.T) {
 	owner := &authClient{t: t, h: s.Handler()}
 	claimOwner(t, owner, code)
 
-	// A machine the holder paired. It is the holder's own machine, which is what
-	// makes a member naming it worth refusing rather than obeying.
 	var pairing pairingSessionResponse
 	if err := json.Unmarshal(owner.post("/api/pairing/sessions",
 		`{"label":"another machine"}`).Body.Bytes(), &pairing); err != nil {
@@ -84,12 +63,6 @@ func TestAMembersMCPCreateTaskIsBoundWhereItRuns(t *testing.T) {
 	holderHome := t.TempDir()
 	project := registerProject(t, s, "mcp-bound-project")
 
-	// call runs one create_task on the member's own session cookie and returns
-	// the refusal, or "" when the call was accepted.
-	//
-	// Each call carries its own idempotency key. They are the same request from
-	// the tool's point of view, and a repeated key would be answered from the
-	// first one's outcome instead of being put to the engine again.
 	attempt := 0
 	call := func(cwd, device string) string {
 		t.Helper()
@@ -126,18 +99,12 @@ func TestAMembersMCPCreateTaskIsBoundWhereItRuns(t *testing.T) {
 		return answer.Error.Message
 	}
 
-	// The move this test exists for: a member naming the holder's other machine.
-	// The device rule decides it, and it does so wherever the directory is --
-	// which the last case shows by naming a registered project and being refused
-	// all the same.
 	if got := call(holderHome, exchanged.DeviceID); !strings.Contains(got, "holds this machine") {
 		t.Fatalf("a member named the holder's machine over MCP and the device rule is not what refused it: %q", got)
 	}
 	if got := call(project, exchanged.DeviceID); !strings.Contains(got, "holds this machine") {
 		t.Fatalf("naming a machine was not refused for a registered project: %q", got)
 	}
-	// And with no machine named, the cwd bound is what holds -- so the two rules
-	// are both live here rather than one standing in for the other.
 	if got := call(holderHome, ""); !strings.Contains(got, "not inside a project") {
 		t.Fatalf("the cwd bound is not what refused the member's MCP task: %q", got)
 	}

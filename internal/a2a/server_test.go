@@ -30,11 +30,6 @@ func (a2aAdapter) Start(context.Context, adapter.TaskSpec) (adapter.RunHandle, e
 	return &a2aHandle{events: ch}, nil
 }
 
-// a2aBlockingAdapter is the same shape as a2aAdapter but never finishes its turn
-// on its own, which is the only state in which interrupt and queue differ. Cancel
-// ends it the way a killed process would: an interrupt parks its follow-up until
-// the turn it cut short is over, so an adapter that ignores Cancel would leave the
-// test waiting for a turn that never ends.
 type a2aBlockingAdapter struct{}
 type a2aBlockingHandle struct {
 	events chan adapter.Event
@@ -52,10 +47,6 @@ func (a2aBlockingAdapter) Start(context.Context, adapter.TaskSpec) (adapter.RunH
 	return &a2aBlockingHandle{events: ch}, nil
 }
 
-// A peer that could redirect a running task before this branch can still do it, and
-// one that does not know the field keeps the queued behaviour: the flag is the whole
-// difference between "answer this next" and "answer this when the turn ends", and it
-// is the same switch MCP exposes.
 func TestA2AFollowUpInterruptIsOptIn(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "kin.db"))
@@ -92,19 +83,9 @@ func TestA2AFollowUpInterruptIsOptIn(t *testing.T) {
 		return rec
 	}
 
-	// Without the field: accepted, queued, and the task is still working on the
-	// prompt it was given.
 	if rec := post("q1", "queued one", ""); rec.Code != http.StatusAccepted {
 		t.Fatalf("queued follow-up status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	// The queue row is what makes this half discriminating. Reading the task's
-	// prompt alone does not: an interrupting follow-up is *parked* and applied at
-	// the turn boundary, so a route that interrupted unconditionally would still
-	// answer "start" to a read taken straight after the POST -- the assertion
-	// would pass for the wrong reason, and the only thing that would ever catch
-	// it is a timing accident. A queued message has a durable row from the moment
-	// the POST returns; an interrupt has only an in-memory park. So: the row, or
-	// this test does not know the difference it claims to know.
 	if queued, err := st.ListPendingPrompts(context.Background(), created.ID); err != nil {
 		t.Fatal(err)
 	} else if len(queued) != 1 || queued[0].Prompt != "queued one" {
@@ -126,9 +107,6 @@ func TestA2AFollowUpInterruptIsOptIn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Containment, not equality: an interrupt hands the new turn the handoff
-		// wrapper around the message, which is the engine's business, not this
-		// route's. What this route decides is whether the message becomes the turn.
 		if strings.Contains(got.Prompt, "answer this instead") {
 			break
 		}
@@ -137,11 +115,6 @@ func TestA2AFollowUpInterruptIsOptIn(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	// And the interrupt queued nothing of its own: the message it carried became
-	// the turn. The row still standing is the plain follow-up from above, which an
-	// interrupt does not touch -- it cuts the turn short, it does not discard the
-	// messages already waiting for one, so a route that queued *and* interrupted
-	// would leave two rows here and be caught by the count.
 	if queued, err := st.ListPendingPrompts(context.Background(), created.ID); err != nil {
 		t.Fatal(err)
 	} else if len(queued) != 1 || queued[0].Prompt != "queued one" {

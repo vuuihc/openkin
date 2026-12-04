@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -9,48 +10,48 @@ import (
 	"github.com/vuuihc/openkin/internal/store"
 )
 
-func TestRelayRuntimeConfigureAndRefreshPairing(t *testing.T) {
+func TestIdentityPairingAndRelayRuntime(t *testing.T) {
+	ctx := context.Background()
 	st, err := store.Open(filepath.Join(t.TempDir(), "kin.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	first, err := ensureDesktopIdentity(ctx, st)
+	if err != nil || first.ID == "" || first.Name == "" {
+		t.Fatalf("first=%+v err=%v", first, err)
+	}
+	if second, err := ensureDesktopIdentity(ctx, st); err != nil || second != first {
+		t.Fatalf("second=%+v err=%v", second, err)
+	}
+
+	pairURL, err := issuePairingURL(ctx, st, "https://relay.example.test/?room=room-1&key=relay-key&token=old", "relay", desktopIdentity{ID: "desktop_1234abcd", Name: "Work Mac"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(pairURL)
+	q := u.Query()
+	if q.Get("desktop_id") != "desktop_1234abcd" || q.Get("desktop_name") != "Work Mac" || q.Get("pairing") != "1" || q.Get("token") == "" || q.Get("token") == "old" {
+		t.Fatalf("pairing URL=%s", pairURL)
+	}
+
+	rctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	runtime := newRelayRuntime(ctx, t.TempDir(), "http://127.0.0.1:7777", st, func() string {
-		return "master-token"
-	}, desktopIdentity{ID: "desktop_1234abcd", Name: "Work Mac"})
-
-	if _, err := runtime.Configure(context.Background(), "ftp://relay.example"); err == nil {
-		t.Fatal("invalid relay URL was accepted")
+	rt := newRelayRuntime(rctx, t.TempDir(), "http://127.0.0.1:7777", st, func() string { return "master-token" }, desktopIdentity{ID: "desktop_1234abcd", Name: "Work Mac"})
+	if _, err := rt.Configure(ctx, "ftp://relay.example"); err == nil {
+		t.Fatal("accepted ftp relay URL")
 	}
-
-	status, err := runtime.Configure(context.Background(), "wss://relay.example")
-	if err != nil {
-		t.Fatal(err)
+	status, err := rt.Configure(ctx, "wss://relay.example")
+	if err != nil || status.State != "connecting" || status.URL != "wss://relay.example" || status.ConnectURL == "" || status.PairingURL == "" ||
+		!strings.Contains(status.PairingURL, "desktop_id=desktop_1234abcd") || !strings.Contains(status.PairingURL, "desktop_name=Work+Mac") {
+		t.Fatalf("status=%+v err=%v", status, err)
 	}
-	if status.State != "connecting" || status.URL != "wss://relay.example" {
-		t.Fatalf("unexpected status: %+v", status)
+	if refreshed, err := rt.RefreshPairing(ctx); err != nil || refreshed.PairingURL == status.PairingURL {
+		t.Fatalf("refresh=%+v err=%v", refreshed, err)
 	}
-	if status.ConnectURL == "" || status.PairingURL == "" {
-		t.Fatalf("pairing projection incomplete: %+v", status)
-	}
-	if !strings.Contains(status.PairingURL, "desktop_id=desktop_1234abcd") ||
-		!strings.Contains(status.PairingURL, "desktop_name=Work+Mac") {
-		t.Fatalf("pairing URL missing desktop identity: %s", status.PairingURL)
-	}
-
-	refreshed, err := runtime.RefreshPairing(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if refreshed.PairingURL == status.PairingURL {
-		t.Fatal("refresh did not issue a new pairing URL")
-	}
-
-	runtime.Stop()
-	if got := runtime.Snapshot(); got.State != "disabled" {
-		t.Fatalf("state after stop = %+v", got)
+	rt.Stop()
+	if got := rt.Snapshot(); got.State != "disabled" {
+		t.Fatalf("after stop=%+v", got)
 	}
 }

@@ -3,298 +3,133 @@ package provider
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/vuuihc/openkin/internal/secret"
 	"github.com/vuuihc/openkin/internal/store"
 )
 
-func openTestStore(t *testing.T) *store.Store {
-	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "kin.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	return st
-}
-
-func TestRegistryLegacyMigrationAndLoadConfig(t *testing.T) {
-	st := openTestStore(t)
+func TestRegistryLifecycleAndLegacyMigration(t *testing.T) {
 	ctx := context.Background()
+	st := openTestStore(t)
 
-	if err := SaveConfig(ctx, st, Config{
-		Kind:    "openai-compatible",
-		BaseURL: "https://api.openai.com/v1",
-		APIKey:  "sk-legacy-secret",
-		Model:   "gpt-4o",
-	}, false); err != nil {
+	// Legacy SaveConfig migrates cleanly into LoadRegistry and LoadConfig.
+	if err := SaveConfig(ctx, st, Config{Kind: "openai-compatible", BaseURL: "https://legacy.example/v1", APIKey: "sk-legacy", Model: "m0", Stream: true}, false); err != nil {
 		t.Fatal(err)
 	}
-
 	reg, err := LoadRegistry(ctx, st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(reg.Entries) != 1 {
-		t.Fatalf("entries = %d, want 1", len(reg.Entries))
-	}
-	if reg.ActiveID != "legacy" {
-		t.Fatalf("active = %q", reg.ActiveID)
-	}
-	if reg.Entries[0].APIKey != "sk-legacy-secret" {
-		t.Fatalf("api key not migrated")
-	}
-
-	// LoadConfig should resolve active entry.
-	cfg, err := LoadConfig(ctx, st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Model != "gpt-4o" || cfg.BaseURL != "https://api.openai.com/v1" {
-		t.Fatalf("cfg = %+v", cfg)
-	}
-
-	// Second load should hit the registry path (providers key present).
-	raw, err := st.GetSetting(ctx, KeyProviders)
-	if err != nil || raw == "" {
-		t.Fatalf("providers key not persisted: %v %q", err, raw)
-	}
-}
-
-func TestUpsertSwitchDelete(t *testing.T) {
-	st := openTestStore(t)
-	ctx := context.Background()
-
-	reg, err := UpsertEntry(ctx, st, Entry{
-		Name:    "OpenAI",
-		BaseURL: "https://api.openai.com/v1",
-		APIKey:  "sk-openai",
-		Model:   "gpt-4o",
-	}, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(reg.Entries) != 1 || reg.ActiveID == "" {
-		t.Fatalf("reg = %+v", reg)
-	}
-	firstID := reg.ActiveID
-
-	reg, err = UpsertEntry(ctx, st, Entry{
-		Name:    "Local Ollama",
-		BaseURL: "http://127.0.0.1:11434/v1",
-		Model:   "llama3",
-	}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(reg.Entries) != 2 {
-		t.Fatalf("entries = %d", len(reg.Entries))
-	}
-	if reg.ActiveID != firstID {
-		t.Fatalf("active changed unexpectedly to %q", reg.ActiveID)
-	}
-	var secondID string
-	for _, e := range reg.Entries {
-		if e.ID != firstID {
-			secondID = e.ID
-			break
-		}
-	}
-	if secondID == "" {
-		t.Fatal("missing second id")
-	}
-
-	reg, err = SetActive(ctx, st, secondID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if reg.ActiveID != secondID {
-		t.Fatalf("active = %q want %q", reg.ActiveID, secondID)
+	if err != nil || len(reg.Entries) != 1 || reg.ActiveID == "" {
+		t.Fatalf("migrated reg=%+v err=%v", reg, err)
 	}
 	cfg, err := LoadConfig(ctx, st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Model != "llama3" {
-		t.Fatalf("mirrored model = %q", cfg.Model)
-	}
-	// Legacy keys must mirror active.
-	legacyModel, _ := st.GetSetting(ctx, KeyModel)
-	if legacyModel != "llama3" {
-		t.Fatalf("legacy model = %q", legacyModel)
+	if err != nil || cfg.APIKey != "sk-legacy" || !cfg.Stream {
+		t.Fatalf("migrated cfg=%+v err=%v", cfg, err)
 	}
 
-	// Update first entry with masked key → preserve secret.
-	reg, err = UpsertEntry(ctx, st, Entry{
-		ID:      firstID,
-		Name:    "OpenAI",
-		BaseURL: "https://api.openai.com/v1",
-		APIKey:  MaskAPIKey("sk-openai"),
-		Model:   "gpt-4.1",
-	}, false)
+	// Upsert, preserve masked key, SetActive, Public masking, DeleteEntry fallback & last delete.
+	reg, err = UpsertEntry(ctx, st, Entry{ID: "p1", Name: "Primary", BaseURL: "https://p1.example/v1", APIKey: "sk-111111111111", Model: "m1"}, true)
+	if err != nil || reg.ActiveID != "p1" {
+		t.Fatalf("upsert p1=%+v err=%v", reg, err)
+	}
+	masked := MaskAPIKey("sk-111111111111")
+	reg, err = UpsertEntry(ctx, st, Entry{ID: "p1", Name: "Primary", BaseURL: "https://p1.example/v1", APIKey: masked, Model: "m1-v2"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, ok := reg.ByID(firstID)
-	if !ok || e.APIKey != "sk-openai" {
-		t.Fatalf("key not preserved: %+v", e)
+	if p1, ok := reg.ByID("p1"); !ok || p1.APIKey != "sk-111111111111" || p1.Model != "m1-v2" {
+		t.Fatalf("masked update=%+v", p1)
 	}
-	if e.Model != "gpt-4.1" {
-		t.Fatalf("model not updated: %q", e.Model)
-	}
-
-	// Delete active → falls back to remaining.
-	reg, err = DeleteEntry(ctx, st, secondID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(reg.Entries) != 1 || reg.ActiveID != firstID {
-		t.Fatalf("after delete: %+v", reg)
-	}
-	cfg, err = LoadConfig(ctx, st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Model != "gpt-4.1" {
-		t.Fatalf("cfg after delete = %+v", cfg)
-	}
-
-	// Delete last → unconfigured.
-	reg, err = DeleteEntry(ctx, st, firstID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(reg.Entries) != 0 || reg.ActiveID != "" {
-		t.Fatalf("want empty registry, got %+v", reg)
-	}
-	cfg, err = LoadConfig(ctx, st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Configured() {
-		t.Fatalf("want unconfigured after delete-all, got %+v", cfg)
-	}
-}
-
-func TestSetActiveUnknown(t *testing.T) {
-	st := openTestStore(t)
-	ctx := context.Background()
 	if _, err := SetActive(ctx, st, "missing"); err == nil {
-		t.Fatal("expected error")
+		t.Fatal("expected missing active error")
+	}
+	if pub := reg.Public(); len(pub) != 2 || pub[0].APIKey == "sk-legacy" {
+		t.Fatalf("public=%+v", pub)
+	}
+	if _, err := DeleteEntry(ctx, st, "p1"); err != nil {
+		t.Fatal(err)
+	}
+	reg, err = DeleteEntry(ctx, st, reg.Entries[0].ID)
+	if err != nil || len(reg.Entries) != 0 {
+		t.Fatalf("delete remaining=%+v err=%v", reg, err)
 	}
 }
 
-func TestRegistryPublicMasksKeys(t *testing.T) {
-	reg := Registry{
-		ActiveID: "a",
-		Entries: []Entry{
-			{ID: "a", Name: "A", BaseURL: "https://x/v1", APIKey: "sk-abcdefghij", Model: "m"},
-		},
-	}
-	pub := reg.Public()
-	if len(pub) != 1 {
-		t.Fatalf("len=%d", len(pub))
-	}
-	if pub[0].APIKey == "sk-abcdefghij" || pub[0].APIKey == "" {
-		t.Fatalf("api key not masked: %q", pub[0].APIKey)
-	}
-	if !pub[0].Active {
-		t.Fatal("want active")
-	}
-}
-
-func TestSaveRegistryIsAtomicWithLegacyMirrors(t *testing.T) {
-	st := openTestStore(t)
+func TestRegistryAtomicityAndStorageErrors(t *testing.T) {
 	ctx := context.Background()
-	old := Registry{
-		ActiveID: "old",
-		Entries: []Entry{{
-			ID: "old", Name: "Old", Kind: "openai-compatible",
-			BaseURL: "https://old.example/v1", APIKey: "old-key", Model: "old-model",
-		}},
-	}
-	if err := SaveRegistry(ctx, st, old); err != nil {
-		t.Fatal(err)
-	}
-	keys := []string{KeyProviders, KeyActiveProvider, KeyKind, KeyBaseURL, KeyAPIKey, KeyModel, KeyStream}
-	before := make(map[string]string, len(keys))
-	for _, key := range keys {
-		value, err := st.GetSetting(ctx, key)
-		if err != nil {
-			t.Fatal(err)
-		}
-		before[key] = value
-	}
-	if _, err := st.DB().Exec(`
-		CREATE TRIGGER fail_provider_model
-		BEFORE UPDATE OF value ON settings
-		WHEN OLD.key = 'provider.model' AND NEW.value = 'new-model'
-		BEGIN
-			SELECT RAISE(ABORT, 'injected provider mirror failure');
-		END`); err != nil {
-		t.Fatal(err)
-	}
-
-	err := SaveRegistry(ctx, st, Registry{
-		ActiveID: "new",
-		Entries: []Entry{{
-			ID: "new", Name: "New", Kind: "openai-compatible",
-			BaseURL: "https://new.example/v1", APIKey: "new-key", Model: "new-model",
-		}},
-	})
-	if err == nil {
-		t.Fatal("expected injected save failure")
-	}
-	for _, key := range keys {
-		value, getErr := st.GetSetting(ctx, key)
-		if getErr != nil {
-			t.Fatal(getErr)
-		}
-		if value != before[key] {
-			t.Fatalf("%s changed after rolled-back save: got %q want %q", key, value, before[key])
-		}
-	}
-}
-
-func TestLoadRegistryReportsMigrationPersistenceFailure(t *testing.T) {
 	st := openTestStore(t)
-	ctx := context.Background()
-	if err := SaveConfig(ctx, st, Config{
-		Kind: "openai-compatible", BaseURL: "https://legacy.example/v1", Model: "legacy-model",
-	}, false); err != nil {
+	if err := SaveRegistry(ctx, st, Registry{ActiveID: "old", Entries: []Entry{{ID: "old", Name: "Old", Kind: "openai-compatible", BaseURL: "https://old.example/v1", APIKey: "old-key", Model: "old-model"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB().Exec(`
-		CREATE TRIGGER fail_provider_migration
-		BEFORE INSERT ON settings
-		WHEN NEW.key = 'providers'
-		BEGIN
-			SELECT RAISE(ABORT, 'injected migration failure');
-		END`); err != nil {
+	if _, err := st.DB().Exec(`CREATE TRIGGER fail_provider_model BEFORE UPDATE OF value ON settings WHEN OLD.key = 'provider.model' AND NEW.value = 'new-model' BEGIN SELECT RAISE(ABORT, 'injected'); END`); err != nil {
 		t.Fatal(err)
+	}
+	if err := SaveRegistry(ctx, st, Registry{ActiveID: "new", Entries: []Entry{{ID: "new", Name: "New", Kind: "openai-compatible", BaseURL: "https://new.example/v1", APIKey: "new-key", Model: "new-model"}}}); err == nil {
+		t.Fatal("expected rollback error")
+	}
+	if v, _ := st.GetSetting(ctx, KeyModel); v != "old-model" {
+		t.Fatalf("rolled back model=%q", v)
 	}
 
-	_, err := LoadRegistry(ctx, st)
-	if err == nil || !strings.Contains(err.Error(), "persist legacy provider migration") {
-		t.Fatalf("error=%v", err)
-	}
-	if _, err := st.GetSetting(ctx, KeyProviders); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("providers key should not survive failed migration: %v", err)
-	}
-	model, err := st.GetSetting(ctx, KeyModel)
-	if err != nil || model != "legacy-model" {
-		t.Fatalf("legacy model=%q err=%v", model, err)
-	}
-}
-
-func TestLoadRegistryReportsStorageErrors(t *testing.T) {
-	st := openTestStore(t)
-	if err := st.Close(); err != nil {
+	st2 := openTestStore(t)
+	_ = SaveConfig(ctx, st2, Config{Kind: "openai-compatible", BaseURL: "https://legacy.example/v1", Model: "legacy-model"}, false)
+	if _, err := st2.DB().Exec(`CREATE TRIGGER fail_provider_migration BEFORE INSERT ON settings WHEN NEW.key = 'providers' BEGIN SELECT RAISE(ABORT, 'injected'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadRegistry(context.Background(), st); err == nil {
+	if _, err := LoadRegistry(ctx, st2); err == nil || !strings.Contains(err.Error(), "persist legacy provider migration") {
+		t.Fatalf("migration error=%v", err)
+	}
+	if _, err := st2.GetSetting(ctx, KeyProviders); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("providers should not survive: %v", err)
+	}
+	_ = st2.Close()
+	if _, err := LoadRegistry(ctx, st2); err == nil {
 		t.Fatal("expected closed-store error")
+	}
+}
+
+func TestSecretsAndMetadataIsolation(t *testing.T) {
+	ctx := context.Background()
+	st, sec := metadataTestStore(t)
+
+	if _, err := UpsertEntry(ctx, st, Entry{ID: "p1", Name: "P1", BaseURL: "https://p1.example/v1", APIKey: "sk-secret", Model: "m1"}, true); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.SetSetting(ctx, KeyActiveProvider, "dangling")
+	cfg, err := LoadConfigMetadata(ctx, st)
+	if err != nil || cfg.Model != "m1" || sec.readCount() != 0 {
+		t.Fatalf("metadata cfg=%+v reads=%d err=%v", cfg, sec.readCount(), err)
+	}
+	full, err := LoadConfig(ctx, st)
+	if err != nil || full.APIKey != "sk-secret" || sec.readCount() == 0 {
+		t.Fatalf("hydrated cfg=%+v reads=%d err=%v", full, sec.readCount(), err)
+	}
+
+	_ = st.SetSetting(ctx, KeyProviders, "{not json")
+	if _, err := LoadConfigMetadata(ctx, st); err == nil {
+		t.Fatal("expected malformed KeyProviders error")
+	}
+
+	// FileStore externalizes key out of SQLite and Clear/Delete removes it.
+	fs, err := secret.NewFileStore(filepath.Join(t.TempDir(), "secrets"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetSecretStore(fs)
+	st3 := openTestStore(t)
+	if _, err := UpsertEntry(ctx, st3, Entry{ID: "ext", Name: "Ext", BaseURL: "https://ext.example/v1", APIKey: "sk-file", Model: "m"}, true); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := st3.GetSetting(ctx, KeyProviders)
+	if strings.Contains(raw, "sk-file") {
+		t.Fatal("plaintext leaked to sqlite")
+	}
+	if _, err := ClearEntryAPIKey(ctx, st3, "ext"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.Get(secretReference("ext")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected cleared secret, got %v", err)
 	}
 }

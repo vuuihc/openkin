@@ -1,162 +1,178 @@
 package api
 
 import (
-	"bytes"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
-	"time"
 
+	"github.com/vuuihc/openkin/internal/node"
 	"github.com/vuuihc/openkin/internal/workspace"
 )
 
-func requireGitBin(t *testing.T) {
+func gitMachineHub(t *testing.T, before func(*Server), responder *node.Responder) (*Server, http.Handler, string, string, string) {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not available")
-	}
+	s, master, conns := machinesServerWith(t, before)
+	h := s.Handler()
+	hub := httptest.NewServer(h)
+	t.Cleanup(hub.Close)
+	deviceToken, deviceID := pairDevice(t, h, master)
+	runResponder(t, hub.URL, deviceToken, responder)
+	awaitConnected(t, conns, deviceID)
+	return s, h, master, deviceToken, deviceID
 }
 
-func initRepo(t *testing.T, dir string) {
-	t.Helper()
-	run := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(),
-			"GIT_TERMINAL_PROMPT=0",
-			"GIT_AUTHOR_NAME=Kin Test",
-			"GIT_AUTHOR_EMAIL=kin@test",
-			"GIT_COMMITTER_NAME=Kin Test",
-			"GIT_COMMITTER_EMAIL=kin@test",
-		)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
+func TestGitBranchesAndCheckoutAPI(t *testing.T) {
+	requireGitBin(t)
+
+	t.Run("missing cwd, happy path, and unavailable workspace", func(t *testing.T) {
+		s, token := newTestServer(t)
+		dir := t.TempDir()
+		initRepo(t, dir)
+		s.Workspace = workspace.NewManager(dir)
+		h := s.Handler()
+
+		mustStatus(t, doHTTP(t, h, http.MethodGet, "/api/git/branches", token, nil), http.StatusBadRequest)
+
+		got := doJSON[gitBranchesResponse](t, h, http.MethodGet, "/api/git/branches?cwd="+dir, token, nil, http.StatusOK)
+		if !got.IsGit || got.Current != "main" || len(got.Branches) < 2 {
+			t.Fatalf("branches = %+v", got)
 		}
-	}
-	run("init", "-b", "main")
-	t.Cleanup(func() { removeGitDirForTest(filepath.Join(dir, ".git")) })
-	run("config", "user.email", "kin@test")
-	run("config", "user.name", "Kin Test")
-	run("config", "gc.auto", "0")
-	run("config", "maintenance.auto", "false")
-	if err := os.WriteFile(filepath.Join(dir, "README"), []byte("hi\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	run("add", "README")
-	run("commit", "-m", "init")
-	run("branch", "dev")
+
+		moved := doJSON[gitCheckoutResponse](t, h, http.MethodPost, "/api/git/checkout", token, map[string]string{"cwd": dir, "branch": "dev"}, http.StatusOK)
+		if moved.Current != "dev" {
+			t.Fatalf("moved = %+v, want dev", moved)
+		}
+
+		mustWriteFile(t, filepath.Join(dir, "README"), "dirty\n")
+		mustStatus(t, doHTTP(t, h, http.MethodPost, "/api/git/checkout", token, map[string]string{"cwd": dir, "branch": "main"}), http.StatusConflict)
+
+		s.Workspace = nil
+		mustStatus(t, doHTTP(t, s.Handler(), http.MethodGet, "/api/git/branches?cwd="+dir, token, nil), http.StatusServiceUnavailable)
+	})
 }
 
-func removeGitDirForTest(path string) {
-	for i := 0; i < 5; i++ {
-		_ = filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
-			if err == nil {
-				_ = os.Chmod(p, 0o700)
+func TestGitDeviceRoutingAndGuards(t *testing.T) {
+	requireGitBin(t)
+
+	t.Run("branches route to local or remote machine and encode non-null slice", func(t *testing.T) {
+		work := filepath.Join(t.TempDir(), "work")
+		here := filepath.Join(t.TempDir(), "here")
+		for _, d := range []string{work, here} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
 			}
-			return nil
-		})
-		if err := os.RemoveAll(path); err == nil {
-			return
+			initRepo(t, d)
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	_ = os.RemoveAll(path)
-}
+		s, h, master, deviceID := hubWith(t, func(s *Server) {
+			s.Workspace = workspace.NewManager(filepath.Dir(here))
+		}, nil, filepath.Dir(work))
 
-func TestGitBranchesAPI(t *testing.T) {
-	requireGitBin(t)
-	s, token := newTestServer(t)
-	s.Workspace = workspace.NewManager(t.TempDir())
-	h := s.Handler()
+		local := doJSON[gitBranchesResponse](t, h, http.MethodGet, "/api/git/branches?cwd="+here, master, nil, http.StatusOK)
+		if !local.IsGit || local.Current != "main" {
+			t.Fatalf("local branches = %+v", local)
+		}
+		// Asking the remote machine for a directory outside its roots fails.
+		mustStatus(t, doHTTP(t, h, http.MethodGet, "/api/git/branches?cwd="+here+"&device="+deviceID, master, nil), http.StatusBadRequest)
 
-	dir := t.TempDir()
-	initRepo(t, dir)
+		rec := doHTTP(t, h, http.MethodGet, "/api/git/branches?cwd="+work+"&device="+deviceID, master, nil)
+		mustStatus(t, rec, http.StatusOK)
+		if !strings.Contains(rec.Body.String(), `"branches":[`) {
+			t.Fatalf("expected non-null branches array in %s", rec.Body.String())
+		}
+		remote := mustJSON[gitBranchesResponse](t, rec)
+		if !remote.IsGit || remote.Current != "main" || len(remote.Branches) < 2 {
+			t.Fatalf("remote branches = %+v", remote)
+		}
+		_ = s
+	})
 
-	// Missing cwd → 400
-	req := httptest.NewRequest(http.MethodGet, "/api/git/branches", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	rr := httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusBadRequest {
-		t.Fatalf("missing cwd: %d %s", rr.Code, rr.Body.String())
-	}
+	t.Run("offline, unknown, gitless, relative path, and option-like branch refusals", func(t *testing.T) {
+		dir := t.TempDir()
+		initRepo(t, dir)
 
-	// Happy path
-	req = httptest.NewRequest(http.MethodGet, "/api/git/branches?cwd="+dir, nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	rr = httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("branches: %d %s", rr.Code, rr.Body.String())
-	}
-	var st workspace.BranchStatus
-	if err := json.Unmarshal(rr.Body.Bytes(), &st); err != nil {
-		t.Fatal(err)
-	}
-	if !st.IsGit || st.Current != "main" {
-		t.Fatalf("status=%+v", st)
-	}
-	if len(st.Branches) < 2 {
-		t.Fatalf("branches=%v", st.Branches)
-	}
-}
+		// Paired offline machine (409) vs unknown machine (non-200 error).
+		sOff, masterOff, _ := machinesServer(t)
+		hOff := sOff.Handler()
+		_, offlineID := pairDevice(t, hOff, masterOff)
+		mustStatus(t, doHTTP(t, hOff, http.MethodGet, "/api/git/branches?cwd="+dir+"&device="+offlineID, masterOff, nil), http.StatusConflict)
+		unkRec := doHTTP(t, hOff, http.MethodGet, "/api/git/branches?cwd="+dir+"&device=desktop-nobody", masterOff, nil)
+		if unkRec.Code == http.StatusOK || mustJSON[map[string]string](t, unkRec)["error"] == "" {
+			t.Fatalf("unknown machine = %d %s", unkRec.Code, unkRec.Body.String())
+		}
 
-func TestGitCheckoutAPI(t *testing.T) {
-	requireGitBin(t)
-	s, token := newTestServer(t)
-	s.Workspace = workspace.NewManager(t.TempDir())
-	h := s.Handler()
+		// Responder without Workspace refuses git queries cleanly.
+		_, hNoGit, masterNoGit, _, devNoGit := gitMachineHub(t, nil, &node.Responder{Roots: []string{filepath.Dir(dir)}})
+		noGitRec := doHTTP(t, hNoGit, http.MethodGet, "/api/git/branches?cwd="+dir+"&device="+devNoGit, masterNoGit, nil)
+		mustStatus(t, noGitRec, http.StatusBadRequest)
+		if mustJSON[map[string]string](t, noGitRec)["error"] == "" {
+			t.Fatalf("expected error message, got %s", noGitRec.Body.String())
+		}
 
-	dir := t.TempDir()
-	initRepo(t, dir)
+		// Relative path and option-like branch are rejected before dispatching.
+		mustStatus(t, doHTTP(t, hNoGit, http.MethodGet, "/api/git/branches?cwd=relative/dir&device="+devNoGit, masterNoGit, nil), http.StatusBadRequest)
+		optRec := doHTTP(t, hNoGit, http.MethodPost, "/api/git/checkout", masterNoGit, map[string]string{
+			"cwd": dir, "branch": "--force", "device": devNoGit,
+		})
+		mustStatus(t, optRec, http.StatusBadRequest)
+		if mustJSON[map[string]string](t, optRec)["error"] == "" {
+			t.Fatalf("expected error for option branch, got %s", optRec.Body.String())
+		}
+	})
 
-	body, _ := json.Marshal(map[string]string{"cwd": dir, "branch": "dev"})
-	req := httptest.NewRequest(http.MethodPost, "/api/git/checkout", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	rr := httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("checkout: %d %s", rr.Code, rr.Body.String())
-	}
-	var resp gitCheckoutResponse
-	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
-		t.Fatal(err)
-	}
-	if resp.Current != "dev" {
-		t.Fatalf("current=%q", resp.Current)
-	}
+	t.Run("checkout enforces operator locally, stays inside node roots, and handles all local spellings", func(t *testing.T) {
+		work := filepath.Join(t.TempDir(), "work")
+		outside := filepath.Join(t.TempDir(), "outside")
+		here := filepath.Join(t.TempDir(), "here")
+		for _, p := range []string{work, outside, here} {
+			if err := os.MkdirAll(p, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			initRepo(t, p)
+		}
 
-	// Dirty → 409
-	if err := os.WriteFile(filepath.Join(dir, "README"), []byte("dirty\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	body, _ = json.Marshal(map[string]string{"cwd": dir, "branch": "main"})
-	req = httptest.NewRequest(http.MethodPost, "/api/git/checkout", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	rr = httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusConflict {
-		t.Fatalf("dirty checkout: %d %s", rr.Code, rr.Body.String())
-	}
-}
+		roots := []string{filepath.Dir(work)}
+		_, h, master, deviceToken, deviceID := gitMachineHub(t, func(s *Server) {
+			s.DesktopID = "desktop_1234abcd"
+			s.Workspace = workspace.NewManager(filepath.Dir(here))
+		}, &node.Responder{Roots: roots, Workspace: workspace.NewManager(roots[0])})
 
-func TestGitBranchesUnavailableWithoutWorkspace(t *testing.T) {
-	s, token := newTestServer(t)
-	// Workspace left nil
-	h := s.Handler()
-	req := httptest.NewRequest(http.MethodGet, "/api/git/branches?cwd=/tmp", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	rr := httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusServiceUnavailable {
-		t.Fatalf("want 503, got %d %s", rr.Code, rr.Body.String())
-	}
+		// Paired device token can check out on a remote machine, but is 403 on local spellings.
+		for _, spelling := range []string{"", "self", "desktop_1234abcd"} {
+			got := doJSON[gitBranchesResponse](t, h, http.MethodGet, "/api/git/branches?cwd="+here+"&device="+spelling, master, nil, http.StatusOK)
+			if got.Current != "main" {
+				t.Fatalf("spelling %q current = %q, want main", spelling, got.Current)
+			}
+			mustStatus(t, doHTTP(t, h, http.MethodPost, "/api/git/checkout", deviceToken, map[string]string{
+				"cwd": here, "branch": "dev", "device": spelling,
+			}), http.StatusForbidden)
+			if cur := gitOutput(t, here, "branch", "--show-current"); cur != "main" {
+				t.Fatalf("spelling %q moved local branch to %q", spelling, cur)
+			}
+		}
+
+		// Outside node roots is refused (400) and branch stays main; inside roots switches to dev.
+		mustStatus(t, doHTTP(t, h, http.MethodPost, "/api/git/checkout", master, map[string]string{
+			"cwd": outside, "branch": "dev", "device": deviceID,
+		}), http.StatusBadRequest)
+		if cur := gitOutput(t, outside, "branch", "--show-current"); cur != "main" {
+			t.Fatalf("outside branch = %q, want main", cur)
+		}
+
+		moved := doJSON[gitCheckoutResponse](t, h, http.MethodPost, "/api/git/checkout", deviceToken, map[string]string{
+			"cwd": work, "branch": "dev", "device": deviceID,
+		}, http.StatusOK)
+		if moved.Current != "dev" || gitOutput(t, work, "branch", "--show-current") != "dev" {
+			t.Fatalf("remote checkout = %+v, actual = %q", moved, gitOutput(t, work, "branch", "--show-current"))
+		}
+
+		localMoved := doJSON[gitCheckoutResponse](t, h, http.MethodPost, "/api/git/checkout", master, map[string]string{
+			"cwd": here, "branch": "main",
+		}, http.StatusOK)
+		if localMoved.Current != "main" {
+			t.Fatalf("master local checkout = %+v", localMoved)
+		}
+	})
 }

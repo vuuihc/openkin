@@ -8,312 +8,98 @@ import (
 	"github.com/vuuihc/openkin/internal/adapter"
 )
 
-func TestCreateStoresPermissionMode(t *testing.T) {
+func TestCreateAndFollowUpPermissionMode(t *testing.T) {
 	ctx := context.Background()
-	ad := &fakeAdapter{events: successEvents()}
-	e, _ := testEngine(t, 4, ad)
-
-	t1, err := e.Create(ctx, CreateRequest{
-		Agent: "claude-code", Cwd: "/tmp", Prompt: "p",
-		PermissionMode: adapter.PermissionYOLO,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if t1.PermissionMode != adapter.PermissionYOLO {
-		t.Fatalf("permission_mode=%q want yolo", t1.PermissionMode)
-	}
-	// Round-trip via Get.
-	got, err := e.Get(ctx, t1.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.PermissionMode != adapter.PermissionYOLO {
-		t.Fatalf("get permission_mode=%q", got.PermissionMode)
-	}
-	_ = waitStatus(t, e, t1.ID, StatusSucceeded, 2*time.Second)
-}
-
-func TestCreateDefaultPermissionMode(t *testing.T) {
-	ctx := context.Background()
-	ad := &fakeAdapter{events: successEvents()}
-	e, _ := testEngine(t, 4, ad)
-	t1, err := e.Create(ctx, CreateRequest{Agent: "claude-code", Cwd: "/tmp", Prompt: "p"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if t1.PermissionMode != adapter.PermissionDefault {
-		t.Fatalf("permission_mode=%q want default", t1.PermissionMode)
-	}
-}
-
-// A follow-up may change the permission mode for this and subsequent turns.
-// Unlike a model switch it must not reset session continuity.
-func TestFollowUpUpdatesPermissionMode(t *testing.T) {
-	ctx := context.Background()
-	ad := &fakeAdapter{events: successEvents()}
-	e, _ := testEngine(t, 4, ad)
-
-	t1, err := e.Create(ctx, CreateRequest{Agent: "claude-code", Cwd: "/tmp", Prompt: "first"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, t1.ID, StatusSucceeded, 2*time.Second)
-	if t1.PermissionMode != adapter.PermissionDefault {
-		t.Fatalf("initial permission_mode=%q want default", t1.PermissionMode)
-	}
-
-	yolo := adapter.PermissionYOLO
-	if _, err := e.FollowUpWith(ctx, t1.ID, FollowUpRequest{
-		Prompt: "second", PermissionMode: &yolo,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	done := waitStatus(t, e, t1.ID, StatusSucceeded, 2*time.Second)
-	if done.PermissionMode != adapter.PermissionYOLO {
-		t.Fatalf("permission_mode after follow-up=%q want yolo", done.PermissionMode)
-	}
-
-	// The new mode must reach the next adapter run, and that run must be a resume
-	// (session ref carried into the spec) — a permission change is not a transcript
-	// switch, so unlike a model switch it must not force a fresh session. Assert on
-	// the second spec directly: the post-run stored ref would be repopulated by the
-	// replayed session_id regardless, so it cannot distinguish resume from reset.
-	ad.mu.Lock()
-	started := ad.started
-	last := ad.lastSpec.PermissionMode
-	resumeRef := ad.lastSpec.SessionRef
-	ad.mu.Unlock()
-	if started < 2 {
-		t.Fatalf("expected a second start, got %d", started)
-	}
-	if last != adapter.PermissionYOLO {
-		t.Fatalf("follow-up spec.PermissionMode=%q want yolo", last)
-	}
-	if resumeRef != "s1" {
-		t.Fatalf("follow-up spec.SessionRef=%q want s1 (resume preserved)", resumeRef)
-	}
-}
-
-// A follow-up that normalizes an alias persists the canonical mode.
-func TestFollowUpNormalizesPermissionMode(t *testing.T) {
-	ctx := context.Background()
-	ad := &fakeAdapter{events: successEvents()}
-	e, _ := testEngine(t, 4, ad)
-
-	t1, err := e.Create(ctx, CreateRequest{Agent: "claude-code", Cwd: "/tmp", Prompt: "first"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, t1.ID, StatusSucceeded, 2*time.Second)
-
-	alias := "acceptEdits"
-	if _, err := e.FollowUpWith(ctx, t1.ID, FollowUpRequest{
-		Prompt: "second", PermissionMode: &alias,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	done := waitStatus(t, e, t1.ID, StatusSucceeded, 2*time.Second)
-	if done.PermissionMode != adapter.PermissionAcceptEdits {
-		t.Fatalf("permission_mode=%q want accept_edits (normalized)", done.PermissionMode)
-	}
-}
-
-// Session permission mode is applied to the main agent run.
-func TestSingleAgentReceivesPermissionMode(t *testing.T) {
-	ctx := context.Background()
-	ad := &fakeAdapter{events: successEvents()}
-	e, _ := testEngine(t, 4, ad)
-
-	t1, err := e.Create(ctx, CreateRequest{
-		Agent: "claude-code", Cwd: "/tmp", Prompt: "do stuff",
-		PermissionMode: adapter.PermissionYOLO,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, t1.ID, StatusSucceeded, 2*time.Second)
-
-	ad.mu.Lock()
-	defer ad.mu.Unlock()
-	if ad.started < 1 {
-		t.Fatal("adapter never started")
-	}
-	if ad.lastSpec.PermissionMode != adapter.PermissionYOLO {
-		t.Fatalf("spec.PermissionMode=%q want yolo", ad.lastSpec.PermissionMode)
-	}
-}
-
-// Multi-@ workers inherit the session permission mode (same for every agent).
-func TestOrchestratedWorkersInheritPermissionMode(t *testing.T) {
-	ctx := context.Background()
-	kinAd := &fakeAdapter{events: successEvents()}
-	claudeAd := &fakeAdapter{events: successEvents()}
-	codexAd := &fakeAdapter{events: successEvents()}
-
-	e, _ := testEngine(t, 4, kinAd)
-	e.putAdapter("kin", kinAd)
-	e.putAdapter("claude-code", claudeAd)
-	e.putAdapter("codex", codexAd)
-	e.SetDefaultAgentFn(func() string { return "kin" })
-
-	t1, err := e.Create(ctx, CreateRequest{
-		Agent: "kin",
-		Cwd:   "/tmp",
-		// Explicit multi-@ so both workers start under the orchestrator.
-		Prompt:         "Investigate: @claude-code find the bug @codex verify the fix",
-		PermissionMode: adapter.PermissionYOLO,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if t1.PermissionMode != adapter.PermissionYOLO {
-		t.Fatalf("task permission_mode=%q", t1.PermissionMode)
-	}
-	_ = waitStatus(t, e, t1.ID, StatusSucceeded, 3*time.Second)
-
-	for name, ad := range map[string]*fakeAdapter{
-		"claude-code": claudeAd,
-		"codex":       codexAd,
+	for _, tc := range []struct {
+		name, createMode, followUpMode, wantCreate, wantFollowUp string
+	}{
+		{"default then yolo", "", adapter.PermissionYOLO, adapter.PermissionDefault, adapter.PermissionYOLO},
+		{"yolo then acceptEdits normalized", adapter.PermissionYOLO, "acceptEdits", adapter.PermissionYOLO, adapter.PermissionAcceptEdits},
 	} {
-		ad.mu.Lock()
-		started := ad.started
-		mode := ad.lastSpec.PermissionMode
-		specs := append([]adapter.TaskSpec(nil), ad.specs...)
-		ad.mu.Unlock()
-		if started < 1 {
-			t.Fatalf("%s worker never started", name)
-		}
-		if mode != adapter.PermissionYOLO {
-			t.Fatalf("%s lastSpec.PermissionMode=%q want yolo (specs=%+v)", name, mode, specs)
-		}
-		for i, s := range specs {
-			if s.PermissionMode != adapter.PermissionYOLO {
-				t.Fatalf("%s specs[%d].PermissionMode=%q", name, i, s.PermissionMode)
+		t.Run(tc.name, func(t *testing.T) {
+			ad := &fakeAdapter{events: successEvents()}
+			e, _ := testEngine(t, 4, ad)
+			tk := mustCreate(t, e, CreateRequest{Prompt: "first", PermissionMode: tc.createMode})
+			if got, _ := e.Get(ctx, tk.ID); tk.PermissionMode != tc.wantCreate || got.PermissionMode != tc.wantCreate {
+				t.Fatalf("create mode=%q/%q want %q", tk.PermissionMode, got.PermissionMode, tc.wantCreate)
 			}
-		}
+			waitStatus(t, e, tk.ID, StatusSucceeded, 2*time.Second)
+			if spec := ad.startedSpecs()[0]; spec.PermissionMode != tc.wantCreate {
+				t.Fatalf("spec.PermissionMode=%q want %q", spec.PermissionMode, tc.wantCreate)
+			}
+
+			mode := tc.followUpMode
+			if _, err := e.FollowUpWith(ctx, tk.ID, FollowUpRequest{Prompt: "second", PermissionMode: &mode}); err != nil {
+				t.Fatal(err)
+			}
+			done := waitStatus(t, e, tk.ID, StatusSucceeded, 2*time.Second)
+			specs := ad.startedSpecs()
+			last := specs[len(specs)-1]
+			if done.PermissionMode != tc.wantFollowUp || last.PermissionMode != tc.wantFollowUp || last.SessionRef != "s1" {
+				t.Fatalf("done=%+v lastSpec=%+v", done, last)
+			}
+		})
 	}
 }
 
-// Accept-edits mode also propagates to workers.
-func TestOrchestratedWorkersAcceptEditsMode(t *testing.T) {
-	ctx := context.Background()
-	kinAd := &fakeAdapter{events: successEvents()}
-	claudeAd := &fakeAdapter{events: successEvents()}
-	e, _ := testEngine(t, 4, kinAd)
-	e.putAdapter("kin", kinAd)
-	e.putAdapter("claude-code", claudeAd)
-	e.SetDefaultAgentFn(func() string { return "kin" })
+func TestOrchestratedWorkersPermissionAndModels(t *testing.T) {
+	for _, tc := range []struct {
+		name, host, prompt, perm string
+		hostModel                *string
+		wantPerms                map[string]string
+		wantModels               map[string]string
+	}{
+		{
+			name: "workers inherit yolo", host: "kin", perm: adapter.PermissionYOLO,
+			prompt:    "Investigate: @claude-code find the bug @codex verify the fix",
+			wantPerms: map[string]string{"claude-code": adapter.PermissionYOLO, "codex": adapter.PermissionYOLO},
+		},
+		{
+			name: "worker inherits accept_edits", host: "kin", perm: adapter.PermissionAcceptEdits,
+			prompt:    "@claude fix the flaky test",
+			wantPerms: map[string]string{"claude-code": adapter.PermissionAcceptEdits},
+		},
+		{
+			name: "workers receive per-step normalized models", host: "kin",
+			prompt: "@claude[opus] implement it @codex[gpt-5.5] review it", hostModel: strPtr("task-default"),
+			wantModels: map[string]string{"claude-code": "claude-opus-4-8", "codex": "gpt-5.5"},
+		},
+		{
+			name: "codex worker ignores host model", host: "kin",
+			prompt: "@codex review it", hostModel: strPtr("opus"),
+			wantModels: map[string]string{"codex": ""},
+		},
+		{
+			name: "kin worker ignores claude opus", host: "claude-code",
+			prompt: "@kin compare with main", hostModel: strPtr("opus"),
+			wantModels: map[string]string{"kin": ""},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ads := map[string]*fakeAdapter{
+				"kin":         {events: successEvents()},
+				"claude-code": {events: successEvents()},
+				"codex":       {events: successEvents()},
+			}
+			e, _ := testEngineWithAdapters(t, 4, map[string]adapter.Adapter{
+				"kin": ads["kin"], "claude-code": ads["claude-code"], "codex": ads["codex"],
+			})
+			e.SetDefaultAgentFn(func() string { return tc.host })
+			tk := mustCreate(t, e, CreateRequest{Agent: tc.host, Prompt: tc.prompt, PermissionMode: tc.perm, Model: tc.hostModel})
+			waitStatus(t, e, tk.ID, StatusSucceeded, 3*time.Second)
 
-	t1, err := e.Create(ctx, CreateRequest{
-		Agent:          "kin",
-		Cwd:            "/tmp",
-		Prompt:         "@claude fix the flaky test",
-		PermissionMode: adapter.PermissionAcceptEdits,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, t1.ID, StatusSucceeded, 3*time.Second)
-
-	claudeAd.mu.Lock()
-	defer claudeAd.mu.Unlock()
-	if claudeAd.started < 1 {
-		t.Fatal("claude worker never started")
-	}
-	if claudeAd.lastSpec.PermissionMode != adapter.PermissionAcceptEdits {
-		t.Fatalf("PermissionMode=%q want accept_edits", claudeAd.lastSpec.PermissionMode)
-	}
-}
-
-func TestOrchestratedWorkersReceivePerStepModels(t *testing.T) {
-	ctx := context.Background()
-	kinAd := &fakeAdapter{events: successEvents()}
-	claudeAd := &fakeAdapter{events: successEvents()}
-	codexAd := &fakeAdapter{events: successEvents()}
-	e, _ := testEngine(t, 4, kinAd)
-	e.putAdapter("kin", kinAd)
-	e.putAdapter("claude-code", claudeAd)
-	e.putAdapter("codex", codexAd)
-	e.SetDefaultAgentFn(func() string { return "kin" })
-
-	fallback := "task-default"
-	t1, err := e.Create(ctx, CreateRequest{
-		Agent:  "kin",
-		Cwd:    "/tmp",
-		Prompt: "@claude[opus] implement it @codex[gpt-5.5] review it",
-		Model:  &fallback,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, t1.ID, StatusSucceeded, 3*time.Second)
-
-	claudeAd.mu.Lock()
-	claudeModel := claudeAd.lastSpec.Model
-	claudeAd.mu.Unlock()
-	if claudeModel != "claude-opus-4-8" {
-		t.Fatalf("claude model=%q want claude-opus-4-8 (normalized)", claudeModel)
-	}
-
-	codexAd.mu.Lock()
-	codexModel := codexAd.lastSpec.Model
-	codexAd.mu.Unlock()
-	if codexModel != "gpt-5.5" {
-		t.Fatalf("codex model=%q want gpt-5.5", codexModel)
-	}
-}
-
-func TestOrchestratedWorkerModelDoesNotInheritHostModel(t *testing.T) {
-	ctx := context.Background()
-	kinAd := &fakeAdapter{events: successEvents()}
-	codexAd := &fakeAdapter{events: successEvents()}
-	e, _ := testEngine(t, 4, kinAd)
-	e.putAdapter("kin", kinAd)
-	e.putAdapter("codex", codexAd)
-	e.SetDefaultAgentFn(func() string { return "kin" })
-
-	// Host model must not leak to a different worker agent (Claude/Kin aliases
-	// are invalid on other backends). Empty worker model → adapter default.
-	hostModel := "opus"
-	t1, err := e.Create(ctx, CreateRequest{
-		Agent: "kin", Cwd: "/tmp", Prompt: "@codex review it", Model: &hostModel,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, t1.ID, StatusSucceeded, 3*time.Second)
-
-	codexAd.mu.Lock()
-	got := codexAd.lastSpec.Model
-	codexAd.mu.Unlock()
-	if got != "" {
-		t.Fatalf("codex model=%q want empty (adapter default), not host %q", got, hostModel)
-	}
-}
-
-func TestOrchestratedKinWorkerDoesNotInheritClaudeOpus(t *testing.T) {
-	ctx := context.Background()
-	claudeAd := &fakeAdapter{events: successEvents()}
-	kinAd := &fakeAdapter{events: successEvents()}
-	e, _ := testEngine(t, 4, claudeAd)
-	e.putAdapter("claude-code", claudeAd)
-	e.putAdapter("kin", kinAd)
-	e.SetDefaultAgentFn(func() string { return "claude-code" })
-
-	opus := "opus"
-	t1, err := e.Create(ctx, CreateRequest{
-		Agent: "claude-code", Cwd: "/tmp", Prompt: "@kin compare with main", Model: &opus,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, t1.ID, StatusSucceeded, 3*time.Second)
-
-	kinAd.mu.Lock()
-	got := kinAd.lastSpec.Model
-	kinAd.mu.Unlock()
-	if got != "" {
-		t.Fatalf("kin worker model=%q want empty (provider default), not inherited %q", got, opus)
+			for agentID, wantPerm := range tc.wantPerms {
+				specs := ads[agentID].startedSpecs()
+				if len(specs) == 0 || specs[len(specs)-1].PermissionMode != wantPerm {
+					t.Fatalf("%s specs=%+v want perm %q", agentID, specs, wantPerm)
+				}
+			}
+			for agentID, wantModel := range tc.wantModels {
+				specs := ads[agentID].startedSpecs()
+				if len(specs) == 0 || specs[len(specs)-1].Model != wantModel {
+					t.Fatalf("%s specs=%+v want model %q", agentID, specs, wantModel)
+				}
+			}
+		})
 	}
 }

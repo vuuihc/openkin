@@ -42,8 +42,6 @@ func TestSplitPeelsTheBlockAndKeepsTheText(t *testing.T) {
 			},
 		},
 		{
-			// The label is whatever the client wrote, and the composer passes
-			// the upload's own name through: it can be in any script.
 			name:   "a label in another script",
 			prompt: "看看\n\nAttached image:\n- 截图.png: /tmp/x.png",
 			text:   "看看",
@@ -52,9 +50,6 @@ func TestSplitPeelsTheBlockAndKeepsTheText(t *testing.T) {
 			},
 		},
 		{
-			// A file another machine could not bring over stands where its path
-			// would, and the reader has to be told: dropping the note with the
-			// block would leave a model believing the file was never mentioned.
 			name: "a note keeps its place in the text",
 			prompt: "what is this?\n\nAttached image:\n" +
 				"- shot.png: (not transferred to this computer: the hub answered 404 Not Found — attach it again)\n" +
@@ -66,8 +61,6 @@ func TestSplitPeelsTheBlockAndKeepsTheText(t *testing.T) {
 			},
 		},
 		{
-			// Without the header this is prose, not a block. Rewriting a line
-			// that merely looks like one would change what the person wrote.
 			name:   "a list with no header is text",
 			prompt: "steps:\n- do this: first\n- do that: second",
 			text:   "steps:\n- do this: first\n- do that: second",
@@ -92,9 +85,6 @@ func TestSplitPeelsTheBlockAndKeepsTheText(t *testing.T) {
 }
 
 func TestSplitIgnoresAPathWithSpaces(t *testing.T) {
-	// The composer writes unquoted paths; a line with a space in the path is
-	// not one this format can carry, and inventing where the path ends would
-	// rewrite text that is not a path.
 	text, entries := Split("Attached file:\n- weird.txt: /tmp/a b.txt")
 	if len(entries) != 0 {
 		t.Fatalf("entries = %#v", entries)

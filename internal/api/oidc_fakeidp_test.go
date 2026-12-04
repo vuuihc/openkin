@@ -15,9 +15,6 @@ import (
 	"github.com/go-jose/go-jose/v4"
 )
 
-// oidcFakeIdP signs real ID tokens, so the API tests drive discovery, code
-// exchange, signature verification, and nonce checking through the real HTTP
-// callback path rather than stubbing Complete.
 type oidcFakeIdP struct {
 	server   *httptest.Server
 	key      *rsa.PrivateKey
@@ -27,8 +24,6 @@ type oidcFakeIdP struct {
 	nonce    string
 }
 
-// newOIDCFakeIdP starts the fake provider. Claims merge into every ID token
-// its token endpoint mints; the nonce is per-flow and set by complete.
 func newOIDCFakeIdP(t *testing.T, clientID string) *oidcFakeIdP {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -87,8 +82,6 @@ func (f *oidcFakeIdP) Issuer() string { return f.server.URL }
 // SetClaims merges claims into every ID token the token endpoint mints.
 func (f *oidcFakeIdP) SetClaims(claims map[string]any) { f.claims = claims }
 
-// complete derives the nonce from the authorization URL Kin produced — the hop
-// a browser would perform — and returns the state and code the callback gets.
 func (f *oidcFakeIdP) complete(t *testing.T, authURL string) (state, code string) {
 	t.Helper()
 	u, err := url.Parse(authURL)

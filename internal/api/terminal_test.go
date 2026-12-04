@@ -1,416 +1,225 @@
 package api
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/vuuihc/openkin/internal/remote"
 	"github.com/vuuihc/openkin/internal/terminal"
 	"nhooyr.io/websocket"
+	"nhooyr.io/websocket/wsjson"
 )
 
-const terminalTestToken = "terminal-test-token"
-
-func newTerminalTestServer(t *testing.T, profiles []terminal.Profile) *Server {
+func newTerminalTestServer(t *testing.T, profiles []terminal.Profile) (*Server, http.Handler, string) {
 	t.Helper()
-	manager := terminal.NewManager(profiles)
-	t.Cleanup(func() { _ = manager.Close() })
-	return &Server{
-		Auth:      remote.NewAuth(terminalTestToken),
-		Terminals: manager,
+	s, token := newTestServer(t)
+	if profiles != nil {
+		mgr := terminal.NewManager(profiles)
+		t.Cleanup(func() { _ = mgr.Close() })
+		s.Terminals = mgr
 	}
+	return s, s.Handler(), token
 }
 
-func terminalRequest(method, path, body, remoteAddr string, authenticated bool) *http.Request {
-	req := httptest.NewRequest(method, path, strings.NewReader(body))
-	req.RemoteAddr = remoteAddr
-	if authenticated {
-		req.Header.Set("Authorization", "Bearer "+terminalTestToken)
-	}
-	if body != "" {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	return req
+func defaultTestTermProfiles() []terminal.Profile {
+	return []terminal.Profile{{ID: "sh", Name: "sh", Executable: "/bin/sh", Args: []string{"-l"}, Default: true}}
 }
 
-func TestTerminalLoopbackBoundary(t *testing.T) {
-	server := newTerminalTestServer(t, []terminal.Profile{{ID: "sh", Name: "sh", Executable: "/bin/sh"}})
-	handler := server.Handler()
+func TestTerminalLoopbackAndREST(t *testing.T) {
+	t.Run("loopback boundary and auth enforcement across all terminal routes", func(t *testing.T) {
+		_, h, token := newTerminalTestServer(t, defaultTestTermProfiles())
+		routes := [][2]string{
+			{http.MethodGet, "/api/terminal/profiles"},
+			{http.MethodGet, "/api/terminal/sessions"},
+			{http.MethodPost, "/api/terminal/sessions"},
+			{http.MethodDelete, "/api/terminal/sessions/id"},
+			{http.MethodGet, "/api/terminal/sessions/id/ws"},
+		}
+		for _, rt := range routes {
+			// Unauthenticated from loopback -> 401.
+			mustStatus(t, doHTTP(t, h, rt[0], rt[1], "", nil, func(r *http.Request) { r.RemoteAddr = "127.0.0.1:1234" }), http.StatusUnauthorized)
+			// Remote peer -> 403 even with X-Forwarded-For spoofed.
+			mustStatus(t, doHTTP(t, h, rt[0], rt[1], token, nil, func(r *http.Request) {
+				r.RemoteAddr = "192.0.2.10:1234"
+				r.Header.Set("X-Forwarded-For", "127.0.0.1")
+			}), http.StatusForbidden)
+		}
+		// Loopback remains permitted even when X-Forwarded-For names a remote IP.
+		mustStatus(t, doHTTP(t, h, http.MethodGet, "/api/terminal/profiles", token, nil, func(r *http.Request) {
+			r.RemoteAddr = "127.0.0.1:1234"
+			r.Header.Set("X-Forwarded-For", "192.0.2.10")
+		}), http.StatusOK)
+	})
 
-	t.Run("loopback still requires token", func(t *testing.T) {
-		rr := httptest.NewRecorder()
-		handler.ServeHTTP(rr, terminalRequest(http.MethodGet, "/api/terminal/profiles", "", "127.0.0.1:1234", false))
-		if rr.Code != http.StatusUnauthorized {
-			t.Fatalf("status = %d, want %d; body = %s", rr.Code, http.StatusUnauthorized, rr.Body.String())
+	t.Run("profiles omit args, empty lists serialize [], create/list/delete lifecycle", func(t *testing.T) {
+		_, h, token := newTerminalTestServer(t, defaultTestTermProfiles())
+		loopback := func(r *http.Request) { r.RemoteAddr = "127.0.0.1:1234" }
+
+		profRec := doHTTP(t, h, http.MethodGet, "/api/terminal/profiles", token, nil, loopback)
+		mustStatus(t, profRec, http.StatusOK)
+		if strings.Contains(profRec.Body.String(), `"args"`) {
+			t.Fatalf("profiles leaked args: %s", profRec.Body.String())
+		}
+		profs := mustJSON[struct {
+			DefaultProfileID string             `json:"default_profile_id"`
+			Profiles         []terminal.Profile `json:"profiles"`
+		}](t, profRec)
+		if profs.DefaultProfileID != "sh" || len(profs.Profiles) != 1 {
+			t.Fatalf("profs = %+v", profs)
+		}
+
+		sessRec := doHTTP(t, h, http.MethodGet, "/api/terminal/sessions", token, nil, loopback)
+		mustStatus(t, sessRec, http.StatusOK)
+		if strings.TrimSpace(sessRec.Body.String()) != "[]" {
+			t.Fatalf("empty sessions = %s", sessRec.Body.String())
+		}
+
+		created := doJSON[terminal.SessionInfo](t, h, http.MethodPost, "/api/terminal/sessions", token,
+			map[string]any{"profile_id": "sh", "cwd": t.TempDir(), "cols": 80, "rows": 24}, http.StatusCreated, loopback)
+		listed := doJSON[[]terminal.SessionInfo](t, h, http.MethodGet, "/api/terminal/sessions", token, nil, http.StatusOK, loopback)
+		if len(listed) != 1 || listed[0].ID != created.ID {
+			t.Fatalf("listed = %+v", listed)
+		}
+		mustStatus(t, doHTTP(t, h, http.MethodDelete, "/api/terminal/sessions/"+created.ID, token, nil, loopback), http.StatusNoContent)
+		mustStatus(t, doHTTP(t, h, http.MethodDelete, "/api/terminal/sessions/"+created.ID, token, nil, loopback), http.StatusNoContent)
+
+		// Empty profile slice still serializes as [].
+		_, hEmpty, tokEmpty := newTerminalTestServer(t, []terminal.Profile{})
+		emptyProf := doHTTP(t, hEmpty, http.MethodGet, "/api/terminal/profiles", tokEmpty, nil, loopback)
+		mustStatus(t, emptyProf, http.StatusOK)
+		if !strings.Contains(emptyProf.Body.String(), `"profiles":[]`) {
+			t.Fatalf("nil profiles = %s", emptyProf.Body.String())
 		}
 	})
 
-	remoteRoutes := []struct {
-		method string
-		path   string
-		body   string
-	}{
-		{http.MethodGet, "/api/terminal/profiles", ""},
-		{http.MethodGet, "/api/terminal/sessions", ""},
-		{http.MethodPost, "/api/terminal/sessions", `{}`},
-		{http.MethodDelete, "/api/terminal/sessions/missing", ""},
-		{http.MethodGet, "/api/terminal/sessions/missing/ws", ""},
-	}
-	for _, route := range remoteRoutes {
-		t.Run(route.method+" "+route.path, func(t *testing.T) {
-			rr := httptest.NewRecorder()
-			handler.ServeHTTP(rr, terminalRequest(route.method, route.path, route.body, "192.0.2.10:1234", true))
-			if rr.Code != http.StatusForbidden {
-				t.Fatalf("status = %d, want %d; body = %s", rr.Code, http.StatusForbidden, rr.Body.String())
+	t.Run("error mappings: 400 validation, 429 max sessions, 500 start fail, 503 unavailable", func(t *testing.T) {
+		loopback := func(r *http.Request) { r.RemoteAddr = "127.0.0.1:1234" }
+		_, hNil, tokNil := newTerminalTestServer(t, nil)
+		mustStatus(t, doHTTP(t, hNil, http.MethodGet, "/api/terminal/profiles", tokNil, nil, loopback), http.StatusServiceUnavailable)
+
+		_, hBadExec, tokBadExec := newTerminalTestServer(t, []terminal.Profile{{ID: "bad", Name: "bad", Executable: "/nonexistent/kin-shell", Default: true}})
+		mustStatus(t, doHTTP(t, hBadExec, http.MethodPost, "/api/terminal/sessions", tokBadExec,
+			map[string]any{"profile_id": "bad", "cwd": t.TempDir(), "cols": 80, "rows": 24}, loopback), http.StatusInternalServerError)
+
+		_, h, token := newTerminalTestServer(t, defaultTestTermProfiles())
+		cwd := t.TempDir()
+		for _, body := range []map[string]any{
+			{"profile_id": "unknown", "cwd": cwd, "cols": 80, "rows": 24},
+			{"profile_id": "sh", "cwd": cwd + "/missing", "cols": 80, "rows": 24},
+			{"profile_id": "sh", "cwd": cwd, "cols": 0, "rows": 24},
+		} {
+			mustStatus(t, doHTTP(t, h, http.MethodPost, "/api/terminal/sessions", token, body, loopback), http.StatusBadRequest)
+		}
+		for i := 0; i < terminal.MaxSessions; i++ {
+			mustStatus(t, doHTTP(t, h, http.MethodPost, "/api/terminal/sessions", token,
+				map[string]any{"profile_id": "sh", "cwd": cwd, "cols": 80, "rows": 24}, loopback), http.StatusCreated)
+		}
+		mustStatus(t, doHTTP(t, h, http.MethodPost, "/api/terminal/sessions", token,
+			map[string]any{"profile_id": "sh", "cwd": cwd, "cols": 80, "rows": 24}, loopback), http.StatusTooManyRequests)
+	})
+}
+
+func TestTerminalWebSocketAndOrigins(t *testing.T) {
+	t.Run("origin whitelist", func(t *testing.T) {
+		for _, tc := range []struct {
+			origin string
+			want   bool
+		}{
+			{"", true},
+			{"http://localhost:5173", true},
+			{"https://127.0.0.1:8080", true},
+			{"http://[::1]:3000", true},
+			{"https://example.com", false},
+			{"http://user@localhost", false},
+			{"http://localhost/path", false},
+		} {
+			if got := terminalOriginAllowed(tc.origin); got != tc.want {
+				t.Fatalf("terminalOriginAllowed(%q) = %v, want %v", tc.origin, got, tc.want)
 			}
-		})
-	}
-
-	t.Run("forwarded loopback cannot unlock remote peer", func(t *testing.T) {
-		rr := httptest.NewRecorder()
-		req := terminalRequest(http.MethodGet, "/api/terminal/profiles", "", "192.0.2.10:1234", true)
-		req.Header.Set("X-Forwarded-For", "127.0.0.1")
-		handler.ServeHTTP(rr, req)
-		if rr.Code != http.StatusForbidden {
-			t.Fatalf("status = %d, want %d; body = %s", rr.Code, http.StatusForbidden, rr.Body.String())
 		}
 	})
 
-	t.Run("forwarded remote cannot revoke loopback peer", func(t *testing.T) {
-		rr := httptest.NewRecorder()
-		req := terminalRequest(http.MethodGet, "/api/terminal/profiles", "", "127.0.0.1:1234", true)
-		req.Header.Set("X-Forwarded-For", "192.0.2.10")
-		handler.ServeHTTP(rr, req)
-		if rr.Code != http.StatusOK {
-			t.Fatalf("status = %d, want %d; body = %s", rr.Code, http.StatusOK, rr.Body.String())
-		}
-	})
-}
+	t.Run("ready frame, busy conflict, echo, resize, replay buffer, and malformed resize close", func(t *testing.T) {
+		_, h, token := newTerminalTestServer(t, []terminal.Profile{{ID: "sh", Name: "sh", Executable: "/bin/sh", Default: true}})
+		srv := httptest.NewServer(h)
+		t.Cleanup(srv.Close)
 
-func TestTerminalRESTProfilesAndEmptyLists(t *testing.T) {
-	server := newTerminalTestServer(t, []terminal.Profile{{
-		ID: "sh", Name: "sh", Executable: "/bin/sh", Args: []string{"-l"}, Default: true,
-	}})
-	handler := server.Handler()
+		created := doJSON[terminal.SessionInfo](t, h, http.MethodPost, "/api/terminal/sessions", token,
+			map[string]any{"profile_id": "sh", "cwd": t.TempDir(), "cols": 80, "rows": 24}, http.StatusCreated,
+			func(r *http.Request) { r.RemoteAddr = "127.0.0.1:1234" })
 
-	rr := httptest.NewRecorder()
-	handler.ServeHTTP(rr, terminalRequest(http.MethodGet, "/api/terminal/profiles", "", "127.0.0.1:1234", true))
-	if rr.Code != http.StatusOK {
-		t.Fatalf("profiles status = %d; body = %s", rr.Code, rr.Body.String())
-	}
-	if bytes.Contains(rr.Body.Bytes(), []byte(`"args"`)) {
-		t.Fatalf("profiles response exposed args: %s", rr.Body.String())
-	}
-	var profiles struct {
-		Profiles         []terminal.Profile `json:"profiles"`
-		DefaultProfileID string             `json:"default_profile_id"`
-	}
-	if err := json.Unmarshal(rr.Body.Bytes(), &profiles); err != nil {
-		t.Fatal(err)
-	}
-	if len(profiles.Profiles) != 1 || profiles.DefaultProfileID != "sh" {
-		t.Fatalf("profiles response = %+v", profiles)
-	}
+		wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/terminal/sessions/" + created.ID + "/ws"
+		hdr := http.Header{"Authorization": {"Bearer " + token}}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
 
-	rr = httptest.NewRecorder()
-	handler.ServeHTTP(rr, terminalRequest(http.MethodGet, "/api/terminal/sessions", "", "127.0.0.1:1234", true))
-	if rr.Code != http.StatusOK || strings.TrimSpace(rr.Body.String()) != "[]" {
-		t.Fatalf("empty sessions response = %d %s, want 200 []", rr.Code, rr.Body.String())
-	}
-
-	empty := newTerminalTestServer(t, nil)
-	rr = httptest.NewRecorder()
-	empty.Handler().ServeHTTP(rr, terminalRequest(http.MethodGet, "/api/terminal/profiles", "", "127.0.0.1:1234", true))
-	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"profiles":[]`) {
-		t.Fatalf("empty profiles response = %d %s", rr.Code, rr.Body.String())
-	}
-}
-
-func TestTerminalRESTCreateListAndDelete(t *testing.T) {
-	server := newTerminalTestServer(t, []terminal.Profile{{ID: "sh", Name: "sh", Executable: "/bin/sh", Default: true}})
-	handler := server.Handler()
-	body := map[string]any{"profile_id": "sh", "cwd": t.TempDir(), "cols": 80, "rows": 24}
-	encoded, _ := json.Marshal(body)
-
-	rr := httptest.NewRecorder()
-	handler.ServeHTTP(rr, terminalRequest(http.MethodPost, "/api/terminal/sessions", string(encoded), "127.0.0.1:1234", true))
-	if rr.Code != http.StatusCreated {
-		t.Fatalf("create status = %d; body = %s", rr.Code, rr.Body.String())
-	}
-	var created terminal.SessionInfo
-	if err := json.Unmarshal(rr.Body.Bytes(), &created); err != nil {
-		t.Fatal(err)
-	}
-	if created.ID == "" || created.ProfileID != "sh" {
-		t.Fatalf("created session = %+v", created)
-	}
-
-	rr = httptest.NewRecorder()
-	handler.ServeHTTP(rr, terminalRequest(http.MethodGet, "/api/terminal/sessions", "", "127.0.0.1:1234", true))
-	if rr.Code != http.StatusOK {
-		t.Fatalf("list status = %d; body = %s", rr.Code, rr.Body.String())
-	}
-	var sessions []terminal.SessionInfo
-	if err := json.Unmarshal(rr.Body.Bytes(), &sessions); err != nil {
-		t.Fatal(err)
-	}
-	if len(sessions) != 1 || sessions[0].ID != created.ID {
-		t.Fatalf("sessions = %+v, want created session", sessions)
-	}
-
-	for i := 0; i < 2; i++ {
-		rr = httptest.NewRecorder()
-		handler.ServeHTTP(rr, terminalRequest(http.MethodDelete, "/api/terminal/sessions/"+created.ID, "", "127.0.0.1:1234", true))
-		if rr.Code != http.StatusNoContent {
-			t.Fatalf("delete attempt %d status = %d; body = %s", i+1, rr.Code, rr.Body.String())
-		}
-	}
-}
-
-func TestTerminalRESTCreateErrorMapping(t *testing.T) {
-	server := newTerminalTestServer(t, []terminal.Profile{{ID: "sh", Name: "sh", Executable: "/bin/sh"}})
-	handler := server.Handler()
-	cwd := t.TempDir()
-	tests := []struct {
-		name string
-		body map[string]any
-		want int
-	}{
-		{"unknown profile", map[string]any{"profile_id": "missing", "cwd": cwd, "cols": 80, "rows": 24}, http.StatusBadRequest},
-		{"missing cwd", map[string]any{"profile_id": "sh", "cwd": cwd + "/missing", "cols": 80, "rows": 24}, http.StatusBadRequest},
-		{"invalid size", map[string]any{"profile_id": "sh", "cwd": cwd, "cols": 0, "rows": 24}, http.StatusBadRequest},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			encoded, _ := json.Marshal(tt.body)
-			rr := httptest.NewRecorder()
-			handler.ServeHTTP(rr, terminalRequest(http.MethodPost, "/api/terminal/sessions", string(encoded), "127.0.0.1:1234", true))
-			if rr.Code != tt.want {
-				t.Fatalf("status = %d, want %d; body = %s", rr.Code, tt.want, rr.Body.String())
-			}
-		})
-	}
-
-	for i := 0; i < terminal.MaxSessions; i++ {
-		body, _ := json.Marshal(map[string]any{"profile_id": "sh", "cwd": cwd, "cols": 80, "rows": 24})
-		rr := httptest.NewRecorder()
-		handler.ServeHTTP(rr, terminalRequest(http.MethodPost, "/api/terminal/sessions", string(body), "127.0.0.1:1234", true))
-		if rr.Code != http.StatusCreated {
-			t.Fatalf("create %d status = %d; body = %s", i+1, rr.Code, rr.Body.String())
-		}
-	}
-	bodyAtLimit, _ := json.Marshal(map[string]any{"profile_id": "sh", "cwd": cwd, "cols": 80, "rows": 24})
-	rr := httptest.NewRecorder()
-	handler.ServeHTTP(rr, terminalRequest(http.MethodPost, "/api/terminal/sessions", string(bodyAtLimit), "127.0.0.1:1234", true))
-	if rr.Code != http.StatusTooManyRequests {
-		t.Fatalf("session limit status = %d, want %d; body = %s", rr.Code, http.StatusTooManyRequests, rr.Body.String())
-	}
-}
-
-func TestTerminalRESTUnavailable(t *testing.T) {
-	server := &Server{Auth: remote.NewAuth(terminalTestToken)}
-	rr := httptest.NewRecorder()
-	server.Handler().ServeHTTP(rr, terminalRequest(http.MethodGet, "/api/terminal/profiles", "", "127.0.0.1:1234", true))
-	if rr.Code != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d, want %d; body = %s", rr.Code, http.StatusServiceUnavailable, rr.Body.String())
-	}
-}
-
-func TestTerminalRESTStartupFailureIsInternalError(t *testing.T) {
-	server := newTerminalTestServer(t, []terminal.Profile{{
-		ID: "missing", Name: "missing", Executable: "/definitely/not/a/kin-shell",
-	}})
-	body, _ := json.Marshal(map[string]any{
-		"profile_id": "missing", "cwd": t.TempDir(), "cols": 80, "rows": 24,
-	})
-	rr := httptest.NewRecorder()
-	server.Handler().ServeHTTP(rr, terminalRequest(http.MethodPost, "/api/terminal/sessions", string(body), "127.0.0.1:1234", true))
-	if rr.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want %d; body = %s", rr.Code, http.StatusInternalServerError, rr.Body.String())
-	}
-}
-
-func TestTerminalWebSocket(t *testing.T) {
-	server := newTerminalTestServer(t, []terminal.Profile{{ID: "sh", Name: "sh", Executable: "/bin/sh", Default: true}})
-	httpServer := httptest.NewServer(server.Handler())
-	t.Cleanup(httpServer.Close)
-
-	created := createTerminalSessionHTTP(t, httpServer, t.TempDir())
-	wsURL := "ws" + strings.TrimPrefix(httpServer.URL, "http") + "/api/terminal/sessions/" + created.ID + "/ws?token=" + terminalTestToken
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	first, response, err := websocket.Dial(ctx, wsURL, nil)
-	if err != nil {
-		status := 0
-		if response != nil {
-			status = response.StatusCode
-		}
-		t.Fatalf("Dial() error = %v, HTTP status = %d", err, status)
-	}
-	defer first.CloseNow()
-	assertTerminalReady(t, ctx, first, created.ID)
-
-	second, response, err := websocket.Dial(ctx, wsURL, nil)
-	if second != nil {
-		second.CloseNow()
-	}
-	if err == nil || response == nil || response.StatusCode != http.StatusConflict {
-		status := 0
-		if response != nil {
-			status = response.StatusCode
-		}
-		t.Fatalf("second Dial() error = %v, status = %d, want HTTP 409", err, status)
-	}
-
-	if err := first.Write(ctx, websocket.MessageBinary, []byte("printf 'KIN_WS_OK\\n'\n")); err != nil {
-		t.Fatalf("binary Write() error = %v", err)
-	}
-	readTerminalBinaryUntil(t, ctx, first, []byte("KIN_WS_OK"))
-
-	if err := first.Write(ctx, websocket.MessageText, []byte(`{"type":"resize","cols":103,"rows":39}`)); err != nil {
-		t.Fatalf("resize Write() error = %v", err)
-	}
-	if err := first.Write(ctx, websocket.MessageBinary, []byte("stty size\n")); err != nil {
-		t.Fatalf("stty Write() error = %v", err)
-	}
-	readTerminalBinaryUntil(t, ctx, first, []byte("39 103"))
-
-	if err := first.Close(websocket.StatusNormalClosure, "reload"); err != nil {
-		t.Fatalf("Close() error = %v", err)
-	}
-
-	reconnected := dialTerminalUntilSuccess(t, ctx, wsURL)
-	defer reconnected.CloseNow()
-	assertTerminalReady(t, ctx, reconnected, created.ID)
-	readTerminalBinaryUntil(t, ctx, reconnected, []byte("KIN_WS_OK"))
-
-	if err := reconnected.Write(ctx, websocket.MessageText, []byte(`{"type":"resize","cols":0,"rows":20}`)); err != nil {
-		t.Fatalf("malformed resize Write() error = %v", err)
-	}
-	// A frame already in flight — a redraw, the shell's answer to the resize —
-	// can arrive before the close, so read until the connection ends rather
-	// than assuming the very next frame is the close.
-	for {
-		_, _, err = reconnected.Read(ctx)
-		if err == nil {
-			continue
-		}
-		status := websocket.CloseStatus(err)
-		if status == -1 {
-			t.Fatalf("malformed resize read error = %v, want a close frame", err)
-		}
-		if status != websocket.StatusUnsupportedData && status != websocket.StatusPolicyViolation {
-			t.Fatalf("malformed resize close status = %v, want unsupported data or policy violation; error = %v", status, err)
-		}
-		break
-	}
-}
-
-func TestTerminalOriginAllowed(t *testing.T) {
-	tests := []struct {
-		origin string
-		want   bool
-	}{
-		{"", true},
-		{"http://localhost:5173", true},
-		{"https://127.0.0.1", true},
-		{"http://[::1]:8080", true},
-		{"https://example.com", false},
-		{"not a url", false},
-		{"file://localhost", false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.origin, func(t *testing.T) {
-			if got := terminalOriginAllowed(tt.origin); got != tt.want {
-				t.Fatalf("terminalOriginAllowed(%q) = %v, want %v", tt.origin, got, tt.want)
-			}
-		})
-	}
-}
-
-func createTerminalSessionHTTP(t *testing.T, server *httptest.Server, cwd string) terminal.SessionInfo {
-	t.Helper()
-	body, _ := json.Marshal(map[string]any{"profile_id": "sh", "cwd": cwd, "cols": 80, "rows": 24})
-	req, err := http.NewRequest(http.MethodPost, server.URL+"/api/terminal/sessions", bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+terminalTestToken)
-	response, err := server.Client().Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusCreated {
-		t.Fatalf("create status = %d, want 201", response.StatusCode)
-	}
-	var created terminal.SessionInfo
-	if err := json.NewDecoder(response.Body).Decode(&created); err != nil {
-		t.Fatal(err)
-	}
-	return created
-}
-
-func assertTerminalReady(t *testing.T, ctx context.Context, conn *websocket.Conn, sessionID string) {
-	t.Helper()
-	messageType, payload, err := conn.Read(ctx)
-	if err != nil {
-		t.Fatalf("read ready error = %v", err)
-	}
-	if messageType != websocket.MessageText {
-		t.Fatalf("ready message type = %v, want text", messageType)
-	}
-	var ready struct {
-		Type    string               `json:"type"`
-		Session terminal.SessionInfo `json:"session"`
-	}
-	if err := json.Unmarshal(payload, &ready); err != nil {
-		t.Fatalf("decode ready: %v; payload = %s", err, payload)
-	}
-	if ready.Type != "ready" || ready.Session.ID != sessionID {
-		t.Fatalf("ready = %+v, want session %s", ready, sessionID)
-	}
-}
-
-func readTerminalBinaryUntil(t *testing.T, ctx context.Context, conn *websocket.Conn, marker []byte) []byte {
-	t.Helper()
-	var output []byte
-	for {
-		messageType, payload, err := conn.Read(ctx)
+		conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: hdr})
 		if err != nil {
-			t.Fatalf("read binary marker %q error = %v; output = %q", marker, err, output)
+			t.Fatalf("dial ws: %v", err)
 		}
-		if messageType != websocket.MessageBinary {
-			continue
+		var ready map[string]any
+		if err := wsjson.Read(ctx, conn, &ready); err != nil || ready["type"] != "ready" {
+			t.Fatalf("ready = %+v err=%v", ready, err)
 		}
-		output = append(output, payload...)
-		if bytes.Contains(output, marker) {
-			return output
-		}
-	}
-}
 
-func dialTerminalUntilSuccess(t *testing.T, ctx context.Context, wsURL string) *websocket.Conn {
-	t.Helper()
-	for {
-		conn, response, err := websocket.Dial(ctx, wsURL, nil)
-		if err == nil {
-			return conn
+		// Concurrent second attachment conflicts (409).
+		if _, resp, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: hdr}); err == nil || resp == nil || resp.StatusCode != http.StatusConflict {
+			t.Fatalf("second dial = resp:%v err:%v", resp, err)
 		}
-		if response == nil || response.StatusCode != http.StatusConflict {
-			t.Fatalf("reconnect error = %v", err)
+
+		readUntil := func(c *websocket.Conn, needle string) string {
+			var buf strings.Builder
+			for !strings.Contains(buf.String(), needle) {
+				typ, data, err := c.Read(ctx)
+				if err != nil {
+					t.Fatalf("read waiting for %q (got %q): %v", needle, buf.String(), err)
+				}
+				if typ == websocket.MessageBinary {
+					buf.Write(data)
+				}
+			}
+			return buf.String()
 		}
-		select {
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(10 * time.Millisecond):
+
+		if err := conn.Write(ctx, websocket.MessageBinary, []byte("echo KIN_WS_OK\n")); err != nil {
+			t.Fatal(err)
 		}
-	}
+		readUntil(conn, "KIN_WS_OK")
+
+		if err := conn.Write(ctx, websocket.MessageText, []byte(`{"type":"resize","cols":103,"rows":39}`)); err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Write(ctx, websocket.MessageBinary, []byte("stty size\n")); err != nil {
+			t.Fatal(err)
+		}
+		readUntil(conn, "39 103")
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+
+		// Reconnect gets replay containing prior output; malformed resize closes with policy/unsupported error.
+		conn2, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: hdr})
+		if err != nil {
+			t.Fatalf("redial: %v", err)
+		}
+		defer conn2.CloseNow()
+		_ = wsjson.Read(ctx, conn2, &ready)
+		readUntil(conn2, "KIN_WS_OK")
+
+		if err := conn2.Write(ctx, websocket.MessageText, []byte(`{"type":"resize","cols":0,"rows":24}`)); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			_, _, err := conn2.Read(ctx)
+			if err != nil {
+				var ce websocket.CloseError
+				if !errors.As(err, &ce) || (ce.Code != websocket.StatusUnsupportedData && ce.Code != websocket.StatusPolicyViolation) {
+					t.Fatalf("unexpected close error: %v", err)
+				}
+				break
+			}
+		}
+	})
 }

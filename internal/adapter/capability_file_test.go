@@ -6,72 +6,30 @@ import (
 	"testing"
 )
 
-func TestWriteAndReadCapabilityFile(t *testing.T) {
-	dir := t.TempDir()
-	token := "test-token-value"
-
-	path, err := WriteCapabilityFile(dir, token)
-	if err != nil {
-		t.Fatalf("write capability file: %v", err)
+func TestCapabilityFileLifecycleAndEnv(t *testing.T) {
+	for _, tc := range []struct{ dir, tok string }{{"", "tok"}, {t.TempDir(), ""}} {
+		if _, err := WriteCapabilityFile(tc.dir, tc.tok); err == nil {
+			t.Fatalf("expected error for dir=%q tok=%q", tc.dir, tc.tok)
+		}
 	}
 
-	if path == "" {
-		t.Fatal("empty path returned")
+	path, err := WriteCapabilityFile(t.TempDir(), "test-token-value")
+	if err != nil || path == "" {
+		t.Fatalf("write: path=%q err=%v", path, err)
 	}
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read file: %v", err)
+	if data, err := os.ReadFile(path); err != nil || string(data) != "test-token-value" {
+		t.Fatalf("read=%q err=%v", data, err)
 	}
-	if string(data) != token {
-		t.Fatalf("got %q want %q", string(data), token)
-	}
-}
-
-func TestWriteCapabilityFile_RejectsEmptyDir(t *testing.T) {
-	_, err := WriteCapabilityFile("", "token")
-	if err == nil {
-		t.Fatal("expected error for empty dir")
-	}
-}
-
-func TestWriteCapabilityFile_RejectsEmptyToken(t *testing.T) {
-	_, err := WriteCapabilityFile(t.TempDir(), "")
-	if err == nil {
-		t.Fatal("expected error for empty token")
-	}
-}
-
-func TestRemoveCapabilityFile(t *testing.T) {
-	dir := t.TempDir()
-	path, err := WriteCapabilityFile(dir, "tok")
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	RemoveCapabilityFile(path)
-
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatal("file should be removed")
+		t.Fatal("expected removed file")
 	}
-}
-
-func TestRemoveCapabilityFile_NoErrorForMissing(t *testing.T) {
-	// Should not panic or error
 	RemoveCapabilityFile(filepath.Join(t.TempDir(), "nonexistent"))
-}
 
-func TestCapabilityFileEnv(t *testing.T) {
-	env := CapabilityFileEnv("/path/to/token")
-	if env == nil {
-		t.Fatal("expected non-nil env")
+	if env := CapabilityFileEnv("/path/to/token"); env == nil || env[EnvKinExecutionToken] != "/path/to/token" {
+		t.Fatalf("env=%v", env)
 	}
-	if env[EnvKinExecutionToken] != "/path/to/token" {
-		t.Fatalf("got %q", env[EnvKinExecutionToken])
-	}
-
-	env = CapabilityFileEnv("")
-	if env != nil {
-		t.Fatal("expected nil env for empty path")
+	if env := CapabilityFileEnv(""); env != nil {
+		t.Fatalf("expected nil env, got %v", env)
 	}
 }

@@ -9,23 +9,6 @@ import (
 	"github.com/vuuihc/openkin/web"
 )
 
-// The relay forwards the console document byte for byte and lets the worker's
-// cookie pay for whatever the browser asks for next. Almost every reference is
-// covered without being asked: a script, a stylesheet, an icon and an XHR are all
-// fetched with same-origin credentials. The web manifest is the exception — its
-// request is defined as a CORS fetch whose credentials are omitted unless the
-// link carries `crossorigin="use-credentials"`, even when the manifest sits on
-// the same origin. The relay used to append `?room=&key=` to every root-absolute
-// reference, and that query is what carried the manifest; when the rewrite went
-// away the manifest was left with no credential at all and the worker answered
-// 400 to it, which costs the install metadata and its icons and says nothing on
-// the page. This is the one reference in the shipped document that cannot be
-// fixed anywhere but here.
-//
-// It reads the document the daemon actually serves — the embedded build output —
-// rather than a fixture, because the failure only ever existed in that file: the
-// link is written in ui/index.html and reaches the relay through `npm run
-// build`, so the attribute has to survive the build as well as the review.
 func TestShippedConsoleNamesItsManifestWithCredentials(t *testing.T) {
 	sub, err := fs.Sub(web.FS, "dist")
 	if err != nil {
@@ -47,9 +30,6 @@ func TestShippedConsoleNamesItsManifestWithCredentials(t *testing.T) {
 			"neither a cookie nor a query and be refused", link)
 	}
 
-	// The href also has to land on the daemon the cookie was set for. A
-	// root-absolute path does; `//host/path` is another origin, where the cookie
-	// is not sent and the worker is not the one answering.
 	href := regexp.MustCompile(`(?is)\bhref\s*=\s*["']([^"']*)["']`).FindStringSubmatch(links[0])
 	if href == nil {
 		t.Fatalf("manifest link %q names no href", links[0])

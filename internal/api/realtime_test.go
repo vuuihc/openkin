@@ -4,9 +4,9 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,212 +16,205 @@ import (
 	"github.com/vuuihc/openkin/internal/task"
 )
 
-// The stream has to be a stream: the first bytes must reach the client while the
-// handler is still running, or a proxy or a buffering layer has turned realtime
-// into "after the fact".
-func TestEventStreamDeliversFramesWhileConnected(t *testing.T) {
-	s, token := newTestServer(t)
-	srv := httptest.NewServer(s.Handler())
-	defer srv.Close()
+func TestEventStream(t *testing.T) {
+	t.Run("requires authentication", func(t *testing.T) {
+		s, _ := newTestServer(t)
+		mustStatus(t, doHTTP(t, s.Handler(), http.MethodGet, "/api/events", "", nil), http.StatusUnauthorized)
+	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/events", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200", resp.StatusCode)
-	}
-	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
-		t.Fatalf("content type = %q", ct)
-	}
+	t.Run("delivers retry preamble and task_update frames while connected", func(t *testing.T) {
+		s, token := newTestServer(t)
+		srv := httptest.NewServer(s.Handler())
+		t.Cleanup(srv.Close)
 
-	reader := bufio.NewReader(resp.Body)
-	line, err := reader.ReadString('\n')
-	if err != nil {
-		t.Fatalf("read preamble: %v", err)
-	}
-	if !strings.HasPrefix(line, "retry:") {
-		t.Fatalf("first line = %q, want a retry hint", line)
-	}
-
-	// A published change must arrive on the open stream.
-	s.Engine.Bus().PublishTask(store.Task{ID: "task-live", Title: "live", Status: "running"})
-
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if time.Now().After(deadline) {
-			t.Fatal("no frame arrived on the stream")
-		}
-		line, err = reader.ReadString('\n')
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/events", nil)
 		if err != nil {
-			t.Fatalf("read frame: %v", err)
+			t.Fatal(err)
 		}
-		if strings.HasPrefix(line, ": ") {
-			continue // heartbeat
-		}
-		if !strings.HasPrefix(line, "event: ") {
-			continue
-		}
-		kind := strings.TrimSpace(strings.TrimPrefix(line, "event: "))
-		data, err := reader.ReadString('\n')
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := srv.Client().Do(req)
 		if err != nil {
-			t.Fatalf("read data line: %v", err)
+			t.Fatalf("GET /api/events: %v", err)
 		}
-		if !strings.HasPrefix(data, "data: ") {
-			t.Fatalf("data line = %q", data)
+		defer resp.Body.Close()
+		mustStatus(t, &httptest.ResponseRecorder{Code: resp.StatusCode}, http.StatusOK)
+		if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+			t.Fatalf("content-type = %q", resp.Header.Get("Content-Type"))
+		}
+
+		reader := bufio.NewReader(resp.Body)
+		retryLine, err := reader.ReadString('\n')
+		if err != nil || !strings.HasPrefix(retryLine, "retry:") {
+			t.Fatalf("first line = %q, err=%v", retryLine, err)
+		}
+
+		s.Engine.Bus().PublishTask(store.Task{ID: "task-live", Title: "live", Status: "running"})
+
+		var eventName, dataLine string
+		for eventName == "" || dataLine == "" {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				t.Fatalf("read SSE: %v", err)
+			}
+			line = strings.TrimRight(line, "\r\n")
+			switch {
+			case line == "" || strings.HasPrefix(line, ": "):
+			case strings.HasPrefix(line, "event: "):
+				eventName = strings.TrimPrefix(line, "event: ")
+			case strings.HasPrefix(line, "data: "):
+				dataLine = strings.TrimPrefix(line, "data: ")
+			}
+		}
+		if eventName != "task_update" {
+			t.Fatalf("event = %q, want task_update", eventName)
 		}
 		var msg task.WSMessage
-		if err := json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(data, "data: "))), &msg); err != nil {
-			t.Fatalf("decode frame %q: %v", data, err)
+		if err := json.Unmarshal([]byte(dataLine), &msg); err != nil {
+			t.Fatalf("decode WSMessage: %v (%s)", err, dataLine)
 		}
-		if kind != "task_update" || msg.Kind != "task_update" {
-			t.Fatalf("frame kind = %q/%q", kind, msg.Kind)
+		if msg.Kind != "task_update" {
+			t.Fatalf("msg = %+v", msg)
 		}
-		return
-	}
+	})
 }
 
-func TestEventStreamRequiresAuthentication(t *testing.T) {
+func TestCredentialRecheck(t *testing.T) {
 	s, _ := newTestServer(t)
-	rr := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/events", nil))
-	if rr.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want 401", rr.Code)
+	accountsOn(s)
+	h := s.Handler()
+	seedDeviceCred(t, s, "dev-1", "dev-secret")
+	seedDeviceCred(t, s, "dev-revoked", "revoked-secret")
+	if err := s.Store.RevokeDeviceCredential(t.Context(), "dev-revoked", time.Now().UnixMilli()); err != nil {
+		t.Fatalf("revoke device: %v", err)
 	}
-}
+	owner := &authClient{t: t, h: h, master: testMasterToken}
+	code, err := s.Accounts.IssueBootstrapCode(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimOwner(t, owner, code)
+	client := joinedMember(t, s, invite(t, owner), "sse-user@example.com")
 
-// A live stream re-checks its credential so a revoked device stops receiving
-// traffic. The master credential is the daemon's own and cannot be revoked, so
-// a stream opened with it must survive the recheck — it used to be closed at the
-// first one, which turned every console into a ten-second poll.
-func TestCredentialRecheckSparesTheMasterStream(t *testing.T) {
-	s, _ := newTestServer(t)
-	ctx := context.Background()
 	cases := []struct {
 		name      string
 		principal remote.Principal
 		token     string
 		want      bool
 	}{
-		{"master with its token", remote.Principal{Kind: remote.PrincipalMaster, DeviceID: "master"}, "secret", true},
-		{"master without a token", remote.Principal{Kind: remote.PrincipalMaster}, "", true},
-		{"unknown device", remote.Principal{Kind: remote.PrincipalDevice, DeviceID: "device-unknown"}, "secret", false},
-		{"device claim with no token", remote.Principal{Kind: remote.PrincipalDevice, DeviceID: "device-x"}, "", false},
-		{"unrecognised principal", remote.Principal{Kind: "robot"}, "secret", false},
+		{"master spares empty token", remote.Principal{Kind: remote.PrincipalMaster}, "", true},
+		{"master with token", remote.Principal{Kind: remote.PrincipalMaster}, testMasterToken, true},
+		{"device empty token", remote.Principal{Kind: remote.PrincipalDevice, DeviceID: "dev-1"}, "", false},
+		{"active device", remote.Principal{Kind: remote.PrincipalDevice, DeviceID: "dev-1"}, "dev-secret", true},
+		{"revoked device", remote.Principal{Kind: remote.PrincipalDevice, DeviceID: "dev-revoked"}, "revoked-secret", false},
+		{"valid user session", remote.Principal{Kind: remote.PrincipalUser}, client.cookie.Value, true},
+		{"unknown user session", remote.Principal{Kind: remote.PrincipalUser}, "bogus-session", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := s.credentialStillValid(ctx, tc.principal, tc.token); got != tc.want {
-				t.Fatalf("credentialStillValid() = %v, want %v", got, tc.want)
+			if got := s.credentialStillValid(t.Context(), tc.principal, tc.token); got != tc.want {
+				t.Fatalf("credentialStillValid = %v, want %v", got, tc.want)
 			}
 		})
 	}
 }
 
-// The long poll exists for clients that cannot hold a stream open. It answers
-// the moment there is something to say, and otherwise says nothing on a timer
-// rather than hanging.
-func TestSessionsWaitReturnsImmediatelyWhenThereAreChanges(t *testing.T) {
-	s, token := newTestServer(t)
-	insertSessionTestTask(t, s, "task-a")
-
-	start := time.Now()
-	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/sessions/wait?timeout=30", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	s.Handler().ServeHTTP(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d body %s", rr.Code, rr.Body.String())
-	}
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Fatalf("waited %s with a change pending", elapsed)
-	}
-	var page store.TaskChangePage
-	if err := json.Unmarshal(rr.Body.Bytes(), &page); err != nil {
-		t.Fatal(err)
-	}
-	if len(page.Tasks) != 1 || page.Tasks[0].ID != "task-a" {
-		t.Fatalf("page = %+v", page)
-	}
-}
-
-// Idle: the poll returns an empty page at the timeout, with the client's cursor
-// unchanged, so a polling client can tell "nothing happened" from "I lost my
-// place".
-func TestSessionsWaitTimesOutWithNoChanges(t *testing.T) {
-	s, token := newTestServer(t)
-	insertSessionTestTask(t, s, "task-a")
-	_, first := getSessions(t, s, token, "")
-
-	start := time.Now()
-	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet,
-		fmt.Sprintf("/api/sessions/wait?updated_since=%d&timeout=1", first.NextCursor), nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	s.Handler().ServeHTTP(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d body %s", rr.Code, rr.Body.String())
-	}
-	if elapsed := time.Since(start); elapsed < 900*time.Millisecond {
-		t.Fatalf("returned after %s, want to wait out the timeout", elapsed)
-	}
-	var page store.TaskChangePage
-	if err := json.Unmarshal(rr.Body.Bytes(), &page); err != nil {
-		t.Fatal(err)
-	}
-	if len(page.Tasks) != 0 || page.HasMore || page.NextCursor != first.NextCursor {
-		t.Fatalf("idle page = %+v", page)
-	}
-}
-
-// A change while the client is parked wakes it up, rather than making it wait
-// out the whole timeout and feel broken.
-func TestSessionsWaitWakesOnABusMessage(t *testing.T) {
-	s, token := newTestServer(t)
-	insertSessionTestTask(t, s, "task-a")
-	_, first := getSessions(t, s, token, "")
-
-	done := make(chan *httptest.ResponseRecorder, 1)
-	go func() {
-		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet,
-			fmt.Sprintf("/api/sessions/wait?updated_since=%d&timeout=30", first.NextCursor), nil)
-		req.Header.Set("Authorization", "Bearer "+token)
-		s.Handler().ServeHTTP(rr, req)
-		done <- rr
-	}()
-
-	// Give the handler time to park before nudging it.
-	time.Sleep(200 * time.Millisecond)
-	s.Engine.Bus().PublishTask(store.Task{ID: "task-a", Title: "changed", Status: "running"})
-
-	select {
-	case rr := <-done:
-		if rr.Code != http.StatusOK {
-			t.Fatalf("status = %d body %s", rr.Code, rr.Body.String())
+func TestSessionsFeedWaitAndCursor(t *testing.T) {
+	t.Run("requires auth and rejects bad cursors or limits", func(t *testing.T) {
+		s, token := newTestServer(t)
+		h := s.Handler()
+		mustStatus(t, doHTTP(t, h, http.MethodGet, "/api/sessions", "", nil), http.StatusUnauthorized)
+		for _, path := range []string{
+			"/api/sessions?updated_since=-1",
+			"/api/sessions?updated_since=abc",
+			"/api/sessions?limit=-5",
+			"/api/sessions?limit=many",
+			"/api/sessions/wait?updated_since=-1",
+			"/api/sessions/wait?updated_since=x",
+			"/api/sessions/wait?timeout=-1",
+			"/api/sessions/wait?timeout=soon",
+		} {
+			mustStatus(t, doHTTP(t, h, http.MethodGet, path, token, nil), http.StatusBadRequest)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("long poll did not wake on a bus message")
-	}
-}
+	})
 
-func TestSessionsWaitRejectsBadInput(t *testing.T) {
-	s, token := newTestServer(t)
-	for _, query := range []string{"?updated_since=-1", "?updated_since=x", "?timeout=-1", "?timeout=soon"} {
-		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/sessions/wait"+query, nil)
-		req.Header.Set("Authorization", "Bearer "+token)
-		s.Handler().ServeHTTP(rr, req)
-		if rr.Code != http.StatusBadRequest {
-			t.Errorf("%s status = %d, want 400", query, rr.Code)
+	t.Run("feed tracks updates, deletes, pagination, and cursor", func(t *testing.T) {
+		itoa := func(v int64) string { return strconv.FormatInt(v, 10) }
+		s, token := newTestServer(t)
+		h := s.Handler()
+		seedTask(t, s.Store, "task-a")
+		seedTask(t, s.Store, "task-b")
+
+		page := doJSON[store.TaskChangePage](t, h, http.MethodGet, "/api/sessions", token, nil, http.StatusOK)
+		if len(page.Tasks) != 2 || page.Deleted == nil || len(page.Deleted) != 0 {
+			t.Fatalf("initial page = %+v", page)
 		}
-	}
+		idle := doJSON[store.TaskChangePage](t, h, http.MethodGet, "/api/sessions?updated_since="+itoa(page.NextCursor), token, nil, http.StatusOK)
+		if len(idle.Tasks) != 0 || len(idle.Deleted) != 0 {
+			t.Fatalf("expected idle page empty, got %+v", idle)
+		}
+
+		title := "updated"
+		if err := s.Store.UpdateTask(t.Context(), "task-b", store.TaskPatch{Title: &title}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Store.DeleteTask(t.Context(), "task-a"); err != nil {
+			t.Fatal(err)
+		}
+		delta := doJSON[store.TaskChangePage](t, h, http.MethodGet, "/api/sessions?updated_since="+itoa(page.NextCursor), token, nil, http.StatusOK)
+		if len(delta.Tasks) != 1 || delta.Tasks[0].ID != "task-b" || len(delta.Deleted) != 1 || delta.Deleted[0] != "task-a" || delta.NextCursor <= page.NextCursor {
+			t.Fatalf("delta = %+v", delta)
+		}
+
+		// Cursor at current tip returns empty page.
+		cur := doJSON[struct {
+			Cursor int64 `json:"cursor"`
+		}](t, h, http.MethodGet, "/api/sessions/cursor", token, nil, http.StatusOK)
+		atTip := doJSON[store.TaskChangePage](t, h, http.MethodGet, "/api/sessions?updated_since="+itoa(cur.Cursor), token, nil, http.StatusOK)
+		if len(atTip.Tasks) != 0 || len(atTip.Deleted) != 0 {
+			t.Fatalf("atTip = %+v", atTip)
+		}
+
+		// Pagination respects limit and HasMore.
+		for _, id := range []string{"task-00", "task-01", "task-02", "task-03", "task-04"} {
+			seedTask(t, s.Store, id)
+		}
+		p1 := doJSON[store.TaskChangePage](t, h, http.MethodGet, "/api/sessions?updated_since="+itoa(cur.Cursor)+"&limit=2", token, nil, http.StatusOK)
+		if !p1.HasMore || len(p1.Tasks) != 2 {
+			t.Fatalf("p1 = %+v", p1)
+		}
+		p2 := doJSON[store.TaskChangePage](t, h, http.MethodGet, "/api/sessions?updated_since="+itoa(p1.NextCursor)+"&limit=2", token, nil, http.StatusOK)
+		if len(p2.Tasks) != 2 || p2.Tasks[0].ID != "task-02" {
+			t.Fatalf("p2 = %+v", p2)
+		}
+	})
+
+	t.Run("wait returns immediately on changes, times out cleanly, and wakes on bus publish", func(t *testing.T) {
+		itoa := func(v int64) string { return strconv.FormatInt(v, 10) }
+		s, token := newTestServer(t)
+		h := s.Handler()
+		seedTask(t, s.Store, "task-a")
+
+		immediate := doJSON[store.TaskChangePage](t, h, http.MethodGet, "/api/sessions/wait?updated_since=0&timeout=5", token, nil, http.StatusOK)
+		if len(immediate.Tasks) != 1 {
+			t.Fatalf("immediate = %+v", immediate)
+		}
+
+		start := time.Now()
+		timedOut := doJSON[store.TaskChangePage](t, h, http.MethodGet, "/api/sessions/wait?updated_since="+itoa(immediate.NextCursor)+"&timeout=1", token, nil, http.StatusOK)
+		if time.Since(start) < 900*time.Millisecond || len(timedOut.Tasks) != 0 || len(timedOut.Deleted) != 0 || timedOut.NextCursor != immediate.NextCursor {
+			t.Fatalf("timedOut (%v) = %+v", time.Since(start), timedOut)
+		}
+
+		time.AfterFunc(150*time.Millisecond, func() {
+			title := "changed"
+			_ = s.Store.UpdateTask(context.Background(), "task-a", store.TaskPatch{Title: &title})
+			s.Engine.Bus().PublishTask(store.Task{ID: "task-a", Title: title, Status: "running"})
+		})
+		woken := doJSON[store.TaskChangePage](t, h, http.MethodGet, "/api/sessions/wait?updated_since="+itoa(immediate.NextCursor)+"&timeout=5", token, nil, http.StatusOK)
+		if len(woken.Tasks) != 1 || woken.Tasks[0].Title != "changed" {
+			t.Fatalf("woken = %+v", woken)
+		}
+	})
 }

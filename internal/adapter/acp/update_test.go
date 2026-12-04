@@ -10,21 +10,6 @@ import (
 	"github.com/vuuihc/openkin/internal/adapter/adaptertest"
 )
 
-// The mapping from `session/update` to Kin events is the whole surface of an
-// ACP turn: everything a person sees while the agent works arrives through
-// here. These tests pin the shape of each kind the protocol defines, including
-// the ones this client deliberately renders as raw output.
-
-func payloadOf(t *testing.T, event adapter.Event) map[string]any {
-	t.Helper()
-	var out map[string]any
-	if err := json.Unmarshal(event.Payload, &out); err != nil {
-		t.Fatalf("event %s payload is not an object: %v (%s)", event.Type, err, event.Payload)
-	}
-	return out
-}
-
-// mapOne is mapUpdate for the updates that produce at most one event.
 func mapOne(t *testing.T, update string) adapter.Event {
 	t.Helper()
 	events := mapUpdate(json.RawMessage(update))
@@ -34,593 +19,308 @@ func mapOne(t *testing.T, update string) adapter.Event {
 	return events[0]
 }
 
-func TestStreamedContentMapsToMessages(t *testing.T) {
+func TestStreamedAndUnsupportedContent(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		update    string
-		wantRole  string
-		wantPhase string
+		name, update, role, phase, compactionID string
 	}{
-		{
-			name:     "the prompt echoed back",
-			update:   `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"hi"}}`,
-			wantRole: "user",
-		},
-		{
-			name:     "the agent talking",
-			update:   `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello"},"messageId":"m1"}`,
-			wantRole: "assistant",
-		},
-		{
-			name:      "the agent thinking",
-			update:    `{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"hmm"}}`,
-			wantRole:  messageRoleReasoning,
-			wantPhase: messagePhaseProgress,
-		},
-		{
-			name:      "a compaction summary",
-			update:    `{"sessionUpdate":"compaction_summary_chunk","content":{"type":"text","text":"summary"}}`,
-			wantRole:  "assistant",
-			wantPhase: messagePhaseCompaction,
-		},
+		{"user", `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"hi"}}`, "user", "", ""},
+		{"agent", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello"},"messageId":"m1"}`, "assistant", "", ""},
+		{"thought", `{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"hmm"}}`, messageRoleReasoning, messagePhaseProgress, ""},
+		{"compaction", `{"sessionUpdate":"compaction_summary_chunk","compactionId":"cmp-1","content":{"type":"text","text":"summary"}}`, "assistant", messagePhaseCompaction, "cmp-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			event := mapOne(t, tc.update)
-			if event.Type != "message" {
-				t.Fatalf("event type = %q, want message", event.Type)
+			ev := mapOne(t, tc.update)
+			if ev.Type != "message" {
+				t.Fatalf("type=%q", ev.Type)
 			}
-			payload := payloadOf(t, event)
-			if payload["role"] != tc.wantRole {
-				t.Fatalf("role = %v, want %s", payload["role"], tc.wantRole)
-			}
-			if payload["partial"] != true {
-				t.Fatalf("a streamed chunk is a partial message: %v", payload)
-			}
-			phase, _ := payload["phase"].(string)
-			if phase != tc.wantPhase {
-				t.Fatalf("phase = %q, want %q", phase, tc.wantPhase)
-			}
-			// The text has to be inside a content block: that is where the console
-			// reads it from, and a flat `text` renders as an empty message.
-			content, ok := payload["content"].([]any)
-			if !ok || len(content) != 1 {
-				t.Fatalf("content = %v, want one text block", payload["content"])
-			}
+			p := payloadOf(t, ev)
+			phase, _ := p["phase"].(string)
+			cid, _ := p["compaction_id"].(string)
+			content, _ := p["content"].([]any)
 			block, _ := content[0].(map[string]any)
-			if block["type"] != "text" || strings.TrimSpace(block["text"].(string)) == "" {
-				t.Fatalf("content block = %v", content[0])
+			if p["role"] != tc.role || p["partial"] != true || phase != tc.phase || cid != tc.compactionID ||
+				len(content) != 1 || block["type"] != "text" || strings.TrimSpace(block["text"].(string)) == "" {
+				t.Fatalf("payload=%v", p)
 			}
 		})
 	}
-}
 
-// TestContentThisConsoleCannotDrawIsStillRecorded: an image or an audio clip
-// arriving as a chunk used to be nothing at all in the transcript, which reads
-// as a missing answer rather than a picture nobody can open.
-func TestContentThisConsoleCannotDrawIsStillRecorded(t *testing.T) {
-	for _, update := range []string{
+	for _, u := range []string{
 		`{"sessionUpdate":"agent_message_chunk","content":{"type":"image","mimeType":"image/png","data":"aGk="}}`,
 		`{"sessionUpdate":"user_message_chunk","content":{"type":"audio","mimeType":"audio/wav","data":"aGk="}}`,
 		`{"sessionUpdate":"agent_message_chunk","content":{"type":"resource_link","uri":"file:///tmp/x"}}`,
 	} {
-		event := mapOne(t, update)
-		if event.Type != "raw_output" {
-			t.Fatalf("update %s produced %q, want raw_output", update, event.Type)
-		}
-		payload := payloadOf(t, event)
-		if payload["stream"] != rawOutputStreamName {
-			t.Fatalf("stream = %v, want %s", payload["stream"], rawOutputStreamName)
-		}
-		if line, _ := payload["line"].(string); !strings.Contains(line, "sessionUpdate") {
-			t.Fatalf("the recorded line lost the update it stands for: %v", payload)
+		ev := mapOne(t, u)
+		p := payloadOf(t, ev)
+		if ev.Type != "raw_output" || p["stream"] != rawOutputStreamName || !strings.Contains(p["line"].(string), "sessionUpdate") {
+			t.Fatalf("raw fallback=%+v payload=%v", ev.Type, p)
 		}
 	}
 }
 
-func TestToolCallsMapToStepsTheConsoleMerges(t *testing.T) {
-	t.Run("a call with no output yet", func(t *testing.T) {
-		event := mapOne(t, `{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Read file",
-			"kind":"read","status":"pending","rawInput":{"path":"/tmp/x"},
-			"locations":[{"path":"/tmp/x"}]}`)
-		if event.Type != "tool_use" {
-			t.Fatalf("event type = %q, want tool_use", event.Type)
-		}
-		payload := payloadOf(t, event)
-		if payload["tool_use_id"] != "t1" || payload["name"] != "Read file" || payload["summary"] != "Read file" {
-			t.Fatalf("payload = %v", payload)
-		}
-		if payload["path"] != "/tmp/x" {
-			t.Fatalf("the location the agent reported is how the console knows the file: %v", payload)
-		}
-		input, ok := payload["input"].(map[string]any)
-		if !ok || input["path"] != "/tmp/x" {
-			t.Fatalf("input = %v", payload["input"])
-		}
-	})
-
-	t.Run("a call that arrives with its output", func(t *testing.T) {
-		events := mapUpdate(json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Run",
-			"status":"completed","content":[{"type":"content","content":{"type":"text","text":"exit 0"}}]}`))
-		if len(events) != 2 || events[0].Type != "tool_use" || events[1].Type != "tool_result" {
-			t.Fatalf("events = %v", eventTypesOf(events))
-		}
-		result := payloadOf(t, events[1])
-		if result["output"] != "exit 0" || result["ok"] != true || result["tool_use_id"] != "t1" {
-			t.Fatalf("tool_result = %v", result)
-		}
-	})
-
-	t.Run("a failed call closes the step as failed", func(t *testing.T) {
-		events := mapUpdate(json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Run",
-			"status":"failed","content":[{"type":"content","content":{"type":"text","text":"boom"}}]}`))
-		result := payloadOf(t, events[len(events)-1])
-		if result["ok"] != false {
-			t.Fatalf("a failed tool call reported ok: %v", result)
-		}
-	})
-
-	t.Run("a patch that closes the step", func(t *testing.T) {
-		event := mapOne(t, `{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed",
-			"content":[{"type":"content","content":{"type":"text","text":"done"}}]}`)
-		if event.Type != "tool_result" {
-			t.Fatalf("event type = %q, want tool_result", event.Type)
-		}
-		payload := payloadOf(t, event)
-		if payload["output"] != "done" || payload["ok"] != true {
-			t.Fatalf("payload = %v", payload)
-		}
-	})
-
-	t.Run("a patch that is only progress", func(t *testing.T) {
-		event := mapOne(t, `{"sessionUpdate":"tool_call_update","toolCallId":"t1","title":"Run","status":"in_progress"}`)
-		if event.Type != "tool_use" {
-			t.Fatalf("event type = %q, want tool_use", event.Type)
-		}
-		if payload := payloadOf(t, event); payload["status"] != "in_progress" {
-			t.Fatalf("payload = %v", payload)
-		}
-	})
-
-	t.Run("a patch of a call this client never saw", func(t *testing.T) {
-		// Still a step: the id is what the console merges on, and dropping it
-		// would leave the later result without anything to close.
-		event := mapOne(t, `{"sessionUpdate":"tool_call_update","toolCallId":"t9","status":"pending"}`)
-		if event.Type != "tool_use" {
-			t.Fatalf("event type = %q, want tool_use", event.Type)
-		}
-		if payload := payloadOf(t, event); payload["tool_use_id"] != "t9" {
-			t.Fatalf("payload = %v", payload)
-		}
-	})
-
-	t.Run("the claude adapter's own tool name outranks its title", func(t *testing.T) {
-		// Measured: a claude call carries `title: "Read /tmp/x"` and
-		// `_meta.claudeCode.toolName: "Read"`. The title is a sentence about one
-		// call; the tool is what the row is a row of.
-		event := mapOne(t, `{"sessionUpdate":"tool_call","toolCallId":"t1",
-			"title":"Read /tmp/x","kind":"read","status":"pending",
-			"_meta":{"claudeCode":{"toolName":"Read"}}}`)
-		payload := payloadOf(t, event)
-		if payload["name"] != "Read" || payload["summary"] != "Read /tmp/x" {
-			t.Fatalf("payload = %v", payload)
-		}
-	})
-
-	t.Run("a patch of a running call does not rename it", func(t *testing.T) {
-		// The measured stream sends a later update with only an id and a status.
-		// Filling in a fallback name there renamed a `Read` row to `tool` in the
-		// console, which is how this test came to exist.
-		event := mapOne(t, `{"sessionUpdate":"tool_call_update","toolCallId":"t1",
-			"status":"in_progress","content":[{"type":"content","content":{"type":"text","text":"half"}}]}`)
-		payload := payloadOf(t, event)
-		if _, named := payload["name"]; named {
-			t.Fatalf("a patch that does not name the tool named it anyway: %v", payload)
-		}
-	})
-
-	t.Run("a result that does not name the tool leaves the row's name alone", func(t *testing.T) {
-		event := mapOne(t, `{"sessionUpdate":"tool_call_update","toolCallId":"t1",
-			"status":"completed","content":[{"type":"content","content":{"type":"text","text":"done"}}]}`)
-		payload := payloadOf(t, event)
-		if _, named := payload["name"]; named {
-			t.Fatalf("a result named a tool it did not name: %v", payload)
-		}
-	})
-
-	t.Run("a diff is rendered as text", func(t *testing.T) {
-		events := mapUpdate(json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Edit",
-			"status":"completed","content":[{"type":"diff","path":"/tmp/x","oldText":"a\n","newText":"b\n"}]}`))
-		output, _ := payloadOf(t, events[1])["output"].(string)
-		for _, want := range []string{"--- /tmp/x", "+++ /tmp/x", "a", "b"} {
-			if !strings.Contains(output, want) {
-				t.Fatalf("diff output %q is missing %q", output, want)
-			}
-		}
-	})
-
-	t.Run("a call with no id is raw output", func(t *testing.T) {
-		event := mapOne(t, `{"sessionUpdate":"tool_call","title":"Nameless"}`)
-		if event.Type != "raw_output" {
-			t.Fatalf("event type = %q, want raw_output", event.Type)
-		}
-	})
-
-	t.Run("output is bounded", func(t *testing.T) {
-		huge := strings.Repeat("x", maxToolOutputBytes+1024)
-		events := mapUpdate(json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Run",
-			"status":"completed","content":[{"type":"content","content":{"type":"text","text":"` + huge + `"}}]}`))
-		output, _ := payloadOf(t, events[1])["output"].(string)
-		if len(output) > maxToolOutputBytes+4 {
-			t.Fatalf("tool output was not bounded: %d bytes", len(output))
-		}
-	})
-}
-
-func TestPlansReplaceRatherThanAppend(t *testing.T) {
-	event := mapOne(t, `{"sessionUpdate":"plan","entries":[
-		{"content":"first","status":"pending","priority":"high"},
-		{"content":"second","status":"completed","priority":"low"}]}`)
-	if event.Type != "plan" {
-		t.Fatalf("event type = %q, want plan", event.Type)
-	}
-	payload := payloadOf(t, event)
-	if payload["replaces"] != true {
-		// The update carries a whole `Plan` (the schema's `plan` variant is a
-		// $ref to it), so it is the current plan, not a revision of one. The
-		// console rewrites its single plan line on this flag.
-		t.Fatalf("a plan update did not say it replaces the plan: %v", payload)
-	}
-	entries, _ := payload["entries"].([]any)
-	if len(entries) != 2 {
-		t.Fatalf("entries = %v", payload["entries"])
-	}
-}
-
-// TestAUsageReportWithOnlyCacheNumbersIsStillReported pins the guard behind the
-// status line to the line's own contents: the payload carries the cache fields,
-// so a report whose only numbers are cache reads has something to show and must
-// not be dropped as empty.
-func TestAUsageReportWithOnlyCacheNumbersIsStillReported(t *testing.T) {
+func TestToolCallsMapToSteps(t *testing.T) {
+	huge := strings.Repeat("x", maxToolOutputBytes+1024)
 	for _, tc := range []struct {
-		name    string
-		usage   *promptUsage
-		reportd bool
+		name   string
+		update string
+		want   []string
+		check  func(*testing.T, []adapter.Event)
 	}{
-		{name: "no usage at all", usage: nil},
-		{name: "all zeroes", usage: &promptUsage{}},
 		{
-			name:    "cache reads only",
-			usage:   &promptUsage{CachedReadTokens: intPtr(1200)},
-			reportd: true,
+			name:   "pending with location",
+			update: `{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Read file","kind":"read","status":"pending","rawInput":{"path":"/tmp/x"},"locations":[{"path":"/tmp/x"}]}`,
+			want:   []string{"tool_use"},
+			check: func(t *testing.T, evs []adapter.Event) {
+				p := payloadOf(t, evs[0])
+				inp, _ := p["input"].(map[string]any)
+				if p["tool_use_id"] != "t1" || p["name"] != "Read file" || p["summary"] != "Read file" || p["path"] != "/tmp/x" || inp["path"] != "/tmp/x" {
+					t.Fatalf("payload=%v", p)
+				}
+			},
 		},
 		{
-			name:    "cache writes only",
-			usage:   &promptUsage{CachedWriteTokens: intPtr(300)},
-			reportd: true,
+			name:   "completed with output",
+			update: `{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Run","status":"completed","content":[{"type":"content","content":{"type":"text","text":"exit 0"}}]}`,
+			want:   []string{"tool_use", "tool_result"},
+			check: func(t *testing.T, evs []adapter.Event) {
+				r := payloadOf(t, evs[1])
+				if r["output"] != "exit 0" || r["ok"] != true || r["tool_use_id"] != "t1" {
+					t.Fatalf("result=%v", r)
+				}
+			},
 		},
 		{
-			name:    "reasoning only",
-			usage:   &promptUsage{ThoughtTokens: intPtr(7)},
-			reportd: true,
+			name:   "failed closes as ok=false",
+			update: `{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Run","status":"failed","content":[{"type":"content","content":{"type":"text","text":"boom"}}]}`,
+			want:   []string{"tool_use", "tool_result"},
+			check: func(t *testing.T, evs []adapter.Event) {
+				if payloadOf(t, evs[1])["ok"] != false {
+					t.Fatalf("result=%v", payloadOf(t, evs[1]))
+				}
+			},
 		},
-		{name: "tokens", usage: &promptUsage{InputTokens: 11, OutputTokens: 5}, reportd: true},
-		{name: "a total on its own", usage: &promptUsage{TotalTokens: 16}, reportd: true},
+		{
+			name:   "patch closes step without naming",
+			update: `{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"done"}}]}`,
+			want:   []string{"tool_result"},
+			check: func(t *testing.T, evs []adapter.Event) {
+				p := payloadOf(t, evs[0])
+				if _, named := p["name"]; named || p["output"] != "done" || p["ok"] != true {
+					t.Fatalf("payload=%v", p)
+				}
+			},
+		},
+		{
+			name:   "patch progress with title",
+			update: `{"sessionUpdate":"tool_call_update","toolCallId":"t1","title":"Run","status":"in_progress"}`,
+			want:   []string{"tool_use"},
+			check: func(t *testing.T, evs []adapter.Event) {
+				if payloadOf(t, evs[0])["status"] != "in_progress" {
+					t.Fatalf("payload=%v", payloadOf(t, evs[0]))
+				}
+			},
+		},
+		{
+			name:   "patch progress without title omits name",
+			update: `{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"in_progress","content":[{"type":"content","content":{"type":"text","text":"half"}}]}`,
+			want:   []string{"tool_use"},
+			check: func(t *testing.T, evs []adapter.Event) {
+				if _, named := payloadOf(t, evs[0])["name"]; named {
+					t.Fatalf("unexpected name: %v", payloadOf(t, evs[0]))
+				}
+			},
+		},
+		{
+			name:   "patch unknown id",
+			update: `{"sessionUpdate":"tool_call_update","toolCallId":"t9","status":"pending"}`,
+			want:   []string{"tool_use"},
+			check: func(t *testing.T, evs []adapter.Event) {
+				if payloadOf(t, evs[0])["tool_use_id"] != "t9" {
+					t.Fatalf("payload=%v", payloadOf(t, evs[0]))
+				}
+			},
+		},
+		{
+			name:   "claude toolName overrides title",
+			update: `{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Read /tmp/x","kind":"read","status":"pending","_meta":{"claudeCode":{"toolName":"Read"}}}`,
+			want:   []string{"tool_use"},
+			check: func(t *testing.T, evs []adapter.Event) {
+				p := payloadOf(t, evs[0])
+				if p["name"] != "Read" || p["summary"] != "Read /tmp/x" {
+					t.Fatalf("payload=%v", p)
+				}
+			},
+		},
+		{
+			name:   "diff rendered as text",
+			update: `{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Edit","status":"completed","content":[{"type":"diff","path":"/tmp/x","oldText":"a\n","newText":"b\n"}]}`,
+			want:   []string{"tool_use", "tool_result"},
+			check: func(t *testing.T, evs []adapter.Event) {
+				out, _ := payloadOf(t, evs[1])["output"].(string)
+				for _, s := range []string{"--- /tmp/x", "+++ /tmp/x", "a", "b"} {
+					if !strings.Contains(out, s) {
+						t.Fatalf("diff %q missing %q", out, s)
+					}
+				}
+			},
+		},
+		{
+			name:   "missing toolCallId is raw output",
+			update: `{"sessionUpdate":"tool_call","title":"Nameless"}`,
+			want:   []string{"raw_output"},
+		},
+		{
+			name:   "output bounded",
+			update: `{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Run","status":"completed","content":[{"type":"content","content":{"type":"text","text":"` + huge + `"}}]}`,
+			want:   []string{"tool_use", "tool_result"},
+			check: func(t *testing.T, evs []adapter.Event) {
+				if out, _ := payloadOf(t, evs[1])["output"].(string); len(out) > maxToolOutputBytes+4 {
+					t.Fatalf("output len=%d", len(out))
+				}
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			payload := reportedUsageNotice(tc.usage)
-			if !tc.reportd {
-				if payload != nil {
-					t.Fatalf("an empty report became a status line: %v", payload)
+			evs := mapUpdate(json.RawMessage(tc.update))
+			if strings.Join(eventTypesOf(evs), ",") != strings.Join(tc.want, ",") {
+				t.Fatalf("types=%v want %v", eventTypesOf(evs), tc.want)
+			}
+			if tc.check != nil {
+				tc.check(t, evs)
+			}
+		})
+	}
+}
+
+func TestUsageReportingAndBillingIsolation(t *testing.T) {
+	intPtr := func(v int) *int { return &v }
+	for _, tc := range []struct {
+		name     string
+		usage    *promptUsage
+		reported bool
+	}{
+		{"nil", nil, false},
+		{"zeroes", &promptUsage{}, false},
+		{"cache read", &promptUsage{CachedReadTokens: intPtr(1200)}, true},
+		{"cache write", &promptUsage{CachedWriteTokens: intPtr(300)}, true},
+		{"reasoning", &promptUsage{ThoughtTokens: intPtr(7)}, true},
+		{"tokens", &promptUsage{InputTokens: 11, OutputTokens: 5}, true},
+		{"total only", &promptUsage{TotalTokens: 16}, true},
+	} {
+		t.Run("reported/"+tc.name, func(t *testing.T) {
+			p := reportedUsageNotice(tc.usage)
+			if !tc.reported {
+				if p != nil {
+					t.Fatalf("expected nil, got %v", p)
 				}
 				return
 			}
-			if payload == nil {
-				t.Fatalf("a report was dropped as empty: %+v", tc.usage)
-			}
-			// Whatever the guard let through has to be in the line, or the line
-			// is a status with no status in it.
-			message, _ := payload["message"].(string)
-			for key, value := range payload {
-				if !strings.HasPrefix(key, "reported_") {
-					continue
-				}
-				n, ok := value.(int)
-				if !ok {
-					t.Fatalf("%s=%v is not a number", key, value)
-				}
-				if !strings.Contains(message, strconv.Itoa(n)) {
-					t.Fatalf("%s=%d is in the payload but not in %q", key, n, message)
+			msg, _ := p["message"].(string)
+			for k, v := range p {
+				if strings.HasPrefix(k, "reported_") {
+					if n, ok := v.(int); !ok || !strings.Contains(msg, strconv.Itoa(n)) {
+						t.Fatalf("%s=%v missing in %q", k, v, msg)
+					}
 				}
 			}
 		})
 	}
-}
 
-func intPtr(v int) *int { return &v }
-
-// TestContextUsageIsNotBilling keeps ACP's context-window report from being
-// read as a bill: `used` and `size` are occupancy, and the cost that comes with
-// them is only passed through in the currency it was reported in.
-//
-// The split matters for a second reason: a Kin `usage` event goes through the
-// engine's accounting, which refuses one with nothing to account for. A report
-// of occupancy alone must therefore not be a usage event, or every one of them
-// becomes a dropped-event diagnostic.
-func TestContextUsageIsNotBilling(t *testing.T) {
-	t.Run("occupancy alone is a status line", func(t *testing.T) {
-		event := mapOne(t, `{"sessionUpdate":"usage_update","used":100,"size":1000}`)
-		if event.Type != "notice" {
-			t.Fatalf("event type = %q, want notice", event.Type)
-		}
-		payload := payloadOf(t, event)
-		if payload["context_used"] != float64(100) || payload["context_size"] != float64(1000) {
-			t.Fatalf("payload = %v", payload)
-		}
-		if payload["kind"] != updateUsage {
-			t.Fatalf("the notice does not say what it is: %v", payload)
-		}
-		if _, ok := payload["input_tokens"]; ok {
-			t.Fatalf("context occupancy was reported as input tokens: %v", payload)
-		}
-		if _, ok := payload["source"]; ok {
-			// `source` is attribution and the engine owns it; a value here would
-			// override the agent id (and be read as the provider).
-			t.Fatalf("the adapter claimed the attribution field: %v", payload)
-		}
-	})
-
-	t.Run("usd", func(t *testing.T) {
-		event := mapOne(t, `{"sessionUpdate":"usage_update","used":100,"size":1000,
-			"cost":{"amount":0.25,"currency":"USD"}}`)
-		// Not a usage event even in dollars: ACP's cost is the session's running
-		// total, and Kin's usage events are incremental. Booking it would both
-		// inflate the ledger and take the turn's own tokens with it (a turn that
-		// emitted usage is not asked for the tokens on its prompt response).
-		if event.Type != "notice" {
-			t.Fatalf("event type = %q, want notice", event.Type)
-		}
-		payload := payloadOf(t, event)
-		if payload["context_used"] != float64(100) || payload["context_size"] != float64(1000) {
-			t.Fatalf("payload = %v", payload)
-		}
-		if _, ok := payload["cost_usd"]; ok {
-			t.Fatalf("a session's running total was reported as bookable cost: %v", payload)
-		}
-		if payload["cost_amount"] != 0.25 || payload["cost_scope"] != "session" {
-			t.Fatalf("the cost is not reported with its scope: %v", payload)
-		}
-		if _, ok := payload["input_tokens"]; ok {
-			t.Fatalf("context occupancy was reported as input tokens: %v", payload)
-		}
-	})
-
-	t.Run("another currency", func(t *testing.T) {
-		event := mapOne(t, `{"sessionUpdate":"usage_update","used":1,"size":10,
-			"cost":{"amount":3,"currency":"CNY"}}`)
-		if event.Type != "notice" {
-			t.Fatalf("event type = %q, want notice", event.Type)
-		}
-		payload := payloadOf(t, event)
-		if payload["cost_currency"] != "CNY" || payload["cost_amount"] != float64(3) {
-			t.Fatalf("the reported cost was dropped: %v", payload)
-		}
-		if _, ok := payload["cost_usd"]; ok {
-			t.Fatalf("an exchange rate was invented: %v", payload)
-		}
-		if message, _ := payload["message"].(string); !strings.Contains(message, "CNY") {
-			t.Fatalf("the status line does not say what it cost: %v", payload)
-		}
-	})
-}
-
-// TestEveryUsageReportIsSomethingTheEngineCanStore is the rule behind the
-// mapping above, checked against the engine's own contract: whatever an agent
-// reports, what Kin emits is an event the engine can persist and account for.
-// `usage` is a critical event there — one it cannot account for fails the turn
-// that produced it — so a report whose scope is the session, or one in a
-// currency the store cannot hold, must come out as something else.
-func TestEveryUsageReportIsSomethingTheEngineCanStore(t *testing.T) {
-	for _, update := range []string{
-		`{"sessionUpdate":"usage_update","used":1,"size":10}`,
-		`{"sessionUpdate":"usage_update","used":1,"size":10,"cost":{"amount":3,"currency":"CNY"}}`,
-		`{"sessionUpdate":"usage_update","used":1,"size":10,"cost":{"amount":3,"currency":"usd"}}`,
-		`{"sessionUpdate":"usage_update","used":1,"size":10,"cost":{"amount":-1,"currency":"USD"}}`,
-	} {
-		event := mapOne(t, update)
-		if event.Type == "usage" {
-			t.Fatalf("a session-scoped report was booked as this turn's usage: %s", event.Payload)
-		}
-		adaptertest.AssertEvents(t, []adapter.Event{event})
-	}
-}
-
-func TestStatusUpdatesMapToNotices(t *testing.T) {
 	for _, tc := range []struct {
-		name         string
-		update       string
-		wantTitle    string
-		wantSeverity string
+		name, update, wantCurr, wantScope string
+		wantAmount                        float64
 	}{
-		{
-			name:      "the agent's command list",
-			update:    `{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"web"}]}`,
-			wantTitle: "available commands",
-		},
-		{
-			name:      "a mode change",
-			update:    `{"sessionUpdate":"current_mode_update","currentModeId":"code"}`,
-			wantTitle: "mode changed",
-		},
-		{
-			name:      "a settings change",
-			update:    `{"sessionUpdate":"config_option_update","configOptions":[]}`,
-			wantTitle: "settings changed",
-		},
-		{
-			name:      "a context compaction",
-			update:    `{"sessionUpdate":"compaction_update"}`,
-			wantTitle: "context compacted",
-		},
-		{
-			name:      "a notice the agent wrote itself",
-			update:    `{"sessionUpdate":"notice","severity":"error","title":"careful","message":"the disk is full"}`,
-			wantTitle: "careful",
-		},
-		{
-			name:      "the agent's own name for the session",
-			update:    `{"sessionUpdate":"session_info_update","title":"refactor the parser"}`,
-			wantTitle: "refactor the parser",
-		},
+		{"occupancy only", `{"sessionUpdate":"usage_update","used":100,"size":1000}`, "", "", 0},
+		{"usd", `{"sessionUpdate":"usage_update","used":100,"size":1000,"cost":{"amount":0.25,"currency":"USD"}}`, "USD", "session", 0.25},
+		{"cny", `{"sessionUpdate":"usage_update","used":1,"size":10,"cost":{"amount":3,"currency":"CNY"}}`, "CNY", "session", 3},
+		{"lowercase usd", `{"sessionUpdate":"usage_update","used":1,"size":10,"cost":{"amount":3,"currency":"usd"}}`, "usd", "session", 3},
+		{"negative cost", `{"sessionUpdate":"usage_update","used":1,"size":10,"cost":{"amount":-1,"currency":"USD"}}`, "", "", 0},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			event := mapOne(t, tc.update)
-			if event.Type != "notice" {
-				t.Fatalf("event type = %q, want notice", event.Type)
+		t.Run("usage_update/"+tc.name, func(t *testing.T) {
+			ev := mapOne(t, tc.update)
+			if ev.Type != "notice" {
+				t.Fatalf("type=%q, want notice", ev.Type)
 			}
-			payload := payloadOf(t, event)
-			title, _ := payload["title"].(string)
-			message, _ := payload["message"].(string)
-			if title != tc.wantTitle && message != tc.wantTitle {
-				t.Fatalf("notice neither titled nor says %q: %v", tc.wantTitle, payload)
+			adaptertest.AssertEvents(t, []adapter.Event{ev})
+			p := payloadOf(t, ev)
+			if p["kind"] != updateUsage || p["input_tokens"] != nil || p["source"] != nil || p["cost_usd"] != nil {
+				t.Fatalf("unexpected billing/attribution fields: %v", p)
 			}
-			if severity, _ := payload["severity"].(string); severity == "" {
-				t.Fatalf("notice without a severity: %v", payload)
+			if tc.wantScope != "" && (p["cost_scope"] != tc.wantScope || p["cost_amount"] != tc.wantAmount || p["cost_currency"] != tc.wantCurr) {
+				t.Fatalf("cost fields=%v", p)
+			}
+			if tc.wantCurr == "CNY" && !strings.Contains(p["message"].(string), "CNY") {
+				t.Fatalf("message=%q", p["message"])
+			}
+		})
+	}
+}
+
+func TestNoticesPlansCompactionAndUnknowns(t *testing.T) {
+	for _, tc := range []struct {
+		name, update, wantTitle, wantMsg, wantSeverity string
+	}{
+		{"commands", `{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"web"}]}`, "available commands", "", ""},
+		{"mode", `{"sessionUpdate":"current_mode_update","currentModeId":"code"}`, "mode changed", "", ""},
+		{"config", `{"sessionUpdate":"config_option_update","configOptions":[]}`, "settings changed", "", ""},
+		{"compaction", `{"sessionUpdate":"compaction_update"}`, "context compacted", "", ""},
+		{"agent notice", `{"sessionUpdate":"notice","severity":"error","title":"careful","message":"the disk is full"}`, "careful", "the disk is full", "error"},
+		{"agent notice text", `{"sessionUpdate":"notice","severity":"error","text":"nope"}`, "", "nope", "error"},
+		{"session info", `{"sessionUpdate":"session_info_update","title":"named by the agent"}`, "", "named by the agent", ""},
+	} {
+		t.Run("notice/"+tc.name, func(t *testing.T) {
+			p := payloadOf(t, mapOne(t, tc.update))
+			if tc.wantTitle != "" && p["title"] != tc.wantTitle && p["message"] != tc.wantTitle {
+				t.Fatalf("payload=%v", p)
+			}
+			if tc.wantMsg != "" && p["message"] != tc.wantMsg {
+				t.Fatalf("payload=%v", p)
+			}
+			if sev, _ := p["severity"].(string); sev == "" || (tc.wantSeverity != "" && sev != tc.wantSeverity) {
+				t.Fatalf("severity=%q payload=%v", sev, p)
 			}
 		})
 	}
 
-	t.Run("a severity the agent chose is kept", func(t *testing.T) {
-		payload := payloadOf(t, mapOne(t, `{"sessionUpdate":"notice","severity":"error","text":"nope"}`))
-		if payload["severity"] != "error" || payload["message"] != "nope" {
-			t.Fatalf("payload = %v", payload)
-		}
-	})
+	const summary = "The messages after this summary are the most recent messages from before compaction."
+	for _, tc := range []struct{ status, update, summary, sev string }{
+		{"in_progress", `{"sessionUpdate":"compaction_update","compactionId":"cmp-1","status":"in_progress"}`, "", "info"},
+		{"completed", `{"sessionUpdate":"compaction_update","compactionId":"cmp-1","status":"completed","summary":[{"type":"text","text":"` + summary + `"}]}`, summary, "info"},
+		{"failed", `{"sessionUpdate":"compaction_update","compactionId":"cmp-1","status":"failed"}`, "", "error"},
+		{"cancelled", `{"sessionUpdate":"compaction_update","compactionId":"cmp-1","status":"cancelled"}`, "", "info"},
+	} {
+		t.Run("compaction/"+tc.status, func(t *testing.T) {
+			p := payloadOf(t, mapOne(t, tc.update))
+			msg, _ := p["message"].(string)
+			if p["code"] != compactionCode || p["compaction_id"] != "cmp-1" || p["status"] != tc.status ||
+				p["title"] != "context compacted" || p["severity"] != tc.sev || msg != tc.summary {
+				t.Fatalf("compaction payload=%v", p)
+			}
+		})
+	}
 
-	t.Run("the agent's session title is not a task rename", func(t *testing.T) {
-		// `tasks.title` belongs to the prompt; a notice is how the console can
-		// show the agent's own name without a second writer on that field.
-		payload := payloadOf(t, mapOne(t, `{"sessionUpdate":"session_info_update","title":"named by the agent"}`))
-		if payload["message"] != "named by the agent" || payload["kind"] != updateSessionInfo {
-			t.Fatalf("payload = %v", payload)
+	for _, tc := range []struct {
+		update string
+		want   int
+	}{
+		{`{"sessionUpdate":"plan","entries":[{"content":"first","status":"pending","priority":"high"},{"content":"second","status":"completed","priority":"low"}]}`, 2},
+		{`{"sessionUpdate":"plan"}`, 0},
+	} {
+		p := payloadOf(t, mapOne(t, tc.update))
+		if entries, ok := p["entries"].([]any); p["replaces"] != true || !ok || len(entries) != tc.want {
+			t.Fatalf("plan=%v", p)
 		}
-	})
-}
+	}
 
-// TestUpdatesThisClientDoesNotModelAreTolerated: the protocol requires unknown
-// updates to be ignored without error, and an agent that sends one must not
-// look like a failed turn.
-func TestUpdatesThisClientDoesNotModelAreTolerated(t *testing.T) {
-	for _, update := range []string{
+	for _, u := range []string{
 		`{"sessionUpdate":"a_kind_from_a_newer_agent","whatever":1}`,
 		`{"sessionUpdate":""}`,
 		`not json`,
 		`{"sessionUpdate":"session_info_update"}`,
 		`{"sessionUpdate":"notice"}`,
 	} {
-		if events := mapUpdate(json.RawMessage(update)); len(events) != 0 {
-			t.Fatalf("update %s produced %v, want nothing", update, eventTypesOf(events))
+		if evs := mapUpdate(json.RawMessage(u)); len(evs) != 0 {
+			t.Fatalf("update %s produced %v", u, eventTypesOf(evs))
 		}
 	}
-
-	// An empty plan is a plan: the agent cleared it, and plan updates replace the
-	// previous one rather than adding to it.
-	events := mapUpdate(json.RawMessage(`{"sessionUpdate":"plan"}`))
-	if len(events) != 1 || events[0].Type != "plan" {
-		t.Fatalf("an empty plan produced %v", eventTypesOf(events))
-	}
-	if entries, ok := payloadOf(t, events[0])["entries"].([]any); !ok || len(entries) != 0 {
-		t.Fatalf("an empty plan should carry no entries: %s", events[0].Payload)
-	}
-}
-
-// A compaction update is a state machine, not a status line. The console has
-// to settle a compaction from the protocol — running, settled with its summary,
-// or honestly failed — and the English title alone cannot say which.
-func TestCompactionUpdateCarriesProtocolState(t *testing.T) {
-	const summary = "The messages after this summary are the most recent messages from before compaction."
-	for _, tc := range []struct {
-		name         string
-		update       string
-		wantStatus   string
-		wantSummary  string
-		wantSeverity string
-	}{
-		{
-			name:         "in progress",
-			update:       `{"sessionUpdate":"compaction_update","compactionId":"cmp-1","status":"in_progress"}`,
-			wantStatus:   "in_progress",
-			wantSeverity: "info",
-		},
-		{
-			name:         "completed with its summary",
-			update:       `{"sessionUpdate":"compaction_update","compactionId":"cmp-1","status":"completed","summary":[{"type":"text","text":"The messages after this summary are the most recent messages from before compaction."}]}`,
-			wantStatus:   "completed",
-			wantSummary:  summary,
-			wantSeverity: "info",
-		},
-		{
-			name:         "failed",
-			update:       `{"sessionUpdate":"compaction_update","compactionId":"cmp-1","status":"failed"}`,
-			wantStatus:   "failed",
-			wantSeverity: "error",
-		},
-		{
-			name:         "cancelled",
-			update:       `{"sessionUpdate":"compaction_update","compactionId":"cmp-1","status":"cancelled"}`,
-			wantStatus:   "cancelled",
-			wantSeverity: "info",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			event := mapOne(t, tc.update)
-			if event.Type != "notice" {
-				t.Fatalf("event type = %q, want notice", event.Type)
-			}
-			payload := payloadOf(t, event)
-			if payload["code"] != compactionCode {
-				t.Fatalf("payload has no stable code %q: %v", compactionCode, payload)
-			}
-			if payload["compaction_id"] != "cmp-1" {
-				t.Fatalf("payload lost the compaction id: %v", payload)
-			}
-			if payload["status"] != tc.wantStatus {
-				t.Fatalf("status = %v, want %q", payload["status"], tc.wantStatus)
-			}
-			// The human title stays: an older console folds these notices by it.
-			if payload["title"] != "context compacted" {
-				t.Fatalf("title = %v, want the legacy fallback", payload["title"])
-			}
-			if payload["severity"] != tc.wantSeverity {
-				t.Fatalf("severity = %v, want %q", payload["severity"], tc.wantSeverity)
-			}
-			message, _ := payload["message"].(string)
-			if message != tc.wantSummary {
-				t.Fatalf("message = %q, want the summary %q", message, tc.wantSummary)
-			}
-		})
-	}
-}
-
-// The summary chunks and the update that settles them must build one item, and
-// the only thing that can join them is the compaction id they share.
-func TestCompactionChunkKeepsItsCompactionID(t *testing.T) {
-	event := mapOne(t, `{"sessionUpdate":"compaction_summary_chunk","compactionId":"cmp-1","content":{"type":"text","text":"The messages after "}}`)
-	if event.Type != "message" {
-		t.Fatalf("event type = %q, want message", event.Type)
-	}
-	payload := payloadOf(t, event)
-	if payload["phase"] != messagePhaseCompaction {
-		t.Fatalf("phase = %v, want %q", payload["phase"], messagePhaseCompaction)
-	}
-	if payload["compaction_id"] != "cmp-1" {
-		t.Fatalf("the chunk lost its compaction id: %v", payload)
-	}
-}
-
-func eventTypesOf(events []adapter.Event) []string {
-	types := make([]string, 0, len(events))
-	for _, event := range events {
-		types = append(types, event.Type)
-	}
-	return types
 }

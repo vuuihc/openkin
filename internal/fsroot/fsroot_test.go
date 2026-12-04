@@ -7,9 +7,6 @@ import (
 )
 
 func TestWithinComparesPathSegments(t *testing.T) {
-	// Two directories that share a name prefix, which is the case a string
-	// prefix check gets wrong. Real directories rather than literals, because
-	// the trap is about how a filesystem names things, not about spelling.
 	parent := t.TempDir()
 	root := filepath.Join(parent, "data")
 	sibling := filepath.Join(parent, "data2")
@@ -46,10 +43,6 @@ func TestWithinComparesPathSegments(t *testing.T) {
 	}
 }
 
-// A symlink inside a declared root that points out of it is how a repository
-// carries work past a boundary while every prefix check still says yes. The
-// check is therefore decided on the resolved path, and this is the test that
-// says so.
 func TestContainsFollowsSymlinksOutOfTheRoot(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
@@ -60,8 +53,6 @@ func TestContainsFollowsSymlinksOutOfTheRoot(t *testing.T) {
 	if err := os.Symlink(outside, link); err != nil {
 		t.Fatalf("symlink: %v", err)
 	}
-	// A link to a directory that is genuinely inside stays inside, so the
-	// refusal below is about where the link points and not about links.
 	inside := filepath.Join(root, "checkout")
 	if err := os.Mkdir(inside, 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
@@ -86,20 +77,11 @@ func TestContainsRefusesWhatItCannotResolve(t *testing.T) {
 	if Contains(filepath.Join(root, "not-there"), []string{root}) {
 		t.Fatal("a path that does not exist is contained by the root")
 	}
-	// An empty declaration is not "anywhere". This is the direction that matters:
-	// read the other way, a machine with no roots declared would accept work
-	// anywhere on it.
 	if Contains(root, nil) {
 		t.Fatal("a path is contained by an empty set of roots")
 	}
 }
 
-// A blank declaration must not become a root. filepath.Abs("") answers the
-// process's working directory, so resolving one would authorize wherever the
-// daemon happened to be started -- a directory nobody named. The list builders
-// filter blanks before they get here, which is why this is asserted on the
-// function rather than through a builder: the next caller passes a different
-// list.
 func TestABlankDeclarationIsNotARoot(t *testing.T) {
 	root := t.TempDir()
 	for _, blank := range []string{"", "   ", "\t"} {
@@ -110,8 +92,6 @@ func TestABlankDeclarationIsNotARoot(t *testing.T) {
 			t.Fatalf("Contains(%s, [%q]) = true; a blank declaration authorized a directory", root, blank)
 		}
 	}
-	// And the working directory itself is not authorized by a blank, which is the
-	// concrete form of the same failure.
 	wd, err := os.Getwd()
 	if err != nil {
 		t.Fatalf("getwd: %v", err)
@@ -124,10 +104,6 @@ func TestABlankDeclarationIsNotARoot(t *testing.T) {
 	}
 }
 
-// A root that has been renamed or unmounted has to fail closed. Skipping it is
-// what does that, and a caller that wants to say so out loud compares the result
-// against what it declared -- which is only possible if nothing is invented for
-// a root that is not there.
 func TestResolveAllSkipsRootsThatAreNotThere(t *testing.T) {
 	root := t.TempDir()
 	missing := filepath.Join(root, "unmounted")

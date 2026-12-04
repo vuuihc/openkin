@@ -1,185 +1,161 @@
 package server
 
 import (
+	"errors"
+	"io/fs"
+	"net"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/vuuihc/openkin/internal/api"
+	"github.com/vuuihc/openkin/internal/daemonlock"
+	"github.com/vuuihc/openkin/internal/remote"
+	"github.com/vuuihc/openkin/internal/terminal"
 )
 
-func TestParseServeFlagsFunnelRequiresTailscale(t *testing.T) {
-	_, err := ParseServeFlags([]string{"--funnel"})
-	if err == nil || !strings.Contains(err.Error(), "--tailscale") {
-		t.Fatalf("err = %v", err)
-	}
-}
-
-func TestParseServeFlagsFunnelWithControlURL(t *testing.T) {
-	_, err := ParseServeFlags([]string{
-		"--tailscale", "--funnel", "--ts-control-url", "https://example.com",
-	})
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	msg := err.Error()
-	if !strings.Contains(strings.ToLower(msg), "funnel") {
-		t.Fatalf("error should mention funnel: %s", msg)
-	}
-}
-
-func TestParseServeFlagsOK(t *testing.T) {
-	f, err := ParseServeFlags([]string{"--lan", "--port", "8888"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !f.LAN || f.Port != 8888 {
-		t.Fatalf("%+v", f)
-	}
-	f, err = ParseServeFlags([]string{"--tailscale", "--ts-control-url", "https://hs.example"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !f.Tailscale || f.TSControlURL != "https://hs.example" {
-		t.Fatalf("%+v", f)
-	}
-}
-
-func TestParseServeFlagsRelay(t *testing.T) {
-	f, err := ParseServeFlags([]string{"--relay", "wss://kin-relay.example.com"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if f.RelayURL != "wss://kin-relay.example.com" {
-		t.Fatalf("RelayURL = %q, want %q", f.RelayURL, "wss://kin-relay.example.com")
-	}
-}
-
-func TestParseServeFlagsRelayWithLAN(t *testing.T) {
-	f, err := ParseServeFlags([]string{"--lan", "--relay", "wss://relay.example.com"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !f.LAN {
-		t.Fatal("LAN should be true")
-	}
-	if f.RelayURL != "wss://relay.example.com" {
-		t.Fatalf("RelayURL = %q", f.RelayURL)
-	}
-}
-
-func TestNetworkModeRelay(t *testing.T) {
-	f := ServeFlags{RelayURL: "wss://relay.example.com"}
-	mode := networkMode(f)
-	if !strings.Contains(mode, "relay") {
-		t.Fatalf("networkMode = %q, want relay included", mode)
-	}
-	if !strings.Contains(mode, "loopback") {
-		t.Fatalf("networkMode = %q, want loopback included", mode)
-	}
-
-	// Relay + LAN.
-	f2 := ServeFlags{LAN: true, RelayURL: "wss://relay.example.com"}
-	mode2 := networkMode(f2)
-	if !strings.Contains(mode2, "relay") || !strings.Contains(mode2, "lan") {
-		t.Fatalf("networkMode = %q, want lan+relay", mode2)
-	}
-}
-
-func TestParseServeFlagsDefaultsToStandalone(t *testing.T) {
-	f, err := ParseServeFlags(nil)
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	if f.Role != RoleStandalone {
-		t.Fatalf("role = %q, want %q", f.Role, RoleStandalone)
-	}
-}
-
-func TestParseServeFlagsHub(t *testing.T) {
-	f, err := ParseServeFlags([]string{"--role", "hub", "--domain", "Kin.Example.com", "--acme-email", "me@example.com"})
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	if f.Role != RoleHub {
-		t.Fatalf("role = %q", f.Role)
-	}
-	if f.Domain != "Kin.Example.com" {
-		// Normalization happens in remote.NewHub, which is where the value is
-		// actually consumed; the flag layer must not silently rewrite it.
-		t.Fatalf("domain = %q", f.Domain)
-	}
-}
-
-func TestParseServeFlagsHubRequiresDomain(t *testing.T) {
-	if _, err := ParseServeFlags([]string{"--role", "hub"}); err == nil {
-		t.Fatal("--role hub without --domain must be rejected")
-	}
-}
-
-func TestParseServeFlagsDomainRequiresHubRole(t *testing.T) {
-	if _, err := ParseServeFlags([]string{"--domain", "kin.example.com"}); err == nil {
-		t.Fatal("--domain without --role hub must be rejected rather than ignored")
-	}
-}
-
-func TestParseServeFlagsRejectsUnknownRole(t *testing.T) {
-	// `node` is a real role in the multi-device design, but accepting the flag
-	// before the role exists would let a deployment look configured while
-	// behaving as a standalone daemon.
-	_, err := ParseServeFlags([]string{"--role", "node"})
-	if err == nil {
-		t.Fatal("--role node must be rejected until it is implemented")
-	}
-	if !strings.Contains(err.Error(), "node") {
-		t.Fatalf("error should name the rejected role: %v", err)
-	}
-}
-
-// Where this machine keeps the repositories it fetches is a boundary, so the
-// three ways of naming it are decided in one place rather than three.
-func TestResolveCheckoutRoot(t *testing.T) {
-	stateDir := filepath.Join(string(filepath.Separator), "state", "kin")
+func TestServeFlagsAndCheckoutRoot(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		declared string
-		want     string
+		name  string
+		args  []string
+		check func(*testing.T, ServeFlags)
 	}{
-		{name: "unset is under the state directory", declared: "", want: filepath.Join(stateDir, "checkouts")},
-		{name: "unset and padded is the same", declared: "  ", want: filepath.Join(stateDir, "checkouts")},
-		{name: "off means it fetches nothing", declared: "off", want: ""},
-		{name: "off in any case", declared: "OFF", want: ""},
-		{name: "a path is taken as given", declared: stateDir + "/clones", want: stateDir + "/clones"},
-		{name: "a relative path is made absolute", declared: "clones", want: "REPLACED"},
+		{"defaults", nil, func(t *testing.T, f ServeFlags) {
+			if f.Role != RoleStandalone {
+				t.Fatalf("role=%q", f.Role)
+			}
+		}},
+		{"lan port", []string{"--lan", "--port", "8888"}, func(t *testing.T, f ServeFlags) {
+			if !f.LAN || f.Port != 8888 {
+				t.Fatalf("%+v", f)
+			}
+		}},
+		{"tailscale", []string{"--tailscale", "--ts-control-url", "https://hs.example"}, func(t *testing.T, f ServeFlags) {
+			if !f.Tailscale || f.TSControlURL != "https://hs.example" {
+				t.Fatalf("%+v", f)
+			}
+		}},
+		{"relay+lan", []string{"--lan", "--relay", "wss://relay.example.com"}, func(t *testing.T, f ServeFlags) {
+			if !f.LAN || f.RelayURL != "wss://relay.example.com" {
+				t.Fatalf("%+v", f)
+			}
+		}},
+		{"hub behind proxy", []string{"--role", "hub", "--domain", "Kin.Example.com", "--acme-email", "me@example.com", "--behind-proxy"}, func(t *testing.T, f ServeFlags) {
+			if f.Role != RoleHub || f.Domain != "Kin.Example.com" || !f.BehindProxy {
+				t.Fatalf("%+v", f)
+			}
+		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := resolveCheckoutRoot(stateDir, tc.declared)
-			if err != nil {
-				t.Fatalf("resolveCheckoutRoot(%q): %v", tc.declared, err)
-			}
-			if tc.want == "REPLACED" {
-				if !filepath.IsAbs(got) {
-					t.Fatalf("resolveCheckoutRoot(%q) = %q, want an absolute path", tc.declared, got)
-				}
-				return
-			}
-			if got != tc.want {
-				t.Fatalf("resolveCheckoutRoot(%q) = %q, want %q", tc.declared, got, tc.want)
-			}
-		})
+		f, err := ParseServeFlags(tc.args)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		tc.check(t, f)
+	}
+
+	for _, bad := range [][]string{
+		{"--funnel"}, {"--tailscale", "--funnel", "--ts-control-url", "https://example.com"},
+		{"--role", "hub"}, {"--domain", "kin.example.com"}, {"--role", "node"},
+	} {
+		if _, err := ParseServeFlags(bad); err == nil {
+			t.Errorf("ParseServeFlags(%v) expected error", bad)
+		}
+	}
+
+	if m := networkMode(ServeFlags{RelayURL: "wss://r"}); !strings.Contains(m, "relay") || !strings.Contains(m, "loopback") {
+		t.Fatalf("networkMode=%q", m)
+	}
+	if m := networkMode(ServeFlags{LAN: true, RelayURL: "wss://r"}); !strings.Contains(m, "relay") || !strings.Contains(m, "lan") {
+		t.Fatalf("networkMode=%q", m)
+	}
+
+	stateDir := filepath.Join(string(filepath.Separator), "state", "kin")
+	for _, tc := range []struct{ declared, want string }{
+		{"", filepath.Join(stateDir, "checkouts")}, {"  ", filepath.Join(stateDir, "checkouts")},
+		{"off", ""}, {"OFF", ""}, {stateDir + "/clones", stateDir + "/clones"},
+	} {
+		if got, err := resolveCheckoutRoot(stateDir, tc.declared); err != nil || got != tc.want {
+			t.Fatalf("resolveCheckoutRoot(%q)=(%q,%v) want %q", tc.declared, got, err, tc.want)
+		}
+	}
+	if got, err := resolveCheckoutRoot(stateDir, "clones"); err != nil || !filepath.IsAbs(got) {
+		t.Fatalf("relative=(%q,%v)", got, err)
 	}
 }
 
-// G4: a Hub that sits behind an operator's reverse proxy binds its plain port
-// instead of 443. The flag parses, and the domain stays required — links are
-// still printed for the public hostname the proxy serves.
-func TestParseServeFlagsHubBehindProxy(t *testing.T) {
-	f, err := ParseServeFlags([]string{"--role", "hub", "--domain", "kin.example.com", "--behind-proxy"})
-	if err != nil {
-		t.Fatalf("parse: %v", err)
+func TestServeLockStaticAndTerminal(t *testing.T) {
+	t.Run("refuses held lock and releases on bind failure", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv(remote.StateDirEnv, dir)
+		holder, err := daemonlock.Acquire(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		occ, _ := net.Listen("tcp", "127.0.0.1:0")
+		defer occ.Close()
+		port := occ.Addr().(*net.TCPAddr).Port
+
+		done := make(chan error, 1)
+		go func() { done <- ServeWith("test", ServeFlags{Port: port}) }()
+		select {
+		case serveErr := <-done:
+			var held *daemonlock.HeldError
+			if !errors.Is(serveErr, daemonlock.ErrHeld) || !errors.As(serveErr, &held) || held.StateDir != dir {
+				t.Fatalf("serveErr=%v", serveErr)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("ServeWith hung despite held lock")
+		}
+		holder.Close()
+		for _, f := range []string{"kin.db", "token"} {
+			if _, err := os.Stat(filepath.Join(dir, f)); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("%s exists: %v", f, err)
+			}
+		}
+
+		dir2 := t.TempDir()
+		t.Setenv(remote.StateDirEnv, dir2)
+		t.Setenv("KIN_PORT", strconv.Itoa(port))
+		go func() { done <- ServeWith("test", ServeFlags{Port: port}) }()
+		select {
+		case serveErr := <-done:
+			if serveErr == nil {
+				t.Fatal("expected listen error")
+			}
+		case <-time.After(60 * time.Second):
+			t.Fatal("ServeWith hung on listen failure")
+		}
+		lock, err := daemonlock.Acquire(dir2)
+		if err != nil {
+			t.Fatalf("lock not released: %v", err)
+		}
+		_ = lock.Close()
+	})
+
+	for _, tc := range []struct {
+		path       string
+		serveIndex bool
+		want       string
+	}{
+		{"/assets/index-DnLkFirt.js", false, "public, max-age=31536000, immutable"},
+		{"/assets/index-DiEZdwgh.css", false, "public, max-age=31536000, immutable"},
+		{"/", true, "no-cache"}, {"/index.html", true, "no-cache"}, {"/sessions", true, "no-cache"},
+		{"/manifest.webmanifest", false, "no-cache"}, {"/icons/icon-192.png", false, ""},
+	} {
+		if got := staticCacheControl(tc.path, tc.serveIndex); got != tc.want {
+			t.Errorf("staticCacheControl(%q,%v)=%q want %q", tc.path, tc.serveIndex, got, tc.want)
+		}
 	}
-	if !f.BehindProxy {
-		t.Fatal("behind-proxy not recorded")
+
+	mgr := newTerminalManager(func() []terminal.Profile { return []terminal.Profile{{ID: "sh", Name: "sh", Executable: "/bin/sh"}} })
+	srv := &api.Server{Terminals: mgr}
+	if srv.Terminals != mgr || mgr.Close() != nil {
+		t.Fatal("terminal manager mismatch")
 	}
-	if f.Domain != "kin.example.com" {
-		t.Fatalf("domain = %q", f.Domain)
+	if _, err := srv.Terminals.Create(terminal.CreateRequest{ProfileID: "sh", Cwd: t.TempDir(), Cols: 80, Rows: 24}); !errors.Is(err, terminal.ErrClosed) {
+		t.Fatalf("after Close err=%v", err)
 	}
 }

@@ -9,215 +9,168 @@ import (
 	"github.com/vuuihc/openkin/internal/remote/worker"
 )
 
-func anchorTestDevice(t *testing.T, s *Store, id string) {
+func seedAnchorDevice(t *testing.T, s *Store, id string, roots ...ReportedRoot) {
 	t.Helper()
-	if err := s.RecordDeviceHello(context.Background(), id, Device{Label: id}, nil, 1000); err != nil {
+	ctx := context.Background()
+	if err := s.RecordDeviceHello(ctx, id, Device{Label: id}, nil, 1000); err != nil {
 		t.Fatal(err)
+	}
+	if len(roots) > 0 {
+		if err := s.RecordDeviceWorkspaceRoots(ctx, id, roots, 1000); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
-// The point of anchors: a workspace recorded on one machine resolves on another
-// machine that has the same repository checked out somewhere else.
-func TestGitAnchorResolvesOnEveryDeviceThatHasTheRepository(t *testing.T) {
-	s := openTestStore(t)
+func TestGitAnchorResolutionAndAmbiguity(t *testing.T) {
 	ctx := context.Background()
-	anchorTestDevice(t, s, "laptop")
-	anchorTestDevice(t, s, "studio")
 
+	t.Run("multi-device resolution and segment boundaries", func(t *testing.T) {
+		s := openTestStore(t)
+		seedAnchorDevice(t, s, "laptop", ReportedRoot{Path: "/code/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot})
+		seedAnchorDevice(t, s, "studio", ReportedRoot{Path: "/srv/checkouts/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot})
+		seedAnchorDevice(t, s, "nas")
+
+		sub, _, ok, err := s.MatchDeviceRoot(ctx, "laptop", "/code/openkin/internal/task", 2000)
+		if err != nil || !ok || sub.Kind != AnchorGitRemote || sub.RemoteURL != "github.com/vuuihc/openkin" || sub.RelativePath != "internal/task" {
+			t.Fatalf("match = %+v, ok=%v, err=%v", sub, ok, err)
+		}
+		if got, ok, err := s.ResolveAnchorPath(ctx, sub, "laptop"); err != nil || !ok || got != "/code/openkin/internal/task" {
+			t.Fatalf("laptop = (%q, %v, %v)", got, ok, err)
+		}
+		if got, ok, err := s.ResolveAnchorPath(ctx, sub, "studio"); err != nil || !ok || got != "/srv/checkouts/openkin/internal/task" {
+			t.Fatalf("studio = (%q, %v, %v)", got, ok, err)
+		}
+		if _, ok, err := s.ResolveAnchorPath(ctx, sub, "nas"); err != nil || ok {
+			t.Fatalf("nas resolved unknown anchor: ok=%v err=%v", ok, err)
+		}
+		if devices, err := s.DevicesWithAnchor(ctx, sub); err != nil || strings.Join(devices, ",") != "laptop,studio" {
+			t.Fatalf("devices = %v, err=%v", devices, err)
+		}
+
+		// Segment boundary: "sub" matches "sub/dir", not "subway".
+		seedAnchorDevice(t, s, "seg", ReportedRoot{Path: "/code/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: "sub"})
+		if other, err := s.EnsureGitAnchor(ctx, "github.com/vuuihc/openkin", "subway", 1100); err != nil {
+			t.Fatal(err)
+		} else if _, ok, err := s.ResolveAnchorPath(ctx, other, "seg"); err != nil || ok {
+			t.Fatalf("sibling matched prefix: ok=%v err=%v", ok, err)
+		}
+		if inside, err := s.EnsureGitAnchor(ctx, "github.com/vuuihc/openkin", "sub/dir", 1100); err != nil {
+			t.Fatal(err)
+		} else if got, ok, err := s.ResolveAnchorPath(ctx, inside, "seg"); err != nil || !ok || got != "/code/openkin/sub/dir" {
+			t.Fatalf("descendant = (%q, %v, %v)", got, ok, err)
+		}
+	})
+
+	t.Run("multiple checkouts stay ambiguous while duplicate same path resolves", func(t *testing.T) {
+		s := openTestStore(t)
+		seedAnchorDevice(t, s, "studio", ReportedRoot{Path: "/srv/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot})
+		seedAnchorDevice(t, s, "laptop",
+			ReportedRoot{Path: "/code/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot},
+			ReportedRoot{Path: "/code/openkin-worktree", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot},
+			ReportedRoot{Path: "/code/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot},
+		)
+		seedAnchorDevice(t, s, "dup",
+			ReportedRoot{Path: "/code/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot},
+			ReportedRoot{Path: "/code/openkin/", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot},
+		)
+
+		anchor, err := s.EnsureGitAnchor(ctx, "github.com/vuuihc/openkin", "internal/task", 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, ok, err := s.ResolveAnchorPath(ctx, anchor, "laptop"); err != nil || ok {
+			t.Fatalf("ambiguous laptop resolved %q ok=%v err=%v", got, ok, err)
+		}
+		if roots, err := s.ListDeviceWorkspaceRoots(ctx, "laptop"); err != nil || len(roots) != 0 {
+			t.Fatalf("ambiguous roots persisted: %+v, err=%v", roots, err)
+		}
+		if got, ok, err := s.ResolveAnchorPath(ctx, anchor, "studio"); err != nil || !ok || got != "/srv/openkin/internal/task" {
+			t.Fatalf("studio = (%q, %v, %v)", got, ok, err)
+		}
+		if got, ok, err := s.ResolveAnchorPath(ctx, anchor, "dup"); err != nil || !ok || got != "/code/openkin/internal/task" {
+			t.Fatalf("dup = (%q, %v, %v)", got, ok, err)
+		}
+		if devices, err := s.DevicesWithAnchor(ctx, anchor); err != nil || strings.Join(devices, ",") != "dup,studio" {
+			t.Fatalf("devices = %v, err=%v", devices, err)
+		}
+	})
+}
+
+func TestDevicePathAnchorLifecycleAndSnapshot(t *testing.T) {
+	ctx, s := context.Background(), openTestStore(t)
+	seedAnchorDevice(t, s, "laptop",
+		ReportedRoot{Path: "/code/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot},
+		ReportedRoot{Path: "/code/scratch"},
+	)
+	seedAnchorDevice(t, s, "studio")
+
+	a1, err := s.EnsureDeviceAnchor(ctx, "laptop", "/code/scratch", 1000)
+	if err != nil || a1.Kind != AnchorDevicePath {
+		t.Fatalf("EnsureDeviceAnchor = %+v, err=%v", a1, err)
+	}
+	a2, err := s.EnsureDeviceAnchor(ctx, "laptop", "/code/scratch", 1500)
+	if err != nil || a2.ID != a1.ID {
+		t.Fatalf("idempotency failed: %s vs %s, err=%v", a1.ID, a2.ID, err)
+	}
+	if got, ok, err := s.ResolveAnchorPath(ctx, a1, "laptop"); err != nil || !ok || got != "/code/scratch" {
+		t.Fatalf("laptop = (%q, %v, %v)", got, ok, err)
+	}
+	if _, ok, err := s.ResolveAnchorPath(ctx, a1, "studio"); err != nil || ok {
+		t.Fatalf("studio resolved foreign device path: ok=%v err=%v", ok, err)
+	}
+
+	// Repeat hello preserves device anchor identity; dropping root removes it while keeping git anchor.
+	if err := s.RecordDeviceWorkspaceRoots(ctx, "laptop", []ReportedRoot{{Path: "/code/scratch"}}, 2000); err != nil {
+		t.Fatal(err)
+	}
+	if again, _, ok, err := s.MatchDeviceRoot(ctx, "laptop", "/code/scratch", 2000); err != nil || !ok || again.ID != a1.ID {
+		t.Fatalf("repeat hello = %+v, ok=%v, err=%v", again, ok, err)
+	}
 	if err := s.RecordDeviceWorkspaceRoots(ctx, "laptop", []ReportedRoot{
 		{Path: "/code/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot},
-	}, 1000); err != nil {
+	}, 3000); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordDeviceWorkspaceRoots(ctx, "studio", []ReportedRoot{
-		{Path: "/srv/checkouts/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot},
-	}, 1000); err != nil {
-		t.Fatal(err)
+	if _, err := s.GetWorkspaceAnchor(ctx, a1.ID); !errors.Is(err, ErrAnchorNotFound) {
+		t.Fatalf("dropped root anchor survived: %v", err)
 	}
-
-	// A task in a subdirectory, created while looking at the laptop.
-	sub, _, ok, err := s.MatchDeviceRoot(ctx, "laptop", "/code/openkin/internal/task", 2000)
+	gitAnchor, err := s.EnsureGitAnchor(ctx, "github.com/vuuihc/openkin", AnchorRepoRoot, 3100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !ok {
-		t.Fatal("the laptop's own checkout did not match its subdirectory")
-	}
-	if sub.Kind != AnchorGitRemote || sub.RemoteURL != "github.com/vuuihc/openkin" ||
-		sub.RelativePath != "internal/task" {
-		t.Fatalf("anchor=%+v", sub)
-	}
-
-	// It resolves on the machine that made it, exactly...
-	got, ok, err := s.ResolveAnchorPath(ctx, sub, "laptop")
-	if err != nil || !ok {
-		t.Fatalf("resolve on laptop: ok=%v err=%v", ok, err)
-	}
-	if got != "/code/openkin/internal/task" {
-		t.Fatalf("laptop path=%q", got)
-	}
-
-	// ...and on a machine that never saw that subdirectory, through the checkout
-	// it did report. This is the whole reason the table exists.
-	got, ok, err = s.ResolveAnchorPath(ctx, sub, "studio")
-	if err != nil || !ok {
-		t.Fatalf("resolve on studio: ok=%v err=%v", ok, err)
-	}
-	if got != "/srv/checkouts/openkin/internal/task" {
-		t.Fatalf("studio path=%q", got)
-	}
-
-	// A machine with no checkout of that repository cannot resolve it, and says
-	// so rather than guessing.
-	anchorTestDevice(t, s, "nas")
-	if _, ok, err := s.ResolveAnchorPath(ctx, sub, "nas"); err != nil || ok {
-		t.Fatalf("nas resolved a workspace it does not have: ok=%v err=%v", ok, err)
-	}
-	devices, err := s.DevicesWithAnchor(ctx, sub)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(devices, ",") != "laptop,studio" {
-		t.Fatalf("devices=%v", devices)
+	if _, ok, err := s.ResolveAnchorPath(ctx, gitAnchor, "laptop"); err != nil || !ok {
+		t.Fatalf("git anchor stopped resolving: ok=%v err=%v", ok, err)
 	}
 }
 
-// A directory that is not a checkout is not portable: the same name on another
-// machine is a different workspace, so it must not resolve there.
-func TestDevicePathAnchorResolvesOnlyWhereItWasDeclared(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	anchorTestDevice(t, s, "laptop")
-	anchorTestDevice(t, s, "studio")
+func TestAnchorValidationNormalizationAndTaskBinding(t *testing.T) {
+	ctx, s := context.Background(), openTestStore(t)
+	seedAnchorDevice(t, s, "laptop")
 
-	anchor, err := s.EnsureDeviceAnchor(ctx, "laptop", "/code/scratch", 1000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if anchor.Kind != AnchorDevicePath {
-		t.Fatalf("kind=%q", anchor.Kind)
-	}
-	// Idempotent: the same directory on the same device is one anchor.
-	again, err := s.EnsureDeviceAnchor(ctx, "laptop", "/code/scratch", 1500)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if again.ID != anchor.ID {
-		t.Fatalf("second call made a new anchor: %s vs %s", again.ID, anchor.ID)
-	}
-
-	got, ok, err := s.ResolveAnchorPath(ctx, anchor, "laptop")
-	if err != nil || !ok || got != "/code/scratch" {
-		t.Fatalf("laptop: got=%q ok=%v err=%v", got, ok, err)
-	}
-	if _, ok, err := s.ResolveAnchorPath(ctx, anchor, "studio"); err != nil || ok {
-		t.Fatalf("studio resolved a directory it never declared: ok=%v err=%v", ok, err)
-	}
-}
-
-// A hello is a snapshot. A machine that moved its checkouts must stop being
-// handed work at the paths it used to have.
-func TestRecordDeviceRootsReplacesTheSnapshot(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	anchorTestDevice(t, s, "laptop")
-
-	if err := s.RecordDeviceWorkspaceRoots(ctx, "laptop", []ReportedRoot{
-		{Path: "/code/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot},
-		{Path: "/code/scratch"},
-	}, 1000); err != nil {
-		t.Fatal(err)
-	}
-	scratch, err := s.EnsureDeviceAnchor(ctx, "laptop", "/code/scratch", 1100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok, err := s.ResolveAnchorPath(ctx, scratch, "laptop"); err != nil || !ok {
-		t.Fatalf("device path did not resolve before the move: ok=%v err=%v", ok, err)
-	}
-
-	// The machine reports again: the scratch directory is gone.
-	if err := s.RecordDeviceWorkspaceRoots(ctx, "laptop", []ReportedRoot{
-		{Path: "/code/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot},
-	}, 2000); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok, err := s.ResolveAnchorPath(ctx, scratch, "laptop"); err != nil || ok {
-		t.Fatalf("a dropped root still resolves: ok=%v err=%v", ok, err)
-	}
-	// The anchor row for a dropped directory goes with it, so nothing can point
-	// at a workspace that no machine has.
-	if _, err := s.GetWorkspaceAnchor(ctx, scratch.ID); err == nil {
-		t.Fatal("the orphaned device anchor survived")
-	}
-	// The repository anchor is shared identity, not this device's snapshot.
-	anchor, err := s.EnsureGitAnchor(ctx, "github.com/vuuihc/openkin", AnchorRepoRoot, 2100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok, err := s.ResolveAnchorPath(ctx, anchor, "laptop"); err != nil || !ok {
-		t.Fatalf("the repository checkout stopped resolving: ok=%v err=%v", ok, err)
-	}
-}
-
-func TestAnchorPrefixMatchingIsBySegment(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	anchorTestDevice(t, s, "laptop")
-	if err := s.RecordDeviceWorkspaceRoots(ctx, "laptop", []ReportedRoot{
-		{Path: "/code/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: "sub"},
-	}, 1000); err != nil {
-		t.Fatal(err)
-	}
-
-	// "subway" is not inside "sub".
-	other, err := s.EnsureGitAnchor(ctx, "github.com/vuuihc/openkin", "subway", 1100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok, err := s.ResolveAnchorPath(ctx, other, "laptop"); err != nil || ok {
-		t.Fatalf("a sibling directory resolved through a prefix: ok=%v err=%v", ok, err)
-	}
-	// A descendant is.
-	inside, err := s.EnsureGitAnchor(ctx, "github.com/vuuihc/openkin", "sub/dir", 1100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, ok, err := s.ResolveAnchorPath(ctx, inside, "laptop")
-	if err != nil || !ok || got != "/code/openkin/sub/dir" {
-		t.Fatalf("descendant: got=%q ok=%v err=%v", got, ok, err)
-	}
-}
-
-func TestEnsureGitAnchorIsIdempotentAndNormalized(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
+	// Normalization & idempotency.
 	first, err := s.EnsureGitAnchor(ctx, "github.com/vuuihc/openkin", "./internal/task/", 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
 	second, err := s.EnsureGitAnchor(ctx, "github.com/vuuihc/openkin", "internal/task", 2000)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || first.ID != second.ID || second.RelativePath != "internal/task" {
+		t.Fatalf("normalized anchor = %+v vs %+v, err=%v", first, second, err)
 	}
-	if first.ID != second.ID {
-		t.Fatalf("same workspace made two anchors: %s vs %s", first.ID, second.ID)
+	if root, err := s.EnsureGitAnchor(ctx, "github.com/vuuihc/openkin", "", 2000); err != nil || root.RelativePath != AnchorRepoRoot {
+		t.Fatalf("root anchor = %+v, err=%v", root, err)
 	}
-	if second.RelativePath != "internal/task" {
-		t.Fatalf("relative=%q", second.RelativePath)
-	}
-	if root, err := s.EnsureGitAnchor(ctx, "github.com/vuuihc/openkin", "", 2000); err != nil {
-		t.Fatal(err)
-	} else if root.RelativePath != AnchorRepoRoot {
-		t.Fatalf("root relative=%q", root.RelativePath)
-	}
-}
 
-// Anchors travel through the Hub's database to every machine, so a remote URL
-// that still carries a credential must never be stored (ADR 0022 D7).
-func TestEnsureGitAnchorRefusesANonCanonicalRemote(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
+	// Task row carries anchor and device.
+	seedTask(t, s, "task-1", func(tk *Task) {
+		tk.Cwd, tk.Status, tk.CreatedAt = "/code/openkin/internal/task", "queued", 1000
+		tk.ExecutingDeviceID, tk.WorkspaceAnchorID = "laptop", first.ID
+	})
+	if got, err := s.GetTask(ctx, "task-1"); err != nil || got.WorkspaceAnchorID != first.ID || got.ExecutingDeviceID != "laptop" {
+		t.Fatalf("task = %+v, err=%v", got, err)
+	}
+
+	// Reject non-canonical remotes and escaping relative paths.
 	for _, remote := range []string{
 		"https://x-access-token:ghp_secret@github.com/vuuihc/openkin",
 		"git@github.com:vuuihc/openkin.git",
@@ -225,214 +178,49 @@ func TestEnsureGitAnchorRefusesANonCanonicalRemote(t *testing.T) {
 		"github.com/vuuihc/openkin/",
 	} {
 		if _, err := s.EnsureGitAnchor(ctx, remote, AnchorRepoRoot, 1000); err == nil {
-			t.Fatalf("EnsureGitAnchor(%q) accepted a non-canonical remote", remote)
+			t.Fatalf("accepted non-canonical remote %q", remote)
 		}
 	}
 	if err := s.RecordDeviceWorkspaceRoots(ctx, "laptop", []ReportedRoot{
 		{Path: "/code/openkin", RemoteURL: "https://token@github.com/vuuihc/openkin"},
 	}, 1000); err == nil {
-		t.Fatal("RecordDeviceWorkspaceRoots accepted a remote with a credential")
+		t.Fatal("accepted credential remote")
 	}
-}
-
-// A task's anchor is part of the row, so it survives a read the same way the
-// executing device does.
-func TestTaskRowCarriesTheWorkspaceAnchor(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	anchor, err := s.EnsureGitAnchor(ctx, "github.com/vuuihc/openkin", "internal/task", 1000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.InsertTask(ctx, Task{
-		ID: "task-1", Title: "t", Agent: "claude-code", Cwd: "/code/openkin/internal/task",
-		Prompt: "p", Status: "queued", CreatedAt: 1000,
-		ExecutingDeviceID: "laptop", WorkspaceAnchorID: anchor.ID,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.GetTask(ctx, "task-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.WorkspaceAnchorID != anchor.ID {
-		t.Fatalf("anchor=%q want %q", got.WorkspaceAnchorID, anchor.ID)
-	}
-	if got.ExecutingDeviceID != "laptop" {
-		t.Fatalf("device=%q", got.ExecutingDeviceID)
-	}
-}
-
-// A path inside a checkout that names its way out of it is not a path inside
-// it. The Hub cannot see the directory, so the only check available is on the
-// text — and a stored ".." would be an identity for one workspace that resolves
-// to a directory in another.
-func TestWorkspacePathsCannotLeaveTheirCheckout(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	anchorTestDevice(t, s, "laptop")
-
-	for _, relative := range []string{"..", "../elsewhere", "sub/../../out", `..\out`, "./../out"} {
+	for _, rel := range []string{"..", "../elsewhere", "sub/../../out", `..\out`, "./../out"} {
 		if err := s.RecordDeviceWorkspaceRoots(ctx, "laptop", []ReportedRoot{
-			{Path: "/code/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: relative},
+			{Path: "/code/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: rel},
 		}, 1000); err == nil {
-			t.Fatalf("a device reported relative path %q and the hub stored it", relative)
+			t.Fatalf("accepted escaping relative path %q", rel)
 		}
 	}
-	// A path that steps up and back down again never left the checkout: it is the
-	// directory it names, so it is normalized rather than refused.
+	if _, err := s.EnsureGitAnchor(ctx, "github.com/vuuihc/openkin", "../out", 3000); err == nil {
+		t.Fatal("accepted escaping EnsureGitAnchor")
+	}
+
+	// Clean paths resolve as expected; outside paths do not match.
 	if err := s.RecordDeviceWorkspaceRoots(ctx, "laptop", []ReportedRoot{
 		{Path: "/code/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: "internal/.."},
 	}, 1000); err != nil {
 		t.Fatal(err)
 	}
-	if anchor, _, ok, err := s.MatchDeviceRoot(ctx, "laptop", "/code/openkin", 2000); err != nil || !ok {
-		t.Fatalf("ok=%v err=%v", ok, err)
-	} else if anchor.RelativePath != AnchorRepoRoot {
-		t.Fatalf("relative path = %q", anchor.RelativePath)
+	if a, _, ok, err := s.MatchDeviceRoot(ctx, "laptop", "/code/openkin", 2000); err != nil || !ok || a.RelativePath != AnchorRepoRoot {
+		t.Fatalf("clean root = %+v, ok=%v, err=%v", a, ok, err)
 	}
-
-	// A path with a "." in it is inside the checkout and cleans to where it
-	// names, so it is kept rather than refused.
 	if err := s.RecordDeviceWorkspaceRoots(ctx, "laptop", []ReportedRoot{
 		{Path: "/code/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: "./internal/./task"},
 	}, 1000); err != nil {
 		t.Fatal(err)
 	}
-	anchor, _, ok, err := s.MatchDeviceRoot(ctx, "laptop", "/code/openkin/internal/task", 2000)
-	if err != nil || !ok {
-		t.Fatalf("ok=%v err=%v", ok, err)
+	if a, checkout, ok, err := s.MatchDeviceRoot(ctx, "laptop", "/code/openkin/internal/../internal/task", 2000); err != nil || !ok || a.RelativePath != "internal/task" || checkout != "/code/openkin" {
+		t.Fatalf("long clean path = %+v checkout=%q ok=%v err=%v", a, checkout, ok, err)
 	}
-	if anchor.RelativePath != "internal/task" {
-		t.Fatalf("relative path = %q", anchor.RelativePath)
-	}
-	if _, err := s.EnsureGitAnchor(ctx, "github.com/vuuihc/openkin", "../out", 3000); err == nil {
-		t.Fatal("an anchor was created for a path outside the checkout")
-	}
-}
-
-// A cwd typed with a ".." in it names a directory, and that is the directory
-// the hub has to match: matching the text instead would anchor a path that
-// starts with a root while pointing somewhere else entirely.
-func TestTypedCwdIsMatchedAsTheDirectoryItNames(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	anchorTestDevice(t, s, "laptop")
-	if err := s.RecordDeviceWorkspaceRoots(ctx, "laptop", []ReportedRoot{
-		{Path: "/code/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot},
-	}, 1000); err != nil {
-		t.Fatal(err)
-	}
-
-	// Inside the checkout, written the long way round.
-	anchor, checkout, ok, err := s.MatchDeviceRoot(ctx, "laptop", "/code/openkin/internal/../internal/task", 2000)
-	if err != nil || !ok {
-		t.Fatalf("ok=%v err=%v", ok, err)
-	}
-	if anchor.RelativePath != "internal/task" || checkout != "/code/openkin" {
-		t.Fatalf("anchor=%+v checkout=%q", anchor, checkout)
-	}
-	// Outside it, written to look like it is inside.
 	if _, _, ok, err := s.MatchDeviceRoot(ctx, "laptop", "/code/openkin/../elsewhere", 2000); err != nil || ok {
-		t.Fatalf("a path that walks out of the checkout matched a root: ok=%v err=%v", ok, err)
-	}
-}
-
-// A device-path anchor is identified by the root row that names it, so a repeat
-// hello has to find the anchor it wrote last time. Minting a new one would leave
-// every task that points at the old id referring to an anchor nothing resolves —
-// and a hello happens on every reconnect.
-func TestADevicePathAnchorSurvivesARepeatHello(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	anchorTestDevice(t, s, "laptop")
-	roots := []ReportedRoot{{Path: "/code/scratch"}}
-
-	if err := s.RecordDeviceWorkspaceRoots(ctx, "laptop", roots, 1000); err != nil {
-		t.Fatal(err)
-	}
-	first, _, ok, err := s.MatchDeviceRoot(ctx, "laptop", "/code/scratch", 1000)
-	if err != nil || !ok {
-		t.Fatalf("ok=%v err=%v", ok, err)
+		t.Fatalf("escaped typed cwd matched: ok=%v err=%v", ok, err)
 	}
 
-	if err := s.RecordDeviceWorkspaceRoots(ctx, "laptop", roots, 2000); err != nil {
-		t.Fatal(err)
-	}
-	second, _, ok, err := s.MatchDeviceRoot(ctx, "laptop", "/code/scratch", 2000)
-	if err != nil || !ok {
-		t.Fatalf("after a second hello: ok=%v err=%v", ok, err)
-	}
-	if second.ID != first.ID {
-		t.Fatalf("the anchor changed identity across a hello: %s then %s", first.ID, second.ID)
-	}
-	// And the id a task was created with still resolves.
-	if _, err := s.GetWorkspaceAnchor(ctx, first.ID); err != nil {
-		t.Fatalf("the anchor a task points at is gone: %v", err)
-	}
-	// A directory the device stops reporting does go, along with its anchor.
-	if err := s.RecordDeviceWorkspaceRoots(ctx, "laptop", nil, 3000); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.GetWorkspaceAnchor(ctx, first.ID); !errors.Is(err, ErrAnchorNotFound) {
-		t.Fatalf("a root the device no longer reports kept its anchor: %v", err)
-	}
-}
-
-// Two checkouts of one repository on one machine are two answers to "where does
-// this repository live here". Neither is right, so the device keeps neither and
-// the workspace stops resolving: a turn must not be handed a checkout the task
-// never named.
-func TestTwoCheckoutsOfOneRepositoryDoNotResolve(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	anchorTestDevice(t, s, "laptop")
-	anchorTestDevice(t, s, "studio")
-	if err := s.RecordDeviceWorkspaceRoots(ctx, "studio", []ReportedRoot{
-		{Path: "/srv/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot},
-	}, 1000); err != nil {
-		t.Fatal(err)
-	}
+	// Uncleanable DB row fails closed.
 	if err := s.RecordDeviceWorkspaceRoots(ctx, "laptop", []ReportedRoot{
 		{Path: "/code/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot},
-		{Path: "/code/openkin-worktree", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot},
-	}, 1000); err != nil {
-		t.Fatal(err)
-	}
-
-	anchor, err := s.EnsureGitAnchor(ctx, "github.com/vuuihc/openkin", "internal/task", 1000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok, err := s.ResolveAnchorPath(ctx, anchor, "laptop"); err != nil || ok {
-		t.Fatalf("a second checkout did not stop the laptop resolving: ok=%v err=%v", ok, err)
-	}
-	// The machine with one checkout is unaffected: this is a refusal about one
-	// device's answer, not about the repository.
-	got, ok, err := s.ResolveAnchorPath(ctx, anchor, "studio")
-	if err != nil || !ok {
-		t.Fatalf("studio: ok=%v err=%v", ok, err)
-	}
-	if got != "/srv/openkin/internal/task" {
-		t.Fatalf("studio path = %q", got)
-	}
-	devices, err := s.DevicesWithAnchor(ctx, anchor)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(devices, ",") != "studio" {
-		t.Fatalf("devices = %v", devices)
-	}
-}
-
-// The same checkout reported twice is one answer, not an ambiguity.
-func TestTheSameCheckoutReportedTwiceStillResolves(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	anchorTestDevice(t, s, "laptop")
-	if err := s.RecordDeviceWorkspaceRoots(ctx, "laptop", []ReportedRoot{
-		{Path: "/code/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot},
-		{Path: "/code/openkin/", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot},
 	}, 1000); err != nil {
 		t.Fatal(err)
 	}
@@ -440,28 +228,20 @@ func TestTheSameCheckoutReportedTwiceStillResolves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, ok, err := s.ResolveAnchorPath(ctx, anchor, "laptop")
-	if err != nil || !ok {
-		t.Fatalf("ok=%v err=%v", ok, err)
+	if _, err := s.db.ExecContext(ctx, `UPDATE workspace_anchors SET relative_path = '../../etc' WHERE id = ?`, anchor.ID); err != nil {
+		t.Fatal(err)
 	}
-	if got != "/code/openkin" {
-		t.Fatalf("resolved = %q", got)
+	anchor.RelativePath = "../../etc"
+	if got, ok, err := s.ResolveAnchorPath(ctx, anchor, "laptop"); ok || err == nil || !strings.Contains(err.Error(), "leaves its checkout") {
+		t.Fatalf("uncleanable row = (%q, %v, %v)", got, ok, err)
 	}
 }
 
-// A device reaches the store only through the wire, so the two checks on what it
-// may report have to agree in the direction that matters: whatever the wire
-// accepts, the store must accept too. A rule the store has and the wire lacks is
-// not a second opinion — it is a machine refused at the door for one bad root,
-// after it has already said hello.
 func TestTheWireNeverAcceptsWhatTheStoreRefuses(t *testing.T) {
-	cases := []struct {
-		remote   string
-		relative string
-	}{
+	for _, tc := range []struct{ remote, relative string }{
 		{remote: "github.com/vuuihc/openkin"},
 		{remote: "gitlab.com/group/sub/repo", relative: "internal/task"},
-		{remote: "", relative: "plain/dir"},
+		{relative: "plain/dir"},
 		{remote: "github.com/vuuihc/openkin", relative: "."},
 		{remote: "github.com/vuuihc/openkin", relative: "./internal/./task"},
 		{remote: "github.com/vuuihc/openkin", relative: `internal\task`},
@@ -476,89 +256,18 @@ func TestTheWireNeverAcceptsWhatTheStoreRefuses(t *testing.T) {
 		{remote: "github.com/vuuihc/openkin", relative: ".."},
 		{remote: "github.com/vuuihc/openkin", relative: `..\etc`},
 		{remote: "github.com/vuuihc/openkin", relative: "sub/../../out"},
-	}
-	for _, tc := range cases {
+	} {
 		root := worker.WorkspaceRoot{Path: "/code/openkin", RemoteURL: tc.remote, RelativePath: tc.relative}
-		if err := root.Validate(); err != nil {
-			// The wire refusing is fine: the store is never consulted.
+		if root.Validate() != nil {
 			continue
 		}
 		if tc.remote != "" {
 			if err := validateCanonicalRemote(tc.remote); err != nil {
-				t.Errorf("the wire accepted remote %q and the store refuses it: %v", tc.remote, err)
+				t.Errorf("wire accepted remote %q rejected by store: %v", tc.remote, err)
 			}
 		}
 		if _, err := cleanAnchorRel(tc.relative); err != nil {
-			t.Errorf("the wire accepted relative path %q and the store refuses it: %v", tc.relative, err)
+			t.Errorf("wire accepted relative %q rejected by store: %v", tc.relative, err)
 		}
-	}
-}
-
-// Two checkouts of one repository stop it resolving on that device, and that has
-// to be a fact about the report and not about its order. A machine that lists
-// the same path again — [checkout A, checkout B, checkout A] — would otherwise
-// put the anchor back, and whether a turn runs in the wrong copy would depend on
-// how the machine happened to enumerate its roots.
-func TestTwoCheckoutsStayAmbiguousHoweverTheyAreOrdered(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	anchorTestDevice(t, s, "laptop")
-	if err := s.RecordDeviceWorkspaceRoots(ctx, "laptop", []ReportedRoot{
-		{Path: "/code/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot},
-		{Path: "/code/openkin-worktree", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot},
-		{Path: "/code/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot},
-	}, 1000); err != nil {
-		t.Fatal(err)
-	}
-	anchor, err := s.EnsureGitAnchor(ctx, "github.com/vuuihc/openkin", AnchorRepoRoot, 1000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, ok, err := s.ResolveAnchorPath(ctx, anchor, "laptop"); err != nil || ok {
-		t.Fatalf("a repeated path resolved the ambiguity: %q ok=%v err=%v", got, ok, err)
-	}
-	roots, err := s.ListDeviceWorkspaceRoots(ctx, "laptop")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(roots) != 0 {
-		t.Fatalf("the device kept a root for a repository it gave two answers for: %+v", roots)
-	}
-}
-
-// An anchor row written by an older daemon can hold a relative path this version
-// refuses to clean. Resolution has to fail closed on it: the row is a path the
-// Hub cannot vouch for, and the alternative to refusing is joining it onto a
-// checkout and running there.
-func TestAnAnchorThatDoesNotCleanFailsClosed(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	anchorTestDevice(t, s, "laptop")
-	if err := s.RecordDeviceWorkspaceRoots(ctx, "laptop", []ReportedRoot{
-		{Path: "/code/openkin", RemoteURL: "github.com/vuuihc/openkin", RelativePath: AnchorRepoRoot},
-	}, 1000); err != nil {
-		t.Fatal(err)
-	}
-	anchor, err := s.EnsureGitAnchor(ctx, "github.com/vuuihc/openkin", AnchorRepoRoot, 1000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// What a row written before the check existed can look like.
-	if _, err := s.db.ExecContext(ctx,
-		`UPDATE workspace_anchors SET relative_path = ? WHERE id = ?`, "../../etc", anchor.ID); err != nil {
-		t.Fatal(err)
-	}
-	anchor.RelativePath = "../../etc"
-	got, ok, err := s.ResolveAnchorPath(ctx, anchor, "laptop")
-	if ok {
-		t.Fatalf("an uncleanable anchor resolved to %q", got)
-	}
-	// Refused with a reason, not as "this device does not have it": the device
-	// does have it, the row is what cannot be used.
-	if err == nil {
-		t.Fatal("the broken row was refused without saying why")
-	}
-	if !strings.Contains(err.Error(), "leaves its checkout") {
-		t.Fatalf("err = %v", err)
 	}
 }

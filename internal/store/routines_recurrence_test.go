@@ -2,142 +2,44 @@ package store
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 )
 
-// A routine's wall-clock rule, stored beside its interval.
-//
-// The column is additive and empty by default, so a routine created before it
-// existed keeps running on its interval — the behaviour it was created with —
-// rather than acquiring a recurrence nobody asked for.
-
-func openRoutineStore(t *testing.T) *Store {
-	t.Helper()
-	s, err := Open(filepath.Join(t.TempDir(), "kin.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	return s
-}
-
-func insertRoutine(t *testing.T, s *Store, id, recurrence string) Routine {
-	t.Helper()
-	r := Routine{
-		ID: id, Cwd: "/work/app", Agent: "claude-code", Prompt: "go",
-		IntervalSecs: 3600, Enabled: true, CreatedAt: 1, NextDueAt: 1,
-		Title: "Nightly", Recurrence: recurrence,
-	}
-	if err := s.InsertRoutine(context.Background(), r); err != nil {
-		t.Fatal(err)
-	}
-	return r
-}
-
-func TestRoutineKeepsItsRecurrence(t *testing.T) {
-	s := openRoutineStore(t)
+func TestRoutineRecurrenceRoundTripAndRepair(t *testing.T) {
+	ctx, s := context.Background(), openTestStore(t)
 	rule := `{"kind":"weekdays","hour":9,"minute":0,"time_zone":"Asia/Shanghai"}`
-	insertRoutine(t, s, "routine-1", rule)
+	seedRoutine(t, s, "r-rule", func(r *Routine) { r.Recurrence = rule })
+	seedRoutine(t, s, "r-empty")
 
-	got, err := s.GetRoutine(context.Background(), "routine-1")
-	if err != nil {
-		t.Fatal(err)
+	if got, err := s.GetRoutine(ctx, "r-rule"); err != nil || got.Recurrence != rule || got.IntervalSecs != 3600 {
+		t.Fatalf("rule routine = %+v, err=%v", got, err)
 	}
-	if got.Recurrence != rule {
-		t.Fatalf("recurrence = %q, want the stored rule", got.Recurrence)
+	if got, err := s.GetRoutine(ctx, "r-empty"); err != nil || got.Recurrence != "" {
+		t.Fatalf("empty routine = %+v, err=%v", got, err)
 	}
-	// The interval is still there: a recurrence routine keeps a fallback pace
-	// for its missed-run threshold.
-	if got.IntervalSecs != 3600 {
-		t.Fatalf("interval = %d, want 3600", got.IntervalSecs)
-	}
-}
-
-func TestRoutineWithoutARecurrenceReadsAsIntervalOnly(t *testing.T) {
-	s := openRoutineStore(t)
-	insertRoutine(t, s, "routine-2", "")
-
-	got, err := s.GetRoutine(context.Background(), "routine-2")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Recurrence != "" {
-		t.Fatalf("recurrence = %q, want empty", got.Recurrence)
-	}
-	listed, err := s.ListRoutines(context.Background(), ListRoutinesOpts{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(listed) != 1 || listed[0].Recurrence != "" {
-		t.Fatalf("listed = %+v, want the routine with no recurrence", listed)
-	}
-}
-
-func TestUpdateRoutineSetsAndClearsTheRecurrence(t *testing.T) {
-	s := openRoutineStore(t)
-	insertRoutine(t, s, "routine-3", "")
-	ctx := context.Background()
-
-	rule := `{"kind":"daily","hour":18,"minute":30}`
-	next := int64(99)
-	if err := s.UpdateRoutine(ctx, "routine-3", RoutinePatch{Recurrence: &rule, NextDueAt: &next}); err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.GetRoutine(ctx, "routine-3")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Recurrence != rule || got.NextDueAt != next {
-		t.Fatalf("after set = %q / %d", got.Recurrence, got.NextDueAt)
+	if list, err := s.ListRoutines(ctx, ListRoutinesOpts{}); err != nil || len(list) != 2 {
+		t.Fatalf("list = %+v, err=%v", list, err)
 	}
 
-	// Switching back to interval-only has to be expressible: the empty string
-	// is a value, not "leave it alone".
-	empty := ""
-	if err := s.UpdateRoutine(ctx, "routine-3", RoutinePatch{Recurrence: &empty}); err != nil {
+	daily := `{"kind":"daily","hour":18,"minute":30}`
+	if err := s.UpdateRoutine(ctx, "r-empty", RoutinePatch{Recurrence: &daily, NextDueAt: ptr(int64(99))}); err != nil {
 		t.Fatal(err)
 	}
-	got, err = s.GetRoutine(ctx, "routine-3")
-	if err != nil {
+	if got, _ := s.GetRoutine(ctx, "r-empty"); got.Recurrence != daily || got.NextDueAt != 99 {
+		t.Fatalf("after patch = %+v", got)
+	}
+	if err := s.UpdateRoutine(ctx, "r-empty", RoutinePatch{Recurrence: ptr("")}); err != nil {
 		t.Fatal(err)
 	}
-	if got.Recurrence != "" {
-		t.Fatalf("after clear = %q, want empty", got.Recurrence)
-	}
-}
-
-// A database written before the column existed must still open, keep its
-// routines, and read their recurrence as "interval only".
-func TestRoutinesFromBeforeTheRecurrenceColumnAreRepairedOnOpen(t *testing.T) {
-	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "kin.db")
-	s, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	insertRoutine(t, s, "routine-old", "")
-	if _, err := s.db.ExecContext(ctx, `ALTER TABLE routines DROP COLUMN recurrence`); err != nil {
-		t.Fatalf("simulate a pre-recurrence database: %v", err)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
+	if got, _ := s.GetRoutine(ctx, "r-empty"); got.Recurrence != "" {
+		t.Fatalf("after clear = %q", got.Recurrence)
 	}
 
-	reopened, err := Open(path)
-	if err != nil {
-		t.Fatalf("reopen a database whose routines have no recurrence: %v", err)
-	}
-	t.Cleanup(func() { _ = reopened.Close() })
-
-	got, err := reopened.GetRoutine(ctx, "routine-old")
-	if err != nil {
-		t.Fatalf("the repaired routine cannot be read: %v", err)
-	}
-	if got.Recurrence != "" {
-		t.Fatalf("recurrence after the repair = %q, want empty", got.Recurrence)
-	}
-	if got.Title != "Nightly" || got.IntervalSecs != 3600 {
-		t.Fatalf("routine after the repair = %+v, want its other fields intact", got)
+	// Pre-recurrence column repair on open.
+	ts, path := openTempStore(t)
+	seedRoutine(t, ts, "r-old")
+	up := reopenAfterSQL(t, ts, path, `ALTER TABLE routines DROP COLUMN recurrence`)
+	if got, err := up.GetRoutine(ctx, "r-old"); err != nil || got.Recurrence != "" || got.Title != "Nightly" || got.IntervalSecs != 3600 {
+		t.Fatalf("repaired = %+v, err=%v", got, err)
 	}
 }

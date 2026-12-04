@@ -4,409 +4,198 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"testing"
 )
 
-func TestApplyRetryMutationRollsBackOnWorkspaceFailure(t *testing.T) {
+func TestApplyRetryMutation(t *testing.T) {
 	ctx := context.Background()
-	st, err := Open(filepath.Join(t.TempDir(), "kin.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	task := Task{
-		ID: "01RETRYATOMIC0000000000001", Title: "retry", Agent: "codex",
-		Cwd: "/tmp", Prompt: "before", Status: "succeeded", CreatedAt: NowMilli(),
-	}
-	if err := st.InsertTask(ctx, task); err != nil {
-		t.Fatal(err)
-	}
-	original, err := st.AppendEvent(ctx, task.ID, "message", json.RawMessage(`{"role":"user","text":"before"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
 
-	_, err = st.ApplyRetryMutation(ctx, RetryMutation{
-		TaskID:      task.ID,
-		FromSeq:     original.Seq,
-		Prompt:      "after",
-		UserPayload: json.RawMessage(`{"role":"user","text":"after"}`),
-		NewWorkspace: &WorkspaceGeneration{
-			ID: "wrong:g2", TaskID: "different-task", Generation: 2,
-			State: WorkspaceActive,
-		},
+	t.Run("rolls back on workspace or discard failure", func(t *testing.T) {
+		s := openTestStore(t)
+		seedTask(t, s, "01RETRY01", func(tk *Task) { tk.Agent, tk.Prompt = "codex", "before" })
+		ev, err := s.AppendEvent(ctx, "01RETRY01", "message", json.RawMessage(`{"role":"user","text":"before"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.ApplyRetryMutation(ctx, RetryMutation{
+			TaskID: "01RETRY01", FromSeq: ev.Seq, Prompt: "after",
+			UserPayload:  json.RawMessage(`{"role":"user","text":"after"}`),
+			NewWorkspace: &WorkspaceGeneration{ID: "wrong:g2", TaskID: "different-task", Generation: 2, State: WorkspaceActive},
+		}); err == nil {
+			t.Fatal("expected workspace failure")
+		}
+		if got, _ := s.GetTask(ctx, "01RETRY01"); got.EventEpoch != 0 || got.Status != "succeeded" || got.Prompt != "before" {
+			t.Fatalf("task changed after rollback: %+v", got)
+		}
+		if evs, _ := s.ListEvents(ctx, "01RETRY01", 0); len(evs) != 1 {
+			t.Fatalf("events changed after rollback: %+v", evs)
+		}
+
+		if _, err := s.AppendPendingPrompt(ctx, PendingPrompt{TaskID: "01RETRY01", Prompt: "queued", UserSeq: ev.Seq}); err != nil {
+			t.Fatal(err)
+		}
+		failErrorEventWrites(t, s)
+		if _, err := s.ApplyRetryMutation(ctx, RetryMutation{
+			TaskID: "01RETRY01", FromSeq: ev.Seq, Prompt: "start",
+			UserPayload: json.RawMessage(`{"role":"user","text":"start"}`),
+		}); err == nil {
+			t.Fatal("expected discard trigger failure")
+		}
+		if left, _ := s.ListPendingPrompts(ctx, "01RETRY01"); len(left) != 1 {
+			t.Fatalf("pending prompts changed after rollback: %+v", left)
+		}
+		if evs, _ := s.ListEvents(ctx, "01RETRY01", 0); len(evs) != 1 {
+			t.Fatalf("events changed after discard rollback: %+v", evs)
+		}
 	})
-	if err == nil {
-		t.Fatal("expected retry mutation failure")
-	}
-	events, err := st.ListEvents(ctx, task.ID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(events) != 1 || events[0].Seq != original.Seq {
-		t.Fatalf("events changed after rollback: %+v", events)
-	}
-	unchanged, err := st.GetTask(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if unchanged.EventEpoch != 0 || unchanged.Status != "succeeded" || unchanged.Prompt != "before" {
-		t.Fatalf("task changed after rollback: %+v", unchanged)
-	}
-}
 
-// The retry rewind drops the queued prompts whose own message it just deleted,
-// and reports that loss. The report is written inside the same transaction as the
-// delete it reports: a retry that could not say what it dropped has to come back,
-// or the message is gone from the queue and from the transcript both.
-func TestAFailedRetryDiscardReportTakesTheRetryBack(t *testing.T) {
-	ctx := context.Background()
-	st, err := Open(filepath.Join(t.TempDir(), "kin.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	task := Task{
-		ID: "01RETRYDISCARD0000000000001", Title: "retry", Agent: "codex",
-		Cwd: "/tmp", Prompt: "start", Status: "succeeded", CreatedAt: NowMilli(),
-	}
-	if err := st.InsertTask(ctx, task); err != nil {
-		t.Fatal(err)
-	}
-	first, err := st.AppendEvent(ctx, task.ID, "message", json.RawMessage(`{"role":"user","text":"start"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Anchored at the message the rewind deletes, so it is the one this retry takes
-	// with it and the one the report has to name.
-	if _, err := st.AppendPendingPrompt(ctx, PendingPrompt{
-		TaskID: task.ID, Prompt: "and the changelog", UserSeq: first.Seq,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	failErrorEventWrites(t, st)
+	t.Run("rejects stale epoch and reactivates blocked workspace", func(t *testing.T) {
+		s := openTestStore(t)
+		seedTask(t, s, "01RETRY02", func(tk *Task) { tk.Agent, tk.Status, tk.Prompt = "codex", "failed", "before" })
+		ev, err := s.AppendEvent(ctx, "01RETRY02", "message", json.RawMessage(`{"role":"user"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := NowMilli()
+		ws := WorkspaceGeneration{
+			ID: "01RETRY02:g1", TaskID: "01RETRY02", Generation: 1, State: WorkspaceMergeBlocked,
+			SourceRoot: "/tmp", Scope: ".", PhysicalRoot: "/tmp/wt", ExecutionCwd: "/tmp/wt",
+			ReviewBaseOID: "review", FinalHeadOID: "head", FinalTreeOID: "tree",
+			CompletedExecutionID: "exec", FailureReason: "conflict", CreatedAt: now, UpdatedAt: now,
+		}
+		if _, err := s.InsertWorkspaceAsCurrent(ctx, ws); err != nil {
+			t.Fatal(err)
+		}
 
-	if _, err := st.ApplyRetryMutation(ctx, RetryMutation{
-		TaskID:      task.ID,
-		FromSeq:     first.Seq,
-		Prompt:      "start",
-		UserPayload: json.RawMessage(`{"role":"user","text":"start"}`),
-	}); err == nil {
-		t.Fatal("the retry succeeded while its discard report could not be written")
-	}
-	left, err := st.ListPendingPrompts(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(left) != 1 {
-		t.Fatalf("the queued message went without a report: %+v", left)
-	}
-	events, err := st.ListEvents(ctx, task.ID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(events) != 1 || events[0].Seq != first.Seq {
-		t.Fatalf("events changed after rollback: %+v", events)
-	}
-}
-
-func TestApplyRetryMutationRejectsStaleEpoch(t *testing.T) {
-	ctx := context.Background()
-	st, err := Open(filepath.Join(t.TempDir(), "kin.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	task := Task{
-		ID: "01RETRYCAS0000000000000001", Title: "retry", Agent: "codex",
-		Cwd: "/tmp", Prompt: "before", Status: "succeeded", CreatedAt: NowMilli(),
-	}
-	if err := st.InsertTask(ctx, task); err != nil {
-		t.Fatal(err)
-	}
-	event, err := st.AppendEvent(ctx, task.ID, "message", json.RawMessage(`{"role":"user"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	mutation := RetryMutation{
-		TaskID: task.ID, FromSeq: event.Seq, ExpectedEventEpoch: 0,
-		Prompt: "after", UserPayload: json.RawMessage(`{"role":"user","text":"after"}`),
-	}
-	if _, err := st.ApplyRetryMutation(ctx, mutation); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.ApplyRetryMutation(ctx, mutation); !errors.Is(err, ErrConflict) {
-		t.Fatalf("stale retry error=%v want ErrConflict", err)
-	}
-	updated, err := st.GetTask(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if updated.EventEpoch != 1 {
-		t.Fatalf("event_epoch=%d want 1", updated.EventEpoch)
-	}
-}
-
-func TestApplyRetryMutationReactivatesBlockedWorkspace(t *testing.T) {
-	ctx := context.Background()
-	st, err := Open(filepath.Join(t.TempDir(), "kin.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	task := Task{
-		ID: "01RETRYBLOCKED00000000001", Title: "retry", Agent: "codex",
-		Cwd: "/tmp", Prompt: "before", Status: "failed", CreatedAt: NowMilli(),
-	}
-	if err := st.InsertTask(ctx, task); err != nil {
-		t.Fatal(err)
-	}
-	event, err := st.AppendEvent(ctx, task.ID, "message", json.RawMessage(`{"role":"user"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := NowMilli()
-	ws := WorkspaceGeneration{
-		ID: task.ID + ":g1", TaskID: task.ID, Generation: 1,
-		State: WorkspaceMergeBlocked, SourceRoot: "/tmp", Scope: ".",
-		PhysicalRoot: "/tmp/worktree", ExecutionCwd: "/tmp/worktree",
-		ReviewBaseOID: "review", FinalHeadOID: "head", FinalTreeOID: "tree",
-		CompletedExecutionID: "exec", FailureReason: "conflict",
-		CreatedAt: now, UpdatedAt: now,
-	}
-	if _, err := st.InsertWorkspaceAsCurrent(ctx, ws); err != nil {
-		t.Fatal(err)
-	}
-
-	result, err := st.ApplyRetryMutation(ctx, RetryMutation{
-		TaskID: task.ID, FromSeq: event.Seq, ExpectedEventEpoch: 0,
-		Prompt: "after", UserPayload: json.RawMessage(`{"role":"user","text":"after"}`),
-		WorkspaceID: ws.ID, ActivateWorkspaceID: ws.ID,
+		m := RetryMutation{
+			TaskID: "01RETRY02", FromSeq: ev.Seq, ExpectedEventEpoch: 0,
+			Prompt: "after", UserPayload: json.RawMessage(`{"role":"user","text":"after"}`),
+			WorkspaceID: ws.ID, ActivateWorkspaceID: ws.ID,
+		}
+		res, err := s.ApplyRetryMutation(ctx, m)
+		if err != nil || res.WorkspaceEvent == nil || res.WorkspaceEvent.Type != "workspace_active" {
+			t.Fatalf("first retry = %+v, err=%v", res, err)
+		}
+		if got, err := s.GetWorkspace(ctx, ws.ID); err != nil || got.State != WorkspaceActive ||
+			got.ReviewBaseOID != "" || got.FinalHeadOID != "" || got.FinalTreeOID != "" ||
+			got.CompletedExecutionID != "" || got.FailureReason != "" {
+			t.Fatalf("workspace not cleanly reactivated: %+v, err=%v", got, err)
+		}
+		if _, err := s.ApplyRetryMutation(ctx, m); !errors.Is(err, ErrConflict) {
+			t.Fatalf("stale retry err = %v, want ErrConflict", err)
+		}
+		if updated, _ := s.GetTask(ctx, "01RETRY02"); updated.EventEpoch != 1 {
+			t.Fatalf("event_epoch = %d, want 1", updated.EventEpoch)
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.WorkspaceEvent == nil || result.WorkspaceEvent.Type != "workspace_active" {
-		t.Fatalf("workspace event=%+v", result.WorkspaceEvent)
-	}
-	got, err := st.GetWorkspace(ctx, ws.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.State != WorkspaceActive {
-		t.Fatalf("state=%q want active", got.State)
-	}
-	if got.ReviewBaseOID != "" || got.FinalHeadOID != "" || got.FinalTreeOID != "" ||
-		got.CompletedExecutionID != "" || got.FailureReason != "" {
-		t.Fatalf("stale finalization metadata was not cleared: %+v", got)
-	}
 }
 
-func TestMigration016CreatesRetryRestoreIntents(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "kin.db")
-	st, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-	db, err := openSQLite(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`DROP TABLE retry_restore_intents; PRAGMA user_version = 15`); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	st, err = Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	var version, tables int
-	if err := st.DB().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.DB().QueryRow(`
-		SELECT COUNT(*) FROM sqlite_master
-		WHERE type = 'table' AND name = 'retry_restore_intents'`).Scan(&tables); err != nil {
-		t.Fatal(err)
-	}
-	if version != schemaVersion || tables != 1 {
-		t.Fatalf("version=%d tables=%d", version, tables)
-	}
-}
-
-func TestRetryRestoreReservationAndCompletion(t *testing.T) {
+func TestRetryRestoreLifecycleAndMigration(t *testing.T) {
 	ctx := context.Background()
-	st, err := Open(filepath.Join(t.TempDir(), "kin.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	task := Task{
-		ID: "01RETRYINTENT000000000001", Title: "retry", Agent: "codex",
-		Cwd: "/tmp", Prompt: "before", Status: "failed", CreatedAt: NowMilli(),
-	}
-	if err := st.InsertTask(ctx, task); err != nil {
-		t.Fatal(err)
-	}
-	event, err := st.AppendEvent(ctx, task.ID, "message", json.RawMessage(`{"role":"user"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := NowMilli()
-	ws := WorkspaceGeneration{
-		ID: task.ID + ":g1", TaskID: task.ID, Generation: 1, State: WorkspaceActive,
-		SourceRoot: "/repo", Scope: ".", TargetBranch: "main",
-		WorkspaceBranch: "kin/task/retry/g1", PhysicalRoot: "/worktree",
-		ExecutionCwd: "/worktree", BaseOID: "base", CreatedAt: now, UpdatedAt: now,
-	}
-	if _, err := st.InsertWorkspaceAsCurrent(ctx, ws); err != nil {
-		t.Fatal(err)
-	}
-	intent := RetryRestoreIntent{
-		TaskID: task.ID, RestoreFiles: true, FromSeq: event.Seq, Prompt: "after",
-		UserPayload: json.RawMessage(`{"role":"user","text":"after"}`),
-		Checkpoint: TaskCheckpoint{
-			TaskID: task.ID, EventSeq: event.Seq, HeadOID: "head", TreeOID: "tree",
-			WorkspaceID: "prior:g1",
-		},
-		RollbackCheckpoint: TaskCheckpoint{
-			TaskID: task.ID, HeadOID: "current-head", TreeOID: "old-tree",
-		},
-		Target: ws,
-	}
-	if err := st.BeginRetryRestore(ctx, intent); err != nil {
-		t.Fatal(err)
-	}
-	reserved, err := st.GetTask(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if reserved.Status != "retrying" || reserved.EventEpoch != 0 {
-		t.Fatalf("reserved task=%+v", reserved)
-	}
-	if _, err := st.GetRetryRestoreIntent(ctx, task.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.BeginRetryRestore(ctx, intent); !errors.Is(err, ErrConflict) {
-		t.Fatalf("concurrent reservation error=%v", err)
-	}
-	result, err := st.CompleteRetryRestore(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Task.Status != "queued" || result.Task.EventEpoch != 1 {
-		t.Fatalf("completed task=%+v", result.Task)
-	}
-	if _, err := st.GetRetryRestoreIntent(ctx, task.ID); err != nil {
-		t.Fatalf("resume intent missing after completion: %v", err)
-	}
-	orphaned, err := st.FailOrphaned(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(orphaned) != 0 {
-		t.Fatalf("committed retry was failed as orphaned: %v", orphaned)
-	}
-	started, err := st.StartQueuedTask(ctx, task.ID, NowMilli())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if started.Status != "running" {
-		t.Fatalf("started task status=%q", started.Status)
-	}
-	if _, err := st.GetRetryRestoreIntent(ctx, task.ID); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("resume intent after start error=%v", err)
-	}
-	turn, err := st.GetTurnWorkspace(ctx, task.ID, result.UserEvent.Seq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if turn.WorkspaceID == nil || *turn.WorkspaceID != ws.ID {
-		t.Fatalf("turn binding=%+v", turn)
-	}
-	checkpoint, err := st.GetCheckpointForWorkspace(
-		ctx, task.ID, result.UserEvent.Seq, ws.ID,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if checkpoint.HeadOID != intent.RollbackCheckpoint.HeadOID ||
-		checkpoint.TreeOID != intent.Checkpoint.TreeOID {
-		t.Fatalf("replayed checkpoint=%+v", checkpoint)
-	}
-}
 
-func TestRetryRestoreCompletionRollsBackAsAUnit(t *testing.T) {
-	ctx := context.Background()
-	st, err := Open(filepath.Join(t.TempDir(), "kin.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	task := Task{
-		ID: "01RETRYCOMPLETE0000000001", Title: "retry", Agent: "codex",
-		Cwd: "/repo", Prompt: "before", Status: "failed", CreatedAt: NowMilli(),
-	}
-	if err := st.InsertTask(ctx, task); err != nil {
-		t.Fatal(err)
-	}
-	event, err := st.AppendEvent(ctx, task.ID, "message", json.RawMessage(`{"role":"user"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := NowMilli()
-	target := WorkspaceGeneration{
-		ID: task.ID + ":g1", TaskID: task.ID, Generation: 1,
-		State: WorkspaceProvisioning, SourceRoot: "/repo", Scope: ".",
-		TargetBranch: "main", BaseOID: "base", CreatedAt: now, UpdatedAt: now,
-	}
-	intent := RetryRestoreIntent{
-		TaskID: task.ID, RestoreFiles: true, FromSeq: event.Seq, Prompt: "after",
-		UserPayload: json.RawMessage(`{"role":"user"}`),
-		Checkpoint: TaskCheckpoint{
-			TaskID: task.ID, EventSeq: event.Seq, HeadOID: "head", TreeOID: "tree",
-		},
-		Target: target, TargetIsNew: true,
-	}
-	if err := st.BeginRetryRestore(ctx, intent); err != nil {
-		t.Fatal(err)
-	}
-	target.State = WorkspaceActive
-	target.PhysicalRoot = "/worktree"
-	target.ExecutionCwd = "/worktree"
-	target.WorkspaceBranch = "kin/task/retry/g1"
-	if err := st.MarkRetryRestoreTargetPrepared(ctx, task.ID, target); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.DB().Exec(`UPDATE task_workspaces SET state = 'ready' WHERE id = ?`, target.ID); err != nil {
-		t.Fatal(err)
-	}
+	t.Run("migration 016", func(t *testing.T) {
+		s, path := openTempStore(t)
+		up := reopenAfterSQL(t, s, path, `DROP TABLE retry_restore_intents; PRAGMA user_version = 15;`)
+		if schemaVersionOf(t, up) != schemaVersion || !tableExists(t, up, "retry_restore_intents") {
+			t.Fatalf("migration 016 failed: version=%d", schemaVersionOf(t, up))
+		}
+	})
 
-	if _, err := st.CompleteRetryRestore(ctx, task.ID); !errors.Is(err, ErrConflict) {
-		t.Fatalf("completion error=%v want conflict", err)
-	}
-	got, err := st.GetTask(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Status != "retrying" || got.EventEpoch != 0 {
-		t.Fatalf("task changed after failed completion: %+v", got)
-	}
-	events, err := st.ListEvents(ctx, task.ID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(events) != 1 || events[0].Seq != event.Seq {
-		t.Fatalf("events changed after failed completion: %+v", events)
-	}
-	if _, err := st.GetRetryRestoreIntent(ctx, task.ID); err != nil {
-		t.Fatalf("intent was cleared after failed completion: %v", err)
-	}
+	t.Run("reservation completion and start", func(t *testing.T) {
+		s := openTestStore(t)
+		task := seedTask(t, s, "01RETRYINT01", func(tk *Task) { tk.Agent, tk.Status, tk.Prompt = "codex", "failed", "before" })
+		ev, err := s.AppendEvent(ctx, task.ID, "message", json.RawMessage(`{"role":"user"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := NowMilli()
+		ws := WorkspaceGeneration{
+			ID: task.ID + ":g1", TaskID: task.ID, Generation: 1, State: WorkspaceActive,
+			SourceRoot: "/repo", Scope: ".", TargetBranch: "main", WorkspaceBranch: "kin/task/retry/g1",
+			PhysicalRoot: "/worktree", ExecutionCwd: "/worktree", BaseOID: "base", CreatedAt: now, UpdatedAt: now,
+		}
+		if _, err := s.InsertWorkspaceAsCurrent(ctx, ws); err != nil {
+			t.Fatal(err)
+		}
+		intent := RetryRestoreIntent{
+			TaskID: task.ID, RestoreFiles: true, FromSeq: ev.Seq, Prompt: "after",
+			UserPayload:        json.RawMessage(`{"role":"user","text":"after"}`),
+			Checkpoint:         TaskCheckpoint{TaskID: task.ID, EventSeq: ev.Seq, HeadOID: "head", TreeOID: "tree", WorkspaceID: "prior:g1"},
+			RollbackCheckpoint: TaskCheckpoint{TaskID: task.ID, HeadOID: "current-head", TreeOID: "old-tree"},
+			Target:             ws,
+		}
+		if err := s.BeginRetryRestore(ctx, intent); err != nil {
+			t.Fatal(err)
+		}
+		if reserved, _ := s.GetTask(ctx, task.ID); reserved.Status != "retrying" || reserved.EventEpoch != 0 {
+			t.Fatalf("reserved = %+v", reserved)
+		}
+		if err := s.BeginRetryRestore(ctx, intent); !errors.Is(err, ErrConflict) {
+			t.Fatalf("concurrent begin = %v, want ErrConflict", err)
+		}
+		res, err := s.CompleteRetryRestore(ctx, task.ID)
+		if err != nil || res.Task.Status != "queued" || res.Task.EventEpoch != 1 {
+			t.Fatalf("complete = %+v, err=%v", res, err)
+		}
+		if _, err := s.GetRetryRestoreIntent(ctx, task.ID); err != nil {
+			t.Fatalf("intent missing before start: %v", err)
+		}
+		if orphaned, err := s.FailOrphaned(ctx); err != nil || len(orphaned) != 0 {
+			t.Fatalf("committed retry failed as orphaned: %v, err=%v", orphaned, err)
+		}
+		if started, err := s.StartQueuedTask(ctx, task.ID, NowMilli()); err != nil || started.Status != "running" {
+			t.Fatalf("start = %+v, err=%v", started, err)
+		}
+		if _, err := s.GetRetryRestoreIntent(ctx, task.ID); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("intent after start = %v, want ErrNotFound", err)
+		}
+		if turn, err := s.GetTurnWorkspace(ctx, task.ID, res.UserEvent.Seq); err != nil || turn.WorkspaceID == nil || *turn.WorkspaceID != ws.ID {
+			t.Fatalf("turn = %+v, err=%v", turn, err)
+		}
+		if cp, err := s.GetCheckpointForWorkspace(ctx, task.ID, res.UserEvent.Seq, ws.ID); err != nil ||
+			cp.HeadOID != intent.RollbackCheckpoint.HeadOID || cp.TreeOID != intent.Checkpoint.TreeOID {
+			t.Fatalf("replayed checkpoint = %+v, err=%v", cp, err)
+		}
+	})
+
+	t.Run("completion rolls back as a unit on conflict", func(t *testing.T) {
+		s := openTestStore(t)
+		task := seedTask(t, s, "01RETRYCOMP01", func(tk *Task) { tk.Agent, tk.Cwd, tk.Status = "codex", "/repo", "failed" })
+		ev, err := s.AppendEvent(ctx, task.ID, "message", json.RawMessage(`{"role":"user"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := NowMilli()
+		target := WorkspaceGeneration{
+			ID: task.ID + ":g1", TaskID: task.ID, Generation: 1, State: WorkspaceProvisioning,
+			SourceRoot: "/repo", Scope: ".", TargetBranch: "main", BaseOID: "base", CreatedAt: now, UpdatedAt: now,
+		}
+		if err := s.BeginRetryRestore(ctx, RetryRestoreIntent{
+			TaskID: task.ID, RestoreFiles: true, FromSeq: ev.Seq, Prompt: "after",
+			UserPayload: json.RawMessage(`{"role":"user"}`),
+			Checkpoint:  TaskCheckpoint{TaskID: task.ID, EventSeq: ev.Seq, HeadOID: "head", TreeOID: "tree"},
+			Target:      target, TargetIsNew: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		target.State, target.PhysicalRoot, target.ExecutionCwd, target.WorkspaceBranch = WorkspaceActive, "/wt", "/wt", "kin/task/retry/g1"
+		if err := s.MarkRetryRestoreTargetPrepared(ctx, task.ID, target); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.DB().Exec(`UPDATE task_workspaces SET state = 'ready' WHERE id = ?`, target.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.CompleteRetryRestore(ctx, task.ID); !errors.Is(err, ErrConflict) {
+			t.Fatalf("completion = %v, want ErrConflict", err)
+		}
+		if got, _ := s.GetTask(ctx, task.ID); got.Status != "retrying" || got.EventEpoch != 0 {
+			t.Fatalf("task changed after conflict: %+v", got)
+		}
+		if evs, _ := s.ListEvents(ctx, task.ID, 0); len(evs) != 1 || evs[0].Seq != ev.Seq {
+			t.Fatalf("events changed after conflict: %+v", evs)
+		}
+		if _, err := s.GetRetryRestoreIntent(ctx, task.ID); err != nil {
+			t.Fatalf("intent cleared after conflict: %v", err)
+		}
+	})
 }

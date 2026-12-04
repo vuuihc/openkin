@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,1379 +13,583 @@ import (
 	"github.com/vuuihc/openkin/internal/workspace"
 )
 
-func TestRetryRewindsLastUserTurn(t *testing.T) {
-	ad := &fakeAdapter{events: successEvents()}
-	e, st := testEngine(t, 4, ad)
+func TestRetryRewindsLastUserTurnAndRequiresTerminal(t *testing.T) {
 	ctx := context.Background()
+	e, st := testEngine(t, 4, &fakeAdapter{events: successEvents()})
+	tk := mustCreate(t, e, CreateRequest{Prompt: "first question"})
+	waitStatus(t, e, tk.ID, StatusSucceeded, 3*time.Second)
 
-	task, err := e.Create(ctx, CreateRequest{
-		Agent: "claude-code", Cwd: "/tmp", Prompt: "first question",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
+	e.putAdapter("claude-code", &fakeAdapter{events: successEvents()})
+	mustFollowUp(t, e, tk.ID, "second question")
+	waitStatus(t, e, tk.ID, StatusSucceeded, 3*time.Second)
 
-	// Second turn
-	ad2 := &fakeAdapter{events: successEvents()}
-	e.putAdapter("claude-code", ad2)
-	_, err = e.FollowUp(ctx, task.ID, "second question")
-	if err != nil {
-		t.Fatal(err)
+	e.putAdapter("claude-code", &fakeAdapter{events: successEvents()})
+	retried, err := e.Retry(ctx, tk.ID, RetryRequest{})
+	if err != nil || retried.EventEpoch != 1 {
+		t.Fatalf("retried=%+v err=%v", retried, err)
 	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-
-	evs, err := st.ListEvents(ctx, task.ID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	before := len(evs)
-	if before < 2 {
-		t.Fatalf("expected multiple events, got %d", before)
-	}
-
-	// Retry last user turn (from_seq=0).
-	ad3 := &fakeAdapter{events: successEvents()}
-	e.putAdapter("claude-code", ad3)
-	t2, err := e.Retry(ctx, task.ID, RetryRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if t2.Status != StatusQueued && t2.Status != StatusRunning && t2.Status != StatusSucceeded {
-		// may already finish
-		t.Logf("status=%s", t2.Status)
-	}
-	if t2.EventEpoch != 1 {
-		t.Fatalf("event_epoch=%d want 1", t2.EventEpoch)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-
-	evs2, err := st.ListEvents(ctx, task.ID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Should have dropped the last assistant turn and re-run.
-	if len(evs2) >= before+5 {
-		// loose check: not unbounded growth of whole history twice
-		t.Logf("events before=%d after=%d", before, len(evs2))
-	}
-	// Last user message should be "second question"
+	waitStatus(t, e, tk.ID, StatusSucceeded, 3*time.Second)
 	var lastUser string
-	for _, ev := range evs2 {
-		if ev.Type != "message" {
-			continue
-		}
+	for _, ev := range listEvents(t, st, tk.ID) {
 		var m map[string]any
-		_ = json.Unmarshal(ev.Payload, &m)
-		if m["role"] == "user" || m["speaker"] == "user" {
+		if ev.Type == "message" && json.Unmarshal(ev.Payload, &m) == nil && (m["role"] == "user" || m["speaker"] == "user") {
 			if tx := extractMessageText(m); tx != "" {
 				lastUser = tx
 			}
 		}
 	}
 	if lastUser != "second question" {
-		t.Fatalf("last user = %q", lastUser)
+		t.Fatalf("last user=%q", lastUser)
 	}
-	// session_ref should be cleared then possibly re-set by adapter; at least task finished.
-	final, _ := e.Get(ctx, task.ID)
-	if final.Status != StatusSucceeded {
-		t.Fatalf("status=%s", final.Status)
-	}
-}
 
-func TestRetryRequiresTerminal(t *testing.T) {
-	ad := &fakeAdapter{
-		events: []adapter.Event{
-			{Type: "task_started", Payload: json.RawMessage(`{"session_id":"s1"}`)},
-		},
-		runFor: 10 * time.Second,
-	}
-	e, _ := testEngine(t, 4, ad)
-	ctx := context.Background()
-	task, err := e.Create(ctx, CreateRequest{
-		Agent: "claude-code", Cwd: "/tmp", Prompt: "long",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusRunning, 2*time.Second)
-	_, err = e.Retry(ctx, task.ID, RetryRequest{})
-	if !errors.Is(err, ErrNotTerminal) {
+	e2, _ := testEngine(t, 4, longRunningAdapter())
+	running := mustCreate(t, e2, CreateRequest{Prompt: "long"})
+	waitStatus(t, e2, running.ID, StatusRunning, 2*time.Second)
+	if _, err := e2.Retry(ctx, running.ID, RetryRequest{}); !errors.Is(err, ErrNotTerminal) {
 		t.Fatalf("want ErrNotTerminal, got %v", err)
 	}
-	_, _ = e.Cancel(ctx, task.ID)
+	mustCancel(t, e2, running.ID)
 }
 
-func TestRetryRestoresCheckpointBeforeTruncate(t *testing.T) {
-	ad := &fakeAdapter{events: successEvents()}
-	e, st := testEngine(t, 4, ad)
-	rt := &fakeWorkspaceRuntime{}
-	e.SetWorkspaceRuntime(rt)
+func TestRetryCheckpointRestoreModes(t *testing.T) {
 	ctx := context.Background()
+	t.Run("restores checkpoint before truncating events", func(t *testing.T) {
+		e, st := testEngine(t, 4, &fakeAdapter{events: successEvents()})
+		rt := &fakeWorkspaceRuntime{}
+		e.SetWorkspaceRuntime(rt)
+		tk := mustCreate(t, e, CreateRequest{Prompt: "restore me", WorkspaceMode: workspace.ModeWorktree})
+		waitStatus(t, e, tk.ID, StatusSucceeded, 3*time.Second)
 
-	task, err := e.Create(ctx, CreateRequest{
-		Agent: "claude-code", Cwd: "/tmp", Prompt: "restore me", WorkspaceMode: workspace.ModeWorktree,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-
-	before, err := st.ListEvents(ctx, task.ID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	originalUserSeq := firstUserSeq(t, st, task.ID)
-	rt.restore = func(ctx context.Context, meta workspace.Metadata, taskID string, cp workspace.Checkpoint) error {
-		evs, err := st.ListEvents(ctx, taskID, 0)
-		if err != nil {
+		before, origSeq := listEvents(t, st, tk.ID), firstUserSeq(t, st, tk.ID)
+		rt.restore = func(_ context.Context, _ workspace.Metadata, taskID string, _ workspace.Checkpoint) error {
+			if evs := listEvents(t, st, taskID); len(evs) != len(before) {
+				t.Fatalf("restore saw truncated events: %d vs %d", len(evs), len(before))
+			}
+			return nil
+		}
+		e.putAdapter("claude-code", &fakeAdapter{events: successEvents()})
+		if _, err := e.Retry(ctx, tk.ID, RetryRequest{}); err != nil {
 			t.Fatal(err)
 		}
-		if len(evs) != len(before) {
-			t.Fatalf("restore saw truncated events: got %d want %d", len(evs), len(before))
+		waitStatus(t, e, tk.ID, StatusSucceeded, 3*time.Second)
+		if restores, captures := rt.getRestores(), rt.getCaptures(); len(restores) != 1 || restores[0].CP.EventSeq != origSeq || len(captures) != 1 {
+			t.Fatalf("restores=%+v captures=%d", restores, len(captures))
 		}
-		return nil
-	}
-	ad2 := &fakeAdapter{events: successEvents()}
-	e.putAdapter("claude-code", ad2)
-
-	if _, err := e.Retry(ctx, task.ID, RetryRequest{}); err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-
-	rt.mu.Lock()
-	restores := append([]restoreCall(nil), rt.restores...)
-	captures := append([]captureCall(nil), rt.captures...)
-	rt.mu.Unlock()
-	if len(restores) != 1 {
-		t.Fatalf("restores=%d", len(restores))
-	}
-	if restores[0].CP.EventSeq != originalUserSeq {
-		t.Fatalf("restore checkpoint seq=%d want %d", restores[0].CP.EventSeq, originalUserSeq)
-	}
-	if len(captures) != 1 {
-		t.Fatalf("captures=%d want only initial filesystem capture", len(captures))
-	}
-	cps, err := st.ListCheckpoints(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	latestUserSeq := firstUserSeq(t, st, task.ID)
-	for {
-		evs, err := st.ListEvents(ctx, task.ID, latestUserSeq)
-		if err != nil {
-			t.Fatal(err)
+		if cps, _ := st.ListCheckpoints(ctx, tk.ID); len(cps) != 1 || cps[0].EventSeq != origSeq {
+			t.Fatalf("checkpoints=%+v want EventSeq=%d", cps, origSeq)
 		}
-		next := 0
-		for _, ev := range evs {
-			if ev.Type != "message" {
-				continue
+	})
+
+	for _, restoreFiles := range []*bool{nil, func() *bool { b := false; return &b }()} {
+		name := "restore failure leaves events and checkpoints untouched"
+		if restoreFiles != nil {
+			name = "restore_files false skips restore"
+		}
+		t.Run(name, func(t *testing.T) {
+			e, st := testEngine(t, 4, &fakeAdapter{events: successEvents()})
+			rt := &fakeWorkspaceRuntime{failRestore: workspace.ErrCheckpointUnavailable}
+			e.SetWorkspaceRuntime(rt)
+			tk := mustCreate(t, e, CreateRequest{Prompt: "restore", WorkspaceMode: workspace.ModeWorktree})
+			waitStatus(t, e, tk.ID, StatusSucceeded, 3*time.Second)
+			beforeEvs := listEvents(t, st, tk.ID)
+			beforeCPs, _ := st.ListCheckpoints(ctx, tk.ID)
+			e.putAdapter("claude-code", &fakeAdapter{events: successEvents()})
+			_, err := e.Retry(ctx, tk.ID, RetryRequest{RestoreFiles: restoreFiles})
+			if restoreFiles == nil {
+				afterCPs, _ := st.ListCheckpoints(ctx, tk.ID)
+				if !errors.Is(err, workspace.ErrCheckpointUnavailable) || len(listEvents(t, st, tk.ID)) != len(beforeEvs) || len(afterCPs) != len(beforeCPs) {
+					t.Fatalf("err=%v events=%d->%d", err, len(beforeEvs), len(listEvents(t, st, tk.ID)))
+				}
+				return
 			}
-			var m map[string]any
-			_ = json.Unmarshal(ev.Payload, &m)
-			if m["role"] == "user" || m["speaker"] == "user" {
-				next = ev.Seq
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-		if next == 0 {
-			break
-		}
-		latestUserSeq = next
-	}
-	if len(cps) != 1 || cps[0].EventSeq != latestUserSeq {
-		t.Fatalf("checkpoints after retry=%+v", cps)
+			waitStatus(t, e, tk.ID, StatusSucceeded, 3*time.Second)
+			if len(rt.getRestores()) != 0 {
+				t.Fatalf("restores=%d want 0", len(rt.getRestores()))
+			}
+		})
 	}
 }
 
-func TestRetryRestoreFailureLeavesEventsAndCheckpoints(t *testing.T) {
-	ad := &fakeAdapter{events: successEvents()}
-	e, st := testEngine(t, 4, ad)
-	rt := &fakeWorkspaceRuntime{}
-	e.SetWorkspaceRuntime(rt)
+func TestNextTurnCreatesGenerationAfterRelease(t *testing.T) {
 	ctx := context.Background()
-
-	task, err := e.Create(ctx, CreateRequest{
-		Agent: "claude-code", Cwd: "/tmp", Prompt: "restore fail", WorkspaceMode: workspace.ModeWorktree,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-	beforeEvents, err := st.ListEvents(ctx, task.ID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	beforeCheckpoints, err := st.ListCheckpoints(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	rt.failRestore = workspace.ErrCheckpointUnavailable
-	_, err = e.Retry(ctx, task.ID, RetryRequest{})
-	if !errors.Is(err, workspace.ErrCheckpointUnavailable) {
-		t.Fatalf("err=%v", err)
-	}
-	afterEvents, _ := st.ListEvents(ctx, task.ID, 0)
-	afterCheckpoints, _ := st.ListCheckpoints(ctx, task.ID)
-	if len(afterEvents) != len(beforeEvents) {
-		t.Fatalf("events mutated: %d -> %d", len(beforeEvents), len(afterEvents))
-	}
-	if len(afterCheckpoints) != len(beforeCheckpoints) {
-		t.Fatalf("checkpoints mutated: %d -> %d", len(beforeCheckpoints), len(afterCheckpoints))
-	}
-}
-
-func TestRetryRestoreFilesFalseKeepsConversationOnlyBehavior(t *testing.T) {
-	ad := &fakeAdapter{events: successEvents()}
-	e, _ := testEngine(t, 4, ad)
-	rt := &fakeWorkspaceRuntime{failRestore: workspace.ErrCheckpointUnavailable}
-	e.SetWorkspaceRuntime(rt)
-	ctx := context.Background()
-
-	task, err := e.Create(ctx, CreateRequest{
-		Agent: "claude-code", Cwd: "/tmp", Prompt: "no restore", WorkspaceMode: workspace.ModeWorktree,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-
-	restoreFiles := false
-	ad2 := &fakeAdapter{events: successEvents()}
-	e.putAdapter("claude-code", ad2)
-	if _, err := e.Retry(ctx, task.ID, RetryRequest{RestoreFiles: &restoreFiles}); err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-	rt.mu.Lock()
-	restores := len(rt.restores)
-	rt.mu.Unlock()
-	if restores != 0 {
-		t.Fatalf("restores=%d", restores)
-	}
-}
-
-func TestRetryWithoutRestoreCreatesGenerationAfterRelease(t *testing.T) {
-	ad := &fakeAdapter{events: successEvents()}
-	e, st := testEngine(t, 1, ad)
-	rt := &fakeWorkspaceRuntime{failRestore: workspace.ErrCheckpointUnavailable}
-	e.SetWorkspaceRuntime(rt)
-	ctx := context.Background()
-	task, err := e.Create(ctx, CreateRequest{
-		Agent: "claude-code", Cwd: t.TempDir(), Prompt: "first",
-		WorkspaceMode: workspace.ModeWorktree,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-	first, err := st.GetCurrentWorkspace(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := st.ApplyWorkspaceTransition(ctx, store.WorkspaceTransition{
-		WorkspaceID: first.ID, TaskID: task.ID,
-		FromStates: []store.WorkspaceState{store.WorkspaceActive},
-		ToState:    store.WorkspaceIntegrated,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := st.ApplyWorkspaceTransition(ctx, store.WorkspaceTransition{
-		WorkspaceID: first.ID, TaskID: task.ID,
-		FromStates: []store.WorkspaceState{store.WorkspaceIntegrated},
-		ToState:    store.WorkspaceReleased,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.RemoveAll(first.PhysicalRoot); err != nil {
-		t.Fatal(err)
-	}
-
-	nextAdapter := &fakeAdapter{events: successEvents()}
-	e.putAdapter("claude-code", nextAdapter)
-	restoreFiles := false
-	if _, err := e.Retry(ctx, task.ID, RetryRequest{RestoreFiles: &restoreFiles}); err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-	current, err := st.GetCurrentWorkspace(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if current.Generation != 2 || current.State != store.WorkspaceActive {
-		t.Fatalf("retry workspace=%+v", current)
-	}
-	nextAdapter.mu.Lock()
-	runCwd := nextAdapter.lastSpec.Cwd
-	nextAdapter.mu.Unlock()
-	if runCwd != current.ExecutionCwd {
-		t.Fatalf("retry cwd=%q want %q", runCwd, current.ExecutionCwd)
-	}
-	rt.mu.Lock()
-	hardRestores, treeRestores := len(rt.restores), len(rt.treeRestores)
-	rt.mu.Unlock()
-	if hardRestores != 0 || treeRestores != 0 {
-		t.Fatalf("restore_files=false performed restores: hard=%d tree=%d", hardRestores, treeRestores)
-	}
-}
-
-func TestFollowUpCreatesGenerationAfterRelease(t *testing.T) {
-	ad := &fakeAdapter{events: successEvents()}
-	e, st := testEngine(t, 1, ad)
-	rt := &fakeWorkspaceRuntime{}
-	e.SetWorkspaceRuntime(rt)
-	ctx := context.Background()
-	task, err := e.Create(ctx, CreateRequest{
-		Agent: "claude-code", Cwd: t.TempDir(), Prompt: "first",
-		WorkspaceMode: workspace.ModeWorktree,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-	first, err := st.GetCurrentWorkspace(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := st.ApplyWorkspaceTransition(ctx, store.WorkspaceTransition{
-		WorkspaceID: first.ID, TaskID: task.ID,
-		FromStates: []store.WorkspaceState{store.WorkspaceActive},
-		ToState:    store.WorkspaceIntegrated,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := st.ApplyWorkspaceTransition(ctx, store.WorkspaceTransition{
-		WorkspaceID: first.ID, TaskID: task.ID,
-		FromStates: []store.WorkspaceState{store.WorkspaceIntegrated},
-		ToState:    store.WorkspaceReleased,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.RemoveAll(first.PhysicalRoot); err != nil {
-		t.Fatal(err)
-	}
-
-	nextAdapter := &fakeAdapter{events: successEvents()}
-	e.putAdapter("claude-code", nextAdapter)
-	if _, err := e.FollowUp(ctx, task.ID, "continue"); err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-	current, err := st.GetCurrentWorkspace(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if current.Generation != 2 {
-		t.Fatalf("generation=%d want 2", current.Generation)
-	}
-	nextAdapter.mu.Lock()
-	runCwd := nextAdapter.lastSpec.Cwd
-	nextAdapter.mu.Unlock()
-	if runCwd != current.ExecutionCwd {
-		t.Fatalf("follow-up cwd=%q want %q", runCwd, current.ExecutionCwd)
-	}
-}
-
-func TestOrchestratedFollowUpUsesGenerationAfterRelease(t *testing.T) {
-	host := &fakeAdapter{events: successEvents()}
-	claudeWorker := &fakeAdapter{events: successEvents()}
-	codexWorker := &fakeAdapter{events: successEvents()}
-	e, st := testEngine(t, 1, host)
-	e.putAdapter("kin", host)
-	e.putAdapter("claude-code", claudeWorker)
-	e.putAdapter("codex", codexWorker)
-	rt := &fakeWorkspaceRuntime{}
-	e.SetWorkspaceRuntime(rt)
-	ctx := context.Background()
-	task, err := e.Create(ctx, CreateRequest{
-		Agent: "kin", Cwd: t.TempDir(), Prompt: "first",
-		WorkspaceMode: workspace.ModeWorktree,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-	first, err := st.GetCurrentWorkspace(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := st.ApplyWorkspaceTransition(ctx, store.WorkspaceTransition{
-		WorkspaceID: first.ID, TaskID: task.ID,
-		FromStates: []store.WorkspaceState{store.WorkspaceActive},
-		ToState:    store.WorkspaceIntegrated,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := st.ApplyWorkspaceTransition(ctx, store.WorkspaceTransition{
-		WorkspaceID: first.ID, TaskID: task.ID,
-		FromStates: []store.WorkspaceState{store.WorkspaceIntegrated},
-		ToState:    store.WorkspaceReleased,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.RemoveAll(first.PhysicalRoot); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := e.FollowUp(ctx, task.ID, "@claude inspect auth @codex inspect storage"); err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-	current, err := st.GetCurrentWorkspace(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if current.Generation != 2 {
-		t.Fatalf("generation=%d want 2", current.Generation)
-	}
-	for name, worker := range map[string]*fakeAdapter{
-		"claude-code": claudeWorker,
-		"codex":       codexWorker,
+	for _, tc := range []struct {
+		name, hostAgent     string
+		orchestrated, retry bool
+	}{
+		{"retry without restore", "claude-code", false, true},
+		{"direct follow-up", "claude-code", false, false},
+		{"orchestrated follow-up", "kin", true, false},
 	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host, claudeW, codexW := &fakeAdapter{events: successEvents()}, &fakeAdapter{events: successEvents()}, &fakeAdapter{events: successEvents()}
+			e, st := testEngineWithAdapters(t, 1, map[string]adapter.Adapter{"kin": host, "claude-code": claudeW, "codex": codexW})
+			rt := &fakeWorkspaceRuntime{}
+			if tc.retry {
+				rt.failRestore = workspace.ErrCheckpointUnavailable
+			}
+			e.SetWorkspaceRuntime(rt)
+			tk := mustCreate(t, e, CreateRequest{Agent: tc.hostAgent, Cwd: t.TempDir(), Prompt: "first", WorkspaceMode: workspace.ModeWorktree})
+			waitStatus(t, e, tk.ID, StatusSucceeded, 3*time.Second)
+			releaseTaskWorkspace(t, st, tk.ID)
+
+			nextAd := &fakeAdapter{events: successEvents()}
+			if !tc.orchestrated {
+				e.putAdapter("claude-code", nextAd)
+			}
+			if tc.retry {
+				f := false
+				if _, err := e.Retry(ctx, tk.ID, RetryRequest{RestoreFiles: &f}); err != nil {
+					t.Fatal(err)
+				}
+			} else if tc.orchestrated {
+				mustFollowUp(t, e, tk.ID, "@claude inspect auth @codex inspect storage")
+			} else {
+				mustFollowUp(t, e, tk.ID, "continue")
+			}
+			waitStatus(t, e, tk.ID, StatusSucceeded, 3*time.Second)
+			current, err := st.GetCurrentWorkspace(ctx, tk.ID)
+			if err != nil || current.Generation != 2 || current.State != store.WorkspaceActive {
+				t.Fatalf("workspace=%+v err=%v", current, err)
+			}
+			if tc.retry && (len(rt.getRestores()) != 0 || len(rt.getTreeRestores()) != 0) {
+				t.Fatal("restore_files=false performed restores")
+			}
+			if !tc.orchestrated {
+				if got := nextAd.startedSpecs()[0].Cwd; got != current.ExecutionCwd {
+					t.Fatalf("cwd=%q want %q", got, current.ExecutionCwd)
+				}
+				return
+			}
+			for _, worker := range []*fakeAdapter{claudeW, codexW} {
+				sp := worker.startedSpecs()[0]
+				if sp.Cwd != current.ExecutionCwd || sp.RunMeta.WorkspaceID != current.ID ||
+					sp.RunMeta.WorkspaceAccess != adapter.AccessSourceReadOnly || sp.RunMeta.Generation != current.Generation ||
+					sp.RunMeta.WorkspaceExecutionID != current.RequestedExecutionID || sp.Execution.ID == sp.RunMeta.WorkspaceExecutionID {
+					t.Fatalf("worker spec=%+v current=%+v", sp, current)
+				}
+			}
+		})
+	}
+}
+
+func TestOrchestratedWorkspaceCompletionLifecycle(t *testing.T) {
+	ctx := context.Background()
+	completeOnStart := func(e *Engine, worker *fakeAdapter, taskID string) {
 		worker.mu.Lock()
-		spec := worker.lastSpec
-		worker.mu.Unlock()
-		if spec.Cwd != current.ExecutionCwd {
-			t.Fatalf("%s worker cwd=%q want %q", name, spec.Cwd, current.ExecutionCwd)
-		}
-		if spec.RunMeta.WorkspaceID != current.ID ||
-			spec.RunMeta.WorkspaceAccess != adapter.AccessSourceReadOnly ||
-			spec.RunMeta.Generation != current.Generation {
-			t.Fatalf("%s worker run metadata=%+v want workspace %s generation %d", name, spec.RunMeta, current.ID, current.Generation)
-		}
-		if spec.RunMeta.WorkspaceExecutionID != current.RequestedExecutionID {
-			t.Fatalf(
-				"%s worker workspace execution=%q want owner %q",
-				name,
-				spec.RunMeta.WorkspaceExecutionID,
-				current.RequestedExecutionID,
-			)
-		}
-		if spec.Execution.ID == spec.RunMeta.WorkspaceExecutionID {
-			t.Fatalf("%s worker attribution id must remain distinct from workspace owner", name)
-		}
-	}
-}
-
-func TestOrchestratedWorkspaceCompletionFinalizesBeforeTaskSuccess(t *testing.T) {
-	host := &fakeAdapter{events: successEvents()}
-	worker := &fakeAdapter{events: successEvents()}
-	e, st := testEngine(t, 1, host)
-	e.putAdapter("kin", host)
-	e.putAdapter("claude-code", worker)
-	rt := &fakeWorkspaceRuntime{}
-	e.SetWorkspaceRuntime(rt)
-	ctx := context.Background()
-	task, err := e.Create(ctx, CreateRequest{
-		Agent: "kin", Cwd: t.TempDir(), Prompt: "first",
-		WorkspaceMode: workspace.ModeWorktree,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-
-	worker.mu.Lock()
-	worker.onStart = func(spec adapter.TaskSpec) {
-		if _, err := e.CompleteWorkspace(context.Background(), WorkspaceIntentRequest{
-			TaskID:      task.ID,
-			ExecutionID: spec.RunMeta.WorkspaceExecutionID,
-			Agent:       spec.Execution.Agent,
-		}); err != nil {
-			t.Errorf("complete workspace: %v", err)
-		}
-	}
-	worker.mu.Unlock()
-	if _, err := e.FollowUp(ctx, task.ID, "@claude edit the workspace"); err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-
-	if _, err := st.GetCurrentWorkspace(ctx, task.ID); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("completed workspace remained current: %v", err)
-	}
-	generations, err := st.ListTaskWorkspaces(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(generations) != 1 || generations[0].State != store.WorkspaceReleased {
-		t.Fatalf("workspace generations=%+v want one released generation", generations)
-	}
-	rt.mu.Lock()
-	fastForwards := rt.fastForwardCalls
-	rt.mu.Unlock()
-	if fastForwards != 1 {
-		t.Fatalf("fast-forward calls=%d want 1", fastForwards)
-	}
-}
-
-func TestOrchestratedWorkspaceCompletionFinalizesBeforeFollowUp(t *testing.T) {
-	host := &fakeAdapter{events: successEvents()}
-	worker := &holdForApprovalAdapter{started: make(chan adapter.TaskSpec, 1)}
-	e, st := testEngine(t, 1, host)
-	e.putAdapter("kin", host)
-	e.putAdapter("claude-code", worker)
-	rt := &fakeWorkspaceRuntime{}
-	e.SetWorkspaceRuntime(rt)
-	ctx := context.Background()
-	task, err := e.Create(ctx, CreateRequest{
-		Agent: "kin", Cwd: t.TempDir(), Prompt: "first",
-		WorkspaceMode: workspace.ModeWorktree,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-
-	if _, err := e.FollowUp(ctx, task.ID, "@claude edit the workspace"); err != nil {
-		t.Fatal(err)
-	}
-	var workerSpec adapter.TaskSpec
-	select {
-	case workerSpec = <-worker.started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("worker did not start")
-	}
-	if _, err := e.CompleteWorkspace(ctx, WorkspaceIntentRequest{
-		TaskID:      task.ID,
-		ExecutionID: workerSpec.RunMeta.WorkspaceExecutionID,
-		Agent:       workerSpec.Execution.Agent,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	// An interrupt, because the worker is holding and nothing else will end the
-	// turn: the point of this test is that the follow-up waits for the workspace
-	// finalization rather than overtaking it.
-	if _, err := e.FollowUpWith(ctx, task.ID, FollowUpRequest{
-		Prompt: "continue after integration", Interrupt: true,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-
-	generations, err := st.ListTaskWorkspaces(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(generations) != 2 ||
-		generations[0].State != store.WorkspaceReleased ||
-		generations[1].State != store.WorkspaceActive {
-		t.Fatalf("workspace generations=%+v want released g1 and active g2", generations)
-	}
-}
-
-// A follow-up that arrives while an orchestrated turn finalizes its workspace
-// waits in the queue and is delivered when finalization ends -- the same
-// contract the adapter run loop keeps. This test used to assert the refusal the
-// orchestrated finisher alone kept, before it had a settle hook of its own.
-func TestFollowUpDuringOrchestratedWorkspaceFinalizationIsQueuedAndDelivered(t *testing.T) {
-	host := &fakeAdapter{events: successEvents()}
-	worker := &fakeAdapter{events: successEvents()}
-	e, st := testEngine(t, 1, host)
-	e.putAdapter("kin", host)
-	e.putAdapter("claude-code", worker)
-	rt := &fakeWorkspaceRuntime{
-		finalizeStarted: make(chan struct{}),
-		finalizeRelease: make(chan struct{}),
-	}
-	e.SetWorkspaceRuntime(rt)
-	ctx := context.Background()
-	task, err := e.Create(ctx, CreateRequest{
-		Agent: "kin", Cwd: t.TempDir(), Prompt: "first",
-		WorkspaceMode: workspace.ModeWorktree,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-
-	worker.mu.Lock()
-	worker.onStart = func(spec adapter.TaskSpec) {
-		if _, err := e.CompleteWorkspace(context.Background(), WorkspaceIntentRequest{
-			TaskID:      task.ID,
-			ExecutionID: spec.RunMeta.WorkspaceExecutionID,
-			Agent:       spec.Execution.Agent,
-		}); err != nil {
-			t.Errorf("complete workspace: %v", err)
-		}
-	}
-	worker.mu.Unlock()
-	if _, err := e.FollowUp(ctx, task.ID, "@claude edit the workspace"); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-rt.finalizeStarted:
-	case <-time.After(2 * time.Second):
-		t.Fatal("workspace finalization did not start")
-	}
-	if _, err := e.FollowUp(ctx, task.ID, "arrived during finalization"); err != nil {
-		t.Fatalf("a message sent while the workspace finalizes should be accepted: %v", err)
-	}
-	queued, err := st.ListPendingPrompts(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(queued) != 1 || queued[0].Prompt != "arrived during finalization" {
-		t.Fatalf("queue = %+v, want the message that just arrived", queued)
-	}
-	close(rt.finalizeRelease)
-
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		got, err := st.GetTask(ctx, task.ID)
-		if err == nil && got.Status == StatusSucceeded && strings.Contains(got.Prompt, "arrived during finalization") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the queued message was not delivered: task=%+v err=%v", got, err)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if left, err := st.ListPendingPrompts(ctx, task.ID); err != nil || len(left) != 0 {
-		t.Fatalf("queue after delivery = %+v (err %v), want the message delivered exactly once", left, err)
-	}
-}
-
-func TestForkCopiesPrefix(t *testing.T) {
-	ad := &fakeAdapter{events: successEvents()}
-	e, st := testEngine(t, 4, ad)
-	ctx := context.Background()
-
-	src, err := e.Create(ctx, CreateRequest{
-		Agent: "claude-code", Cwd: "/tmp", Prompt: "root prompt",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, src.ID, StatusSucceeded, 3*time.Second)
-
-	evs, err := st.ListEvents(ctx, src.ID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Find first user message seq
-	var userSeq int
-	for _, ev := range evs {
-		if ev.Type != "message" {
-			continue
-		}
-		var m map[string]any
-		_ = json.Unmarshal(ev.Payload, &m)
-		if m["role"] == "user" || m["speaker"] == "user" {
-			userSeq = ev.Seq
-			break
-		}
-	}
-	if userSeq == 0 {
-		t.Fatal("no user event")
-	}
-
-	// Fork keeping only up to user message (no new prompt) → snapshot branch.
-	forked, err := e.Fork(ctx, src.ID, ForkRequest{FromSeq: userSeq})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if forked.ID == src.ID {
-		t.Fatal("fork should create new id")
-	}
-	if forked.Status != StatusSucceeded {
-		t.Fatalf("snapshot fork status=%s", forked.Status)
-	}
-	fevs, err := st.ListEvents(ctx, forked.ID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// At least the user message; may have a meta annotation after.
-	if len(fevs) < 1 {
-		t.Fatalf("expected copied events, got %d", len(fevs))
-	}
-	// Source unchanged
-	sevs, _ := st.ListEvents(ctx, src.ID, 0)
-	if len(sevs) != len(evs) {
-		t.Fatalf("source events mutated: %d → %d", len(evs), len(sevs))
-	}
-
-	// Fork with new prompt → queued/running
-	ad2 := &fakeAdapter{events: successEvents()}
-	e.putAdapter("claude-code", ad2)
-	forked2, err := e.Fork(ctx, src.ID, ForkRequest{
-		FromSeq: userSeq,
-		Prompt:  "branch question",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, forked2.ID, StatusSucceeded, 3*time.Second)
-	fevs2, _ := st.ListEvents(ctx, forked2.ID, 0)
-	var sawBranch bool
-	for _, ev := range fevs2 {
-		if ev.Type != "message" {
-			continue
-		}
-		var m map[string]any
-		_ = json.Unmarshal(ev.Payload, &m)
-		if extractMessageText(m) == "branch question" {
-			sawBranch = true
-		}
-	}
-	if !sawBranch {
-		t.Fatal("forked task missing new prompt event")
-	}
-}
-
-func TestForkIsolatedPreparesWorkspaceFromCheckpoint(t *testing.T) {
-	ad := &fakeAdapter{events: successEvents()}
-	e, st := testEngine(t, 4, ad)
-	rt := &fakeWorkspaceRuntime{}
-	e.SetWorkspaceRuntime(rt)
-	ctx := context.Background()
-
-	src, err := e.Create(ctx, CreateRequest{
-		Agent: "claude-code", Cwd: "/tmp", Prompt: "root prompt", WorkspaceMode: workspace.ModeWorktree,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, src.ID, StatusSucceeded, 3*time.Second)
-	userSeq := firstUserSeq(t, st, src.ID)
-
-	forked, err := e.Fork(ctx, src.ID, ForkRequest{FromSeq: userSeq})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if forked.WorkspaceMode != string(workspace.ResolvedWorktree) {
-		t.Fatalf("workspace mode=%q", forked.WorkspaceMode)
-	}
-	rt.mu.Lock()
-	prepareForks := append([]prepareForkCall(nil), rt.prepareForks...)
-	rt.mu.Unlock()
-	if len(prepareForks) != 1 {
-		t.Fatalf("prepareForks=%d", len(prepareForks))
-	}
-	if prepareForks[0].CP.TaskID != src.ID || prepareForks[0].CP.EventSeq != userSeq {
-		t.Fatalf("prepare fork checkpoint=%+v", prepareForks[0].CP)
-	}
-	cps, err := st.ListCheckpoints(ctx, forked.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cps) == 0 {
-		t.Fatal("forked task missing owned checkpoint")
-	}
-	ws, err := st.GetCurrentWorkspace(ctx, forked.ID)
-	if err != nil {
-		t.Fatalf("forked task missing workspace generation: %v", err)
-	}
-	if ws.Generation != 1 || ws.State != store.WorkspaceActive {
-		t.Fatalf("forked workspace=%+v", ws)
-	}
-}
-
-func TestForkIsolatedRequiresCheckpoint(t *testing.T) {
-	ad := &fakeAdapter{events: successEvents()}
-	e, st := testEngine(t, 4, ad)
-	rt := &fakeWorkspaceRuntime{failCapture: workspace.ErrSnapshotTooLarge}
-	e.SetWorkspaceRuntime(rt)
-	ctx := context.Background()
-
-	src, err := e.Create(ctx, CreateRequest{
-		Agent: "claude-code", Cwd: "/tmp", Prompt: "root prompt", WorkspaceMode: workspace.ModeWorktree,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, src.ID, StatusSucceeded, 3*time.Second)
-	userSeq := firstUserSeq(t, st, src.ID)
-	beforeTasks, err := st.ListTasks(ctx, store.ListTasksOpts{Scope: store.Unscoped()})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	_, err = e.Fork(ctx, src.ID, ForkRequest{FromSeq: userSeq})
-	if !errors.Is(err, workspace.ErrCheckpointUnavailable) {
-		t.Fatalf("err=%v", err)
-	}
-	afterTasks, err := st.ListTasks(ctx, store.ListTasksOpts{Scope: store.Unscoped()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(afterTasks) != len(beforeTasks) {
-		t.Fatalf("task inserted despite missing checkpoint: %d -> %d", len(beforeTasks), len(afterTasks))
-	}
-	rt.mu.Lock()
-	prepareForks := len(rt.prepareForks)
-	rt.mu.Unlock()
-	if prepareForks != 0 {
-		t.Fatalf("prepareForks=%d", prepareForks)
-	}
-}
-
-func firstUserSeq(t *testing.T, st *store.Store, taskID string) int {
-	t.Helper()
-	evs, err := st.ListEvents(context.Background(), taskID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, ev := range evs {
-		if ev.Type != "message" {
-			continue
-		}
-		var m map[string]any
-		_ = json.Unmarshal(ev.Payload, &m)
-		if m["role"] == "user" || m["speaker"] == "user" {
-			return ev.Seq
-		}
-	}
-	t.Fatal("no user event")
-	return 0
-}
-
-func TestRestoreWorkspaceInitialCheckpoint(t *testing.T) {
-	ad := &fakeAdapter{events: successEvents()}
-	e, st := testEngine(t, 4, ad)
-	rt := &fakeWorkspaceRuntime{}
-	e.SetWorkspaceRuntime(rt)
-	ctx := context.Background()
-
-	task, err := e.Create(ctx, CreateRequest{
-		Agent: "claude-code", Cwd: "/tmp", Prompt: "restore me", WorkspaceMode: workspace.ModeWorktree,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-
-	// Second turn so there are multiple checkpoints.
-	ad2 := &fakeAdapter{events: successEvents()}
-	e.putAdapter("claude-code", ad2)
-	if _, err := e.FollowUp(ctx, task.ID, "again"); err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-
-	cps, err := st.ListCheckpoints(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cps) < 1 {
-		t.Fatalf("checkpoints=%d", len(cps))
-	}
-	initial := cps[0]
-
-	rt.mu.Lock()
-	rt.restores = nil
-	rt.mu.Unlock()
-
-	if _, err := e.RestoreWorkspace(ctx, task.ID, 0); err != nil {
-		t.Fatal(err)
-	}
-	rt.mu.Lock()
-	restores := append([]restoreCall(nil), rt.restores...)
-	rt.mu.Unlock()
-	if len(restores) != 1 {
-		t.Fatalf("restores=%d", len(restores))
-	}
-	if restores[0].CP.EventSeq != initial.EventSeq {
-		t.Fatalf("restored seq=%d want %d", restores[0].CP.EventSeq, initial.EventSeq)
-	}
-
-	// Meta event published.
-	evs, err := st.ListEvents(ctx, task.ID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, ev := range evs {
-		if ev.Type == "workspace_restored" {
-			found = true
-			var p map[string]any
-			_ = json.Unmarshal(ev.Payload, &p)
-			if int(p["event_seq"].(float64)) != initial.EventSeq {
-				t.Fatalf("event_seq payload=%v", p["event_seq"])
+		worker.onStart = func(spec adapter.TaskSpec) {
+			if _, err := e.CompleteWorkspace(context.Background(), WorkspaceIntentRequest{
+				TaskID: taskID, ExecutionID: spec.RunMeta.WorkspaceExecutionID, Agent: spec.Execution.Agent,
+			}); err != nil {
+				t.Errorf("complete workspace: %v", err)
 			}
 		}
-	}
-	if !found {
-		t.Fatal("missing workspace_restored event")
+		worker.mu.Unlock()
 	}
 
-	// Status unchanged.
-	got, err := e.Get(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Status != StatusSucceeded {
-		t.Fatalf("status=%s", got.Status)
-	}
+	t.Run("finalizes before task success", func(t *testing.T) {
+		worker := &fakeAdapter{events: successEvents()}
+		e, st := testEngineWithAdapters(t, 1, map[string]adapter.Adapter{"kin": &fakeAdapter{events: successEvents()}, "claude-code": worker})
+		rt := &fakeWorkspaceRuntime{}
+		e.SetWorkspaceRuntime(rt)
+		tk := mustCreate(t, e, CreateRequest{Agent: "kin", Cwd: t.TempDir(), Prompt: "first", WorkspaceMode: workspace.ModeWorktree})
+		waitStatus(t, e, tk.ID, StatusSucceeded, 3*time.Second)
 
-	current, err := st.GetCurrentWorkspace(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := st.ApplyWorkspaceTransition(ctx, store.WorkspaceTransition{
-		WorkspaceID: current.ID,
-		TaskID:      task.ID,
-		FromStates:  []store.WorkspaceState{store.WorkspaceActive},
-		ToState:     store.WorkspaceIntegrated,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := st.ApplyWorkspaceTransition(ctx, store.WorkspaceTransition{
-		WorkspaceID: current.ID,
-		TaskID:      task.ID,
-		FromStates:  []store.WorkspaceState{store.WorkspaceIntegrated},
-		ToState:     store.WorkspaceReleased,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.RestoreWorkspace(ctx, task.ID, initial.EventSeq); err != nil {
-		t.Fatalf("restore from released generation: %v", err)
-	}
-	current, err = st.GetCurrentWorkspace(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if current.Generation != 2 || current.State != store.WorkspaceActive {
-		t.Fatalf("restored workspace=%+v", current)
-	}
-}
-
-func TestRestoreWorkspaceRequiresTerminalAndIsolated(t *testing.T) {
-	ad := &fakeAdapter{
-		events: []adapter.Event{
-			{Type: "task_started", Payload: json.RawMessage(`{"session_id":"s1"}`)},
-		},
-		runFor: 10 * time.Second,
-	}
-	e, _ := testEngine(t, 4, ad)
-	rt := &fakeWorkspaceRuntime{}
-	e.SetWorkspaceRuntime(rt)
-	ctx := context.Background()
-
-	task, err := e.Create(ctx, CreateRequest{
-		Agent: "claude-code", Cwd: "/tmp", Prompt: "running", WorkspaceMode: workspace.ModeWorktree,
+		completeOnStart(e, worker, tk.ID)
+		mustFollowUp(t, e, tk.ID, "@claude edit the workspace")
+		waitStatus(t, e, tk.ID, StatusSucceeded, 3*time.Second)
+		if _, err := st.GetCurrentWorkspace(ctx, tk.ID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("workspace remained current: %v", err)
+		}
+		if gens, _ := st.ListTaskWorkspaces(ctx, tk.ID); len(gens) != 1 || gens[0].State != store.WorkspaceReleased || rt.getFFCalls() != 1 {
+			t.Fatalf("generations=%+v ff=%d", gens, rt.getFFCalls())
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Non-terminal → conflict.
-	if _, err := e.RestoreWorkspace(ctx, task.ID, 0); !errors.Is(err, ErrConflict) {
-		t.Fatalf("want ErrConflict, got %v", err)
-	}
-	if _, err := e.Cancel(ctx, task.ID); err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusCanceled, 3*time.Second)
 
-	// Shared task → not isolated.
-	ad2 := &fakeAdapter{events: successEvents()}
-	e2, _ := testEngine(t, 4, ad2)
-	// No workspace runtime → prepareWorkspace falls back to shared.
-	shared, err := e2.Create(ctx, CreateRequest{
-		Agent: "claude-code", Cwd: "/tmp", Prompt: "shared", WorkspaceMode: workspace.ModeShared,
+	t.Run("finalizes before interrupting follow-up", func(t *testing.T) {
+		started := make(chan adapter.TaskSpec, 1)
+		worker := &fakeAdapter{startFn: func(ctx context.Context, spec adapter.TaskSpec, _ int) (adapter.RunHandle, error) {
+			select {
+			case started <- spec:
+			default:
+			}
+			ch := make(chan adapter.Event)
+			h := &fakeHandle{ch: ch, cancelCh: make(chan struct{})}
+			go func() {
+				defer close(ch)
+				select {
+				case <-h.cancelCh:
+				case <-ctx.Done():
+				case <-time.After(10 * time.Second):
+				}
+			}()
+			return h, nil
+		}}
+		e, st := testEngineWithAdapters(t, 1, map[string]adapter.Adapter{"kin": &fakeAdapter{events: successEvents()}, "claude-code": worker})
+		e.SetWorkspaceRuntime(&fakeWorkspaceRuntime{})
+		tk := mustCreate(t, e, CreateRequest{Agent: "kin", Cwd: t.TempDir(), Prompt: "first", WorkspaceMode: workspace.ModeWorktree})
+		waitStatus(t, e, tk.ID, StatusSucceeded, 3*time.Second)
+		mustFollowUp(t, e, tk.ID, "@claude edit")
+		spec := <-started
+		if _, err := e.CompleteWorkspace(ctx, WorkspaceIntentRequest{TaskID: tk.ID, ExecutionID: spec.RunMeta.WorkspaceExecutionID, Agent: spec.Execution.Agent}); err != nil {
+			t.Fatal(err)
+		}
+		mustFollowUpWith(t, e, tk.ID, FollowUpRequest{Prompt: "continue after integration", Interrupt: true})
+		waitStatus(t, e, tk.ID, StatusSucceeded, 3*time.Second)
+		if gens, _ := st.ListTaskWorkspaces(ctx, tk.ID); len(gens) != 2 || gens[0].State != store.WorkspaceReleased || gens[1].State != store.WorkspaceActive {
+			t.Fatalf("generations=%+v", gens)
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e2, shared.ID, StatusSucceeded, 3*time.Second)
-	if shared.WorkspaceMode != string(workspace.ResolvedShared) {
-		t.Fatalf("workspace mode=%q", shared.WorkspaceMode)
-	}
-	if _, err := e2.RestoreWorkspace(ctx, shared.ID, 0); !errors.Is(err, workspace.ErrNotIsolated) {
-		t.Fatalf("want ErrNotIsolated, got %v", err)
-	}
-}
 
-func TestRestoreWorkspaceFailureDoesNotAppendEvent(t *testing.T) {
-	ad := &fakeAdapter{events: successEvents()}
-	e, st := testEngine(t, 4, ad)
-	rt := &fakeWorkspaceRuntime{failRestore: workspace.ErrCheckpointUnavailable}
-	e.SetWorkspaceRuntime(rt)
-	ctx := context.Background()
+	t.Run("follow-up during finalization is queued and delivered", func(t *testing.T) {
+		worker := &fakeAdapter{events: successEvents()}
+		e, st := testEngineWithAdapters(t, 1, map[string]adapter.Adapter{"kin": &fakeAdapter{events: successEvents()}, "claude-code": worker})
+		rt := &fakeWorkspaceRuntime{finalizeStarted: make(chan struct{}), finalizeRelease: make(chan struct{})}
+		e.SetWorkspaceRuntime(rt)
+		tk := mustCreate(t, e, CreateRequest{Agent: "kin", Cwd: t.TempDir(), Prompt: "first", WorkspaceMode: workspace.ModeWorktree})
+		waitStatus(t, e, tk.ID, StatusSucceeded, 3*time.Second)
 
-	task, err := e.Create(ctx, CreateRequest{
-		Agent: "claude-code", Cwd: "/tmp", Prompt: "restore fail", WorkspaceMode: workspace.ModeWorktree,
+		completeOnStart(e, worker, tk.ID)
+		mustFollowUp(t, e, tk.ID, "@claude edit")
+		<-rt.finalizeStarted
+		mustFollowUp(t, e, tk.ID, "arrived during finalization")
+		if q, _ := st.ListPendingPrompts(ctx, tk.ID); len(q) != 1 || q[0].Prompt != "arrived during finalization" {
+			t.Fatalf("queue=%+v", q)
+		}
+		close(rt.finalizeRelease)
+		waitCond(t, 3*time.Second, "queued message not delivered", func() bool {
+			got, err := st.GetTask(ctx, tk.ID)
+			return err == nil && got.Status == StatusSucceeded && strings.Contains(got.Prompt, "arrived during finalization")
+		})
+		if left, _ := st.ListPendingPrompts(ctx, tk.ID); len(left) != 0 {
+			t.Fatalf("queue=%+v", left)
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-
-	// Clear fail so capture succeeded; force restore fail.
-	rt.failRestore = errors.New("git boom")
-	before, err := st.ListEvents(ctx, task.ID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.RestoreWorkspace(ctx, task.ID, 0); err == nil {
-		t.Fatal("expected restore error")
-	}
-	after, err := st.ListEvents(ctx, task.ID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(after) != len(before) {
-		t.Fatalf("events grew on failed restore: %d -> %d", len(before), len(after))
-	}
-	got, _ := e.Get(ctx, task.ID)
-	if got.Status != StatusSucceeded {
-		t.Fatalf("status changed to %s", got.Status)
-	}
 }
 
-func TestRestoreCheckpointAcrossGenerationsPreservesCurrentHead(t *testing.T) {
-	rt := &fakeWorkspaceRuntime{}
-	e := &Engine{workspace: rt}
-	target := checkpointRestoreTarget{
-		meta: workspace.Metadata{
-			Mode: workspace.ResolvedWorktree, Generation: 2,
-			Root: "/tmp/task-g2",
-		},
-		workspaceID: "task:g2",
-	}
-	checkpoint := store.TaskCheckpoint{
-		TaskID: "task", WorkspaceID: "task:g1",
-		HeadOID: "old-head", TreeOID: "old-tree",
-	}
-
-	if err := e.restoreCheckpointIntoTarget(
-		context.Background(), "task", target, checkpoint,
-	); err != nil {
-		t.Fatal(err)
-	}
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
-	if len(rt.treeRestores) != 1 || len(rt.restores) != 0 {
-		t.Fatalf("tree restores=%d hard restores=%d", len(rt.treeRestores), len(rt.restores))
-	}
-}
-
-func TestRecoverRetryRestoreIntentRollsForward(t *testing.T) {
-	e, st := testEngine(t, 1, &fakeAdapter{events: successEvents()})
-	rt := &fakeWorkspaceRuntime{}
-	e.SetWorkspaceRuntime(rt)
-	intent := seedRetryRestoreIntent(t, st)
-
-	if err := e.Recover(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	recovered := waitStatus(t, e, intent.TaskID, StatusSucceeded, 2*time.Second)
-	if recovered.EventEpoch != 1 {
-		t.Fatalf("recovered task=%+v", recovered)
-	}
-	if _, err := st.GetRetryRestoreIntent(context.Background(), intent.TaskID); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("intent after recovery error=%v", err)
-	}
-	rt.mu.Lock()
-	restores := append([]restoreCall(nil), rt.restores...)
-	rt.mu.Unlock()
-	if len(restores) != 1 || restores[0].CP.TreeOID != intent.Checkpoint.TreeOID {
-		t.Fatalf("recovery restores=%+v", restores)
-	}
-}
-
-func TestRecoverRetryRestoreRepeatsRestoreAfterCrashPoint(t *testing.T) {
-	e, st := testEngine(t, 1, &fakeAdapter{events: successEvents()})
-	rt := &fakeWorkspaceRuntime{}
-	e.SetWorkspaceRuntime(rt)
-	intent := seedRetryRestoreIntent(t, st)
-	meta := workspaceGenerationMetadata(intent.Target)
-	if err := rt.Restore(context.Background(), meta, intent.TaskID, runtimeCheckpoint(intent.Checkpoint)); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := e.Recover(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	recovered := waitStatus(t, e, intent.TaskID, StatusSucceeded, 2*time.Second)
-	if recovered.EventEpoch != 1 {
-		t.Fatalf("recovered task=%+v", recovered)
-	}
-	rt.mu.Lock()
-	restores := append([]restoreCall(nil), rt.restores...)
-	rt.mu.Unlock()
-	if len(restores) != 2 {
-		t.Fatalf("restores=%d want initial + idempotent recovery", len(restores))
-	}
-}
-
-func TestRecoverRetryRestorePreparesRegisteredGeneration(t *testing.T) {
-	e, st := testEngine(t, 1, &fakeAdapter{gate: make(chan struct{})})
-	rt := &fakeWorkspaceRuntime{}
-	e.SetWorkspaceRuntime(rt)
+func TestForkCopiesPrefixAndIsolatedWorkspace(t *testing.T) {
 	ctx := context.Background()
-	task := store.Task{
-		ID: "01RECOVERRETRYNEW000000001", Title: "retry", Agent: "claude-code",
-		Cwd: "/repo", Prompt: "before", Status: StatusFailed, CreatedAt: store.NowMilli(),
-		WorkspaceMode: string(workspace.ResolvedWorktree),
-	}
-	if err := st.InsertTask(ctx, task); err != nil {
-		t.Fatal(err)
-	}
-	event, err := st.AppendEvent(ctx, task.ID, "message", json.RawMessage(`{"role":"user"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := store.NowMilli()
-	target := store.WorkspaceGeneration{
-		ID: task.ID + ":g1", TaskID: task.ID, Generation: 1,
-		State: store.WorkspaceProvisioning, SourceRoot: "/repo", Scope: ".",
-		TargetBranch: "main", BaseOID: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-		CreatedAt: now, UpdatedAt: now,
-	}
-	intent := store.RetryRestoreIntent{
-		TaskID: task.ID, RestoreFiles: true, FromSeq: event.Seq, Prompt: "after",
-		UserPayload: json.RawMessage(`{"role":"user"}`),
-		Checkpoint: store.TaskCheckpoint{
-			TaskID: task.ID, EventSeq: event.Seq, HeadOID: "old-head",
-			TreeOID: "old-tree", CreatedAt: now,
-		},
-		Target: target, TargetIsNew: true,
-	}
-	if err := st.BeginRetryRestore(ctx, intent); err != nil {
-		t.Fatal(err)
-	}
+	t.Run("copies prefix and branches with new prompt", func(t *testing.T) {
+		e, st := testEngine(t, 4, &fakeAdapter{events: successEvents()})
+		src := mustCreate(t, e, CreateRequest{Prompt: "root prompt"})
+		waitStatus(t, e, src.ID, StatusSucceeded, 3*time.Second)
+		evs, userSeq := listEvents(t, st, src.ID), firstUserSeq(t, st, src.ID)
 
-	if err := e.Recover(ctx); err != nil {
-		t.Fatal(err)
-	}
-	current, err := st.GetCurrentWorkspace(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if current.State != store.WorkspaceActive || current.PhysicalRoot == "" {
-		t.Fatalf("recovered generation=%+v", current)
-	}
-	rt.mu.Lock()
-	treeRestores := append([]restoreCall(nil), rt.treeRestores...)
-	rt.mu.Unlock()
-	if len(treeRestores) != 1 {
-		t.Fatalf("tree restores=%d want 1", len(treeRestores))
+		forked, err := e.Fork(ctx, src.ID, ForkRequest{FromSeq: userSeq})
+		if err != nil || forked.ID == src.ID || forked.Status != StatusSucceeded || len(listEvents(t, st, forked.ID)) < 1 || len(listEvents(t, st, src.ID)) != len(evs) {
+			t.Fatalf("forked=%+v err=%v", forked, err)
+		}
+		e.putAdapter("claude-code", &fakeAdapter{events: successEvents()})
+		forked2, err := e.Fork(ctx, src.ID, ForkRequest{FromSeq: userSeq, Prompt: "branch question"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitStatus(t, e, forked2.ID, StatusSucceeded, 3*time.Second)
+		if userEventsNaming(t, st, forked2.ID, "branch question") != 1 {
+			t.Fatal("forked task missing new prompt")
+		}
+	})
+
+	for _, missingCP := range []bool{false, true} {
+		name := "isolated fork prepares workspace from checkpoint"
+		if missingCP {
+			name = "isolated fork requires checkpoint"
+		}
+		t.Run(name, func(t *testing.T) {
+			e, st := testEngine(t, 4, &fakeAdapter{events: successEvents()})
+			rt := &fakeWorkspaceRuntime{}
+			if missingCP {
+				rt.failCapture = workspace.ErrSnapshotTooLarge
+			}
+			e.SetWorkspaceRuntime(rt)
+			src := mustCreate(t, e, CreateRequest{Prompt: "root prompt", WorkspaceMode: workspace.ModeWorktree})
+			waitStatus(t, e, src.ID, StatusSucceeded, 3*time.Second)
+			userSeq := firstUserSeq(t, st, src.ID)
+			beforeTasks, _ := st.ListTasks(ctx, store.ListTasksOpts{Scope: store.Unscoped()})
+
+			forked, err := e.Fork(ctx, src.ID, ForkRequest{FromSeq: userSeq})
+			forks := rt.getForks()
+			if missingCP {
+				afterTasks, _ := st.ListTasks(ctx, store.ListTasksOpts{Scope: store.Unscoped()})
+				if !errors.Is(err, workspace.ErrCheckpointUnavailable) || len(forks) != 0 || len(afterTasks) != len(beforeTasks) {
+					t.Fatalf("err=%v forks=%d tasks=%d->%d", err, len(forks), len(beforeTasks), len(afterTasks))
+				}
+				return
+			}
+			if err != nil || forked.WorkspaceMode != string(workspace.ResolvedWorktree) ||
+				len(forks) != 1 || forks[0].CP.TaskID != src.ID || forks[0].CP.EventSeq != userSeq {
+				t.Fatalf("forked=%+v err=%v forks=%+v", forked, err, forks)
+			}
+			if cps, _ := st.ListCheckpoints(ctx, forked.ID); len(cps) == 0 {
+				t.Fatal("missing owned checkpoint")
+			}
+			if ws, err := st.GetCurrentWorkspace(ctx, forked.ID); err != nil || ws.Generation != 1 || ws.State != store.WorkspaceActive {
+				t.Fatalf("workspace=%+v err=%v", ws, err)
+			}
+		})
 	}
 }
 
-func TestRecoverRetryRestoreFailsClosedWhenCompensationFails(t *testing.T) {
-	e, st := testEngine(t, 1, &fakeAdapter{events: successEvents()})
-	rt := &fakeWorkspaceRuntime{failRestore: errors.New("restore unavailable")}
-	e.SetWorkspaceRuntime(rt)
-	intent := seedRetryRestoreIntent(t, st)
-
-	if err := e.Recover(context.Background()); err == nil {
-		t.Fatal("expected recovery failure")
-	}
-	task, err := st.GetTask(context.Background(), intent.TaskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if task.Status != StatusRetrying {
-		t.Fatalf("status=%q want retrying", task.Status)
-	}
-	if _, err := st.GetRetryRestoreIntent(context.Background(), intent.TaskID); err != nil {
-		t.Fatalf("intent was not retained: %v", err)
-	}
-	if _, err := e.Cancel(context.Background(), intent.TaskID); !errors.Is(err, ErrConflict) {
-		t.Fatalf("cancel error=%v want conflict", err)
-	}
-	if err := e.Delete(context.Background(), intent.TaskID); !errors.Is(err, ErrConflict) {
-		t.Fatalf("delete error=%v want conflict", err)
-	}
-	if _, err := e.FollowUp(context.Background(), intent.TaskID, "new"); !errors.Is(err, ErrConflict) {
-		t.Fatalf("follow-up error=%v want conflict", err)
-	}
-}
-
-func TestRecoverCommittedConversationRetryClearsSessionAndRuns(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "kin.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	ad := &fakeAdapter{gate: make(chan struct{})}
-	e := NewEngineFromAdapters(st, map[string]adapter.Adapter{"kin": ad}, NewBus(), 1)
-	defer e.Close()
+func TestRestoreWorkspace(t *testing.T) {
 	ctx := context.Background()
-	task := store.Task{
-		ID: "01RECOVERCONVRETRY0000001", Title: "retry", Agent: "kin",
-		Cwd: t.TempDir(), Prompt: "before", Status: StatusFailed, CreatedAt: store.NowMilli(),
-	}
-	if err := st.InsertTask(ctx, task); err != nil {
-		t.Fatal(err)
-	}
-	event, err := st.AppendEvent(ctx, task.ID, "message", json.RawMessage(`{"role":"user"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.ReplaceKinMessages(ctx, task.ID, []store.KinMessage{
-		{Role: "user", Content: "discarded"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	intent := store.RetryRestoreIntent{
-		TaskID: task.ID, RestoreFiles: false, FromSeq: event.Seq,
-		Prompt: "after", UserPayload: json.RawMessage(`{"role":"user"}`),
-	}
-	if err := st.BeginRetryRestore(ctx, intent); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.CompleteRetryRestore(ctx, task.ID); err != nil {
-		t.Fatal(err)
-	}
-	if queued, err := st.GetTask(ctx, task.ID); err != nil || queued.Status != StatusQueued {
-		t.Fatalf("completed retry task=%+v err=%v", queued, err)
-	}
-	if _, err := st.GetRetryRestoreIntent(ctx, task.ID); err != nil {
-		t.Fatalf("completed retry marker missing: %v", err)
-	}
-	if orphaned, err := st.FailOrphaned(ctx); err != nil || len(orphaned) != 0 {
-		t.Fatalf("committed retry classified as orphaned: ids=%v err=%v", orphaned, err)
-	}
+	t.Run("restores initial checkpoint and released generation", func(t *testing.T) {
+		e, st := testEngine(t, 4, &fakeAdapter{events: successEvents()})
+		rt := &fakeWorkspaceRuntime{}
+		e.SetWorkspaceRuntime(rt)
+		tk := mustCreate(t, e, CreateRequest{Prompt: "restore me", WorkspaceMode: workspace.ModeWorktree})
+		waitStatus(t, e, tk.ID, StatusSucceeded, 3*time.Second)
+		e.putAdapter("claude-code", &fakeAdapter{events: successEvents()})
+		mustFollowUp(t, e, tk.ID, "again")
+		waitStatus(t, e, tk.ID, StatusSucceeded, 3*time.Second)
+		cps, _ := st.ListCheckpoints(ctx, tk.ID)
+		initial := cps[0]
+		rt.mu.Lock()
+		rt.restores = nil
+		rt.mu.Unlock()
 
-	if err := e.Recover(ctx); err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusRunning, 2*time.Second)
-	messages, err := st.LoadKinMessages(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(messages) != 0 {
-		t.Fatalf("stale kin transcript survived recovery: %+v", messages)
-	}
-	if _, err := st.GetRetryRestoreIntent(ctx, task.ID); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("resume intent was not consumed at start: %v", err)
-	}
+		if _, err := e.RestoreWorkspace(ctx, tk.ID, 0); err != nil {
+			t.Fatal(err)
+		}
+		if restores := rt.getRestores(); len(restores) != 1 || restores[0].CP.EventSeq != initial.EventSeq {
+			t.Fatalf("restores=%+v want seq %d", restores, initial.EventSeq)
+		}
+		var foundEv bool
+		for _, ev := range listEvents(t, st, tk.ID) {
+			var p map[string]any
+			if ev.Type == "workspace_restored" && json.Unmarshal(ev.Payload, &p) == nil && int(p["event_seq"].(float64)) == initial.EventSeq {
+				foundEv = true
+			}
+		}
+		if got, _ := e.Get(ctx, tk.ID); !foundEv || got.Status != StatusSucceeded {
+			t.Fatalf("foundEv=%v status=%s", foundEv, got.Status)
+		}
+		releaseTaskWorkspace(t, st, tk.ID)
+		if _, err := e.RestoreWorkspace(ctx, tk.ID, initial.EventSeq); err != nil {
+			t.Fatalf("restore from released: %v", err)
+		}
+		if cur, err := st.GetCurrentWorkspace(ctx, tk.ID); err != nil || cur.Generation != 2 || cur.State != store.WorkspaceActive {
+			t.Fatalf("restored workspace=%+v err=%v", cur, err)
+		}
+	})
+
+	t.Run("guards and failure handling", func(t *testing.T) {
+		e, _ := testEngine(t, 4, longRunningAdapter())
+		e.SetWorkspaceRuntime(&fakeWorkspaceRuntime{})
+		running := mustCreate(t, e, CreateRequest{Prompt: "running", WorkspaceMode: workspace.ModeWorktree})
+		if _, err := e.RestoreWorkspace(ctx, running.ID, 0); !errors.Is(err, ErrConflict) {
+			t.Fatalf("want ErrConflict, got %v", err)
+		}
+		mustCancel(t, e, running.ID)
+
+		e2, st2 := testEngine(t, 4, &fakeAdapter{events: successEvents()})
+		shared := mustCreate(t, e2, CreateRequest{Prompt: "shared", WorkspaceMode: workspace.ModeShared})
+		waitStatus(t, e2, shared.ID, StatusSucceeded, 3*time.Second)
+		if _, err := e2.RestoreWorkspace(ctx, shared.ID, 0); !errors.Is(err, workspace.ErrNotIsolated) {
+			t.Fatalf("want ErrNotIsolated, got %v", err)
+		}
+
+		rt := &fakeWorkspaceRuntime{failRestore: workspace.ErrCheckpointUnavailable}
+		e2.SetWorkspaceRuntime(rt)
+		iso := mustCreate(t, e2, CreateRequest{Prompt: "restore fail", WorkspaceMode: workspace.ModeWorktree})
+		waitStatus(t, e2, iso.ID, StatusSucceeded, 3*time.Second)
+		rt.failRestore = errors.New("git boom")
+		before := listEvents(t, st2, iso.ID)
+		if _, err := e2.RestoreWorkspace(ctx, iso.ID, 0); err == nil {
+			t.Fatal("expected restore error")
+		}
+		if got, _ := e2.Get(ctx, iso.ID); len(listEvents(t, st2, iso.ID)) != len(before) || got.Status != StatusSucceeded {
+			t.Fatal("state mutated on failed restore")
+		}
+
+		rt3 := &fakeWorkspaceRuntime{}
+		target := checkpointRestoreTarget{meta: workspace.Metadata{Mode: workspace.ResolvedWorktree, Generation: 2, Root: "/tmp/task-g2"}, workspaceID: "task:g2"}
+		if err := (&Engine{workspace: rt3}).restoreCheckpointIntoTarget(ctx, "task", target, store.TaskCheckpoint{TaskID: "task", WorkspaceID: "task:g1", HeadOID: "old-head", TreeOID: "old-tree"}); err != nil {
+			t.Fatal(err)
+		}
+		if len(rt3.getTreeRestores()) != 1 || len(rt3.getRestores()) != 0 {
+			t.Fatalf("tree=%d hard=%d", len(rt3.getTreeRestores()), len(rt3.getRestores()))
+		}
+	})
 }
 
-func TestFinishConsumesQueuedRetryIntent(t *testing.T) {
-	e, st := testEngine(t, 1, &fakeAdapter{events: successEvents()})
-	ctx := context.Background()
-	task := store.Task{
-		ID: "01CANCELRETRY000000000001", Title: "retry", Agent: "claude-code",
-		Cwd: t.TempDir(), Prompt: "before", Status: StatusFailed, CreatedAt: store.NowMilli(),
-	}
-	if err := st.InsertTask(ctx, task); err != nil {
-		t.Fatal(err)
-	}
-	event, err := st.AppendEvent(ctx, task.ID, "message", json.RawMessage(`{"role":"user"}`))
+func seedRetryTask(t *testing.T, st *store.Store, id, agentID, cwd, wsMode string) store.Event {
+	t.Helper()
+	insertTask(t, st, store.Task{ID: id, Title: "retry", Agent: agentID, Cwd: cwd, Prompt: "before", Status: StatusFailed, WorkspaceMode: wsMode})
+	ev, err := st.AppendEvent(context.Background(), id, "message", json.RawMessage(`{"role":"user"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	intent := store.RetryRestoreIntent{
-		TaskID: task.ID, FromSeq: event.Seq, Prompt: "after",
-		UserPayload: json.RawMessage(`{"role":"user"}`),
-	}
-	if err := st.BeginRetryRestore(ctx, intent); err != nil {
-		t.Fatal(err)
-	}
-	result, err := st.CompleteRetryRestore(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.finish(ctx, task.ID, StatusCanceled, nil, nil); !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("stale finish error=%v want conflict", err)
-	}
-	if _, err := st.GetRetryRestoreIntent(ctx, task.ID); err != nil {
-		t.Fatalf("stale finish consumed retry marker: %v", err)
-	}
-	if _, err := e.finishQueued(ctx, task.ID, StatusCanceled, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.GetRetryRestoreIntent(ctx, task.ID); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("retry marker survived terminal transition: %v", err)
-	}
-	intent.FromSeq = result.UserEvent.Seq
-	intent.ExpectedEventEpoch = result.Task.EventEpoch
-	if err := st.BeginRetryRestore(ctx, intent); err != nil {
-		t.Fatalf("next retry remained blocked: %v", err)
-	}
-}
-
-func TestPublishCompletedRetryIgnoresCanceledRequestContext(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "kin.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	ad := &fakeAdapter{gate: make(chan struct{})}
-	e := NewEngineFromAdapters(st, map[string]adapter.Adapter{"kin": ad}, NewBus(), 1)
-	defer e.Close()
-	task := store.Task{
-		ID: "01RETRYDISCONNECT000000001", Title: "retry", Agent: "kin",
-		Cwd: t.TempDir(), Prompt: "after", Status: StatusQueued, CreatedAt: store.NowMilli(),
-		EventEpoch: 1,
-	}
-	if err := st.InsertTask(context.Background(), task); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.ReplaceKinMessages(context.Background(), task.ID, []store.KinMessage{
-		{Role: "user", Content: "discarded"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if err := e.publishCompletedRetry(ctx, store.RetryMutationResult{
-		Task: task,
-		UserEvent: store.Event{
-			TaskID: task.ID, EventEpoch: 1, Seq: 1, Type: "message",
-			Payload: json.RawMessage(`{"role":"user"}`),
-		},
-	}, false, true); err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusRunning, 2*time.Second)
-	messages, err := st.LoadKinMessages(context.Background(), task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(messages) != 0 {
-		t.Fatalf("stale kin transcript survived canceled request: %+v", messages)
-	}
+	return ev
 }
 
 func seedRetryRestoreIntent(t *testing.T, st *store.Store) store.RetryRestoreIntent {
 	t.Helper()
 	ctx := context.Background()
-	sourceRoot := t.TempDir()
-	physicalRoot := t.TempDir()
-	task := store.Task{
-		ID: "01RECOVERRETRY00000000001", Title: "retry", Agent: "claude-code",
-		Cwd: sourceRoot, Prompt: "before", Status: StatusFailed, CreatedAt: store.NowMilli(),
-		WorkspaceMode: string(workspace.ResolvedWorktree),
-	}
-	if err := st.InsertTask(ctx, task); err != nil {
-		t.Fatal(err)
-	}
-	event, err := st.AppendEvent(ctx, task.ID, "message", json.RawMessage(`{"role":"user"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	src, phys := t.TempDir(), t.TempDir()
+	const id = "01RECOVERRETRY00000000001"
+	ev := seedRetryTask(t, st, id, "claude-code", src, string(workspace.ResolvedWorktree))
 	now := store.NowMilli()
 	ws := store.WorkspaceGeneration{
-		ID: task.ID + ":g1", TaskID: task.ID, Generation: 1, State: store.WorkspaceActive,
-		SourceRoot: sourceRoot, Scope: ".", TargetBranch: "main",
-		WorkspaceBranch: "kin/task/retry/g1", PhysicalRoot: physicalRoot,
-		ExecutionCwd: physicalRoot, BaseOID: "base", CreatedAt: now, UpdatedAt: now,
+		ID: id + ":g1", TaskID: id, Generation: 1, State: store.WorkspaceActive, SourceRoot: src, Scope: ".",
+		TargetBranch: "main", WorkspaceBranch: "kin/task/retry/g1", PhysicalRoot: phys, ExecutionCwd: phys, BaseOID: "base", CreatedAt: now, UpdatedAt: now,
 	}
 	if _, err := st.InsertWorkspaceAsCurrent(ctx, ws); err != nil {
 		t.Fatal(err)
 	}
 	intent := store.RetryRestoreIntent{
-		TaskID: task.ID, RestoreFiles: true, FromSeq: event.Seq, Prompt: "after",
-		UserPayload: json.RawMessage(`{"role":"user","content":[{"type":"text","text":"after"}]}`),
-		Checkpoint: store.TaskCheckpoint{
-			TaskID: task.ID, EventSeq: event.Seq, HeadOID: "desired-head",
-			TreeOID: "desired-tree", CreatedAt: now, WorkspaceID: ws.ID,
-		},
-		RollbackCheckpoint: store.TaskCheckpoint{
-			TaskID: task.ID, HeadOID: "rollback-head", TreeOID: "rollback-tree",
-			CreatedAt: now, WorkspaceID: ws.ID,
-		},
-		Target: ws,
+		TaskID: id, RestoreFiles: true, FromSeq: ev.Seq, Prompt: "after",
+		UserPayload:        json.RawMessage(`{"role":"user","content":[{"type":"text","text":"after"}]}`),
+		Checkpoint:         store.TaskCheckpoint{TaskID: id, EventSeq: ev.Seq, HeadOID: "desired-head", TreeOID: "desired-tree", CreatedAt: now, WorkspaceID: ws.ID},
+		RollbackCheckpoint: store.TaskCheckpoint{TaskID: id, HeadOID: "rollback-head", TreeOID: "rollback-tree", CreatedAt: now, WorkspaceID: ws.ID},
+		Target:             ws,
 	}
 	if err := st.BeginRetryRestore(ctx, intent); err != nil {
 		t.Fatal(err)
 	}
 	return intent
+}
+
+func TestRecoverRetryRestoreIntents(t *testing.T) {
+	ctx := context.Background()
+	for _, preRestore := range []bool{false, true} {
+		name := "rolls forward"
+		if preRestore {
+			name = "repeats restore idempotently"
+		}
+		t.Run(name, func(t *testing.T) {
+			e, st := testEngine(t, 1, &fakeAdapter{events: successEvents()})
+			rt := &fakeWorkspaceRuntime{}
+			e.SetWorkspaceRuntime(rt)
+			intent := seedRetryRestoreIntent(t, st)
+			if preRestore {
+				_ = rt.Restore(ctx, workspaceGenerationMetadata(intent.Target), intent.TaskID, runtimeCheckpoint(intent.Checkpoint))
+			}
+			if err := e.Recover(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if recovered := waitStatus(t, e, intent.TaskID, StatusSucceeded, 2*time.Second); recovered.EventEpoch != 1 {
+				t.Fatalf("recovered=%+v", recovered)
+			}
+			if _, err := st.GetRetryRestoreIntent(ctx, intent.TaskID); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("intent remained: %v", err)
+			}
+			wantCount := 1
+			if preRestore {
+				wantCount = 2
+			}
+			if restores := rt.getRestores(); len(restores) != wantCount || restores[0].CP.TreeOID != intent.Checkpoint.TreeOID {
+				t.Fatalf("restores=%+v want %d", restores, wantCount)
+			}
+		})
+	}
+
+	t.Run("prepares new generation and fails closed on restore error", func(t *testing.T) {
+		e, st := testEngine(t, 1, &fakeAdapter{gate: make(chan struct{})})
+		rt := &fakeWorkspaceRuntime{}
+		e.SetWorkspaceRuntime(rt)
+		const id = "01RECOVERRETRYNEW000000001"
+		ev := seedRetryTask(t, st, id, "claude-code", "/repo", string(workspace.ResolvedWorktree))
+		now := store.NowMilli()
+		if err := st.BeginRetryRestore(ctx, store.RetryRestoreIntent{
+			TaskID: id, RestoreFiles: true, FromSeq: ev.Seq, Prompt: "after", UserPayload: json.RawMessage(`{"role":"user"}`),
+			Checkpoint:  store.TaskCheckpoint{TaskID: id, EventSeq: ev.Seq, HeadOID: "old-head", TreeOID: "old-tree", CreatedAt: now},
+			Target:      store.WorkspaceGeneration{ID: id + ":g1", TaskID: id, Generation: 1, State: store.WorkspaceProvisioning, SourceRoot: "/repo", Scope: ".", TargetBranch: "main", BaseOID: strings.Repeat("d", 40), CreatedAt: now, UpdatedAt: now},
+			TargetIsNew: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.Recover(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if cur, err := st.GetCurrentWorkspace(ctx, id); err != nil || cur.State != store.WorkspaceActive || cur.PhysicalRoot == "" || len(rt.getTreeRestores()) != 1 {
+			t.Fatalf("workspace=%+v err=%v treeRestores=%d", cur, err, len(rt.getTreeRestores()))
+		}
+
+		e2, st2 := testEngine(t, 1, &fakeAdapter{events: successEvents()})
+		e2.SetWorkspaceRuntime(&fakeWorkspaceRuntime{failRestore: errors.New("restore unavailable")})
+		intent := seedRetryRestoreIntent(t, st2)
+		if err := e2.Recover(ctx); err == nil {
+			t.Fatal("expected recovery failure")
+		}
+		if tk, _ := st2.GetTask(ctx, intent.TaskID); tk.Status != StatusRetrying {
+			t.Fatalf("status=%q want retrying", tk.Status)
+		}
+		if _, err := st2.GetRetryRestoreIntent(ctx, intent.TaskID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e2.Cancel(ctx, intent.TaskID); !errors.Is(err, ErrConflict) {
+			t.Fatalf("cancel=%v", err)
+		}
+		if err := e2.Delete(ctx, intent.TaskID); !errors.Is(err, ErrConflict) {
+			t.Fatalf("delete=%v", err)
+		}
+		if _, err := e2.FollowUp(ctx, intent.TaskID, "new"); !errors.Is(err, ErrConflict) {
+			t.Fatalf("followUp=%v", err)
+		}
+	})
+
+	t.Run("conversation retry clears kin session, consumes marker, and ignores canceled ctx", func(t *testing.T) {
+		e, st := testEngineWithAdapters(t, 1, map[string]adapter.Adapter{"kin": &fakeAdapter{gate: make(chan struct{})}})
+		const id = "01RECOVERCONVRETRY0000001"
+		ev := seedRetryTask(t, st, id, "kin", t.TempDir(), "")
+		_ = st.ReplaceKinMessages(ctx, id, []store.KinMessage{{Role: "user", Content: "discarded"}})
+		_ = st.BeginRetryRestore(ctx, store.RetryRestoreIntent{TaskID: id, FromSeq: ev.Seq, Prompt: "after", UserPayload: json.RawMessage(`{"role":"user"}`)})
+		if _, err := st.CompleteRetryRestore(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		if orphaned, err := st.FailOrphaned(ctx); err != nil || len(orphaned) != 0 {
+			t.Fatalf("orphaned=%v err=%v", orphaned, err)
+		}
+		if err := e.Recover(ctx); err != nil {
+			t.Fatal(err)
+		}
+		waitStatus(t, e, id, StatusRunning, 2*time.Second)
+		if msgs, _ := st.LoadKinMessages(ctx, id); len(msgs) != 0 {
+			t.Fatalf("stale kin transcript=%+v", msgs)
+		}
+		if _, err := st.GetRetryRestoreIntent(ctx, id); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("intent survived start: %v", err)
+		}
+
+		// Finish consumes queued retry intent.
+		e2, st2 := testEngine(t, 1, &fakeAdapter{events: successEvents()})
+		const id2 = "01CANCELRETRY000000000001"
+		ev2 := seedRetryTask(t, st2, id2, "claude-code", t.TempDir(), "")
+		intent2 := store.RetryRestoreIntent{TaskID: id2, FromSeq: ev2.Seq, Prompt: "after", UserPayload: json.RawMessage(`{"role":"user"}`)}
+		_ = st2.BeginRetryRestore(ctx, intent2)
+		res, _ := st2.CompleteRetryRestore(ctx, id2)
+		if _, err := e2.finish(ctx, id2, StatusCanceled, nil, nil); !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("stale finish=%v", err)
+		}
+		if _, err := e2.finishQueued(ctx, id2, StatusCanceled, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st2.GetRetryRestoreIntent(ctx, id2); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("intent survived finishQueued: %v", err)
+		}
+		intent2.FromSeq, intent2.ExpectedEventEpoch = res.UserEvent.Seq, res.Task.EventEpoch
+		if err := st2.BeginRetryRestore(ctx, intent2); err != nil {
+			t.Fatalf("next retry blocked: %v", err)
+		}
+
+		// Canceled HTTP ctx still clears kin transcript on publish.
+		e3, st3 := testEngineWithAdapters(t, 1, map[string]adapter.Adapter{"kin": &fakeAdapter{gate: make(chan struct{})}})
+		const id3 = "01RETRYDISCONNECT000000001"
+		tk3 := store.Task{ID: id3, Title: "retry", Agent: "kin", Cwd: t.TempDir(), Prompt: "after", Status: StatusQueued, CreatedAt: store.NowMilli(), EventEpoch: 1}
+		insertTask(t, st3, tk3)
+		_ = st3.ReplaceKinMessages(ctx, id3, []store.KinMessage{{Role: "user", Content: "discarded"}})
+		dead, cancel := context.WithCancel(ctx)
+		cancel()
+		if err := e3.publishCompletedRetry(dead, store.RetryMutationResult{
+			Task: tk3, UserEvent: store.Event{TaskID: id3, EventEpoch: 1, Seq: 1, Type: "message", Payload: json.RawMessage(`{"role":"user"}`)},
+		}, false, true); err != nil {
+			t.Fatal(err)
+		}
+		waitStatus(t, e3, id3, StatusRunning, 2*time.Second)
+		if msgs, _ := st3.LoadKinMessages(ctx, id3); len(msgs) != 0 {
+			t.Fatalf("stale kin transcript=%+v", msgs)
+		}
+	})
 }

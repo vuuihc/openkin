@@ -2,191 +2,73 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
-	"time"
 )
 
-func TestProjectCRUD(t *testing.T) {
-	s, err := Open(":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	ctx := context.Background()
-	now := time.Now().UnixMilli()
+func TestProjectCRUDAndRootOrder(t *testing.T) {
+	ctx, s := context.Background(), openTestStore(t)
+	now := NowMilli()
 
 	p := Project{
-		ID:           "proj-1",
-		Name:         "Raft notes",
-		Mode:         ProjectModeLearn,
-		Status:       ProjectActive,
-		OnePagerRel:  "proj-1/ONE_PAGER.md",
-		SoftProgress: SoftProgressFog,
-		CreatedAt:    now,
-		UpdatedAt:    now,
-		LastActiveAt: now,
+		ID: "proj-1", Name: "Raft notes", Mode: ProjectModeLearn, Status: ProjectActive,
+		OnePagerRel: "proj-1/ONE_PAGER.md", SoftProgress: SoftProgressFog,
+		CreatedAt: now, UpdatedAt: now, LastActiveAt: now,
 	}
 	if err := s.InsertProject(ctx, p, []string{"/tmp/learn/raft"}); err != nil {
 		t.Fatal(err)
 	}
-
-	got, err := s.GetProject(ctx, "proj-1")
-	if err != nil {
-		t.Fatal(err)
+	if got, err := s.GetProject(ctx, "proj-1"); err != nil || got.Name != "Raft notes" || got.Mode != ProjectModeLearn ||
+		len(got.Roots) != 1 || got.Roots[0] != "/tmp/learn/raft" {
+		t.Fatalf("get = %+v, err=%v", got, err)
 	}
-	if got.Name != "Raft notes" || got.Mode != ProjectModeLearn {
-		t.Fatalf("got %+v", got)
+	if byRoot, err := s.FindProjectByRoot(ctx, "/tmp/learn/raft"); err != nil || byRoot.ID != "proj-1" {
+		t.Fatalf("byRoot = %+v, err=%v", byRoot, err)
 	}
-	if len(got.Roots) != 1 || got.Roots[0] != "/tmp/learn/raft" {
-		t.Fatalf("roots=%v", got.Roots)
+	if updated, err := s.UpdateProject(ctx, "proj-1", ProjectPatch{
+		Name: ptr("Raft study"), Mode: ptr(ProjectModeShip), TouchLastActive: true,
+	}); err != nil || updated.Name != "Raft study" || updated.Mode != ProjectModeShip {
+		t.Fatalf("updated = %+v, err=%v", updated, err)
 	}
-
-	byRoot, err := s.FindProjectByRoot(ctx, "/tmp/learn/raft")
-	if err != nil {
-		t.Fatal(err)
+	if list, err := s.ListProjects(ctx, ListProjectsOpts{Status: ProjectActive}); err != nil || len(list) != 1 {
+		t.Fatalf("list = %+v, err=%v", list, err)
 	}
-	if byRoot.ID != "proj-1" {
-		t.Fatalf("byRoot=%+v", byRoot)
-	}
-
-	name := "Raft study"
-	mode := ProjectModeShip
-	updated, err := s.UpdateProject(ctx, "proj-1", ProjectPatch{
-		Name:            &name,
-		Mode:            &mode,
-		TouchLastActive: true,
+	seedTask(t, s, "task-1", func(tk *Task) {
+		tk.Agent, tk.Cwd, tk.Status, tk.ProjectID = "kin", "/tmp/learn/raft", "queued", "proj-1"
 	})
-	if err != nil {
-		t.Fatal(err)
+	if tasks, err := s.ListTasks(ctx, ListTasksOpts{Scope: Unscoped(), ProjectID: "proj-1"}); err != nil || len(tasks) != 1 || tasks[0].ProjectID != "proj-1" {
+		t.Fatalf("tasks = %+v, err=%v", tasks, err)
 	}
-	if updated.Name != name || updated.Mode != mode {
-		t.Fatalf("updated=%+v", updated)
-	}
-
-	list, err := s.ListProjects(ctx, ListProjectsOpts{Status: ProjectActive})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(list) != 1 {
-		t.Fatalf("list=%+v", list)
-	}
-
-	// Task with project_id
-	task := Task{
-		ID:        "task-1",
-		Title:     "t",
-		Agent:     "kin",
-		Cwd:       "/tmp/learn/raft",
-		Prompt:    "hi",
-		Status:    "queued",
-		CreatedAt: now,
-		ProjectID: "proj-1",
-	}
-	if err := s.InsertTask(ctx, task); err != nil {
-		t.Fatal(err)
-	}
-	tasks, err := s.ListTasks(ctx, ListTasksOpts{Scope: Unscoped(), ProjectID: "proj-1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(tasks) != 1 || tasks[0].ProjectID != "proj-1" {
-		t.Fatalf("tasks=%+v", tasks)
-	}
-
 	if _, err := s.GetProject(ctx, "missing"); err != ErrNotFound {
-		t.Fatalf("expected not found, got %v", err)
+		t.Fatalf("missing err = %v, want ErrNotFound", err)
 	}
-}
 
-// KIN-PROJECT-002: the saved order is the read order. The first folder is the
-// one a new chat starts in, so an alphabetical read-back would move the user's
-// default without telling them.
-func TestProjectRootsKeepSavedOrder(t *testing.T) {
-	s, err := Open(":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	ctx := context.Background()
-	now := time.Now().UnixMilli()
-
-	insert := func(t *testing.T, id string, roots []string) {
-		t.Helper()
-		p := Project{
-			ID:           id,
-			Name:         "Order " + id,
-			Mode:         ProjectModeShip,
-			Status:       ProjectActive,
-			OnePagerRel:  id + "/ONE_PAGER.md",
-			CreatedAt:    now,
-			UpdatedAt:    now,
-			LastActiveAt: now,
-		}
-		if err := s.InsertProject(ctx, p, roots); err != nil {
+	// Roots preserve submitted order across insert and SetProjectRoots.
+	for _, tc := range []struct {
+		id     string
+		insert []string
+		sets   [][]string
+		want   []string
+	}{
+		{"proj-insert", []string{"/work/zeta", "/work/alpha", "/work/mid"}, nil, []string{"/work/zeta", "/work/alpha", "/work/mid"}},
+		{"proj-set", []string{"/work/zeta", "/work/alpha", "/work/mid"}, [][]string{{"/work/alpha", "/work/zeta"}, {"/work/alpha", "/work/zeta", "/work/mid"}}, []string{"/work/alpha", "/work/zeta", "/work/mid"}},
+		{"proj-default", []string{"/work/alpha", "/work/mid"}, [][]string{{"/work/mid", "/work/alpha"}}, []string{"/work/mid", "/work/alpha"}},
+	} {
+		if err := s.InsertProject(ctx, Project{
+			ID: tc.id, Name: tc.id, Mode: ProjectModeShip, Status: ProjectActive,
+			OnePagerRel: tc.id + "/ONE_PAGER.md", CreatedAt: now, UpdatedAt: now, LastActiveAt: now,
+		}, tc.insert); err != nil {
 			t.Fatal(err)
 		}
-	}
-	roots := func(t *testing.T, id string) []string {
-		t.Helper()
-		p, err := s.GetProject(ctx, id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return p.Roots
-	}
-	equal := func(t *testing.T, got, want []string) {
-		t.Helper()
-		if len(got) != len(want) {
-			t.Fatalf("roots=%v, want %v", got, want)
-		}
-		for i := range want {
-			if got[i] != want[i] {
-				t.Fatalf("roots=%v, want %v", got, want)
+		for _, set := range tc.sets {
+			if err := s.SetProjectRoots(ctx, tc.id, set); err != nil {
+				t.Fatal(err)
 			}
 		}
-	}
-
-	tests := []struct {
-		name string
-		run  func(t *testing.T)
-	}{
-		{
-			name: "insert keeps submitted order, not alphabetical",
-			run: func(t *testing.T) {
-				insert(t, "proj-insert", []string{"/work/zeta", "/work/alpha", "/work/mid"})
-				equal(t, roots(t, "proj-insert"), []string{"/work/zeta", "/work/alpha", "/work/mid"})
-			},
-		},
-		{
-			name: "set replaces and returns the new order",
-			run: func(t *testing.T) {
-				insert(t, "proj-set", []string{"/work/zeta", "/work/alpha", "/work/mid"})
-				if err := s.SetProjectRoots(ctx, "proj-set", []string{"/work/alpha", "/work/zeta"}); err != nil {
-					t.Fatal(err)
-				}
-				equal(t, roots(t, "proj-set"), []string{"/work/alpha", "/work/zeta"})
-				// A second rewrite moves the default to the front and stays there
-				// on the next read.
-				if err := s.SetProjectRoots(ctx, "proj-set", []string{"/work/alpha", "/work/zeta", "/work/mid"}); err != nil {
-					t.Fatal(err)
-				}
-				equal(t, roots(t, "proj-set"), []string{"/work/alpha", "/work/zeta", "/work/mid"})
-			},
-		},
-		{
-			name: "make default at the front survives a read",
-			run: func(t *testing.T) {
-				insert(t, "proj-default", []string{"/work/alpha", "/work/mid"})
-				if err := s.SetProjectRoots(ctx, "proj-default", []string{"/work/mid", "/work/alpha"}); err != nil {
-					t.Fatal(err)
-				}
-				equal(t, roots(t, "proj-default"), []string{"/work/mid", "/work/alpha"})
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) { tt.run(t) })
+		if got, err := s.GetProject(ctx, tc.id); err != nil || fmt.Sprint(got.Roots) != fmt.Sprint(tc.want) {
+			t.Fatalf("%s roots = %v, want %v (err=%v)", tc.id, got.Roots, tc.want, err)
+		}
 	}
 }
 
@@ -195,20 +77,16 @@ func TestOnePagerTemplateAndDigest(t *testing.T) {
 	if !strings.Contains(md, "# Demo") || !strings.Contains(md, "## Teach-back") {
 		t.Fatalf("template missing sections: %s", md)
 	}
-	// Fill sections with non-placeholder content.
 	filled := strings.Replace(md, "你为什么做这个项目（用户主权；刷新不会改这里）。", "Understand Raft votes", 1)
 	filled = strings.Replace(filled, "当下唯一主线（越短越好）。", "Read election chapter", 1)
 	filled = strings.Replace(filled, "这是什么、给谁用、边界在哪（3～8 行即可）。", "Consensus learning notes", 1)
 	filled = strings.Replace(filled, "## 下一步（你写的）\n1. \n2. \n3. \n", "## 下一步（你写的）\n1. Skim paper\n2. Draw diagram\n3. \n", 1)
 	d := OnePagerDigest(filled, 800)
 	if !strings.Contains(d, "North Star") || !strings.Contains(d, "Current Focus") {
-		t.Fatalf("digest=%q", d)
+		t.Fatalf("digest = %q", d)
 	}
 	prompt := BuildContinuePrompt("Demo", ProjectModeLearn, filled, "Continue")
-	if !strings.Contains(prompt, "Continue") || !strings.Contains(prompt, "Project: Demo") {
-		t.Fatalf("prompt=%q", prompt)
-	}
-	if !strings.Contains(prompt, "Mode focus:") {
-		t.Fatalf("prompt missing mode strategy: %q", prompt)
+	if !strings.Contains(prompt, "Continue") || !strings.Contains(prompt, "Project: Demo") || !strings.Contains(prompt, "Mode focus:") {
+		t.Fatalf("prompt = %q", prompt)
 	}
 }

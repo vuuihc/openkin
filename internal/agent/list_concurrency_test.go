@@ -9,19 +9,10 @@ import (
 	"time"
 )
 
-// listProbeCount is the size of the registry the daemon assembles on this
-// machine: internal/adapter/detect/skills_catalog.go lists 74 discovery specs,
-// and every one of them can become a registration. Sizing the test to the real
-// fan-out keeps it honest about the boot path it is protecting.
 const listProbeCount = 74
 
-// probeSleep is how long one fake probe blocks. It stands in for the real
-// per-agent work — a PATH lookup for Status, a settings-file read for Models —
-// without depending on what happens to be installed on the test machine.
 const probeSleep = 3 * time.Millisecond
 
-// sleepProbe blocks like a filesystem probe and honours cancellation the way
-// the real Status/Models implementations are expected to.
 func sleepProbe(ctx context.Context) {
 	timer := time.NewTimer(probeSleep)
 	defer timer.Stop()
@@ -31,12 +22,6 @@ func sleepProbe(ctx context.Context) {
 	}
 }
 
-// TestListProbesRegistrationsConcurrently pins the fan-out. 74 registrations ×
-// (3 ms Status + 3 ms Models) is ~444 ms sequentially, measured at 556 ms
-// before the fan-out existed. A bounded concurrent run measures 40–65 ms on
-// this machine, including runs under GOMAXPROCS=2; the 200 ms bound is 2.2×
-// below the sequential floor and 3× above the concurrent range, so neither a
-// loaded build machine nor the red side is ambiguous.
 func TestListProbesRegistrationsConcurrently(t *testing.T) {
 	entries := make([]Entry, 0, listProbeCount)
 	for i := 0; i < listProbeCount; i++ {
@@ -72,25 +57,15 @@ func TestListProbesRegistrationsConcurrently(t *testing.T) {
 	}
 }
 
-// TestListMatchesSequentialOrder is the behaviour pin for the concurrent
-// implementation: same rows in the same order, with the same default flag and
-// the same every other field, as the sequential reference below. It passes on
-// either side of the change; the concurrency test above is what fails before
-// the fan-out exists.
 func TestListMatchesSequentialOrder(t *testing.T) {
 	entries := make([]Entry, 0, 24)
 	for i := 0; i < 24; i++ {
 		i := i
 		id := fmt.Sprintf("agent-%02d", i)
-		// Priorities collide on purpose so the (priority, id) tie-break is
-		// exercised rather than accidentally satisfied by insertion order.
 		priority := (i * 7) % 5
 		available := i%4 != 0
 		var models func(context.Context) ModelList
 		if i%3 != 0 {
-			// The plugin owns this one slice and hands it out on every call, the
-			// way a registration that reads its settings once would. List must
-			// copy it out; a fresh slice per call would hide a missing copy.
 			opts := []ModelOption{
 				{ID: fmt.Sprintf("model-%02d-a", i), Label: "A", Tier: "fast"},
 				{ID: fmt.Sprintf("model-%02d-b", i), Label: "B", Tier: "deep"},
@@ -136,8 +111,6 @@ func TestListMatchesSequentialOrder(t *testing.T) {
 		t.Fatalf("List returned %d rows, want %d", len(got), len(want))
 	}
 
-	// The models slice is copied out of the registration. A caller editing the
-	// returned Info must not reach back into the plugin's own slice.
 	withModels := -1
 	for i := range got {
 		if len(got[i].Models) > 0 {
@@ -154,10 +127,6 @@ func TestListMatchesSequentialOrder(t *testing.T) {
 	}
 }
 
-// TestListSurvivesAProbePanic covers the failure mode the fan-out introduced:
-// probes are adapter code running in goroutines List owns, where an
-// unrecovered panic ends the process. One buggy probe must cost one row, not
-// the daemon.
 func TestListSurvivesAProbePanic(t *testing.T) {
 	r := MustRegistry(
 		Entry{
@@ -205,8 +174,6 @@ func TestListSurvivesAProbePanic(t *testing.T) {
 	}
 }
 
-// sequentialList is the pre-concurrency implementation, kept here as the
-// reference the concurrent one is compared against.
 func sequentialList(r *Registry, configuredDefault string) []Info {
 	def := r.Default(context.Background(), configuredDefault)
 	out := make([]Info, 0, len(r.order))

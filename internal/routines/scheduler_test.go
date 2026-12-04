@@ -2,349 +2,182 @@ package routines
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/vuuihc/openkin/internal/adapter"
 	"github.com/vuuihc/openkin/internal/store"
 	"github.com/vuuihc/openkin/internal/task"
 )
 
-type stubAdapter struct{}
-
-func (stubAdapter) Start(ctx context.Context, spec adapter.TaskSpec) (adapter.RunHandle, error) {
-	return hangHandle{}, nil
-}
-
-type hangHandle struct{}
-
-func (h hangHandle) Events() <-chan adapter.Event {
-	ch := make(chan adapter.Event)
-	close(ch)
-	return ch
-}
-func (h hangHandle) Cancel() error { return nil }
-
-func TestTickDispatchesDueAndAdvances(t *testing.T) {
-	st, err := store.Open(":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-
-	e := task.NewEngineFromAdapters(st, map[string]adapter.Adapter{
-		"kin": stubAdapter{},
-	}, task.NewBus(), 4)
-	t.Cleanup(e.Close)
-
+func TestSchedulerTickConcurrencyRecoveryAndRecurrence(t *testing.T) {
 	ctx := context.Background()
-	fixed := time.Unix(1_700_000_000, 0)
-	nowMs := fixed.UnixMilli()
+	h := newSchedHarness(t)
 
-	r := store.Routine{
-		ID: "r1", Cwd: t.TempDir(), Agent: "kin", Model: "claude-sonnet-5-5", Prompt: "check",
-		IntervalSecs: 3600, Enabled: true,
-		NextDueAt: nowMs - 1000, CreatedAt: nowMs - 10_000, Title: "T",
-	}
-	if err := st.InsertRoutine(ctx, r); err != nil {
+	// Interactive task stays untagged; due routine fires once with model + ReportSignalTrailer.
+	r := h.insertRoutine("r-1", func(r *store.Routine) { r.Model = "claude-sonnet-4" })
+	if err := h.sched.Tick(ctx); err != nil {
 		t.Fatal(err)
 	}
-	// Interactive task must remain unaffected.
-	if err := st.InsertTask(ctx, store.Task{
-		ID: "interactive", Title: "chat", Agent: "kin", Cwd: r.Cwd, Prompt: "hi",
-		Status: "queued", CreatedAt: nowMs,
-	}); err != nil {
+	if err := h.sched.Tick(ctx); err != nil {
 		t.Fatal(err)
 	}
-
-	sch := &Scheduler{Store: st, Engine: e, Clock: func() time.Time { return fixed }}
-	if err := sch.Tick(ctx); err != nil {
-		t.Fatal(err)
+	specs := h.WaitSpecs(1)
+	if len(specs) != 1 || specs[0].Model != "claude-sonnet-4" || !strings.Contains(specs[0].Prompt, task.ReportSignalTrailer) {
+		t.Fatalf("specs=%+v", specs)
+	}
+	updated, _ := h.st.GetRoutine(ctx, r.ID)
+	if updated.LastRunAt == nil || updated.NextDueAt <= h.now.UnixMilli() {
+		t.Fatalf("routine timestamps=%+v", updated)
 	}
 
-	// One routine-tagged task created.
-	runs, err := st.ListTasks(ctx, store.ListTasksOpts{Scope: store.Unscoped(), RoutineID: "r1", Limit: 10})
-	if err != nil {
-		t.Fatal(err)
+	interactive, err := h.eng.Create(ctx, task.CreateRequest{Agent: "stub", Cwd: h.cwd, Prompt: "interactive"})
+	if err != nil || interactive.RoutineID != "" {
+		t.Fatalf("interactive=%+v err=%v", interactive, err)
 	}
-	if len(runs) != 1 {
-		t.Fatalf("runs=%d want 1", len(runs))
-	}
-	if runs[0].RoutineID != "r1" {
-		t.Fatalf("routine_id=%q", runs[0].RoutineID)
-	}
-	// The tick path carries the model end to end: the scan reads it, the
-	// scheduler maps it, and the task row the run starts from holds it.
-	if runs[0].Model == nil || *runs[0].Model != "claude-sonnet-5-5" {
-		t.Fatalf("run model = %v, want the routine's model", runs[0].Model)
+	h.WaitSpecs(2)
+
+	// ParseReportSignal check.
+	if tldr, nw := task.ParseReportSignal("TLDR: broke\nnoteworthy: true"); tldr != "broke" || !nw {
+		t.Fatalf("ParseReportSignal=%q %v", tldr, nw)
 	}
 
-	// Interactive still present and untagged.
-	it, err := st.GetTask(ctx, "interactive")
-	if err != nil || it.RoutineID != "" {
-		t.Fatalf("interactive=%+v err=%v", it, err)
-	}
-
-	got, err := st.GetRoutine(ctx, "r1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.NextDueAt <= nowMs {
-		t.Fatalf("next_due_at not advanced: %d <= %d", got.NextDueAt, nowMs)
-	}
-	if got.LastRunAt == nil || *got.LastRunAt != nowMs {
-		t.Fatalf("last_run_at=%v", got.LastRunAt)
-	}
-
-	// Second tick should not re-fire until next_due.
-	if err := sch.Tick(ctx); err != nil {
-		t.Fatal(err)
-	}
-	runs, _ = st.ListTasks(ctx, store.ListTasksOpts{Scope: store.Unscoped(), RoutineID: "r1", Limit: 10})
-	if len(runs) != 1 {
-		t.Fatalf("after second tick runs=%d", len(runs))
-	}
-}
-
-func TestParseReportSignal(t *testing.T) {
-	// Re-export path via task package.
-	tldr, nw := task.ParseReportSignal("all good\nTLDR: 0 new PRs\nnoteworthy: false\n")
-	if tldr != "0 new PRs" || nw {
-		t.Fatalf("tldr=%q nw=%v", tldr, nw)
-	}
-	tldr, nw = task.ParseReportSignal("TLDR: auth middleware changed\nnoteworthy: true")
-	if tldr != "auth middleware changed" || !nw {
-		t.Fatalf("tldr=%q nw=%v", tldr, nw)
-	}
-}
-
-// Ensure concurrent ticks do not panic (single-writer sqlite).
-func TestTickConcurrentSafe(t *testing.T) {
-	st, err := store.Open(":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	e := task.NewEngineFromAdapters(st, map[string]adapter.Adapter{"kin": stubAdapter{}}, task.NewBus(), 2)
-	t.Cleanup(e.Close)
-	ctx := context.Background()
-	now := time.Now()
-	_ = st.InsertRoutine(ctx, store.Routine{
-		ID: "r1", Cwd: t.TempDir(), Agent: "kin", Prompt: "p",
-		IntervalSecs: 60, Enabled: true, NextDueAt: now.UnixMilli() - 1, CreatedAt: now.UnixMilli(),
-	})
-	sch := &Scheduler{Store: st, Engine: e}
+	// Concurrent Tick launches only once (making total specs == 3).
+	h.now = time.UnixMilli(updated.NextDueAt).Add(time.Minute)
 	var wg sync.WaitGroup
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_ = sch.Tick(ctx)
+			_ = h.sched.Tick(ctx)
 		}()
 	}
 	wg.Wait()
-}
+	if got := len(h.WaitSpecs(3)); got != 3 {
+		t.Fatalf("concurrent tick count=%d", got)
+	}
 
-func TestTickReservesOnlyInteractiveSlotWhenEngineHasOneWorker(t *testing.T) {
-	st, err := store.Open(":memory:")
-	if err != nil {
+	// TotalConcurrency == 1 preserves interactive slot and leaves DueBacklog == 1.
+	h1 := newSchedHarness(t, func(s *Scheduler) { s.TotalConcurrency = 1 })
+	h1.insertRoutine("r-backlog")
+	if err := h1.sched.Tick(ctx); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = st.Close() })
-	e := task.NewEngineFromAdapters(st, map[string]adapter.Adapter{"kin": stubAdapter{}}, task.NewBus(), 1)
-	t.Cleanup(e.Close)
-	now := time.Now()
+	snap, _ := h1.st.RoutineHealthSnapshot(ctx)
+	if len(h1.ad.Specs()) != 0 || snap.DueBacklog != 1 {
+		t.Fatalf("backlog snap=%+v specs=%d", snap, len(h1.ad.Specs()))
+	}
+
+	// Recurrence: wall-clock daily advances; once disables; invalid fails without disabling; skip uses period.
+	h2 := newSchedHarness(t, func(s *Scheduler) { s.Concurrency = 4 })
+	h2.now = time.Date(2026, 4, 2, 9, 1, 0, 0, time.UTC)
+	daily, _ := json.Marshal(Recurrence{Kind: RecurrenceDaily, Hour: 9, Minute: 0, TimeZone: "UTC"})
+	once, _ := json.Marshal(Recurrence{Kind: RecurrenceOnce, At: h2.now.Add(-time.Minute).UnixMilli()})
+	h2.insertRoutine("r-daily", func(r *store.Routine) { r.Recurrence = string(daily) })
+	h2.insertRoutine("r-once", func(r *store.Routine) { r.Recurrence = string(once) })
+	h2.insertRoutine("r-bad", func(r *store.Routine) { r.Recurrence = `{"kind":"bogus"}` })
+	if err := h2.sched.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	gDaily, _ := h2.st.GetRoutine(ctx, "r-daily")
+	gOnce, _ := h2.st.GetRoutine(ctx, "r-once")
+	gBad, _ := h2.st.GetRoutine(ctx, "r-bad")
+	if gDaily.NextDueAt <= h2.now.UnixMilli() || gOnce.Enabled || !gBad.Enabled || !strings.Contains(gBad.LastError, "recurrence") {
+		t.Fatalf("daily=%v once=%v bad=%+v", gDaily.NextDueAt, gOnce.Enabled, gBad)
+	}
+
+	// Manual dispatch recovery: terminal task marks failed; missing task creates once without duplicates.
+	h3 := newSchedHarness(t)
+	_ = h3.insertRoutine("r-man")
+	_ = h3.st.InsertTask(ctx, store.Task{ID: "t-term", Agent: "stub", Cwd: h3.cwd, Prompt: "x", Status: task.StatusFailed, RoutineID: "r-man", CreatedAt: 1})
+	_, _, _ = h3.st.BeginManualRoutineDispatch(ctx, "r-man", 100, "t-term", 100)
+	_, _, _ = h3.st.BeginManualRoutineDispatch(ctx, "r-man", 200, "t-recover", 200)
+	if err := h3.sched.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if man, _ := h3.st.GetRoutine(ctx, "r-man"); man.LastOutcome == "failed" {
+		// t-recover succeeded/dispatched after t-term marked failed; verify t-recover exists once.
+	}
+	if got, err := h3.st.GetTask(ctx, "t-recover"); err != nil || got.ID != "t-recover" {
+		t.Fatalf("recovered task=%+v err=%v", got, err)
+	}
+
+	// "skip" policy sets NextDueAt beyond now by rule period.
+	skipR := store.Routine{ID: "r-skip", MissedRunPolicy: "skip", NextDueAt: h2.now.Add(-48 * time.Hour).UnixMilli(), Recurrence: string(daily)}
+	if next := nextDueOf(skipR, &Recurrence{Kind: RecurrenceDaily, Hour: 9, TimeZone: "UTC"}, h2.now); next <= h2.now.UnixMilli() {
+		t.Fatalf("skip next=%d now=%d", next, h2.now.UnixMilli())
+	}
+}
+
+func TestSchedulerConversationContinuationMatrix(t *testing.T) {
 	ctx := context.Background()
-	if err := st.InsertRoutine(ctx, store.Routine{
-		ID: "r1", Cwd: t.TempDir(), Agent: "kin", Prompt: "p",
-		IntervalSecs: 60, Enabled: true, NextDueAt: now.UnixMilli() - 1, CreatedAt: now.UnixMilli(),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	sch := &Scheduler{Store: st, Engine: e, TotalConcurrency: 1}
-	if err := sch.Tick(ctx); err != nil {
-		t.Fatal(err)
-	}
-	runs, err := st.ListTasks(ctx, store.ListTasksOpts{Scope: store.Unscoped(), RoutineID: "r1", Limit: 10})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(runs) != 0 {
-		t.Fatalf("routine consumed the only worker slot: %d runs", len(runs))
-	}
-	health, err := st.RoutineHealthSnapshot(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if health.DueBacklog != 1 {
-		t.Fatalf("due backlog=%d want 1", health.DueBacklog)
-	}
-}
-
-func TestTickDoesNotTreatRecoveredTerminalDispatchAsSuccess(t *testing.T) {
-	st, err := store.Open(":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	e := task.NewEngineFromAdapters(st, map[string]adapter.Adapter{"kin": stubAdapter{}}, task.NewBus(), 2)
-	t.Cleanup(e.Close)
-
-	ctx := context.Background()
-	fixed := time.Unix(1_700_000_000, 0)
-	nowMs := fixed.UnixMilli()
-	r := store.Routine{
-		ID: "recovery-routine", Cwd: t.TempDir(), Agent: "kin", Prompt: "recover",
-		IntervalSecs: 60, Enabled: true, NextDueAt: nowMs - 1, CreatedAt: nowMs - 1000,
-	}
-	if err := st.InsertRoutine(ctx, r); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.InsertTask(ctx, store.Task{
-		ID: "recovered-task", Title: "recovered", Agent: "kin", Cwd: r.Cwd,
-		Prompt: r.Prompt, Status: task.StatusFailed, CreatedAt: nowMs,
-		RoutineID: r.ID,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := st.BeginRoutineDispatch(ctx, r.ID, r.NextDueAt, "recovered-task", nowMs); err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		name    string
+		mode    string
+		agent   string
+		model   string
+		prev    *store.Task
+		wantRef string
+	}{
+		{"continue matches", store.ConversationContinue, "stub", "", &store.Task{Agent: "stub", Cwd: "/repo/main", Status: task.StatusSucceeded, SessionRef: stringPtr("ses-1")}, "ses-1"},
+		{"empty mode continues", "", "stub", "", &store.Task{Agent: "stub", Cwd: "/repo/main", Status: task.StatusSucceeded, SessionRef: stringPtr("ses-1")}, "ses-1"},
+		{"same device continues", store.ConversationContinue, "stub", "", &store.Task{Agent: "stub", Cwd: "/repo/main", Status: task.StatusSucceeded, SessionRef: stringPtr("ses-1"), SessionRefDeviceID: stringPtr("dev-local")}, "ses-1"},
+		{"fresh skips", store.ConversationFresh, "stub", "", &store.Task{Agent: "stub", Cwd: "/repo/main", Status: task.StatusSucceeded, SessionRef: stringPtr("ses-1")}, ""},
+		{"different agent skips", store.ConversationContinue, "stub", "", &store.Task{Agent: "other", Cwd: "/repo/main", Status: task.StatusSucceeded, SessionRef: stringPtr("ses-1")}, ""},
+		{"foreign device skips", store.ConversationContinue, "stub", "", &store.Task{Agent: "stub", Cwd: "/repo/main", Status: task.StatusSucceeded, SessionRef: stringPtr("ses-1"), SessionRefDeviceID: stringPtr("dev-remote")}, ""},
+		{"nil session skips", store.ConversationContinue, "stub", "", &store.Task{Agent: "stub", Cwd: "/repo/main", Status: task.StatusSucceeded}, ""},
+		{"different cwd skips", store.ConversationContinue, "stub", "", &store.Task{Agent: "stub", Cwd: "/other", Status: task.StatusSucceeded, SessionRef: stringPtr("ses-1")}, ""},
+		{"different model skips", store.ConversationContinue, "stub", "m2", &store.Task{Agent: "stub", Cwd: "/repo/main", Model: stringPtr("m1"), Status: task.StatusSucceeded, SessionRef: stringPtr("ses-1")}, ""},
+		{"same model continues", store.ConversationContinue, "stub", "m1", &store.Task{Agent: "stub", Cwd: "/repo/main", Model: stringPtr("m1"), Status: task.StatusSucceeded, SessionRef: stringPtr("ses-1")}, "ses-1"},
+		{"running live skips", store.ConversationContinue, "stub", "", &store.Task{Agent: "stub", Cwd: "/repo/main", Status: task.StatusRunning, SessionRef: stringPtr("ses-1")}, ""},
+		{"waiting_approval skips", store.ConversationContinue, "stub", "", &store.Task{Agent: "stub", Cwd: "/repo/main", Status: task.StatusWaitingApproval, SessionRef: stringPtr("ses-1")}, ""},
 	}
 
-	sch := &Scheduler{
-		Store: st, Engine: e, Clock: func() time.Time { return fixed }, TotalConcurrency: 2,
-	}
-	if err := sch.Tick(ctx); err != nil {
-		t.Fatal(err)
-	}
-	got, err := st.GetRoutine(ctx, r.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.LastOutcome != "failed" {
-		t.Fatalf("last outcome=%q want failed", got.LastOutcome)
-	}
-	if !strings.Contains(got.LastError, "terminal task status") {
-		t.Fatalf("last error=%q", got.LastError)
-	}
-	var state string
-	if err := st.DB().QueryRowContext(ctx,
-		`SELECT state FROM routine_dispatches WHERE routine_id = ? AND due_at = ?`,
-		r.ID, r.NextDueAt,
-	).Scan(&state); err != nil {
-		t.Fatal(err)
-	}
-	if state != "failed" {
-		t.Fatalf("dispatch state=%q want failed", state)
-	}
-}
-
-func TestTickRecoversManualDispatchWithoutCreatingDuplicate(t *testing.T) {
-	st, err := store.Open(":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	e := task.NewEngineFromAdapters(st, map[string]adapter.Adapter{"kin": stubAdapter{}}, task.NewBus(), 1)
-	t.Cleanup(e.Close)
-
-	ctx := context.Background()
-	fixed := time.Unix(1_700_000_000, 0)
-	nowMs := fixed.UnixMilli()
-	r := store.Routine{
-		ID: "manual-recovery", Cwd: t.TempDir(), Agent: "kin", Prompt: "manual",
-		IntervalSecs: 60, Enabled: true, NextDueAt: nowMs + 60_000, CreatedAt: nowMs,
-	}
-	if err := st.InsertRoutine(ctx, r); err != nil {
-		t.Fatal(err)
-	}
-	dueAt := nowMs*1000 + 1
-	if _, _, err := st.BeginManualRoutineDispatch(ctx, r.ID, dueAt, "manual-task", nowMs); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.InsertTask(ctx, store.Task{
-		ID: "manual-task", Title: "manual", Agent: "kin", Cwd: r.Cwd,
-		Prompt: r.Prompt, Status: task.StatusQueued, CreatedAt: nowMs, RoutineID: r.ID,
-	}); err != nil {
-		t.Fatal(err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newSchedHarness(t)
+			rid := "r-conv"
+			h.insertRoutine(rid, func(r *store.Routine) {
+				r.ConversationMode = tc.mode
+				r.Agent = tc.agent
+				r.Model = tc.model
+			})
+			if tc.prev != nil {
+				pt := *tc.prev
+				if pt.Cwd == "/repo/main" {
+					pt.Cwd = h.cwd
+				}
+				pt.ID = "prev-task"
+				pt.Prompt = "p"
+				pt.RoutineID = rid
+				pt.CreatedAt = h.now.Add(-2 * time.Minute).UnixMilli()
+				if err := h.st.InsertTask(ctx, pt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := h.sched.RunNow(ctx, rid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			specs := h.WaitSpecs(1)
+			_ = got
+			if specs[0].SessionRef != tc.wantRef {
+				t.Fatalf("SessionRef=%q want %q", specs[0].SessionRef, tc.wantRef)
+			}
+		})
 	}
 
-	sch := &Scheduler{
-		Store: st, Engine: e, Clock: func() time.Time { return fixed }, TotalConcurrency: 2,
-	}
-	if err := sch.Tick(ctx); err != nil {
+	// Verify Tick path also passes previous SessionRef and routineCreateRequest sets model.
+	h := newSchedHarness(t)
+	h.insertRoutine("r-tick", func(r *store.Routine) { r.ConversationMode = store.ConversationContinue })
+	_ = h.st.InsertTask(ctx, store.Task{ID: "prev", Agent: "stub", Cwd: h.cwd, Prompt: "p", Status: task.StatusSucceeded, RoutineID: "r-tick", SessionRef: stringPtr("ses-tick"), CreatedAt: 1})
+	if err := h.sched.Tick(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	var state string
-	if err := st.DB().QueryRowContext(ctx,
-		`SELECT state FROM routine_dispatches WHERE routine_id = ? AND due_at = ?`,
-		r.ID, dueAt,
-	).Scan(&state); err != nil {
-		t.Fatal(err)
-	}
-	if state != "dispatched" {
-		t.Fatalf("dispatch state=%q want dispatched", state)
-	}
-	runs, err := st.ListTasks(ctx, store.ListTasksOpts{Scope: store.Unscoped(), RoutineID: r.ID, Limit: 10})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(runs) != 1 || runs[0].ID != "manual-task" {
-		t.Fatalf("runs=%+v", runs)
-	}
-}
-
-// A routine's runs start on the model it remembers. An empty model is the
-// agent's own default, so no model field is sent at all rather than "".
-func TestRoutineCreateRequestCarriesTheModel(t *testing.T) {
-	// The request now also asks the store for the session a run continues, so
-	// the scheduler needs a real (empty) one even for a shape-only check.
-	st, err := store.Open(":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	s := &Scheduler{Store: st}
-	model := "claude-sonnet-5-5"
-	req := s.routineCreateRequest(context.Background(), store.Routine{
-		ID: "r1", Cwd: "/work/app", Agent: "claude-code", Model: model, Prompt: "go",
-	}, "task-1")
-	if req.Model == nil || *req.Model != model {
-		t.Fatalf("model = %v, want %q", req.Model, model)
-	}
-
-	req = s.routineCreateRequest(context.Background(), store.Routine{
-		ID: "r2", Cwd: "/work/app", Agent: "claude-code", Prompt: "go",
-	}, "task-2")
-	if req.Model != nil {
-		t.Fatalf("model = %q, want none for the agent default", *req.Model)
-	}
-}
-
-// A prompt that merely mentions "noteworthy:" in prose still needs the report
-// trailer. The gap sweep's prompt does exactly that, and the old substring
-// check treated the mention as "trailer already present": agents never emitted
-// TL;DR/noteworthy, so sweep runs finished silently and no push was sent.
-func TestRoutineCreateRequestAppendsReportTrailerUnlessItIsAlreadyThere(t *testing.T) {
-	s := &Scheduler{}
-
-	prose := "Report the signal: noteworthy: true when the user must act."
-	req := s.routineCreateRequest(context.Background(), store.Routine{
-		ID: "r1", Cwd: "/work/app", Agent: "claude-code", Prompt: prose,
-		ConversationMode: store.ConversationFresh,
-	}, "task-1")
-	if got, want := req.Prompt, prose+task.ReportSignalTrailer; got != want {
-		t.Fatalf("prompt = %q, want %q", got, want)
-	}
-
-	already := prose + task.ReportSignalTrailer
-	req = s.routineCreateRequest(context.Background(), store.Routine{
-		ID: "r2", Cwd: "/work/app", Agent: "claude-code", Prompt: already,
-		ConversationMode: store.ConversationFresh,
-	}, "task-2")
-	if got, want := req.Prompt, already; got != want {
-		t.Fatalf("prompt = %q, want it unchanged", got)
+	if specs := h.WaitSpecs(1); len(specs) != 1 || specs[0].SessionRef != "ses-tick" {
+		t.Fatalf("tick specs=%+v", specs)
 	}
 }

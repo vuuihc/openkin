@@ -6,221 +6,88 @@ import (
 	"testing"
 )
 
-func TestReconcileMissingActiveWorkspaceAsOrphaned(t *testing.T) {
-	requireGit(t)
-	state := t.TempDir()
-	m := NewManager(state)
-
-	src := t.TempDir()
-	initRepo(t, src)
-	commitFile(t, src, "f.txt", "hello\n")
-
-	meta, err := m.Prepare(context.Background(), testTaskID, src, ModeWorktree)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Remove the worktree to simulate missing physical state
-	if err := os.RemoveAll(meta.Root); err != nil {
-		t.Fatal(err)
-	}
-
-	report, err := m.ReconcileWorkspace(context.Background(), meta, "active", "ws-1", testTaskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if report.Outcome != ReconcileOrphaned {
-		t.Fatalf("outcome=%q want orphaned", report.Outcome)
-	}
-	if report.State != "orphaned" {
-		t.Fatalf("state=%q want orphaned", report.State)
-	}
-}
-
-func TestReconcileFinalizingWorkspaceCompletes(t *testing.T) {
-	requireGit(t)
-	state := t.TempDir()
-	m := NewManager(state)
-	if err := m.EnsureEmptyHooks(); err != nil {
-		t.Fatal(err)
-	}
-
-	src := t.TempDir()
-	initRepo(t, src)
-	commitFile(t, src, "f.txt", "hello\n")
-
-	meta, err := m.Prepare(context.Background(), testTaskID, src, ModeWorktree)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Commit to make it clean
-	commitFile(t, meta.Root, "f.txt", "hello from workspace\n")
-
-	report, err := m.ReconcileWorkspace(context.Background(), meta, "finalizing", "ws-1", testTaskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if report.Outcome != ReconcileCompleted {
-		t.Fatalf("outcome=%q want completed", report.Outcome)
-	}
-
-	_ = m.CleanupPrepared(context.Background(), testTaskID, meta)
-}
-
-func TestReconcileReadyWorkspaceRequestsResume(t *testing.T) {
-	requireGit(t)
-	state := t.TempDir()
-	m := NewManager(state)
-
-	src := t.TempDir()
-	initRepo(t, src)
-	commitFile(t, src, "f.txt", "hello\n")
-
-	meta, err := m.Prepare(context.Background(), testTaskID, src, ModeWorktree)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	report, err := m.ReconcileWorkspace(context.Background(), meta, "ready", "ws-1", testTaskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if report.Outcome != ReconcileResumeRequest {
-		t.Fatalf("outcome=%q want resume_request", report.Outcome)
-	}
-
-	_ = m.CleanupPrepared(context.Background(), testTaskID, meta)
-}
-
-func TestReconcileAfterFastForwardBeforeIntegratedRecord(t *testing.T) {
-	requireGit(t)
-	state := t.TempDir()
-	m := NewManager(state)
-	if err := m.EnsureEmptyHooks(); err != nil {
-		t.Fatal(err)
-	}
-
-	src := t.TempDir()
-	initRepo(t, src)
-	commitFile(t, src, "f.txt", "hello\n")
-
-	meta, err := m.Prepare(context.Background(), testTaskID, src, ModeWorktree)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	commitFile(t, meta.Root, "f.txt", "hello from workspace\n")
-
-	// Fast-forward but don't mark integrated in DB (simulating crash)
-	_, err = m.FinalizeFastForward(context.Background(), meta, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Reconcile in finalizing state — should report completed
-	report, err := m.ReconcileWorkspace(context.Background(), meta, "finalizing", "ws-1", testTaskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if report.Outcome != ReconcileCompleted {
-		t.Fatalf("outcome=%q want completed", report.Outcome)
-	}
-
-	_ = m.Release(context.Background(), meta)
-}
-
-func TestReconcileActiveWorkspacePresent(t *testing.T) {
-	requireGit(t)
-	state := t.TempDir()
-	m := NewManager(state)
-
-	src := t.TempDir()
-	initRepo(t, src)
-	commitFile(t, src, "f.txt", "hello\n")
-
-	meta, err := m.Prepare(context.Background(), testTaskID, src, ModeWorktree)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	report, err := m.ReconcileWorkspace(context.Background(), meta, "active", "ws-1", testTaskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if report.Outcome != ReconcileResumeRequest {
-		t.Fatalf("outcome=%q want resume_request", report.Outcome)
-	}
-
-	_ = m.CleanupPrepared(context.Background(), testTaskID, meta)
-}
-
-func TestReconcileIntegratedCleansUp(t *testing.T) {
-	requireGit(t)
-	state := t.TempDir()
-	m := NewManager(state)
-	if err := m.EnsureEmptyHooks(); err != nil {
-		t.Fatal(err)
-	}
-
-	src := t.TempDir()
-	initRepo(t, src)
-	commitFile(t, src, "f.txt", "hello\n")
-
-	meta, err := m.Prepare(context.Background(), testTaskID, src, ModeWorktree)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	commitFile(t, meta.Root, "f.txt", "hello from workspace\n")
-	_, err = m.FinalizeFastForward(context.Background(), meta, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	report, err := m.ReconcileWorkspace(context.Background(), meta, "integrated", "ws-1", testTaskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if report.Outcome != ReconcileAlreadyRemoved {
-		t.Fatalf("outcome=%q want already_removed", report.Outcome)
-	}
-
-	// Worktree should be cleaned up
-	if _, err := os.Stat(meta.Root); !os.IsNotExist(err) {
-		t.Fatal("worktree should have been cleaned up")
-	}
-}
-
-func TestReconcileReleasedCleansUp(t *testing.T) {
-	requireGit(t)
-	state := t.TempDir()
-	m := NewManager(state)
-	if err := m.EnsureEmptyHooks(); err != nil {
-		t.Fatal(err)
-	}
-
-	src := t.TempDir()
-	initRepo(t, src)
-	commitFile(t, src, "f.txt", "hello\n")
-
-	meta, err := m.Prepare(context.Background(), testTaskID, src, ModeWorktree)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	commitFile(t, meta.Root, "f.txt", "hello from workspace\n")
-	_, err = m.FinalizeFastForward(context.Background(), meta, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = m.Release(context.Background(), meta)
-
-	report, err := m.ReconcileWorkspace(context.Background(), meta, "released", "ws-1", testTaskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if report.Outcome != ReconcileAlreadyRemoved {
-		t.Fatalf("outcome=%q want already_removed", report.Outcome)
+func TestReconcileWorkspace(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		state       string
+		prepare     func(*testing.T, *Manager, Metadata)
+		wantOutcome ReconcileOutcome
+		wantState   string
+		wantGone    bool
+	}{
+		{
+			state:       "active",
+			prepare:     func(t *testing.T, _ *Manager, meta Metadata) { _ = os.RemoveAll(meta.Root) },
+			wantOutcome: ReconcileOrphaned,
+			wantState:   "orphaned",
+		},
+		{
+			state:       "active",
+			wantOutcome: ReconcileResumeRequest,
+		},
+		{
+			state:       "ready",
+			wantOutcome: ReconcileResumeRequest,
+		},
+		{
+			state:       "finalizing",
+			prepare:     func(t *testing.T, _ *Manager, meta Metadata) { commitFile(t, meta.Root, "f.txt", "ws\n") },
+			wantOutcome: ReconcileCompleted,
+		},
+		{
+			state: "finalizing",
+			prepare: func(t *testing.T, m *Manager, meta Metadata) {
+				commitFile(t, meta.Root, "f.txt", "ws\n")
+				if _, err := m.FinalizeFastForward(ctx, meta, "main"); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantOutcome: ReconcileCompleted,
+		},
+		{
+			state: "integrated",
+			prepare: func(t *testing.T, m *Manager, meta Metadata) {
+				commitFile(t, meta.Root, "f.txt", "ws\n")
+				if _, err := m.FinalizeFastForward(ctx, meta, "main"); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantOutcome: ReconcileAlreadyRemoved,
+			wantGone:    true,
+		},
+		{
+			state: "released",
+			prepare: func(t *testing.T, m *Manager, meta Metadata) {
+				commitFile(t, meta.Root, "f.txt", "ws\n")
+				if _, err := m.FinalizeFastForward(ctx, meta, "main"); err != nil {
+					t.Fatal(err)
+				}
+				_ = m.Release(ctx, meta)
+			},
+			wantOutcome: ReconcileAlreadyRemoved,
+			wantGone:    true,
+		},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			m, _, meta := prepareWorktree(t)
+			if tc.prepare != nil {
+				tc.prepare(t, m, meta)
+			}
+			report, err := m.ReconcileWorkspace(ctx, meta, tc.state, "ws-1", testTaskID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if report.Outcome != tc.wantOutcome {
+				t.Fatalf("outcome=%q want %q", report.Outcome, tc.wantOutcome)
+			}
+			if tc.wantState != "" && report.State != tc.wantState {
+				t.Fatalf("state=%q want %q", report.State, tc.wantState)
+			}
+			if tc.wantGone {
+				if _, err := os.Stat(meta.Root); !os.IsNotExist(err) {
+					t.Fatal("worktree should be removed")
+				}
+			}
+		})
 	}
 }

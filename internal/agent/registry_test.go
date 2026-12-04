@@ -206,8 +206,6 @@ type sessionHookFunc func(context.Context, string) error
 
 func (f sessionHookFunc) Reset(ctx context.Context, taskID string) error { return f(ctx, taskID) }
 
-// bypassAdapter is an agent that answers the permission-ceiling probe: it has no
-// approval channel, so it treats accept_edits as the bypass yolo is.
 type bypassAdapter struct{ stubAdapter }
 
 func (bypassAdapter) AutoApprovesAll(mode string) bool {
@@ -215,11 +213,6 @@ func (bypassAdapter) AutoApprovesAll(mode string) bool {
 		adapter.NormalizePermissionMode(mode) == adapter.PermissionYOLO
 }
 
-// TestGetRunnableKeepsTheAdaptersOwnAnswers: every runner the registry hands out
-// goes through a wrapper of its own (cwd validation today), and a wrapper that
-// only implements Start silently swallows anything else asked of the adapter.
-// The permission ceiling asks exactly this question, and a swallowed answer
-// reads as "safe mode" — the wrong way round for the agents that need it.
 func TestGetRunnableKeepsTheAdaptersOwnAnswers(t *testing.T) {
 	r := MustRegistry(Entry{
 		ID: "opencode", Name: "OpenCode", Priority: 10, Runner: bypassAdapter{},
@@ -241,8 +234,6 @@ func TestGetRunnableKeepsTheAdaptersOwnAnswers(t *testing.T) {
 	}
 }
 
-// recordingCatalog is a provider catalog that answers with one session and
-// remembers what it was asked.
 type recordingCatalog struct {
 	mu       sync.Mutex
 	asked    []SessionQuery
@@ -270,13 +261,6 @@ func (c *recordingCatalog) Inspect(_ context.Context, ref string) (SessionInfo, 
 	return SessionInfo{AgentID: "provider", ExternalRef: ref}, nil
 }
 
-// The remote node walks every registered agent and asks each one for its
-// sessions, then skips the ones that answer "I have no catalog" so that a Mac
-// with one session-aware provider does not report an error per provider that
-// has none. That skip is only correct while two things stay true: a provider
-// without a catalog is still *listed* here, and its refusal is this sentinel.
-// Both are properties of this package, so they are pinned here rather than
-// only in the node that reads them.
 func TestAProviderWithNoCatalogRefusesWithTheSentinelItIsStillListedUnder(t *testing.T) {
 	catalog := &recordingCatalog{}
 	ctx := context.Background()
@@ -326,16 +310,11 @@ func TestAProviderWithNoCatalogRefusesWithTheSentinelItIsStillListedUnder(t *tes
 		if !errors.Is(err, ErrSessionCatalogUnavailable) {
 			t.Fatalf("%s on a catalog-less provider = %v, want ErrSessionCatalogUnavailable", call.name, err)
 		}
-		// The node's message reaches a person on another machine, and the whole
-		// point of skipping unnamed providers is that when one *is* named the
-		// answer has to say which provider could not answer.
 		if !strings.Contains(err.Error(), "no-catalog") {
 			t.Fatalf("%s = %q, want the provider named", call.name, err)
 		}
 	}
 
-	// The provider that does have one is not collateral damage: the same
-	// registry serves both, and the query travels unchanged.
 	if _, err := reg.ListSessions(ctx, "with-catalog", SessionQuery{Limit: 7, Query: "auth"}); err != nil {
 		t.Fatalf("ListSessions on a provider with a catalog: %v", err)
 	}
@@ -343,11 +322,6 @@ func TestAProviderWithNoCatalogRefusesWithTheSentinelItIsStillListedUnder(t *tes
 		t.Fatalf("the catalog was asked %+v, want the caller's query", catalog.asked)
 	}
 
-	// An agent id nobody registered is refused the same way, and deliberately:
-	// the node's unnamed loop walks IDs(), so it never asks about an id that is
-	// not there, and its skip rule keys on the sentinel rather than on whether
-	// the provider exists. A distinct error here would be a new case for that
-	// loop to handle, not a fix.
 	if err := func() error { _, err := reg.ListSessions(ctx, "nobody", SessionQuery{}); return err }(); !errors.Is(err, ErrSessionCatalogUnavailable) {
 		t.Fatalf("ListSessions on an unregistered id = %v, want ErrSessionCatalogUnavailable", err)
 	}

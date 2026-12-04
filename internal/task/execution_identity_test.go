@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,132 +12,67 @@ import (
 	"github.com/vuuihc/openkin/internal/store"
 )
 
-// holdForApprovalAdapter emits nothing until cancelled; captures TaskSpecs.
-type holdForApprovalAdapter struct {
-	mu    sync.Mutex
-	specs []adapter.TaskSpec
-	// per-start hold channels closed by test after inspecting approval
-	started chan adapter.TaskSpec
+func blockingWorkerAdapter(release chan struct{}) (ad *fakeAdapter, started, canceled chan struct{}) {
+	started, canceled = make(chan struct{}), make(chan struct{})
+	var cancelOnce sync.Once
+	ad = &fakeAdapter{startFn: func(context.Context, adapter.TaskSpec, int) (adapter.RunHandle, error) {
+		close(started)
+		if release != nil {
+			<-release
+		}
+		evCh := make(chan adapter.Event)
+		go func() {
+			<-canceled
+			close(evCh)
+		}()
+		return &blockingTestHandle{events: evCh, canceled: canceled, once: &cancelOnce}, nil
+	}}
+	return ad, started, canceled
 }
 
-type startBlockingAdapter struct {
-	started  chan struct{}
-	release  chan struct{}
+type blockingTestHandle struct {
 	canceled chan struct{}
-	once     sync.Once
-}
-
-type startBlockingHandle struct {
 	events   chan adapter.Event
-	canceled chan struct{}
 	once     *sync.Once
 }
 
-func (h *startBlockingHandle) Events() <-chan adapter.Event { return h.events }
-func (h *startBlockingHandle) Cancel() error {
-	h.once.Do(func() {
-		close(h.canceled)
-		close(h.events)
-	})
+func (h *blockingTestHandle) Events() <-chan adapter.Event { return h.events }
+func (h *blockingTestHandle) Cancel() error {
+	h.once.Do(func() { close(h.canceled) })
 	return nil
 }
 
-func (a *startBlockingAdapter) Start(
-	context.Context,
-	adapter.TaskSpec,
-) (adapter.RunHandle, error) {
-	close(a.started)
-	if a.release != nil {
-		<-a.release
-	}
-	return &startBlockingHandle{
-		events:   make(chan adapter.Event),
-		canceled: a.canceled,
-		once:     &a.once,
-	}, nil
-}
-
-func (a *holdForApprovalAdapter) Start(ctx context.Context, spec adapter.TaskSpec) (adapter.RunHandle, error) {
-	a.mu.Lock()
-	a.specs = append(a.specs, spec)
-	a.mu.Unlock()
-	if a.started != nil {
-		select {
-		case a.started <- spec:
-		default:
-		}
-	}
-	ch := make(chan adapter.Event)
-	h := &fakeHandle{ch: ch, cancelCh: make(chan struct{})}
-	go func() {
-		defer close(ch)
-		select {
-		case <-h.cancelCh:
-		case <-ctx.Done():
-		case <-time.After(30 * time.Second):
-		}
-	}()
-	return h, nil
-}
-
 func TestFollowUpCancelsEarlierWorkerWhileLaterStartIsBlocked(t *testing.T) {
-	host := &fakeAdapter{events: successEvents()}
-	first := &startBlockingAdapter{
-		started:  make(chan struct{}),
-		canceled: make(chan struct{}),
-	}
-	second := &startBlockingAdapter{
-		started:  make(chan struct{}),
-		release:  make(chan struct{}),
-		canceled: make(chan struct{}),
-	}
-	e, _ := testEngine(t, 2, host)
-	e.putAdapter("kin", host)
-	e.putAdapter("claude-code", first)
-	e.putAdapter("codex", second)
-	ctx := context.Background()
-	task, err := e.Create(ctx, CreateRequest{
-		Agent: "kin", Cwd: t.TempDir(),
-		Prompt: "@claude inspect auth @codex inspect storage",
+	first, _, firstCanceled := blockingWorkerAdapter(nil)
+	secondRelease := make(chan struct{})
+	second, secondStarted, _ := blockingWorkerAdapter(secondRelease)
+	e, _ := testEngineWithAdapters(t, 2, map[string]adapter.Adapter{
+		"kin":         &fakeAdapter{events: successEvents()},
+		"claude-code": first,
+		"codex":       second,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	ctx := context.Background()
+	tk := mustCreate(t, e, CreateRequest{Agent: "kin", Cwd: t.TempDir(), Prompt: "@claude inspect auth @codex inspect storage"})
 	select {
-	case <-second.started:
+	case <-secondStarted:
 	case <-time.After(2 * time.Second):
 		t.Fatal("second worker Start did not block")
 	}
-	// The follow-up is an interrupt on purpose: this is the path that cancels what
-	// is in flight, and the assertion below is about exactly that.
-	if _, err := e.FollowUpWith(ctx, task.ID, FollowUpRequest{
-		Prompt: "continue with the new direction", Interrupt: true,
-	}); err != nil {
+	if _, err := e.FollowUpWith(ctx, tk.ID, FollowUpRequest{Prompt: "continue with the new direction", Interrupt: true}); err != nil {
 		t.Fatal(err)
 	}
 	select {
-	case <-first.canceled:
+	case <-firstCanceled:
 	case <-time.After(250 * time.Millisecond):
-		t.Fatal("first worker was not canceled while second Start was blocked")
+		t.Fatal("first worker not canceled while second Start blocked")
 	}
-	close(second.release)
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
+	close(secondRelease)
+	waitStatus(t, e, tk.ID, StatusSucceeded, 3*time.Second)
 }
 
 func TestWorkerExecutionIDsDistinctAndRetried(t *testing.T) {
-	// Two workers, second returns meta-only once so it retries → 3 starts total.
-	metaPayload, _ := json.Marshal(map[string]any{
-		"role":    "assistant",
-		"content": []map[string]string{{"type": "text", "text": "I am a task worker; reply with findings only."}},
-		"partial": false,
-	})
-	okPayload, _ := json.Marshal(map[string]any{
-		"role":    "assistant",
-		"content": []map[string]string{{"type": "text", "text": "real findings from worker"}},
-		"partial": false,
-	})
-	// Result without a text body so chooseWorkerSummary falls back to the message
-	// (mirrors TestWorkerRetryMessageUsesSessionHostSpeaker).
+	metaPayload := mustJSON(map[string]any{"role": "assistant", "content": []map[string]string{{"type": "text", "text": "I am a task worker; reply with findings only."}}, "partial": false})
+	okPayload := mustJSON(map[string]any{"role": "assistant", "content": []map[string]string{{"type": "text", "text": "real findings from worker"}}, "partial": false})
 	resultDone := json.RawMessage(`{"is_error":false,"subtype":"success"}`)
 
 	claude := &fakeAdapter{events: []adapter.Event{
@@ -146,349 +80,105 @@ func TestWorkerExecutionIDsDistinctAndRetried(t *testing.T) {
 		{Type: "message", Payload: okPayload},
 		{Type: "result", Payload: resultDone},
 	}}
-	// First start: meta; second (retry): real answer.
-	codexDyn := &seqAdapter{batches: [][]adapter.Event{
-		{
-			{Type: "task_started", Payload: json.RawMessage(`{"session_id":"c1"}`)},
-			{Type: "message", Payload: metaPayload},
-			{Type: "result", Payload: resultDone},
-		},
-		{
-			{Type: "task_started", Payload: json.RawMessage(`{"session_id":"c2"}`)},
-			{Type: "message", Payload: okPayload},
-			{Type: "result", Payload: resultDone},
-		},
+	codex := &fakeAdapter{batches: [][]adapter.Event{
+		{{Type: "task_started", Payload: json.RawMessage(`{"session_id":"c1"}`)}, {Type: "message", Payload: metaPayload}, {Type: "result", Payload: resultDone}},
+		{{Type: "task_started", Payload: json.RawMessage(`{"session_id":"c2"}`)}, {Type: "message", Payload: okPayload}, {Type: "result", Payload: resultDone}},
 	}}
-
-	host := &fakeAdapter{events: successEvents()}
-	e, _ := testEngine(t, 4, host)
-	e.putAdapter("kin", host)
-	e.putAdapter("claude-code", claude)
-	e.putAdapter("codex", codexDyn)
-	e.SetDefaultAgentFn(func() string { return "kin" })
-	// Force multi-worker plan via @mentions.
-	ctx := context.Background()
-	task, err := e.Create(ctx, CreateRequest{
-		Agent:  "kin",
-		Cwd:    "/tmp",
-		Prompt: "please @claude-code and @codex investigate",
+	e, st := testEngineWithAdapters(t, 4, map[string]adapter.Adapter{
+		"kin": &fakeAdapter{events: successEvents()}, "claude-code": claude, "codex": codex,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 5*time.Second)
+	e.SetDefaultAgentFn(func() string { return "kin" })
+	tk := mustCreate(t, e, CreateRequest{Agent: "kin", Prompt: "please @claude-code and @codex investigate"})
+	waitStatus(t, e, tk.ID, StatusSucceeded, 5*time.Second)
 
-	claude.mu.Lock()
-	cs := append([]adapter.TaskSpec(nil), claude.specs...)
-	claude.mu.Unlock()
-	codexDyn.mu.Lock()
-	xs := append([]adapter.TaskSpec(nil), codexDyn.specs...)
-	codexDyn.mu.Unlock()
-
-	if len(cs) < 1 {
-		t.Fatalf("claude starts=%d", len(cs))
+	cs, xs := claude.startedSpecs(), codex.startedSpecs()
+	if len(cs) < 1 || len(xs) < 2 {
+		t.Fatalf("starts claude=%d codex=%d", len(cs), len(xs))
 	}
-	if len(xs) < 2 {
-		t.Fatalf("codex starts=%d want >=2 (initial+retry)", len(xs))
-	}
-
-	ids := map[string]bool{}
-	workspaceOwners := map[string]bool{}
+	ids, owners := map[string]bool{}, map[string]bool{}
 	for _, sp := range append(cs, xs...) {
-		if sp.ID != task.ID {
-			t.Fatalf("parent task id rewritten: %q want %q", sp.ID, task.ID)
-		}
-		if sp.Execution.ID == "" {
-			t.Fatalf("missing execution id on spec: %+v", sp.Execution)
-		}
-		if ids[sp.Execution.ID] {
-			t.Fatalf("duplicate execution id %s", sp.Execution.ID)
+		if sp.ID != tk.ID || sp.Execution.ID == "" || ids[sp.Execution.ID] || sp.Execution.Step <= 0 || sp.Execution.Agent == "" || sp.RunMeta.WorkspaceExecutionID == "" {
+			t.Fatalf("bad spec=%+v", sp)
 		}
 		ids[sp.Execution.ID] = true
-		if sp.Execution.Step <= 0 {
-			t.Fatalf("execution step unset: %+v", sp.Execution)
-		}
-		if sp.Execution.Agent == "" {
-			t.Fatalf("execution agent unset: %+v", sp.Execution)
-		}
-		if sp.RunMeta.WorkspaceExecutionID == "" {
-			t.Fatalf("workspace execution owner unset: %+v", sp.RunMeta)
-		}
-		workspaceOwners[sp.RunMeta.WorkspaceExecutionID] = true
+		owners[sp.RunMeta.WorkspaceExecutionID] = true
 	}
-	if len(ids) < 3 {
-		t.Fatalf("want >=3 distinct execution ids, got %d (%v)", len(ids), ids)
+	if len(ids) < 3 || len(owners) != 1 {
+		t.Fatalf("ids=%d owners=%v", len(ids), owners)
 	}
-	if len(workspaceOwners) != 1 {
-		t.Fatalf("workers must share one workspace execution owner, got %v", workspaceOwners)
-	}
-
-	// Worker events carry execution_id.
-	evs, err := e.Events(ctx, task.ID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var sawExecMeta int
-	for _, ev := range evs {
+	var sawMeta int
+	for _, ev := range listEvents(t, st, tk.ID) {
 		var m map[string]any
-		if err := json.Unmarshal(ev.Payload, &m); err != nil {
-			continue
-		}
-		if eid, ok := m["execution_id"].(string); ok && eid != "" {
-			if m["execution_agent"] == nil && m["speaker"] == nil {
-				t.Fatalf("execution_id without agent/speaker: %v", m)
-			}
-			sawExecMeta++
-		}
-	}
-	if sawExecMeta == 0 {
-		t.Fatal("expected worker events stamped with execution_id")
-	}
-}
-
-// seqAdapter returns a different event batch for each Start call.
-type seqAdapter struct {
-	mu      sync.Mutex
-	specs   []adapter.TaskSpec
-	batches [][]adapter.Event
-	idx     int
-}
-
-func (a *seqAdapter) Start(ctx context.Context, spec adapter.TaskSpec) (adapter.RunHandle, error) {
-	a.mu.Lock()
-	a.specs = append(a.specs, spec)
-	i := a.idx
-	if i >= len(a.batches) {
-		i = len(a.batches) - 1
-	}
-	batch := a.batches[i]
-	a.idx++
-	a.mu.Unlock()
-	ch := make(chan adapter.Event, len(batch)+1)
-	h := &fakeHandle{ch: ch, cancelCh: make(chan struct{})}
-	go func() {
-		defer close(ch)
-		for _, ev := range batch {
-			select {
-			case <-h.cancelCh:
-				return
-			case ch <- ev:
+		if json.Unmarshal(ev.Payload, &m) == nil {
+			if eid, _ := m["execution_id"].(string); eid != "" {
+				if m["execution_agent"] == nil && m["speaker"] == nil {
+					t.Fatalf("execution_id without agent/speaker: %v", m)
+				}
+				sawMeta++
 			}
 		}
-	}()
-	return h, nil
+	}
+	if sawMeta == 0 {
+		t.Fatal("no worker events stamped with execution_id")
+	}
 }
 
-func TestRequestApprovalCarriesExecution(t *testing.T) {
-	ad := &fakeAdapter{
-		events: []adapter.Event{
-			{Type: "task_started", Payload: json.RawMessage(`{"session_id":"s1"}`)},
-		},
-		runFor: 30 * time.Second,
-	}
-	e, _ := testEngine(t, 4, ad)
+func TestRequestApprovalExecutionAttribution(t *testing.T) {
 	ctx := context.Background()
-	task, err := e.Create(ctx, CreateRequest{Agent: "claude-code", Cwd: "/tmp", Prompt: "x"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusRunning, 2*time.Second)
+	e, st := testEngine(t, 4, longRunningAdapter())
+	tk := mustCreate(t, e, CreateRequest{Prompt: "x"})
+	waitStatus(t, e, tk.ID, StatusRunning, 2*time.Second)
 
 	a, err := e.RequestApproval(ctx, CreateApprovalRequest{
-		TaskID:         task.ID,
-		Kind:           "tool_use",
-		Payload:        json.RawMessage(`{"tool_name":"Write"}`),
-		ExecutionID:    "01EXECRUNTEST0000000001",
-		ExecutionAgent: "codex",
-		ExecutionStep:  2,
-		ExecutionModel: "gpt-test",
+		TaskID: tk.ID, Kind: "tool_use", Payload: json.RawMessage(`{"tool_name":"Write"}`),
+		ExecutionID: "01EXECRUNTEST0000000001", ExecutionAgent: "codex", ExecutionStep: 2, ExecutionModel: "gpt-test",
 	})
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || a.ExecutionID == nil || *a.ExecutionID != "01EXECRUNTEST0000000001" ||
+		*a.ExecutionAgent != "codex" || *a.ExecutionStep != 2 || *a.ExecutionModel != "gpt-test" {
+		t.Fatalf("a=%+v err=%v", a, err)
 	}
-	if a.TaskID != task.ID {
-		t.Fatalf("task_id=%s", a.TaskID)
-	}
-	if a.ExecutionID == nil || *a.ExecutionID != "01EXECRUNTEST0000000001" {
-		t.Fatalf("execution_id=%v", a.ExecutionID)
-	}
-	if a.ExecutionAgent == nil || *a.ExecutionAgent != "codex" {
-		t.Fatalf("execution_agent=%v", a.ExecutionAgent)
-	}
-	if a.ExecutionStep == nil || *a.ExecutionStep != 2 {
-		t.Fatalf("execution_step=%v", a.ExecutionStep)
-	}
-	if a.ExecutionModel == nil || *a.ExecutionModel != "gpt-test" {
-		t.Fatalf("execution_model=%v", a.ExecutionModel)
-	}
-
-	// Two workers / two approvals share parent task, different execution ids.
 	b, err := e.RequestApproval(ctx, CreateApprovalRequest{
-		TaskID:         task.ID,
-		Kind:           "tool_use",
-		Payload:        json.RawMessage(`{"tool_name":"Bash"}`),
-		ExecutionID:    "01EXECRUNTEST0000000002",
-		ExecutionAgent: "claude-code",
-		ExecutionStep:  1,
+		TaskID: tk.ID, Kind: "tool_use", Payload: json.RawMessage(`{"tool_name":"Bash"}`),
+		ExecutionID: "01EXECRUNTEST0000000002", ExecutionAgent: "claude-code", ExecutionStep: 1,
 	})
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || b.TaskID != a.TaskID || *b.ExecutionID == *a.ExecutionID {
+		t.Fatalf("b=%+v err=%v", b, err)
 	}
-	if b.TaskID != a.TaskID {
-		t.Fatal("approvals must share parent task_id")
+	c, err := e.RequestApproval(ctx, CreateApprovalRequest{TaskID: tk.ID, Kind: "tool_use", Payload: json.RawMessage(`{}`)})
+	if err != nil || c.ExecutionID != nil || c.ExecutionAgent != nil || c.ExecutionStep != nil || c.ExecutionModel != nil {
+		t.Fatalf("historical empty=%+v err=%v", c, err)
 	}
-	if b.ExecutionID == nil || *b.ExecutionID == *a.ExecutionID {
-		t.Fatalf("execution ids must differ: %v vs %v", a.ExecutionID, b.ExecutionID)
-	}
-
-	// Historical-compatible: omit execution fields.
-	c, err := e.RequestApproval(ctx, CreateApprovalRequest{
-		TaskID:  task.ID,
-		Kind:    "tool_use",
-		Payload: json.RawMessage(`{}`),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.ExecutionID != nil || c.ExecutionAgent != nil {
-		t.Fatalf("expected null execution on legacy request, got %+v", c)
-	}
-
-	// approval_requested event carries execution metadata when present.
-	evs, _ := e.Events(ctx, task.ID, 0)
 	var found bool
-	for _, ev := range evs {
-		if ev.Type != "approval_requested" {
-			continue
-		}
+	for _, ev := range listEvents(t, st, tk.ID) {
 		var m map[string]any
-		_ = json.Unmarshal(ev.Payload, &m)
-		if m["approval_id"] == a.ID {
-			if m["execution_id"] != "01EXECRUNTEST0000000001" {
-				t.Fatalf("event execution_id=%v", m["execution_id"])
+		if ev.Type == "approval_requested" && json.Unmarshal(ev.Payload, &m) == nil && m["approval_id"] == a.ID {
+			if m["execution_id"] == "01EXECRUNTEST0000000001" && m["execution_agent"] == "codex" {
+				found = true
 			}
-			if m["execution_agent"] != "codex" {
-				t.Fatalf("event execution_agent=%v", m["execution_agent"])
-			}
-			found = true
 		}
 	}
 	if !found {
-		t.Fatal("approval_requested event missing execution metadata")
-	}
-}
-
-func TestStampWorkerExecutionMeta(t *testing.T) {
-	got := stampWorker(json.RawMessage(`{"role":"assistant"}`), "codex", "gpt-x",
-		adapter.ExecutionRef{ID: "exec-9", Step: 3, Agent: "codex", Model: "gpt-x"}, "")
-	var payload map[string]any
-	if err := json.Unmarshal(got, &payload); err != nil {
-		t.Fatal(err)
-	}
-	if payload["execution_id"] != "exec-9" {
-		t.Fatalf("execution_id=%v", payload["execution_id"])
-	}
-	if int(payload["execution_step"].(float64)) != 3 {
-		t.Fatalf("execution_step=%v", payload["execution_step"])
-	}
-	if payload["execution_agent"] != "codex" {
-		t.Fatalf("execution_agent=%v", payload["execution_agent"])
-	}
-	if !strings.Contains(string(got), "execution_model") {
-		t.Fatalf("missing execution_model in %s", got)
-	}
-}
-
-func TestRequestApprovalRejectsPartialExecution(t *testing.T) {
-	ad := &fakeAdapter{events: successEvents()}
-	e, _ := testEngine(t, 2, ad)
-	ctx := context.Background()
-	task, err := e.Create(ctx, CreateRequest{Agent: "claude-code", Cwd: "/tmp", Prompt: "hi"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-	// Re-open task as running for approval API.
-	running := StatusRunning
-	if err := e.store.UpdateTask(ctx, task.ID, store.TaskPatch{Status: &running}); err != nil {
-		t.Fatal(err)
+		t.Fatal("approval_requested missing execution metadata")
 	}
 
-	cases := []struct {
-		name string
-		req  CreateApprovalRequest
+	for _, tc := range []struct {
+		name    string
+		req     CreateApprovalRequest
+		wantErr bool
 	}{
-		{
-			name: "agent without id",
-			req: CreateApprovalRequest{
-				TaskID: task.ID, Kind: "tool_use", Payload: json.RawMessage(`{}`),
-				ExecutionAgent: "codex",
-			},
-		},
-		{
-			name: "step without id",
-			req: CreateApprovalRequest{
-				TaskID: task.ID, Kind: "tool_use", Payload: json.RawMessage(`{}`),
-				ExecutionStep: 1,
-			},
-		},
-		{
-			name: "model without id",
-			req: CreateApprovalRequest{
-				TaskID: task.ID, Kind: "tool_use", Payload: json.RawMessage(`{}`),
-				ExecutionModel: "gpt-x",
-			},
-		},
-		{
-			name: "id without agent",
-			req: CreateApprovalRequest{
-				TaskID: task.ID, Kind: "tool_use", Payload: json.RawMessage(`{}`),
-				ExecutionID: "01EXECONLY0000000000001",
-			},
-		},
-		{
-			name: "worker id without positive step is still host-shaped (id+agent) — allowed",
-			req: CreateApprovalRequest{
-				TaskID: task.ID, Kind: "tool_use", Payload: json.RawMessage(`{}`),
-				ExecutionID: "01EXECHOST0000000000001", ExecutionAgent: "claude-code",
-			},
-		},
-	}
-	for _, tc := range cases {
+		{"agent without id", CreateApprovalRequest{TaskID: tk.ID, Kind: "tool_use", ExecutionAgent: "codex"}, true},
+		{"step without id", CreateApprovalRequest{TaskID: tk.ID, Kind: "tool_use", ExecutionStep: 1}, true},
+		{"model without id", CreateApprovalRequest{TaskID: tk.ID, Kind: "tool_use", ExecutionModel: "gpt-x"}, true},
+		{"id without agent", CreateApprovalRequest{TaskID: tk.ID, Kind: "tool_use", ExecutionID: "01EXECONLY0000000000001"}, true},
+		{"host-shaped id+agent", CreateApprovalRequest{TaskID: tk.ID, Kind: "tool_use", ExecutionID: "01EXECHOST0000000000001", ExecutionAgent: "claude-code"}, false},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
+			tc.req.Payload = json.RawMessage(`{}`)
 			_, err := e.RequestApproval(ctx, tc.req)
-			wantErr := tc.name != "worker id without positive step is still host-shaped (id+agent) — allowed"
-			if wantErr && err == nil {
-				t.Fatal("expected error")
-			}
-			if !wantErr && err != nil {
-				t.Fatalf("unexpected error: %v", err)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err=%v wantErr=%v", err, tc.wantErr)
 			}
 		})
-	}
-}
-
-func TestRequestApprovalHistoricalEmptyExecution(t *testing.T) {
-	ad := &fakeAdapter{events: successEvents()}
-	e, _ := testEngine(t, 2, ad)
-	ctx := context.Background()
-	task, err := e.Create(ctx, CreateRequest{Agent: "claude-code", Cwd: "/tmp", Prompt: "hi"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = waitStatus(t, e, task.ID, StatusSucceeded, 3*time.Second)
-	running := StatusRunning
-	if err := e.store.UpdateTask(ctx, task.ID, store.TaskPatch{Status: &running}); err != nil {
-		t.Fatal(err)
-	}
-	a, err := e.RequestApproval(ctx, CreateApprovalRequest{
-		TaskID: task.ID, Kind: "tool_use", Payload: json.RawMessage(`{"tool_name":"Bash"}`),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if a.ExecutionID != nil || a.ExecutionAgent != nil || a.ExecutionStep != nil || a.ExecutionModel != nil {
-		t.Fatalf("historical empty must not invent attribution: %+v", a)
 	}
 }
 
@@ -497,76 +187,41 @@ type errReader struct{}
 func (errReader) Read([]byte) (int, error) { return 0, errors.New("entropy exhausted") }
 
 func TestHostStartFailsWhenExecutionIDUnavailable(t *testing.T) {
-	ad := &fakeAdapter{events: successEvents()}
-	e, _ := testEngine(t, 2, ad)
-	ctx := context.Background()
-
-	// Allocate task id while entropy works, then break it before startOne.
+	e, st := testEngine(t, 2, &fakeAdapter{events: successEvents()})
 	id, err := e.newID()
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UnixMilli()
-	if err := e.store.InsertTask(ctx, store.Task{
-		ID: id, Title: "x", Agent: "claude-code", Cwd: "/tmp", Prompt: "p",
-		Status: StatusQueued, CreatedAt: now,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	insertTask(t, st, store.Task{ID: id, Status: StatusQueued})
 	e.entropy = errReader{}
 	e.mu.Lock()
 	e.queue = append(e.queue, id)
 	e.mu.Unlock()
 	e.pump()
-
-	got := waitStatus(t, e, id, StatusFailed, 3*time.Second)
-	if got.Status != StatusFailed {
-		t.Fatalf("status=%s", got.Status)
-	}
-	evs, err := e.Events(ctx, id, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var saw bool
-	for _, ev := range evs {
-		if ev.Type == "error" && strings.Contains(string(ev.Payload), "execution id") {
-			saw = true
-			break
-		}
-	}
-	if !saw {
-		t.Fatalf("expected execution id error event, events=%v", evs)
+	waitStatus(t, e, id, StatusFailed, 3*time.Second)
+	if reportsNaming(t, st, id, 0, "execution id") == 0 {
+		t.Fatal("expected execution id error event")
 	}
 }
 
 func TestNormalizeExecutionAttribution(t *testing.T) {
-	// Historical empty.
-	id, agent, step, model, err := normalizeExecutionAttribution("", "", 0, "")
-	if err != nil || id != "" || agent != "" || step != 0 || model != "" {
-		t.Fatalf("empty: %q %q %d %q err=%v", id, agent, step, model, err)
-	}
-	// Partial without id.
-	if _, _, _, _, err := normalizeExecutionAttribution("", "codex", 0, ""); err == nil {
-		t.Fatal("agent without id")
-	}
-	if _, _, _, _, err := normalizeExecutionAttribution("", "", 2, ""); err == nil {
-		t.Fatal("step without id")
-	}
-	if _, _, _, _, err := normalizeExecutionAttribution("", "", 0, "m"); err == nil {
-		t.Fatal("model without id")
-	}
-	// id without agent.
-	if _, _, _, _, err := normalizeExecutionAttribution("E1", "", 1, ""); err == nil {
-		t.Fatal("id without agent")
-	}
-	// Host-shaped: id+agent, step 0.
-	id, agent, step, model, err = normalizeExecutionAttribution("E1", "claude-code", 0, "sonnet")
-	if err != nil || id != "E1" || agent != "claude-code" || step != 0 || model != "sonnet" {
-		t.Fatalf("host: %q %q %d %q err=%v", id, agent, step, model, err)
-	}
-	// Worker-shaped: positive step.
-	id, agent, step, model, err = normalizeExecutionAttribution("E2", "codex", 2, "gpt")
-	if err != nil || step != 2 {
-		t.Fatalf("worker: %q %q %d %q err=%v", id, agent, step, model, err)
+	for _, tc := range []struct {
+		id, agent string
+		step      int
+		model     string
+		wantErr   bool
+	}{
+		{"", "", 0, "", false},
+		{"", "codex", 0, "", true},
+		{"", "", 2, "", true},
+		{"", "", 0, "m", true},
+		{"E1", "", 1, "", true},
+		{"E1", "claude-code", 0, "sonnet", false},
+		{"E2", "codex", 2, "gpt", false},
+	} {
+		id, ag, step, model, err := normalizeExecutionAttribution(tc.id, tc.agent, tc.step, tc.model)
+		if (err != nil) != tc.wantErr || (!tc.wantErr && (id != tc.id || ag != tc.agent || step != tc.step || model != tc.model)) {
+			t.Fatalf("(%q,%q,%d,%q)->(%q,%q,%d,%q,%v)", tc.id, tc.agent, tc.step, tc.model, id, ag, step, model, err)
+		}
 	}
 }

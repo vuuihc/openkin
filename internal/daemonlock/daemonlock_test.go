@@ -16,9 +16,6 @@ import (
 	"github.com/vuuihc/openkin/internal/remote"
 )
 
-// holdEnv turns a re-executed test binary into a lock holder, so the tests can
-// check the property that only exists across processes: a second process is
-// refused, and the kernel frees the lock when the holder dies.
 const holdEnv = "DAEMONLOCK_TEST_HOLD_DIR"
 
 func TestMain(m *testing.M) {
@@ -28,9 +25,6 @@ func TestMain(m *testing.M) {
 			fmt.Fprintf(os.Stderr, "helper: %v\n", err)
 			os.Exit(3)
 		}
-		// Announce only after the lock is held, so the parent never races the
-		// acquisition. The cap keeps a stray helper from living forever if the
-		// parent dies before killing it.
 		fmt.Printf("pid=%d\n", os.Getpid())
 		time.Sleep(60 * time.Second)
 		_ = lock.Close()
@@ -49,8 +43,6 @@ func TestAcquireReleasesOnClose(t *testing.T) {
 	if err := first.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	// The file stays behind on purpose; a stale file must not block the next
-	// daemon. Removing it on release is the inode race the package documents.
 	if _, err := os.Stat(filepath.Join(dir, FileName)); err != nil {
 		t.Fatalf("lock file removed on release: %v", err)
 	}
@@ -100,8 +92,6 @@ func TestAnotherProcessIsRefusedAndNamed(t *testing.T) {
 	if held.PID != holder {
 		t.Errorf("HeldError.PID = %d, want the holder %d", held.PID, holder)
 	}
-	// The message is what a person sees after `kin serve`; it has to name both
-	// the directory and the process to stop.
 	if !strings.Contains(err.Error(), dir) {
 		t.Errorf("message %q does not name the state dir", err)
 	}
@@ -198,8 +188,6 @@ func readPIDFile(t *testing.T, path string) int {
 }
 
 func TestHeldMessageNamesTheStateDirEnv(t *testing.T) {
-	// The message tells a person how to run a second instance; it must name the
-	// variable the daemon actually reads, not a stale spelling.
 	err := &HeldError{StateDir: "/tmp/state", PID: 1}
 	if !strings.Contains(err.Error(), remote.StateDirEnv) {
 		t.Errorf("message %q does not name %s", err, remote.StateDirEnv)

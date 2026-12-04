@@ -8,76 +8,45 @@ import (
 	"github.com/vuuihc/openkin/internal/remote/worker"
 )
 
-func TestConnectionsAttachReplacesAndReportsTheOldConnectionEnded(t *testing.T) {
+func TestConnectionsLifecycleSendAndOnline(t *testing.T) {
 	var ended []Sender
-	conns := NewConnections(func(sender Sender) { ended = append(ended, sender) })
+	conns := NewConnections(func(s Sender) { ended = append(ended, s) })
 
-	first := newTestConn("device-1")
-	if previous := conns.Attach(first); previous != nil {
-		t.Fatalf("first attach displaced %v", previous)
-	}
-	second := newTestConn("device-1")
-	if previous := conns.Attach(second); previous != first {
-		t.Fatalf("reconnect displaced %v, want the first connection", previous)
-	}
-	// The replaced connection is over, and its turns went with it: the Node ties
-	// a turn's lifetime to the socket that dispatched it, so closing this one
-	// stopped the work on that machine. Reporting it here is the only chance to
-	// settle those turns — its own Detach no longer speaks for the device.
-	if len(ended) != 1 || ended[0] != Sender(first) {
-		t.Fatalf("ended = %v, want one report for the replaced connection", ended)
-	}
-
-	// The replaced connection must not remove its successor on the way out, nor
-	// report a second ending.
-	conns.Detach(first)
-	if !conns.Connected("device-1") {
-		t.Fatal("detaching the replaced connection removed the live one")
-	}
-	if len(ended) != 1 {
-		t.Fatalf("the replaced connection reported twice: %v", ended)
-	}
-	conns.Detach(second)
-	if conns.Connected("device-1") {
-		t.Fatal("detaching the live connection left it connected")
-	}
-	if len(ended) != 2 || ended[1] != Sender(second) {
-		t.Fatalf("ended = %v, want one report per connection", ended)
-	}
-}
-
-func TestConnectionsSendToOfflineDevice(t *testing.T) {
-	conns := NewConnections(nil)
 	if err := conns.Send(context.Background(), "missing", worker.Frame{}); !errors.Is(err, ErrOffline) {
-		t.Fatalf("send to an offline device: %v, want ErrOffline", err)
+		t.Fatalf("offline send = %v, want ErrOffline", err)
 	}
 
-	sender := newTestConn("device-1")
-	conns.Attach(sender)
-	frame, err := worker.NewFrame("turn.cancel", worker.TurnCancel{TurnID: "t1"})
-	if err != nil {
-		t.Fatal(err)
+	first, second := newTestConn("device-1"), newTestConn("device-1")
+	if prev := conns.Attach(first); prev != nil {
+		t.Fatalf("first prev = %v", prev)
 	}
-	if err := conns.Send(context.Background(), "device-1", frame); err != nil {
-		t.Fatal(err)
+	if prev := conns.Attach(second); prev != first || len(ended) != 1 || ended[0] != Sender(first) {
+		t.Fatalf("replace prev=%v ended=%v", prev, ended)
 	}
-	if frames := sender.sent(); len(frames) != 1 || frames[0].Kind != "turn.cancel" {
-		t.Fatalf("frames = %v", frames)
-	}
-}
 
-func TestConnectionsOnline(t *testing.T) {
-	conns := NewConnections(nil)
-	conns.Attach(newTestConn("a"))
-	conns.Attach(newTestConn("b"))
-	online := conns.Online()
-	if len(online) != 2 {
+	conns.Detach(first) // stale detach must not drop second or fire ended again
+	if !conns.Connected("device-1") || len(ended) != 1 {
+		t.Fatalf("stale detach corrupted state: connected=%v ended=%v", conns.Connected("device-1"), ended)
+	}
+	if err := conns.Send(context.Background(), "device-1", mustFrame(t, "turn.cancel", worker.TurnCancel{TurnID: "t1"})); err != nil {
+		t.Fatal(err)
+	}
+	if len(second.sent()) != 1 || second.sent()[0].Kind != "turn.cancel" {
+		t.Fatalf("sent = %v", second.sent())
+	}
+
+	conns.Attach(newTestConn("device-2"))
+	if online := conns.Online(); len(online) != 2 {
 		t.Fatalf("online = %v", online)
 	}
+	conns.Detach(second)
+	if conns.Connected("device-1") || len(ended) != 2 || ended[1] != Sender(second) {
+		t.Fatalf("detach live: connected=%v ended=%v", conns.Connected("device-1"), ended)
+	}
 }
 
-func TestWSEndpoint(t *testing.T) {
-	cases := []struct {
+func TestWSEndpointAndCapabilities(t *testing.T) {
+	for _, tc := range []struct {
 		in      string
 		want    string
 		wantErr bool
@@ -89,31 +58,18 @@ func TestWSEndpoint(t *testing.T) {
 		{in: "", wantErr: true},
 		{in: "kin.example.com", wantErr: true},
 		{in: "ftp://kin.example.com", wantErr: true},
-	}
-	for _, tc := range cases {
+	} {
 		got, err := wsEndpoint(tc.in)
-		if tc.wantErr {
-			if err == nil {
-				t.Errorf("wsEndpoint(%q) = %q, want an error", tc.in, got)
-			}
-			continue
-		}
-		if err != nil {
-			t.Errorf("wsEndpoint(%q): %v", tc.in, err)
-			continue
-		}
-		if got != tc.want {
-			t.Errorf("wsEndpoint(%q) = %q, want %q", tc.in, got, tc.want)
+		if (err != nil) != tc.wantErr || (!tc.wantErr && got != tc.want) {
+			t.Errorf("wsEndpoint(%q) = (%q, %v), want (%q, err=%v)", tc.in, got, err, tc.want, tc.wantErr)
 		}
 	}
-}
 
-func TestDecodeCapabilitiesIgnoresJunk(t *testing.T) {
 	if got := DecodeCapabilities(""); len(got.WorkspaceRoots) != 0 {
-		t.Fatalf("empty input decoded to %v", got)
+		t.Fatalf("empty capabilities = %v", got)
 	}
 	if got := DecodeCapabilities("{not json"); len(got.WorkspaceRoots) != 0 {
-		t.Fatalf("junk input decoded to %v", got)
+		t.Fatalf("junk capabilities = %v", got)
 	}
 	encoded, err := EncodeCapabilities(worker.Hello{
 		WorkspaceRoots: []worker.WorkspaceRoot{{Path: "/code/a"}},
@@ -122,8 +78,7 @@ func TestDecodeCapabilitiesIgnoresJunk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := DecodeCapabilities(encoded)
-	if len(got.WorkspaceRoots) != 1 || got.WorkspaceRoots[0].Path != "/code/a" || got.MaxConcurrent != 3 {
+	if got := DecodeCapabilities(encoded); len(got.WorkspaceRoots) != 1 || got.WorkspaceRoots[0].Path != "/code/a" || got.MaxConcurrent != 3 {
 		t.Fatalf("round trip = %+v", got)
 	}
 }

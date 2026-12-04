@@ -160,10 +160,6 @@ func TestUploadRejectsTooLarge(t *testing.T) {
 	}
 }
 
-// TestAMachineCanFetchAnUploadThroughTheHubsOwnRoute closes the loop the
-// transfer exists for: the upload lands here, the turn runs on another
-// machine, and that machine gets the bytes over the credential it already
-// paired with — no new route, no new secret.
 func TestAMachineCanFetchAnUploadThroughTheHubsOwnRoute(t *testing.T) {
 	s, master := newTestServer(t)
 	s.UploadsDir = t.TempDir()
@@ -185,8 +181,6 @@ func TestAMachineCanFetchAnUploadThroughTheHubsOwnRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A separate machine, paired the way a node is, with a directory of its
-	// own: the file is on this side and nowhere else.
 	deviceToken, _ := pairDevice(t, h, master)
 	machineDir := t.TempDir()
 	fetcher, err := node.NewAttachmentFetcher(hub.URL, deviceToken, machineDir)

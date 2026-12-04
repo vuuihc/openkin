@@ -8,52 +8,43 @@ import (
 	"testing"
 )
 
-func TestFileAuthFailsClosedWhenTokenUnavailable(t *testing.T) {
-	tests := []struct {
-		name  string
-		setup func(t *testing.T, path string)
-	}{
-		{
-			name:  "missing",
-			setup: func(t *testing.T, path string) {},
-		},
-		{
-			name: "empty",
-			setup: func(t *testing.T, path string) {
-				t.Helper()
-				if err := os.WriteFile(path, []byte(" \n\t"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			},
-		},
-		{
-			name: "unreadable",
-			setup: func(t *testing.T, path string) {
-				t.Helper()
-				if err := os.Mkdir(path, 0o700); err != nil {
-					t.Fatal(err)
-				}
-			},
-		},
+func authStatus(h http.Handler, path, token string) int {
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
+	h.ServeHTTP(rr, req)
+	return rr.Code
+}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tokenPath := TokenFile(t.TempDir())
-			tt.setup(t, tokenPath)
-
-			auth := NewFileAuth(tokenPath)
-			if token, err := auth.loadToken(); err == nil {
-				t.Fatalf("loadToken() = (%q, nil), want error", token)
+func TestFileAuthFailsClosedWhenTokenUnavailable(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(*testing.T, string)
+	}{
+		{"missing", func(*testing.T, string) {}},
+		{"empty", func(t *testing.T, p string) {
+			if err := os.WriteFile(p, []byte(" \n\t"), 0o600); err != nil {
+				t.Fatal(err)
 			}
-			h := auth.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(http.StatusOK)
-			}))
-
-			rr := httptest.NewRecorder()
-			h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/health", nil))
-			if rr.Code != http.StatusUnauthorized {
-				t.Fatalf("status = %d, want %d", rr.Code, http.StatusUnauthorized)
+		}},
+		{"unreadable", func(t *testing.T, p string) {
+			if err := os.Mkdir(p, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := TokenFile(t.TempDir())
+			tc.setup(t, p)
+			auth := NewFileAuth(p)
+			if tok, err := auth.loadToken(); err == nil {
+				t.Fatalf("loadToken = %q, want error", tok)
+			}
+			h := auth.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+			if code := authStatus(h, "/api/health", ""); code != http.StatusUnauthorized {
+				t.Fatalf("status = %d, want 401", code)
 			}
 		})
 	}
@@ -65,54 +56,24 @@ func TestTokenRotateInvalidatesOld(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	auth := NewFileAuth(TokenFile(dir))
-	h := auth.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := NewFileAuth(TokenFile(dir)).Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`ok`))
 	}))
-
-	// Old token works.
-	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
-	req.Header.Set("Authorization", "Bearer "+old)
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("old token before rotate: %d", rr.Code)
+	if code := authStatus(h, "/api/health", old); code != http.StatusOK {
+		t.Fatalf("old before rotate: %d", code)
 	}
 
 	newTok, err := RotateToken(dir)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || newTok == old {
+		t.Fatalf("rotate = (%q, %v)", newTok, err)
 	}
-	if newTok == old {
-		t.Fatal("token did not change")
+	if got, err := ReadToken(dir); err != nil || got != newTok || filepath.Base(TokenFile(dir)) != "token" {
+		t.Fatalf("ReadToken = (%q, %v) path=%s", got, err, TokenFile(dir))
 	}
-	// File on disk matches.
-	got, err := ReadToken(dir)
-	if err != nil || got != newTok {
-		t.Fatalf("ReadToken = %q err=%v", got, err)
+	if code := authStatus(h, "/api/tasks", old); code != http.StatusUnauthorized {
+		t.Fatalf("old after rotate: %d, want 401", code)
 	}
-
-	// Old token → 401
-	rr = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/api/tasks", nil)
-	req.Header.Set("Authorization", "Bearer "+old)
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusUnauthorized {
-		t.Fatalf("old token after rotate: %d, want 401", rr.Code)
-	}
-
-	// New token → 200
-	rr = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/api/tasks", nil)
-	req.Header.Set("Authorization", "Bearer "+newTok)
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("new token: %d, want 200", rr.Code)
-	}
-
-	// Path sanity
-	if filepath.Base(TokenFile(dir)) != "token" {
-		t.Fatal(TokenFile(dir))
+	if code := authStatus(h, "/api/tasks", newTok); code != http.StatusOK {
+		t.Fatalf("new after rotate: %d, want 200", code)
 	}
 }

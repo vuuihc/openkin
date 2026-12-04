@@ -9,8 +9,6 @@ import (
 	"testing"
 )
 
-// The guard that keeps Kin from executing another product's per-session wrapper
-// for a tool, which is injected into this daemon's PATH ahead of the real one.
 func TestRefuseRefusesSessionWrappers(t *testing.T) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -63,9 +61,6 @@ func TestRefuseFollowsSymlinks(t *testing.T) {
 	}
 }
 
-// A lexical guard is only as good as its spelling rules. On a volume that does
-// not distinguish case, `.LODY` names the same directory as `.lody`; and a
-// relative path compared against the working directory names nothing at all.
 func TestRefuseFoldsCaseAndResolvesRelativePaths(t *testing.T) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -133,16 +128,12 @@ func TestResolveReportsWhatItSearched(t *testing.T) {
 	}
 }
 
-// Someone who set the override meant it. Silently running a different binary
-// would be worse than refusing.
 func TestResolveRejectsAnOverridePointingAtAWrapper(t *testing.T) {
 	t.Setenv("KIN_TEST_TOOL_PATH", "/tmp/gh-session-bin/deadbeef/git")
 	_, err := Resolve(Spec{Name: "git", EnvVar: "KIN_TEST_TOOL_PATH"})
 	if err == nil {
 		t.Fatal("Resolve accepted a wrapper path from the override")
 	}
-	// One question, one sentinel: "is there an executable I can run?" is no,
-	// whether the path was refused or merely absent, and the message says which.
 	if !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("err = %v, want it to match ErrUnavailable", err)
 	}
@@ -151,18 +142,11 @@ func TestResolveRejectsAnOverridePointingAtAWrapper(t *testing.T) {
 	}
 }
 
-// A resolved tool is run with a working directory of its own choosing, and
-// os/exec resolves a relative Path after changing into it. So a relative answer
-// would execute a different file from the one that was validated here — the
-// caller's directory's copy. `tools/git` reaches this through an override, and
-// through PATH if PATH has a relative entry.
 func TestResolveNeverReturnsARelativePath(t *testing.T) {
 	dir := t.TempDir()
 	writeTool(t, filepath.Join(dir, "tools"), "git")
 	t.Chdir(dir)
 
-	// No override and nothing on PATH: there is nothing to return, so the
-	// assertions below are about the two paths that do return something.
 	t.Setenv("PATH", "")
 	if got, err := Resolve(Spec{Name: "git", EnvVar: "KIN_TEST_TOOL_PATH_ABS"}); err == nil {
 		t.Fatalf("Resolve with no override and no PATH returned %q", got)
@@ -191,9 +175,6 @@ func TestResolveNeverReturnsARelativePath(t *testing.T) {
 		t.Fatalf("Resolve via PATH returned %q, want an absolute path", got)
 	}
 
-	// A bare name is the same problem one more step out. exec.Command looks a
-	// name without a separator up on PATH again, and it does that against the
-	// process's PATH rather than the filtered one the child is handed.
 	writeTool(t, dir, "git")
 	t.Setenv("PATH", "")
 	t.Setenv("KIN_TEST_TOOL_PATH_ABS", "git")
@@ -219,8 +200,6 @@ func TestResolveHonoursAnOverride(t *testing.T) {
 	}
 }
 
-// A tool sitting in a clean PATH directory that is a symlink into a wrapper
-// directory must not be executed. Vetoing the directory alone accepts it.
 func TestResolveJudgesTheCandidateNotJustItsDirectory(t *testing.T) {
 	root := t.TempDir()
 	clean := filepath.Join(root, "bin")
@@ -240,8 +219,6 @@ func TestResolveJudgesTheCandidateNotJustItsDirectory(t *testing.T) {
 		t.Fatalf("accepted %q, a symlink into a wrapper directory", got)
 	}
 
-	// The same setup with an honest binary is accepted, so the check is about
-	// the candidate rather than having disabled the PATH scan.
 	honest := writeTool(t, filepath.Join(root, "honest"), "git")
 	t.Setenv("PATH", filepath.Dir(honest))
 	got, err := Resolve(Spec{Name: "git"})
@@ -261,12 +238,6 @@ func TestFilterPATHDropsWrapperDirectories(t *testing.T) {
 	}
 }
 
-// A relative entry is judged here and searched by a child that has changed
-// directory, which is the same substitution as a relative answer.
-//
-// The working directory is set explicitly because this one is about *why* an
-// entry is dropped: a relative path under the state directory is refused for
-// the other reason, and the test would pass without the check it exists for.
 func TestFilterPATHDropsRelativeEntries(t *testing.T) {
 	t.Chdir(t.TempDir())
 	if got := FilterPATH("bin:/usr/bin"); got != "/usr/bin" {
@@ -274,9 +245,6 @@ func TestFilterPATHDropsRelativeEntries(t *testing.T) {
 	}
 }
 
-// The refused product injects credential configuration through the environment,
-// as a count plus numbered pairs. Removing a member would change what the rest
-// mean, so the set goes together.
 func TestSanitizeEnvDropsInjectedConfigNamingTheRefusedProduct(t *testing.T) {
 	env := []string{
 		"PATH=/usr/bin",
@@ -292,8 +260,6 @@ func TestSanitizeEnvDropsInjectedConfigNamingTheRefusedProduct(t *testing.T) {
 		}
 	}
 
-	// Without the fingerprint it is the user's own injected configuration, and
-	// dropping it would break their git.
 	const own = `GIT_CONFIG_VALUE_1=!f() { echo hi; }; f`
 	kept := SanitizeEnv([]string{"PATH=/usr/bin", "GIT_CONFIG_COUNT=1", own})
 	found := false
@@ -340,8 +306,6 @@ func TestSanitizeEnvKeepsAPATHAndDropsTheWrapper(t *testing.T) {
 		t.Fatalf("PATH still names the wrapper: %q", path)
 	}
 
-	// Entries other than PATH are passed through untouched: the point is to
-	// keep the user's own configuration.
 	kept := SanitizeEnv([]string{"HOME=/home/dev", "PATH=/usr/bin"})
 	found := false
 	for _, entry := range kept {
@@ -354,8 +318,6 @@ func TestSanitizeEnvKeepsAPATHAndDropsTheWrapper(t *testing.T) {
 	}
 }
 
-// git searches GIT_EXEC_PATH before PATH, so filtering PATH alone would leave
-// the wrapper reachable one directory over.
 func TestSanitizeEnvDropsARefusedHelperDirectory(t *testing.T) {
 	for _, entry := range SanitizeEnv([]string{
 		"PATH=/usr/bin",
@@ -380,11 +342,6 @@ func TestSanitizeEnvDropsARefusedHelperDirectory(t *testing.T) {
 	}
 }
 
-// The variables git uses to reach a remote are doors of their own: a wrapper
-// named in one of them runs on every push, on the very path that carries code.
-//
-// GIT_SSH_COMMAND is the reason these are not judged as paths alone. It holds a
-// command line — `ssh -i key` — so a path test finds nothing in it.
 func TestSanitizeEnvDropsARefusedRemoteProgram(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -407,8 +364,6 @@ func TestSanitizeEnvDropsARefusedRemoteProgram(t *testing.T) {
 		})
 	}
 
-	// The user's own, which is not ours to drop. Dropping a working
-	// GIT_SSH_COMMAND would break their push rather than protect it.
 	for _, own := range []string{
 		"GIT_SSH_COMMAND=ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes",
 		"GIT_SSH=/usr/bin/ssh",
@@ -427,14 +382,6 @@ func TestSanitizeEnvDropsARefusedRemoteProgram(t *testing.T) {
 	}
 }
 
-// A refused path spelled the way a shell writes it — and the way it reaches git
-// through an environment variable — is the same path.
-//
-// The two cases here are not the same test. `~/.lody/bin` is caught by the
-// product's fingerprint wherever it appears, so it documents the realistic
-// spelling. The symlinked one is caught by nothing else: the literal spelling
-// names an innocent directory, and only resolving it after expanding `~` shows
-// where it goes. A lexical check would wave it through.
 func TestSanitizeEnvDropsAShellSpelledRefusedPath(t *testing.T) {
 	home := t.TempDir()
 	shim := filepath.Join(home, SessionShimComponent, "abc")
@@ -459,13 +406,6 @@ func TestSanitizeEnvDropsAShellSpelledRefusedPath(t *testing.T) {
 	}
 }
 
-// A command line is not a path, and Kin's working directory is not the child's.
-//
-// Judging `ssh -i key` by resolving it here refuses the user's own
-// GIT_SSH_COMMAND whenever the daemon happens to run from inside the state
-// directory — which is exactly where it runs on a machine that lays its
-// worktrees out there. The working directory is set explicitly so the case does
-// not depend on where this checkout lives.
 func TestSanitizeEnvKeepsACommandLineValue(t *testing.T) {
 	home := t.TempDir()
 	state := filepath.Join(home, stateDirComponent)
@@ -493,14 +433,6 @@ func TestSanitizeEnvKeepsACommandLineValue(t *testing.T) {
 	}
 }
 
-// A relative spelling of the state directory names the same directory, and
-// nothing can resolve it here: the child changes into a repository of its own
-// choosing, so the value is read as text.
-//
-// The working directory is a fresh temporary directory rather than this
-// checkout, which lives under the refused state directory — from there `Refuse`
-// rejects the value for the other reason and the test would pass with the guard
-// removed, which is how the earlier relative-path test went wrong.
 func TestSanitizeEnvDropsARelativeSpellingOfTheStateDirectory(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("HOME", t.TempDir())
