@@ -1,0 +1,23 @@
+[
+  {
+    "label": "the boot decision delegates to the full resume, so the splash waits for the node again (R-rn-coldstart-first-frame)",
+    "file": "mobile-rn/src/auth/pairing.ts",
+    "old": "      const session = await readSession(store);\n      if (myFlow !== flowId) return current;",
+    "new": "      void readSession;\n      return resume();",
+    "test": "cd mobile-rn && npx jest src/auth/pairing.boot.test.ts --runInBand"
+  },
+  {
+    "label": "the boot decision ignores the stored session and lands on pairing (R-rn-coldstart-first-frame)",
+    "file": "mobile-rn/src/auth/pairing.ts",
+    "old": "      const session = await readSession(store);\n      if (myFlow !== flowId) return current;\n      if (session === null) {",
+    "new": "      const session = null;\n      if (myFlow !== flowId) return current;\n      if (session === null) {",
+    "test": "cd mobile-rn && npx jest src/auth/pairing.boot.test.ts --runInBand"
+  },
+  {
+    "label": "a boot answer from a superseded flow repaints the newer state (R-rn-coldstart-first-frame)",
+    "file": "mobile-rn/src/auth/pairing.ts",
+    "old": "      const session = await readSession(store);\n      if (myFlow !== flowId) return current;\n      if (session === null) {",
+    "new": "      const session = await readSession(store);\n      if (session === null) {",
+    "test": "cd mobile-rn && npx jest src/auth/pairing.boot.test.ts --runInBand"
+  }
+]

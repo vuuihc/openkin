@@ -1,10 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  BackHandler,
-  StyleSheet,
-  View,
-} from "react-native";
+import { BackHandler } from "react-native";
 import {
   useFocusEffect,
   useLocalSearchParams,
@@ -29,9 +24,12 @@ function firstParam(value: string | string[] | undefined): string | null {
 /**
  * KIN-MOBILE-001 R3 — the list route.
  *
- * The boot check decides the first frame (a stored, accepted session lands
- * here; anything else opens the pairing entry), then the wired screen reads
- * the session itself and draws device → project → conversation.
+ * The route paints the list shell on its first frame. The boot decision
+ * already happened in `app/index.tsx` (Keychain only), and the wired screen
+ * reads the session itself and draws device → project → conversation,
+ * skeleton-first. The `startRoute` effect below is the authoritative resume:
+ * it runs beside the first frame, never in front of it, and only its answer
+ * may send the person to pairing — including the `?reason=expired` case.
  *
  * KIN-MOBILE-001 R5 — Back is also a data event: the conversation behind the
  * reader may have approved or answered something, and the list's pending
@@ -59,8 +57,9 @@ export default function ListRoute() {
   // the reader, while a split open/switch/close bumps `focusEpoch` alone and
   // must leave reader focus in the conversation pane.
   const [returnFocusEpoch, setReturnFocusEpoch] = useState(0);
-  // A focus event while the list is showing is a return. While the boot read
-  // is still deciding the first frame there is nothing to re-read.
+  // A focus event is a return only once the authoritative resume has answered:
+  // the mount and the frames before that answer are covered by the screen's
+  // own first load, so they must not move the reader or re-read.
   const showing = useRef(false);
   showing.current = state !== null;
 
@@ -82,6 +81,10 @@ export default function ListRoute() {
     }, []),
   );
 
+  // The authoritative resume, beside the first frame: it re-reads the node and
+  // decides whether this phone may stay on the list at all. It is the only
+  // path that turns a dead token into `/pair?reason=expired`; the boot
+  // decision in `app/index.tsx` only read the Keychain.
   useEffect(() => {
     let mounted = true;
     void pairing
@@ -174,13 +177,9 @@ export default function ListRoute() {
     [router],
   );
 
-  if (state === null) {
-    return (
-      <View style={styles.container}>
-        <ActivityIndicator accessibilityLabel={t("common.loading")} />
-      </View>
-    );
-  }
+  // PushAskGate takes one origin, never null: the gate must not mount before
+  // the resume has named the node it would register with.
+  const origin = state?.origin ?? null;
 
   return (
     <>
@@ -200,7 +199,13 @@ export default function ListRoute() {
           <ListScreen
             focusEpoch={focusEpoch}
             returnFocusEpoch={returnFocusEpoch}
-            onNeedsPairing={() => router.replace("/pair")}
+            onNeedsPairing={() => {
+              // Before the authoritative resume answers, the screen's own 401
+              // is not the last word — the node may simply be unreachable —
+              // and `startRoute` owns the expired landing. Once it has answered
+              // `list`, a later expired read belongs to the screen.
+              if (state !== null) router.replace("/pair");
+            }}
             onOpen={open}
             onStart={start}
           />
@@ -214,15 +219,7 @@ export default function ListRoute() {
         route owns "this phone just became reachable". It reads the permission
         passively and never prompts until the person taps 开启通知.
       */}
-      <PushAskGate origin={state.origin} />
+      {origin === null ? null : <PushAskGate origin={origin} />}
     </>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    alignItems: "center",
-    flex: 1,
-    justifyContent: "center",
-  },
-});

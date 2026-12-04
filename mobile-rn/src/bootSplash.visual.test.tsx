@@ -23,7 +23,7 @@ jest.mock("expo-router", () => ({
 
 jest.mock("./auth/pairing", () => ({
   pairing: {
-    startRoute: jest.fn(),
+    bootRoute: jest.fn(),
   },
 }));
 
@@ -32,7 +32,7 @@ import IndexScreen from "../app/index";
 const systemScheme = jest.mocked(useColorScheme) as jest.MockedFunction<
   () => ReturnType<typeof useColorScheme> | undefined
 >;
-const startRoute = jest.mocked(pairing.startRoute);
+const bootRoute = jest.mocked(pairing.bootRoute);
 
 const LIST: AppState = {
   route: "list",
@@ -45,7 +45,7 @@ const LIST: AppState = {
 beforeEach(() => {
   jest.clearAllMocks();
   systemScheme.mockReturnValue("light");
-  startRoute.mockResolvedValue(LIST);
+  bootRoute.mockResolvedValue(LIST);
 });
 
 describe("approved boot splash", () => {

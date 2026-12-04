@@ -1,0 +1,9 @@
+[
+  {
+    "label": "the splash awaits the full resume again, so a slow node pins the brand frame (R-rn-coldstart-first-frame)",
+    "file": "mobile-rn/app/index.tsx",
+    "old": "    void pairing\n      .bootRoute()",
+    "new": "    void pairing\n      .startRoute()",
+    "test": "cd mobile-rn && npx jest app/index.boot.test.tsx --runInBand"
+  }
+]
