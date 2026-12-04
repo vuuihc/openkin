@@ -121,6 +121,9 @@ plan_json() {
   printf '"probe_timeout_s":%d,"screenshot_timeout_s":%d,' \
     "$PROBE_TIMEOUT_S" "$SCREENSHOT_TIMEOUT_S"
   printf '"driver_probe_timeout_s":%d,' "$DRIVER_PROBE_TIMEOUT_S"
+  # The post-pairing warm-up reuses the same derived bound: the suite and the
+  # PR body read one number for "how long the UI driver may take to answer".
+  printf '"warm_timeout_s":%d,' "$DRIVER_PROBE_TIMEOUT_S"
   # The shot goes first when both fall due: a hung probe otherwise delays the
   # one in-stall screenshot and the sample's t_s stops being its capture time.
   printf '"screenshot_before_probe":true,"screen":{"width":%d,"height":%d},' \
@@ -239,6 +242,23 @@ driver_preflight() {
   driver_reset || precondition "maestro-driver: $(driver_error_line "$first"); the simulator reset failed"
   if driver_probe "$retry"; then return 0; fi
   precondition "maestro-driver: $(driver_error_line "$retry")"
+}
+# The pre-flight above runs before `simctl erase`, install and launch, so its
+# driver is cold again by the time the sampler starts. #1009's real run proved
+# the cost: pairing succeeded, then the sampler's first 16 hierarchy probes
+# were killed at the 15s sample bound and all 9 baseline samples were blind.
+# Warm the sampler's exact command once, after pairing and before the sampler
+# starts, under the same phase-derived bound (DRIVER_PROBE_TIMEOUT_S) the
+# pre-flight uses. A warm probe that never answers is a precondition, never a
+# blind run: no phase may be recorded behind a driver that cannot answer.
+driver_warm() {
+  local log="$BUILD_DIR/driver-warm.log" start end
+  start="$(now_s)"
+  if ! bounded_run "$DRIVER_PROBE_TIMEOUT_S" maestro --device "$SOAK_UDID" hierarchy --no-ansi --no-reinstall-driver >"$log" 2>&1; then
+    precondition "maestro-warm: $(driver_error_line "$log")"
+  fi
+  end="$(now_s)"
+  printf 'driver-warm: seconds=%s\n' "$(python3 -c "print(round($end - $start, 2))")"
 }
 redact() {
   sed -E -e 's/(token=)[^[:space:]"<>]+/\1<redacted>/g' \
@@ -511,6 +531,8 @@ export PAIR_URL="$(pairing_link "$SECRET")" EXP_URL
 bounded_run 600 maestro test --device "$SOAK_UDID" -e PAIR_URL="$PAIR_URL" -e EXP_URL="$EXP_URL" \
   --debug-output "$BUILD_DIR/maestro" "$ROOT/scripts/rn/flows/soak.yaml" \
   >"$BUILD_DIR/maestro.log" 2>&1 || fail 'Maestro pairing/reading journey'
+# Pairing just drove the UI; the sampler must inherit that warm driver.
+driver_warm
 printf 'opened=%s marker=%s\n' "$TASK_ID" 'Tablet reading fixture'
 
 task_max_seq() {

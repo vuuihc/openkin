@@ -278,5 +278,26 @@
     "test": "python3 -B scripts/rn/soak.test.py SoakClassifierTests.test_a_blind_baseline_is_not_reported_as_a_closed_transcript",
     "old": "            seen = [\n                sample\n                for sample in baseline_samples\n                if not sample.get(\"error\") or sample.get(\"texts\")\n            ]",
     "new": "            seen = [sample for sample in baseline_samples if not sample.get(\"error\")]"
+  },
+  {
+    "label": "the driver is never warmed after pairing, so the sampler starts cold",
+    "file": "scripts/rn/soak.sh",
+    "test": "python3 -B scripts/rn/soak.test.py SoakDriverWarmTests.test_the_driver_is_warmed_after_pairing_and_before_the_first_sample",
+    "old": "# Pairing just drove the UI; the sampler must inherit that warm driver.\ndriver_warm\nprintf 'opened=%s marker=%s\\n'",
+    "new": "# Pairing just drove the UI; the sampler must inherit that warm driver.\nprintf 'opened=%s marker=%s\\n'"
+  },
+  {
+    "label": "a warm probe that never answers is swallowed and the phases start blind",
+    "file": "scripts/rn/soak.sh",
+    "test": "python3 -B scripts/rn/soak.test.py SoakDriverWarmTests.test_a_warm_probe_that_never_answers_stops_before_any_phase",
+    "old": "    precondition \"maestro-warm: $(driver_error_line \"$log\")\"",
+    "new": "    :"
+  },
+  {
+    "label": "the warm fixture never lets pairing succeed, so the warm step is unreachable",
+    "file": "scripts/rn/soak.test.py",
+    "test": "python3 -B scripts/rn/soak.test.py SoakDriverWarmTests.test_the_driver_is_warmed_after_pairing_and_before_the_first_sample",
+    "old": "        if os.environ.get(\"PAIRING_OK\") == \"1\":",
+    "new": "        if False:"
   }
 ]
