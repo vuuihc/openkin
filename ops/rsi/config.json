@@ -5,7 +5,7 @@
   "repo_root": "/Users/vuuihc/Workspace/study/kin-multidevice",
   "worktree_root": "/Users/vuuihc/.kin/worktrees/v2",
   "agent_cmd": [
-    "/Users/vuuihc/Library/pnpm/claude",
+    "/Users/vuuihc/.local/bin/claude",
     "-p",
     "--dangerously-skip-permissions"
   ],

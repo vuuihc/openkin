@@ -83,7 +83,7 @@ def now_utc() -> str:
 
 
 def run_pg_cmd(argv: list[str], cwd: Path, log_fh: Any, timeout_sec: int, on_start: Any = None) -> tuple[int, bool]:
-    proc = subprocess.Popen(argv, cwd=str(cwd), stdout=log_fh, stderr=subprocess.STDOUT, start_new_session=True, text=True)
+    proc = subprocess.Popen(argv, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=log_fh, stderr=subprocess.STDOUT, start_new_session=True, text=True)
     if on_start:
         on_start(proc.pid)
     try:
