@@ -2184,3 +2184,47 @@ seen: 1
 规则：凡是在冷设备或新抹除的模拟器上输入、深链或扫码，flow 必须先处理可预测的一次性系统蒙层（教程、权限、继续/完成），再断言焦点与输入结果；可选清理步骤也要配 mutant，删掉后冷设备路径必须失败。
 
 证据：`c4ecd456`（#989）
+
+## 2026-12-04 · 零采样的判读不是判读
+seen: 1
+
+发生了什么：#1003（`R-rn-stall-band-clean`）合并了一个 red 判读，但那一轮 10 分钟 soak 一个样本也没有产生——Maestro XCTest driver 没能 bless service hub，预检在采样前就失败；读者看到的却是「没有 band」的结论。
+
+为什么没拦住：runner 在首个采样前 exit 1，复审把这次 harness 失败读成了产品「red」；`scripts/rn/soak.sh` 的 `fail 'Maestro pairing/reading journey'`（采样器在它之后才启动）没有把 pre-sampling exit 与真实判读分开。
+
+规则：首个样本前退出的 soak/采样运行只能记为 `no verdict`（harness failure），该行保持 unverified，不得写成红或绿；进入采样后的判读必须自带样本数、采样窗口与采样器健康。
+
+证据：#1003 `e3c53793`（1 文件 +40）；`rsi/state/STATUS.md` 行 7；#1005 的预检返工。
+
+## 2026-12-04 · 采样窗口必须短于它要判的事件
+seen: 1
+
+发生了什么：soak 的探针是 45s + 1s sleep + 45s，共 91s，而它要判的断线停顿是 90s；这个盲区只在 #991 被实测过一次——746.2s 与 797.8s 的探针各睡满 45s，下一个样本已到 849.1s，因此两个连续卡死探针可以覆盖一整段 90s 停顿；#994 的 soak 实际观测到了 band。#997 把采样改成有界并在事件窗口内判定（`28d64a63`）。
+
+为什么没拦住：#991 那次实测的盲区没有被当成必须修复的采样缺陷；探针时长按一次本机测量拍，没有按最大有界输入推算，也没有把算式写进代码或注释，测试只覆盖探针能跑，不覆盖「事件发生时探针正在 sleep」。
+
+规则：采样/探测窗口必须按它要判的事件长度推算并写出算式与测量日期（AGENTS §30）；窗口 ≥ 事件窗口是缺陷，不是运气。测试要覆盖事件恰好落在窗口边界的情形。
+
+证据：#997 `28d64a63`（6 文件 +703/−98）；`scripts/rn/soak.py`；#1003 的零采样。
+
+## 2026-12-04 · 发布可见性按真正的出货面算
+seen: 1
+
+发生了什么：#992 之前，node+Hub 的 `unshipped` 把只改 `mobile-rn/**` 的合并算作可见，06:04 的一次 release 因此白重启了 live node 和 Hub；RN 客户端实际走 TestFlight，不由 node embed 出货。#992 把 `mobile-rn/` 归为非 shipped（`42328c5b`）。
+
+为什么没拦住：可见路径清单按「代码仓库」而不是「出货介质」列；#992 之前没有这些用例，#992 新增了把只改 RN 的合并跑过 `release-check.sh` 与 `pace.py` 并断言 `unshipped=0` 的测试和两个 mutant。
+
+规则：发布门的可见性必须按每个目标（node、Hub、TestFlight）的真实出货面列，并用一条只改非出货面的合并证明它不会触发 release；未知路径 fail closed 计为可见。
+
+证据：#992 `42328c5b`（6 文件 +98/−17）；`rsi/DECISIONS.md` 2026-12-03 18:55；`rsi/runtime/release-check.sh`。
+
+## 2026-12-04 · 只在 helper 上证明的守卫生效不了
+seen: 1
+
+发生了什么：#1004（`R-loop-gate-load-replay`）连续 5 轮 gate/review 未过；最后一轮的具体形态是单 PR 路径把一个不存在的 replay log 传给分类器，生产接线从未真正运行，而 helper 级用例是绿的。
+
+为什么没拦住：用例直接调用分类器并传入手工构造的 log；没有一条用例从真实入口（`merge.sh` 的 gate 步）走一遍，因此「生产路径是 no-op」不会变红。
+
+规则：机制护栏必须在生产调用点证明：从真实入口跑一次，并加一条把生产接线改成 no-op 就必红的回归用例（AGENTS §21/§25/§28）。helper 级绿灯不算交付。
+
+证据：#1004（CLOSED，分支 `rsi/loop-gate-load-replay` 保留）；`rsi/state/merge/loop-gate-load-replay.combined.txt`；`rsi/DECISIONS.md` 2026-12-04 06:42。
