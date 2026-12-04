@@ -14,7 +14,7 @@
 **结论：KIN-CONTINUE-001 §5 的对话内 agent / model / permission 选择器由 Jest
 行为测试与 mutants 钉住；模拟器证据由新增的 `run-settings` journey
 （`scripts/rn-capture.sh --journey run-settings`，flow 为
-`scripts/rn/flows/run-settings.yaml`）在 390 明暗与 820 暗色各拍一张：flow 打开
+`scripts/rn/flows/run-settings.yaml`）在 390 明暗、820 暗色与 1180×820 横屏暗色各拍一张：flow 打开
 `[seed] reading` 对话，断言长答案与其中的 markdown 表格在屏，打开
 `conversation:run-settings` sheet，进入 model 第二层再用 × 关回首层，截图停在
 sheet 覆盖同一段长答案的阅读面。**
@@ -23,8 +23,8 @@ sheet 覆盖同一段长答案的阅读面。**
 |---|---|
 | 日期 | 2026-12-04 |
 | 代码树 | lane 工作树 `rsi/rn-thread-runsettings` |
-| 命令 | `cd mobile-rn && npx tsc --noEmit`；`npx jest src/thread/runSettings.test.ts src/screens/Conversation.runSettings.test.tsx src/screens/Start.runSettings.test.tsx src/shared/importContract.test.ts --runInBand`（39 passed）；`python3 scripts/mutants.py` 两个清单（10/10、10/10 red）；`JAVA_HOME=… bash scripts/rn-capture.sh --slug rn-thread-runsettings --journey run-settings --scheme {light,dark} --device 'iPhone 17e'` 与 `--scheme dark --device 'iPad Air 11-inch (M4)'` |
-| 屏幕证据 | `rsi/state/shots/rn-thread-runsettings/390-run-settings-light.png`、`390-run-settings-dark.png`（长答案上方的 sheet 首层）与 `820-run-settings-dark.png`（暗色，sheet 覆盖在同一段长答案上；答案开头与 tool 行在屏，表格在开 sheet 前由 flow 断言可见）；均未入库 |
+| 命令 | `cd mobile-rn && npx tsc --noEmit`；`npx jest src/thread/runSettings.test.ts src/screens/Conversation.runSettings.test.tsx src/screens/Start.runSettings.test.tsx src/shared/importContract.test.ts --runInBand`（39 passed）；`python3 scripts/mutants.py` 两个清单（10/10、10/10 red）；`JAVA_HOME=… bash scripts/rn-capture.sh --slug rn-thread-runsettings --journey run-settings --scheme {light,dark} --device 'iPhone 17e'`、`--scheme dark --device 'iPad Air 11-inch (M4)'` 与 `--scheme dark --device 'iPad Air 11-inch (M4)' --landscape`（1180×820） |
+| 屏幕证据 | `rsi/state/shots/rn-thread-runsettings/390-run-settings-light.png`、`390-run-settings-dark.png`（长答案上方的 sheet 首层）、`820-run-settings-dark.png`（暗色，sheet 覆盖在同一段长答案上；答案开头与 tool 行在屏，表格在开 sheet 前由 flow 断言可见）与 `1180-run-settings-dark.png`（横屏 1100-class，sheet 覆盖在分栏阅读面的长答案上）；均未入库 |
 | 不证明 | 第二层选项列表的排版（flow 打开并关回了它，截图停在回到首层之后）、拖拽与返回键关闭、真机表现；固定高度与绝对定位仍由 Jest 断言 |
 ## 2026-12-04 R-rn-soak-rerun：相位表完整跑完，90s stall 内四次采样看到「正在重连…」；baseline 前 9 个采样被 15s 探针上界杀死，分类器判红（基线盲）
 
