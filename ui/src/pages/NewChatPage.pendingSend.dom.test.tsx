@@ -6,11 +6,22 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { setLocale } from "../i18n";
 import { forgetPendingSend } from "../lib/pendingSend";
 import NewChatPage from "./NewChatPage";
-import TaskDetailPage from "./TaskDetailPage";
+import TaskSessionHost from "./TaskSessionHost";
 
 const api = vi.hoisted(() => {
   let resolveCreate: ((task: unknown) => void) | null = null;
   let rejectCreate: ((error: unknown) => void) | null = null;
+  // The conversation's own reads stay unanswered until a test answers them.
+  let answer: { task: unknown; events: unknown[] } | null = null;
+  const waiting: Array<() => void> = [];
+  const answered = (pick: (a: { task: unknown; events: unknown[] }) => unknown) =>
+    new Promise<unknown>((resolve) => {
+      const settle = () => {
+        if (answer) resolve(pick(answer));
+      };
+      if (answer) settle();
+      else waiting.push(settle);
+    });
   return {
     createTask: vi.fn(
       () =>
@@ -19,9 +30,18 @@ const api = vi.hoisted(() => {
           rejectCreate = reject;
         }),
     ),
-    getTask: vi.fn(() => new Promise<never>(() => {})),
+    getTask: vi.fn(() => answered((a) => a.task)),
+    listEvents: vi.fn(() => answered((a) => a.events)),
     resolveCreate: (task: unknown) => resolveCreate?.(task),
     rejectCreate: (error: unknown) => rejectCreate?.(error),
+    answerConversation: (task: unknown, events: unknown[]) => {
+      answer = { task, events };
+      for (const settle of waiting.splice(0)) settle();
+    },
+    forgetAnswer: () => {
+      answer = null;
+      waiting.length = 0;
+    },
   };
 });
 
@@ -33,6 +53,8 @@ vi.mock("../api/client", async (importOriginal) => {
     isAuthenticated: () => true,
     createTask: api.createTask,
     getTask: api.getTask,
+    listEvents: api.listEvents,
+    listTasks: pending,
     recentCwds: pending,
     getRoutingOptions: pending,
     findProjectByRoot: pending,
@@ -87,39 +109,49 @@ vi.mock("../components/chat/Composer", () => ({
 }));
 
 type MockImage = { name: string; src: string };
+// What each committed render of the stream was handed. A frame that carries the
+// server's copy of a message and its pending twin is a doubled bubble on screen.
+const chat = vi.hoisted(() => ({ renders: [] as Array<{ events: number; pending: number }> }));
 vi.mock("../components/chat/ChatStream", () => ({
   default: ({
+    events,
     loading,
     fallbackUserPrompt,
     fallbackUserPromptImages,
     pendingUserMessages,
   }: {
+    events?: readonly unknown[];
     loading?: boolean;
     fallbackUserPrompt?: string;
     fallbackUserPromptImages?: readonly MockImage[];
     pendingUserMessages?: readonly { key: string; text: string }[];
-  }) => (
-    <div data-testid="chat">
-      <span data-testid="loading">{String(Boolean(loading))}</span>
-      <span data-testid="pending-user">
-        {fallbackUserPrompt ?? ""}
-        {(fallbackUserPromptImages ?? []).map((img) => (
-          <span key={img.src} data-testid="pending-image" data-src={img.src} />
+  }) => {
+    chat.renders.push({ events: events?.length ?? 0, pending: pendingUserMessages?.length ?? 0 });
+    return (
+      <div data-testid="chat">
+        <span data-testid="loading">{String(Boolean(loading))}</span>
+        <span data-testid="pending-user">
+          {fallbackUserPrompt ?? ""}
+          {(fallbackUserPromptImages ?? []).map((img) => (
+            <span key={img.src} data-testid="pending-image" data-src={img.src} />
+          ))}
+        </span>
+        {(pendingUserMessages ?? []).map((msg) => (
+          <span key={msg.key} data-testid="pending-handoff">{msg.text}</span>
         ))}
-      </span>
-      {(pendingUserMessages ?? []).map((msg) => (
-        <span key={msg.key} data-testid="pending-handoff">{msg.text}</span>
-      ))}
-    </div>
-  ),
+      </div>
+    );
+  },
 }));
 
+// `App.tsx` draws the conversation beside <Routes> and leaves /tasks/:id empty.
 const open = (withConversation = false) =>
   render(
     <MemoryRouter initialEntries={["/new"]}>
+      {withConversation ? <TaskSessionHost /> : null}
       <Routes>
         <Route path="/new" element={<NewChatPage />} />
-        <Route path="/tasks/:id" element={withConversation ? <TaskDetailPage /> : <div>conversation page</div>} />
+        <Route path="/tasks/:id" element={withConversation ? null : <div>conversation page</div>} />
       </Routes>
     </MemoryRouter>,
   );
@@ -137,6 +169,16 @@ const created = {
   created_at: 1,
 };
 
+/** The user message the server stores once the task starts. */
+const serverCopy = (taskId: string, seq: number, text: string) => ({
+  task_id: taskId,
+  event_epoch: 0,
+  seq,
+  ts: seq,
+  type: "message",
+  payload: { role: "user", speaker: "user", content: [{ type: "text", text }] },
+});
+
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   setLocale("en");
@@ -144,6 +186,9 @@ beforeEach(() => {
   localStorage.setItem("kin_draft_cwd", "/work");
   composer.text = "hello";
   forgetPendingSend("task-9");
+  forgetPendingSend("task-10");
+  api.forgetAnswer();
+  chat.renders.length = 0;
   api.createTask.mockClear();
   api.getTask.mockClear();
 });
@@ -173,6 +218,33 @@ describe("starting a conversation", () => {
     expect(screen.getByTestId("pending-handoff").textContent).toBe("hello");
     expect(screen.getByTestId("loading").textContent).toBe("true");
     expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("swaps the pending bubble for the server's copy in one frame, with no loading frame on the way", async () => {
+    const started = { ...created, id: "task-10" };
+    const loadingFrames: string[] = [];
+    const watch = new MutationObserver(() => {
+      const spinner = document.querySelector('[role="status"][aria-label="Loading"], [role="progressbar"]');
+      if (spinner) loadingFrames.push(spinner.getAttribute("role") ?? "");
+    });
+    watch.observe(document.body, { childList: true, subtree: true, attributes: true });
+    try {
+      open(true);
+      await act(async () => screen.getByTestId("send").click());
+      await act(async () => api.resolveCreate(started));
+      expect(screen.getByTestId("pending-handoff").textContent).toBe("hello");
+      expect(screen.getByTestId("send").hasAttribute("disabled")).toBe(true);
+
+      await act(async () => api.answerConversation(started, [serverCopy("task-10", 1, "hello")]));
+      expect(screen.queryByTestId("pending-handoff")).toBeNull();
+      expect(screen.getByTestId("send").hasAttribute("disabled")).toBe(false);
+      expect(chat.renders[chat.renders.length - 1]).toEqual({ events: 1, pending: 0 });
+      expect(chat.renders.filter((frame) => frame.events > 0 && frame.pending > 0)).toEqual([]);
+      expect(loadingFrames).toEqual([]);
+    } finally {
+      watch.disconnect();
+    }
   });
 
   it("goes back to the draft when the create request is refused", async () => {

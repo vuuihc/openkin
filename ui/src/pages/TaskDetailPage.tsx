@@ -284,6 +284,10 @@ export default function TaskDetailPage({
     const handed = peekPendingSend(id);
     return handed ? [handed] : [];
   });
+  // The render that carries the server's copy of a message drops its pending
+  // twin. Settling in an effect would commit one frame with both bubbles.
+  const settledSends = settlePendingSendList(pendingSends, events);
+  if (settledSends !== pendingSends) setPendingSends(settledSends);
   const [enteredFromSend] = useState(() => peekPendingSend(id) !== null);
   const entryWait = !detail.loaded && events.length === 0 && pendingSends.length === 0 && !error;
   const [composerModel, setComposerModel] = useState("");
@@ -637,10 +641,6 @@ export default function TaskDetailPage({
         setAwaitingReply(false);
       }
     }
-  }, [events]);
-
-  useEffect(() => {
-    setPendingSends((current) => settlePendingSendList(current, events));
   }, [events]);
 
   const pendingUserMessages = useMemo(
