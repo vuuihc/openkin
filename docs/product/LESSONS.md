@@ -2190,7 +2190,7 @@ seen: 1
 
 发生了什么：#1003（`R-rn-stall-band-clean`）合并了一个 red 判读，但那一轮 10 分钟 soak 一个样本也没有产生——Maestro XCTest driver 没能 bless service hub，预检在采样前就失败；读者看到的却是「没有 band」的结论。
 
-为什么没拦住：runner 在首个采样前 exit 1，复审把这次 harness 失败读成了产品「red」；`scripts/rn/soak.sh:416` 没有把 pre-sampling exit 与真实判读分开。
+为什么没拦住：runner 在首个采样前 exit 1，复审把这次 harness 失败读成了产品「red」；`scripts/rn/soak.sh` 的 `fail 'Maestro pairing/reading journey'`（采样器在它之后才启动）没有把 pre-sampling exit 与真实判读分开。
 
 规则：首个样本前退出的 soak/采样运行只能记为 `no verdict`（harness failure），该行保持 unverified，不得写成红或绿；进入采样后的判读必须自带样本数、采样窗口与采样器健康。
 
