@@ -17,9 +17,9 @@ Checked top-to-bottom (`- [ ] ...`). Keep each item small enough for one focused
 ## 手机端优先体验升级（Mobile-RN iOS）
 
 - [ ] M1 手机端基础 UI 与布局修复（mobile-rn/）：全面审计并修复列表页、对话页、新建页与审批页在 390pt 竖屏下的间距、安全区、键盘遮挡、长文本/代码/表格溢出及 ≥44pt 触控热区
-- [ ] M2 手机端运行中掌控力（mobile-rn/）：在 ConversationView 与 threadModel 补齐运行中打断、停止、队列管理与参数生效提示，与 Web F2 对齐
-- [ ] M3 手机端改动文件与 Diff 审阅（mobile-rn/）：在对话页增加本轮改动文件列表与移动端可流畅阅读的 Diff 视图，支持把审阅意见发回给 Agent
-- [ ] M4 手机端秒开与回跳体验（mobile-rn/）：优化推送直达审批/提问卡定位、新建对话秒进无骨架闪烁，以及切换对话保留草稿与阅读滚动位置
+- [ ] M2 手机端运行中掌控力（mobile-rn/）：重构 ConversationView 输入与运行控制栏，支持运行中清晰打断、停止、队列管理与参数生效提示（旧组件太绕可直接重写，不背历史包袱）
+- [ ] M3 手机端改动文件与 Diff 审阅（mobile-rn/）：在对话页新增简洁可用的改动文件列表与移动端 Diff 视图，支持把审阅意见直接发回给 Agent
+- [ ] M4 手机端秒开与回跳体验（mobile-rn/）：打通通知直达审批/提问卡、新建对话秒进无骨架闪烁，以及切换对话保留草稿与滚动位置（旧状态代码太绕可直接重写）
 
 ## 桌面端 Electron 与 Web 控制台追平
 

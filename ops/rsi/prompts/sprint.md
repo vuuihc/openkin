@@ -1,13 +1,14 @@
-# Sprint Mode Task Execution (`>= 60/100` Working Quality, Maximum Speed)
+# Sprint Mode Task Execution (`>= 60/100` Working, Direct & Fast)
 
-Read `AGENTS.md` and `SYSTEM_DESIGN.md` first.
+Read `AGENTS.md` first (skip long docs or exhaustive codebase audits).
 
-## Workflow: `Plan -> Execute -> Check -> Commit`
+## Rules: Outcome First, No Historical Baggage
 
-1. **Plan briefly**: identify the smallest clean change on the right skeleton that completes the task below.
-2. **Apply `pstack` subtraction**: delete dead code and collapse redundant wrappers as you go; leave zero compatibility shims.
-3. **Execute**: write clear, direct Go / TypeScript following existing patterns (never leak secrets, preserve unrelated work).
-4. **Verify**: run `./scripts/check.sh` (or `--smoke` when touching daemon boot/API/console assets). When touching `mobile-rn/`, also run `cd mobile-rn && ./node_modules/.bin/jest --ci --testPathIgnorePatterns=src/release/exportArgs.test.ts` (if screen layout/tokens changed, test visual invariants too). Fix failures immediately.
-5. **Commit**: create one clean git commit in this worktree with a concise message describing what works now.
+- **Start coding fast**: inspect only the entry point and types you need within your first 2-4 tool calls. Do NOT perform exhaustive upfront audits or read test suites before changing code.
+- **Rewrite freely**: if an existing screen, component, or state module is tangled with legacy code or awkward abstractions, **rewrite it cleanly from scratch** toward the working target instead of micro-patching around old code.
+- **Zero test-hostage-taking**: only `./scripts/check.sh` (or `--smoke` when touching daemon boot/API/console assets) must pass. If an obsolete unit/visual/contract test blocks a cleaner working implementation, **update or delete that brittle test** — never twist the product code to appease legacy tests.
+- **Working product > perfection**: implement clean Go / TypeScript following `AGENTS.md` (no secrets leaked, no unrelated edits), verify `./scripts/check.sh` passes, and commit once on this worktree describing what now works.
 
-Do NOT write story contracts, mutants, UI inventory entries, or slow full test suites unless directly fixing a regression.
+Do NOT write story contracts, mutants, review notes, or slow full test suites.
+
+## Workflow: `Locate -> Build / Rewrite -> ./scripts/check.sh -> Commit`

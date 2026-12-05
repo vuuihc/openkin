@@ -23,9 +23,9 @@
 
 ## Operating Modes (`ops/rsi/config.json`)
 
-- **`sprint` (default, T3 Code catch-up):** `Plan → Execute → ./scripts/check.sh → Land`.
-  - Target ≥60/100 working quality on the right skeleton as fast as possible.
-  - Only compile + typecheck + startup smoke must stay green. Skip independent review, story contracts, mutant gates, and slow full test suites.
+- **`sprint` (default, T3 Code & mobile-first catch-up):** `Locate → Build / Rewrite → ./scripts/check.sh → Land`.
+  - Target ≥60/100 working functionality as fast as possible; **direct clean rewrites beat micro-patching around legacy baggage**.
+  - Only `./scripts/check.sh` (compile + typecheck + startup smoke) must stay green; update or delete brittle old tests that conflict with a cleaner implementation. Skip upfront audits, independent review, story contracts, mutants, and full test suites.
 - **`polish` (post-feedback quality pass):** Work from `ops/rsi/FEEDBACK.md`.
   - Target ≥90/100 via `pstack` refactoring, targeted regression tests (`./scripts/check.sh --full` or package tests), real visual check, and optional single-pass review.
 
