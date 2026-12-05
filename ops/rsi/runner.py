@@ -81,8 +81,47 @@ def slugify(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:36].strip("-") or "task"
 
 
+TZ_CST = dt.timezone(dt.timedelta(hours=8))
+
+STATUS_ZH = {
+    "merged": "已合入 main",
+    "branch_ready": "分支待审",
+    "agent_timeout": "执行超时",
+    "check_timeout": "校验超时",
+    "dirty_root": "主仓未干净",
+    "no_changes": "无代码改动",
+    "rebase_conflict": "变基冲突",
+}
+
+
 def now_utc() -> str:
     return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def now_cst() -> str:
+    return dt.datetime.now(TZ_CST).strftime("%Y-%m-%d %H:%M:%S +08:00")
+
+
+def fmt_cst(ts: str | None) -> str:
+    if not ts:
+        return ""
+    try:
+        parsed = dt.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=dt.timezone.utc)
+        return parsed.astimezone(TZ_CST).strftime("%Y-%m-%d %H:%M:%S +08:00")
+    except ValueError:
+        return ts
+
+
+def status_zh(code: str) -> str:
+    if code in STATUS_ZH:
+        return STATUS_ZH[code]
+    if code.startswith("check_exit_"):
+        return f"校验失败({code.removeprefix('check_exit_')})"
+    if code.startswith("agent_exit_"):
+        return f"执行失败({code.removeprefix('agent_exit_')})"
+    return code
 
 
 def format_stream_line(raw: str) -> tuple[str | None, str | None]:
@@ -90,7 +129,7 @@ def format_stream_line(raw: str) -> tuple[str | None, str | None]:
     stripped = raw.strip()
     if not stripped:
         return None, None
-    hhmmss = dt.datetime.now().strftime("%H:%M:%S")
+    hhmmss = dt.datetime.now(TZ_CST).strftime("%H:%M:%S")
     if not stripped.startswith("{"):
         return raw.rstrip("\n"), None
     try:
@@ -100,7 +139,7 @@ def format_stream_line(raw: str) -> tuple[str | None, str | None]:
     etype = ev.get("type")
     if etype == "system":
         if ev.get("subtype") == "init":
-            return f"[{hhmmss}] session={ev.get('session_id', '')} model={ev.get('model', '')}", "session started"
+            return f"[{hhmmss}] 会话已启动 session={ev.get('session_id', '')} model={ev.get('model', '')}", "会话已启动"
         return None, None
     if etype == "assistant":
         lines, last_step = [], None
@@ -113,19 +152,19 @@ def format_stream_line(raw: str) -> tuple[str | None, str | None]:
                 inp = block.get("input") or {}
                 arg = next((str(inp[k]) for k in ("file_path", "path", "command", "pattern", "description") if isinstance(inp, dict) and inp.get(k)), "")
                 arg = " ".join(arg.split())[:90]
-                last_step = f"tool: {name} {arg}".strip()
+                last_step = f"工具: {name} {arg}".strip()
                 lines.append(f"[{hhmmss}] {last_step}")
             elif btype == "text":
                 first = next((ln.strip() for ln in str(block.get("text", "")).splitlines() if ln.strip()), "")
                 if first:
-                    last_step = f"note: {first[:120]}"
+                    last_step = f"进展: {first[:120]}"
                     lines.append(f"[{hhmmss}] {last_step}")
         return ("\n".join(lines), last_step) if lines else (None, None)
     if etype == "result":
         res = str(ev.get("result", "")).rstrip()
         is_err = bool(ev.get("is_error", False))
-        step = f"done (is_error={is_err})"
-        body = f"[{hhmmss}] === result (is_error={is_err}) ===" + (f"\n{res}" if res else "")
+        step = "执行出错" if is_err else "代码执行完成"
+        body = f"[{hhmmss}] === 执行结果 ({step}) ===" + (f"\n{res}" if res else "")
         return body, step
     return None, None
 
@@ -207,6 +246,7 @@ def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProces
 
 def cmd_status(root: Path) -> int:
     cfg, st = load_json(root / "ops/rsi/config.json"), load_json(root / "ops/rsi/state.json")
+    write_status_md(root, cfg, st)
     mode = cfg.get("mode", "off")
     q_path = root / cfg["polish" if mode == "polish" else "sprint"]["queue_file"]
     pending, done = parse_queue(q_path)
@@ -222,41 +262,43 @@ def cmd_status(root: Path) -> int:
 
 
 def write_status_md(root: Path, cfg: dict[str, Any], st: dict[str, Any], phase: str = "") -> None:
-    """Render ops/rsi/STATUS.md for quick at-a-glance progress checks without babysitting."""
+    """Render ops/rsi/STATUS.md in Chinese with UTC+8 timestamps for easy mobile/desktop checking."""
     mode = cfg.get("mode", "off")
+    mode_label = {"sprint": "sprint（敏捷追赶）", "polish": "polish（体验打磨）", "off": "off（已关闭）"}.get(mode, mode)
     q_rel = cfg["polish" if mode == "polish" else "sprint"]["queue_file"]
     q_path = root / q_rel
     pending, done = parse_queue(q_path)
     total = done + len(pending)
-    state_label = "RUNNING" if st.get("active_pid") else ("PAUSED" if st.get("paused") else "IDLE")
+    state_label = "运行中" if st.get("active_pid") else ("已暂停" if st.get("paused") else "空闲")
+    phase_label = {"agent": "编码执行中", "check": "编译测试校验中"}.get(phase, phase or "运行中")
     lines = [
-        f"# OpenKin RSI Status — {state_label}",
+        f"# OpenKin RSI 进度状态 — {state_label}",
         "",
-        f"- **Updated (UTC):** {now_utc()}",
-        f"- **Mode:** `{mode}` (`{q_rel}`: **{done}/{total}** done, **{len(pending)}** pending)",
+        f"- **更新时间（东八区）：** {now_cst()}",
+        f"- **当前模式：** {mode_label}（`{q_rel}`：已完成 **{done}/{total}**，待办 **{len(pending)}**）",
     ]
     if st.get("paused"):
-        lines.append(f"- **Pause Reason:** {st.get('pause_reason') or 'manual'}")
+        lines.append(f"- **暂停原因：** {st.get('pause_reason') or '手动暂停'}")
     if st.get("active_pid"):
         lines.extend([
-            f"- **Active Item:** {st.get('active_item') or ''}",
-            f"- **Phase / PID:** {phase or 'running'} (`PID {st.get('active_pid')}`, started `{st.get('active_started_at') or ''}`)",
-            f"- **Last Step:** {st.get('active_step') or '(starting...)'}",
-            f"- **Live Log:** `{st.get('active_log') or ''}`",
+            f"- **正在执行：** {st.get('active_item') or ''}",
+            f"- **当前阶段与进程：** {phase_label}（`PID {st.get('active_pid')}`，开始于 `{fmt_cst(st.get('active_started_at'))}`）",
+            f"- **最新一步：** {st.get('active_step') or '启动中...'}",
+            f"- **实时日志：** `{st.get('active_log') or ''}`",
         ])
     elif pending:
-        lines.append(f"- **Next Item:** {pending[0][1]}")
+        lines.append(f"- **下一项待办：** {pending[0][1]}")
     if st.get("last_run"):
         lr = st["last_run"]
-        lines.append(f"- **Last Run:** `{lr.get('status')}` @ `{lr.get('ts')}` — {lr.get('item')}")
-    lines.extend(["", "## Queue"])
+        lines.append(f"- **上次运行：** {status_zh(str(lr.get('status', '')))} @ `{fmt_cst(lr.get('ts'))}` — {lr.get('item')}")
+    lines.extend(["", "## 任务队列"])
     if q_path.is_file():
         lines.extend(ln for ln in q_path.read_text(encoding="utf-8").splitlines() if re.match(r"^\s*-\s+\[[ xX]\]\s+", ln))
     hist = list(st.get("history", []))[:8]
     if hist:
-        lines.extend(["", "## Recent Runs", "| UTC | Status | Item | Log |", "| --- | --- | --- | --- |"])
+        lines.extend(["", "## 最近运行记录", "| 时间（东八区） | 结果 | 任务 | 日志 |", "| --- | --- | --- | --- |"])
         for h in hist:
-            lines.append(f"| {h.get('ts', '')} | `{h.get('status', '')}` | {str(h.get('item', ''))[:60]} | `{h.get('log', '')}` |")
+            lines.append(f"| {fmt_cst(h.get('ts'))} | {status_zh(str(h.get('status', '')))} | {str(h.get('item', ''))[:60]} | `{h.get('log', '')}` |")
     status_path = root / "ops/rsi/STATUS.md"
     status_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = status_path.with_suffix(".tmp")
@@ -425,7 +467,7 @@ def cmd_tick(root: Path, dry_run: bool, is_tick: bool) -> int:
             st["active_item"] = item
             st["active_started_at"] = now_utc()
             st["active_log"] = str(log_path)
-            st["active_step"] = "starting..."
+            st["active_step"] = "正在启动..."
             save_json(st_path, st)
             write_status_md(root, cfg, st, phase="agent")
 
@@ -434,7 +476,7 @@ def cmd_tick(root: Path, dry_run: bool, is_tick: bool) -> int:
             flush_live("agent")
 
         with log_path.open("w", encoding="utf-8") as log_fh:
-            log_fh.write(f"=== {now_utc()} mode={mode} item={item} ===\n")
+            log_fh.write(f"=== {now_cst()} mode={mode} item={item} ===\n")
             log_fh.flush()
             rc, timed_out = run_pg_cmd(agent_argv, wt_dir, log_fh, timeout_sec, on_start=set_pid, on_step=on_step, parse_stream=parse_stream)
             if timed_out or rc != 0:
@@ -459,10 +501,10 @@ def cmd_tick(root: Path, dry_run: bool, is_tick: bool) -> int:
 
             heavy = str(root / "ops/rsi/heavy.sh")
             check_argv = ["bash", heavy, *shlex.split(mode_cfg["check_cmd"])]
-            st["active_step"] = f"running {mode_cfg['check_cmd']}"
+            st["active_step"] = f"正在校验 `{mode_cfg['check_cmd']}`"
             last_flush[0] = 0.0
             flush_live("check")
-            log_fh.write(f"\n=== check: {mode_cfg['check_cmd']} ===\n")
+            log_fh.write(f"\n=== 校验: {mode_cfg['check_cmd']} ({now_cst()}) ===\n")
             log_fh.flush()
             chk_rc, chk_to = run_pg_cmd(check_argv, wt_dir, log_fh, timeout_sec)
             if chk_to or chk_rc != 0:

@@ -1,6 +1,7 @@
 # OpenKin Engineering Guide
 
 **Project:** OpenKin · **Product:** Kin (`kin`) · **North Star:** Fast, self-hosted, cross-device console for coding agents — parity with T3 Code first.
+**Client Priority:** Mobile-RN iOS app (`mobile-rn/`) first → Desktop Electron (`desktop/` + `ui/`) second.
 
 ## Repository Map
 

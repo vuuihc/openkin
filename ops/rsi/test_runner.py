@@ -162,10 +162,11 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(runner.main(["--root", str(self.root), "run-once"]), 0)
         st = json.loads((self.root / "ops/rsi/state.json").read_text())
         log_txt = Path(st["last_run"]["log"]).read_text()
-        self.assertIn("tool: Read a.ts", log_txt)
+        self.assertIn("工具: Read a.ts", log_txt)
         self.assertIn("done widget", log_txt)
         status_txt = (self.root / "ops/rsi/STATUS.md").read_text()
-        self.assertIn("OpenKin RSI Status — IDLE", status_txt)
+        self.assertIn("OpenKin RSI 进度状态 — 空闲", status_txt)
+        self.assertIn("+08:00", status_txt)
         self.assertIn("build widget", status_txt)
 
     def test_heavy_lock_isolated_from_outer_lock(self) -> None:
