@@ -12,6 +12,11 @@
     "--output-format",
     "stream-json"
   ],
+  "fallback_agent_cmd": [
+    "/Users/vuuihc/Library/pnpm/codex",
+    "exec",
+    "--dangerously-bypass-approvals-and-sandbox"
+  ],
   "sprint": {
     "timeout_sec": 1800,
     "check_cmd": "./scripts/check.sh",

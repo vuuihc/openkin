@@ -177,3 +177,29 @@ class RunnerTests(unittest.TestCase):
         self._git("commit", "-am", "outer heavy lock cfg")
         self.assertEqual(runner.main(["--root", str(self.root), "run-once"]), 0)
         self.assertTrue(outer_lock.is_dir())
+
+    def test_rate_limit_falls_back_to_second_agent_in_same_worktree(self) -> None:
+        fb = Path(self.tmp.name) / "fb_agent.sh"
+        fb.write_text("#!/usr/bin/env bash\nset -e\ntest -f partial.txt\necho ok > widget.txt\n", encoding="utf-8")
+        fb.chmod(0o755)
+        self._write_stub("echo part > partial.txt\necho 'HTTP 429 rate_limit_error'\nexit 1")
+        self._write_config(mode="sprint", timeout_sec=10, check_cmd="true")
+        cfg_path = self.root / "ops/rsi/config.json"
+        cfg = json.loads(cfg_path.read_text())
+        cfg["fallback_agent_cmd"] = [str(fb)]
+        cfg_path.write_text(json.dumps(cfg))
+        self._git("commit", "-am", "fallback cfg")
+        self.assertEqual(runner.main(["--root", str(self.root), "run-once"]), 0)
+        self.assertEqual((self.root / "partial.txt").read_text().strip(), "part")
+        self.assertEqual((self.root / "widget.txt").read_text().strip(), "ok")
+
+    def test_rate_limit_without_fallback_does_not_auto_pause(self) -> None:
+        self._write_stub("echo 'Request rejected (429) rate_limit_error'\nexit 1")
+        self._write_config(mode="sprint", timeout_sec=10, check_cmd="true")
+        self._git("commit", "-am", "429 no fallback cfg")
+        self.assertEqual(runner.main(["--root", str(self.root), "tick"]), 0)
+        self.assertEqual(runner.main(["--root", str(self.root), "tick"]), 0)
+        st = json.loads((self.root / "ops/rsi/state.json").read_text())
+        self.assertFalse(st["paused"])
+        self.assertEqual(st["consecutive_failures"], 0)
+        self.assertEqual(st["last_run"]["status"], "rate_limited")

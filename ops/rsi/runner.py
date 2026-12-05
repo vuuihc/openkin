@@ -86,12 +86,18 @@ TZ_CST = dt.timezone(dt.timedelta(hours=8))
 STATUS_ZH = {
     "merged": "已合入 main",
     "branch_ready": "分支待审",
+    "rate_limited": "触发限流（等待自动重试）",
     "agent_timeout": "执行超时",
     "check_timeout": "校验超时",
     "dirty_root": "主仓未干净",
     "no_changes": "无代码改动",
     "rebase_conflict": "变基冲突",
 }
+
+RATE_LIMIT_RE = re.compile(
+    r"(rate_limit_error|HTTP 429|Request rejected \(429\)|5-hour limit|usage limit|quota exceeded)",
+    re.IGNORECASE,
+)
 
 
 def now_utc() -> str:
@@ -356,12 +362,41 @@ def cmd_resume(root: Path) -> int:
     return 0
 
 
-def record_failure(root: Path, st: dict[str, Any], st_path: Path, cfg: dict[str, Any], info: dict[str, Any]) -> int:
+def _clear_active(st: dict[str, Any]) -> None:
     st["active_pid"] = None
     st["active_item"] = None
     st.pop("active_started_at", None)
     st.pop("active_log", None)
     st.pop("active_step", None)
+
+
+def is_rate_limited(log_path: Path, offset: int = 0) -> bool:
+    try:
+        with log_path.open("rb") as fh:
+            if offset > 0:
+                fh.seek(offset)
+            data = fh.read()
+        tail = data[-4096:].decode("utf-8", errors="ignore")
+        return bool(RATE_LIMIT_RE.search(tail))
+    except OSError:
+        return False
+
+
+def record_rate_limit(
+    root: Path, st: dict[str, Any], st_path: Path, cfg: dict[str, Any], info: dict[str, Any], is_tick: bool
+) -> int:
+    """Record rate limit without consuming failure budget or auto-pausing the queue."""
+    _clear_active(st)
+    st["last_run"] = info
+    st["history"] = ([info] + list(st.get("history", [])))[:20]
+    save_json(st_path, st)
+    write_status_md(root, cfg, st)
+    print(json.dumps(info, ensure_ascii=False))
+    return 0 if is_tick else 1
+
+
+def record_failure(root: Path, st: dict[str, Any], st_path: Path, cfg: dict[str, Any], info: dict[str, Any]) -> int:
+    _clear_active(st)
     st["consecutive_failures"] = int(st.get("consecutive_failures", 0)) + 1
     st["last_run"] = info
     st["history"] = ([info] + list(st.get("history", [])))[:20]
@@ -479,6 +514,37 @@ def cmd_tick(root: Path, dry_run: bool, is_tick: bool) -> int:
             log_fh.write(f"=== {now_cst()} mode={mode} item={item} ===\n")
             log_fh.flush()
             rc, timed_out = run_pg_cmd(agent_argv, wt_dir, log_fh, timeout_sec, on_start=set_pid, on_step=on_step, parse_stream=parse_stream)
+            if not timed_out and rc != 0 and is_rate_limited(log_path):
+                fb_cmd = cfg.get("fallback_agent_cmd")
+                if fb_cmd:
+                    log_fh.write(f"\n=== 检测到限流 (429)，切换备选 Agent 在当前工作区继续 ({now_cst()}) ===\n")
+                    log_fh.flush()
+                    fb_offset = log_path.stat().st_size
+                    st["active_step"] = "主 Agent 限流，已切换备选 Agent 继续"
+                    last_flush[0] = 0.0
+                    flush_live("agent")
+                    fb_prompt = (
+                        "The previous agent hit a rate limit mid-task in this git worktree. "
+                        "Check `git status` and `git diff` first to keep any good partial work, "
+                        "finish the task cleanly, run `./scripts/check.sh`, and commit.\n\n"
+                        f"{full_prompt}"
+                    )
+                    fb_argv = list(fb_cmd) + [fb_prompt]
+                    rc, timed_out = run_pg_cmd(
+                        fb_argv, wt_dir, log_fh, timeout_sec, on_start=set_pid, on_step=on_step, parse_stream=("stream-json" in fb_cmd)
+                    )
+                    if not timed_out and rc != 0 and is_rate_limited(log_path, offset=fb_offset):
+                        cleanup_worktree(root, wt_dir)
+                        return record_rate_limit(root, st, st_path, cfg, {
+                            "ts": now_utc(), "mode": mode, "item": item, "status": "rate_limited",
+                            "branch": branch, "log": str(log_path),
+                        }, is_tick)
+                else:
+                    cleanup_worktree(root, wt_dir)
+                    return record_rate_limit(root, st, st_path, cfg, {
+                        "ts": now_utc(), "mode": mode, "item": item, "status": "rate_limited",
+                        "branch": branch, "log": str(log_path),
+                    }, is_tick)
             if timed_out or rc != 0:
                 cleanup_worktree(root, wt_dir)
                 return record_failure(root, st, st_path, cfg, {
